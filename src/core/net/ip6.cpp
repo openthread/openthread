@@ -50,6 +50,7 @@ Ip6::Ip6(Instance &aInstance)
     , mIcmp(aInstance)
     , mUdp(aInstance)
     , mMpl(aInstance)
+    , mFragments(aInstance)
 #if OPENTHREAD_CONFIG_TCP_ENABLE
     , mTcp(aInstance)
 #endif
@@ -436,7 +437,7 @@ Error Ip6::SendDatagram(Message &aMessage, MessageInfo &aMessageInfo, uint8_t aI
 #if OPENTHREAD_CONFIG_IP6_FRAGMENTATION_ENABLE
     if (aMessage.GetLength() > kMaxDatagramLength)
     {
-        error = FragmentDatagram(aMessage, aIpProto);
+        error = mFragments.FragmentDatagram(aMessage, aIpProto);
     }
     else
 #endif
@@ -568,296 +569,6 @@ exit:
     return error;
 }
 
-#if OPENTHREAD_CONFIG_IP6_FRAGMENTATION_ENABLE
-Error Ip6::FragmentDatagram(Message &aMessage, uint8_t aIpProto)
-{
-    Error             error = kErrorNone;
-    Header            header;
-    FragmentHeader    fragmentHeader;
-    OwnedPtr<Message> fragment;
-    uint16_t          fragmentCnt     = 0;
-    uint16_t          payloadFragment = 0;
-    uint16_t          offset          = 0;
-
-    uint16_t maxPayloadFragment =
-        FragmentHeader::MakeDivisibleByEight(kMinimalMtu - aMessage.GetOffset() - sizeof(fragmentHeader));
-    uint16_t payloadLeft = aMessage.DetermineLengthAfterOffset();
-
-    SuccessOrExit(error = aMessage.Read(0, header));
-    header.SetNextHeader(kProtoFragment);
-
-    fragmentHeader.Init();
-    fragmentHeader.SetIdentification(Random::NonCrypto::Generate<uint32_t>());
-    fragmentHeader.SetNextHeader(aIpProto);
-    fragmentHeader.SetMoreFlag();
-
-    while (payloadLeft != 0)
-    {
-        if (payloadLeft < maxPayloadFragment)
-        {
-            fragmentHeader.ClearMoreFlag();
-
-            payloadFragment = payloadLeft;
-            payloadLeft     = 0;
-
-            LogDebg("Last Fragment");
-        }
-        else
-        {
-            payloadLeft -= maxPayloadFragment;
-            payloadFragment = maxPayloadFragment;
-        }
-
-        offset = fragmentCnt * FragmentHeader::BytesToFragmentOffset(maxPayloadFragment);
-        fragmentHeader.SetOffset(offset);
-
-        SuccessOrExit(error = NewMessage(fragment));
-        IgnoreError(fragment->SetPriority(aMessage.GetPriority()));
-        fragment->SetLoopbackToHostAllowed(aMessage.IsLoopbackToHostAllowed());
-        fragment->SetOrigin(aMessage.GetOrigin());
-        fragment->SetLinkSecurityEnabled(aMessage.IsLinkSecurityEnabled());
-        SuccessOrExit(error = fragment->SetLength(aMessage.GetOffset() + sizeof(fragmentHeader) + payloadFragment));
-
-        header.SetPayloadLength(payloadFragment + sizeof(fragmentHeader));
-        fragment->Write(0, header);
-
-        fragment->SetOffset(aMessage.GetOffset());
-        fragment->Write(aMessage.GetOffset(), fragmentHeader);
-
-        fragment->WriteBytesFromMessage(
-            /* aWriteOffset */ aMessage.GetOffset() + sizeof(fragmentHeader), aMessage,
-            /* aReadOffset */ aMessage.GetOffset() + FragmentHeader::FragmentOffsetToBytes(offset),
-            /* aLength */ payloadFragment);
-
-        SuccessOrExit(error = InsertMplOption(*fragment, header));
-        fragment->SetMulticastLoop(aMessage.GetMulticastLoop());
-        EnqueueDatagram(*fragment.Release());
-
-        fragmentCnt++;
-
-        LogInfo("Fragment %d with %d bytes sent", fragmentCnt, payloadFragment);
-    }
-
-    aMessage.Free();
-
-exit:
-
-    if (error == kErrorNoBufs)
-    {
-        LogWarn("No buffer for Ip6 fragmentation");
-    }
-
-    return error;
-}
-
-Error Ip6::HandleFragment(Message &aMessage, bool &aReceive, bool &aForwardHost)
-{
-    Error          error = kErrorNone;
-    Header         header, headerBuffer;
-    FragmentHeader fragmentHeader;
-    ThreadLinkInfo linkInfo;
-    Message       *message         = nullptr;
-    uint16_t       offset          = 0;
-    uint16_t       payloadFragment = 0;
-    bool           isFragmented    = true;
-
-    SuccessOrExit(error = aMessage.Read(0, header));
-    SuccessOrExit(error = aMessage.Read(aMessage.GetOffset(), fragmentHeader));
-
-    if (fragmentHeader.GetOffset() == 0 && !fragmentHeader.IsMoreFlagSet())
-    {
-        isFragmented = false;
-        aMessage.MoveOffset(sizeof(fragmentHeader));
-        ExitNow();
-    }
-
-    for (Message &msg : mReassemblyList)
-    {
-        SuccessOrExit(error = msg.Read(0, headerBuffer));
-
-        if (msg.GetDatagramTag() == fragmentHeader.GetIdentification() &&
-            headerBuffer.GetSource() == header.GetSource() &&
-            headerBuffer.GetDestination() == header.GetDestination() && msg.GetOrigin() == aMessage.GetOrigin() &&
-            msg.IsLinkSecurityEnabled() == aMessage.IsLinkSecurityEnabled())
-        {
-            message = &msg;
-            break;
-        }
-    }
-
-    offset          = FragmentHeader::FragmentOffsetToBytes(fragmentHeader.GetOffset());
-    payloadFragment = aMessage.GetLength() - aMessage.GetOffset() - sizeof(fragmentHeader);
-
-    LogInfo("Fragment with id %lu received > %u bytes, offset %u", ToUlong(fragmentHeader.GetIdentification()),
-            payloadFragment, offset);
-
-    if (offset + payloadFragment + sizeof(Header) > kMaxAssembledDatagramLength)
-    {
-        LogWarn("Packet too large for fragment buffer");
-        ExitNow(error = kErrorNoBufs);
-    }
-
-    if (message == nullptr)
-    {
-        OwnedPtr<Message> newMessage;
-
-        LogDebg("start reassembly");
-        VerifyOrExit(offset == 0, error = kErrorDrop);
-        SuccessOrExit(error = NewMessage(newMessage));
-
-        newMessage->SetTimestampToNow();
-        newMessage->SetOffset(0);
-        newMessage->SetDatagramTag(fragmentHeader.GetIdentification());
-        newMessage->SetOrigin(aMessage.GetOrigin());
-        newMessage->SetLinkSecurityEnabled(aMessage.IsLinkSecurityEnabled());
-        newMessage->SetMulticastLoop(aMessage.GetMulticastLoop());
-
-        // The link info (PAN ID, channel, RSS, radio type) of the first
-        // fragment, when received over Thread radio, is copied to the
-        // reassembled datagram.
-
-        if (aMessage.GetLinkInfo(linkInfo) == kErrorNone)
-        {
-            newMessage->UpdateLinkInfoFrom(linkInfo);
-        }
-
-        header.SetNextHeader(fragmentHeader.GetNextHeader());
-        SuccessOrExit(error = newMessage->Append(header));
-
-        message = newMessage.Release();
-        mReassemblyList.Enqueue(*message);
-
-        Get<TimeTicker>().RegisterReceiver(TimeTicker::kIp6FragmentReassembler);
-    }
-    else
-    {
-        VerifyOrExit(offset == message->GetOffset(), error = kErrorDrop);
-    }
-
-    // increase message buffer if necessary
-    if (message->GetLength() < offset + payloadFragment + sizeof(Header))
-    {
-        SuccessOrExit(error = message->SetLength(offset + payloadFragment + sizeof(Header)));
-    }
-
-    // copy the fragment payload into the message buffer
-    message->WriteBytesFromMessage(
-        /* aWriteOffset */ sizeof(Header) + offset, aMessage,
-        /* aReadOffset */ aMessage.GetOffset() + sizeof(fragmentHeader), /* aLength */ payloadFragment);
-
-    message->SetOffset(offset + payloadFragment);
-
-    // check if it is the last frame
-    if (!fragmentHeader.IsMoreFlagSet())
-    {
-        // use the offset value for the whole ip message length
-        message->SetOffset(sizeof(Header) + offset + payloadFragment);
-
-        // creates the header for the reassembled ipv6 package
-        SuccessOrExit(error = message->Read(0, header));
-        header.SetPayloadLength(message->GetLength() - sizeof(Header));
-        message->Write(0, header);
-
-        LogDebg("Reassembly complete.");
-
-        mReassemblyList.Dequeue(*message);
-
-        IgnoreError(HandleDatagram(OwnedPtr<Message>(message), /* aIsReassembled */ true));
-    }
-
-exit:
-    if (error != kErrorDrop && error != kErrorNone && isFragmented)
-    {
-        if (message != nullptr)
-        {
-            mReassemblyList.DequeueAndFree(*message);
-        }
-
-        LogWarnOnError(error, "reassemble");
-    }
-
-    if ((error == kErrorNone) && isFragmented)
-    {
-        // Payload is queued in the reassembly buffer; suppress local delivery
-        // and duplicate host forwarding while letting `HandleDatagram()` still
-        // forward multicast fragments when `forwardThread` is set.
-        aReceive     = false;
-        aForwardHost = false;
-    }
-
-    return error;
-}
-
-void Ip6::CleanupFragmentationBuffer(void) { mReassemblyList.DequeueAndFreeAll(); }
-
-void Ip6::HandleTimeTick(void)
-{
-    UpdateReassemblyList();
-
-    if (mReassemblyList.GetHead() == nullptr)
-    {
-        Get<TimeTicker>().UnregisterReceiver(TimeTicker::kIp6FragmentReassembler);
-    }
-}
-
-void Ip6::UpdateReassemblyList(void)
-{
-    TimeMilli now = TimerMilli::GetNow();
-
-    for (Message &message : mReassemblyList)
-    {
-        if (now - message.GetTimestamp() >= TimeMilli::SecToMsec(kReassemblyTimeout))
-        {
-            LogInfo("Reassembly timeout.");
-            SendIcmpError(message, Icmp6Header::kTypeTimeExceeded, Icmp6Header::kCodeFragmReasTimeEx);
-
-            mReassemblyList.DequeueAndFree(message);
-        }
-    }
-}
-
-void Ip6::SendIcmpError(Message &aMessage, Icmp6Header::Type aIcmpType, Icmp6Header::Code aIcmpCode)
-{
-    Error       error = kErrorNone;
-    Header      header;
-    MessageInfo messageInfo;
-
-    SuccessOrExit(error = aMessage.Read(0, header));
-
-    messageInfo.SetPeerAddr(header.GetSource());
-    messageInfo.SetSockAddr(header.GetDestination());
-    messageInfo.SetHopLimit(header.GetHopLimit());
-
-    error = mIcmp.SendError(aIcmpType, aIcmpCode, messageInfo, aMessage);
-
-exit:
-    LogWarnOnError(error, "send ICMP");
-    OT_UNUSED_VARIABLE(error);
-}
-
-#else
-Error Ip6::HandleFragment(Message &aMessage, bool &aReceive, bool &aForwardHost)
-{
-    Error          error;
-    FragmentHeader fragmentHeader;
-
-    SuccessOrExit(error = aMessage.Read(aMessage.GetOffset(), fragmentHeader));
-
-    if ((fragmentHeader.GetOffset() == 0) && !fragmentHeader.IsMoreFlagSet())
-    {
-        aMessage.MoveOffset(sizeof(fragmentHeader));
-    }
-    else
-    {
-        aReceive     = false;
-        aForwardHost = false;
-    }
-
-exit:
-    return error;
-}
-#endif // OPENTHREAD_CONFIG_IP6_FRAGMENTATION_ENABLE
-
 Error Ip6::HandleExtensionHeaders(OwnedPtr<Message> &aMessagePtr,
                                   const Header      &aHeader,
                                   uint8_t           &aNextHeader,
@@ -885,7 +596,7 @@ Error Ip6::HandleExtensionHeaders(OwnedPtr<Message> &aMessagePtr,
 
         case kProtoFragment:
             IgnoreError(PassToHost(aMessagePtr, aHeader, aNextHeader, aReceive, kCopyMessageToUse));
-            SuccessOrExit(error = HandleFragment(*aMessagePtr, aReceive, aForwardHost));
+            SuccessOrExit(error = mFragments.HandleFragment(*aMessagePtr, aReceive, aForwardHost));
             VerifyOrExit(aReceive);
             break;
 
@@ -1486,6 +1197,18 @@ Error Ip6::HandleDatagram(OwnedPtr<Message> aMessagePtr, bool aIsReassembled, ui
         forwardThread = false;
         forwardHost   = false;
     }
+
+#if OPENTHREAD_CONFIG_IP6_FRAGMENTATION_ENABLE
+    if (!forwardThread && (aMessagePtr->GetSubType() == Message::kSubTypeIp6Fragment) &&
+        (aMessagePtr->GetFragmentParent() != nullptr))
+    {
+        // A locally originated IPv6 fragment that is not sent over Thread
+        // (only received locally or passed to the host) never completes
+        // a mesh TX, so its delivery here completes it and advances the
+        // parent fragmentation chain.
+        mFragments.HandleIpFragmentTxDone(*aMessagePtr, kErrorNone);
+    }
+#endif
 
     aMessagePtr->SetOffset(sizeof(header));
 
