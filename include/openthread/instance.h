@@ -51,7 +51,7 @@ extern "C" {
  *
  * @note This number versions both OpenThread platform and user APIs.
  */
-#define OPENTHREAD_API_VERSION (653)
+#define OPENTHREAD_API_VERSION (654)
 
 /**
  * @addtogroup api-instance
