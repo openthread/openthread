@@ -27,6 +27,7 @@
  */
 
 #include <stdio.h>
+#include <string.h>
 
 #include <initializer_list>
 
@@ -57,11 +58,24 @@ static constexpr uint32_t kStabilizationTime = 10 * 1000;
 static constexpr uint32_t kPbbrTransitionTime = 300 * 1000;
 
 /**
+ * Network ID Timeout for BR_2, in seconds. BR_2 will naturally take over as Leader/Primary BBR before the DUT's
+ * default 120s timeout expires.
+ */
+static constexpr uint8_t kBr2NetworkIdTimeout = 50;
+
+/**
  * Multicast address MA1 (admin-local).
  */
 static const char kMA1[] = "ff04::1234:777a:1";
 
-void TestMatnTc15(void)
+enum Topology
+{
+    kTopologyA, // FED
+    kTopologyB, // REED
+    kTopologyC, // Router
+};
+
+void TestMatnTc15(Topology aTopology, const char *aJsonFileName)
 {
     /**
      * 5.10.11 MATN-TC-15: Change of Primary BBR triggers a re-registration
@@ -137,9 +151,39 @@ void TestMatnTc15(void)
     VerifyOrQuit(br2.Get<Mle::Mle>().IsRouter());
     VerifyOrQuit(router.Get<Mle::Mle>().IsRouter());
 
-    dut.Join(router, Node::kAsFed);
+    // Prefer BR_2's partition and let BR_2 time out first after BR_1 powers down.
+    router.Get<Mle::Mle>().SetLeaderWeight(0);
+    br2.Get<Mle::Mle>().SetLeaderWeight(255);
+    br2.Get<Mle::Mle>().SetNetworkIdTimeout(kBr2NetworkIdTimeout);
+
+    switch (aTopology)
+    {
+    case kTopologyA:
+        Log("Topology A: DUT as FED");
+        dut.Join(router, Node::kAsFed);
+        break;
+    case kTopologyB:
+        Log("Topology B: DUT as REED");
+        dut.Get<Mle::Mle>().SetRouterUpgradeThreshold(0);
+        dut.Join(router, Node::kAsFtd);
+        break;
+    case kTopologyC:
+        Log("Topology C: DUT as Router");
+        dut.Join(router, Node::kAsFtd);
+        break;
+    }
     nexus.AdvanceTime(kAttachToRouterTime);
+
     VerifyOrQuit(dut.Get<Mle::Mle>().IsAttached());
+    if (aTopology == kTopologyC)
+    {
+        VerifyOrQuit(dut.Get<Mle::Mle>().IsRouter());
+    }
+    else
+    {
+        VerifyOrQuit(dut.Get<Mle::Mle>().IsChild());
+    }
+    Log("DUT role before registration: %s", dut.GetExtendedRoleString());
 
     SuccessOrQuit(dut.Get<ThreadNetif>().SubscribeExternalMulticast(ma1));
     nexus.AdvanceTime(kStabilizationTime);
@@ -160,7 +204,8 @@ void TestMatnTc15(void)
      * - Pass Criteria:
      *   - N/A
      */
-    br1.Get<Mle::Mle>().Stop();
+    nexus.AddTestVar("BR_1_INITIAL_RLOC16", br1.Get<Mle::Mle>().GetRloc16());
+    br1.Reset();
     nexus.AdvanceTime(kPbbrTransitionTime);
 
     for (int i = 0; i < 10; i++)
@@ -171,6 +216,7 @@ void TestMatnTc15(void)
         }
         nexus.AdvanceTime(kStabilizationTime);
     }
+    VerifyOrQuit(br2.Get<Mle::Mle>().IsLeader());
     VerifyOrQuit(br2.Get<BackboneRouter::Local>().IsPrimary());
 
     Log("---------------------------------------------------------------------------------------");
@@ -236,15 +282,40 @@ void TestMatnTc15(void)
      */
     nexus.AdvanceTime(kStabilizationTime);
 
-    nexus.SaveTestInfo("test_1_2_MATN_TC_15.json");
+    VerifyOrQuit(br2.Get<BackboneRouter::MulticastListenersTable>().Has(ma1));
+
+    nexus.SaveTestInfo(aJsonFileName);
 }
 
 } // namespace Nexus
 } // namespace ot
 
-int main(void)
+int main(int argc, char *argv[])
 {
-    ot::Nexus::TestMatnTc15();
+    if (argc < 2)
+    {
+        ot::Nexus::TestMatnTc15(ot::Nexus::kTopologyA, "test_1_2_MATN_TC_15_A.json");
+        ot::Nexus::TestMatnTc15(ot::Nexus::kTopologyB, "test_1_2_MATN_TC_15_B.json");
+        ot::Nexus::TestMatnTc15(ot::Nexus::kTopologyC, "test_1_2_MATN_TC_15_C.json");
+    }
+    else if (strcmp(argv[1], "A") == 0)
+    {
+        ot::Nexus::TestMatnTc15(ot::Nexus::kTopologyA, (argc > 2) ? argv[2] : "test_1_2_MATN_TC_15_A.json");
+    }
+    else if (strcmp(argv[1], "B") == 0)
+    {
+        ot::Nexus::TestMatnTc15(ot::Nexus::kTopologyB, (argc > 2) ? argv[2] : "test_1_2_MATN_TC_15_B.json");
+    }
+    else if (strcmp(argv[1], "C") == 0)
+    {
+        ot::Nexus::TestMatnTc15(ot::Nexus::kTopologyC, (argc > 2) ? argv[2] : "test_1_2_MATN_TC_15_C.json");
+    }
+    else
+    {
+        fprintf(stderr, "Error: Invalid topology '%s'. Must be 'A', 'B', or 'C'.\n", argv[1]);
+        return 1;
+    }
+
     printf("All tests passed\n");
     return 0;
 }
