@@ -52,6 +52,29 @@
 #endif
 
 /**
+ * @def OPENTHREAD_SPINEL_CONFIG_STANDALONE_ENABLE
+ *
+ * Enables standalone driver termination using the C library instead of the
+ * OpenThread platform exit utilities. Spinel logging defaults to disabled
+ * when this is set, so a host that does not link OpenThread core or platform
+ * libraries only needs this switch. Logging can still be enabled explicitly.
+ */
+#ifndef OPENTHREAD_SPINEL_CONFIG_STANDALONE_ENABLE
+#define OPENTHREAD_SPINEL_CONFIG_STANDALONE_ENABLE 0
+#endif
+
+/**
+ * @def OPENTHREAD_SPINEL_CONFIG_LOG_ENABLE
+ *
+ * Enables Spinel logging through OpenThread. Defaults to the opposite of
+ * `OPENTHREAD_SPINEL_CONFIG_STANDALONE_ENABLE`, so standalone builds do not
+ * link the OpenThread logging and error APIs unless logging is requested.
+ */
+#ifndef OPENTHREAD_SPINEL_CONFIG_LOG_ENABLE
+#define OPENTHREAD_SPINEL_CONFIG_LOG_ENABLE (!OPENTHREAD_SPINEL_CONFIG_STANDALONE_ENABLE)
+#endif
+
+/**
  * @def OPENTHREAD_LIB_SPINEL_LOG_MAX_SIZE
  *
  * The maximum log string size (number of chars).
