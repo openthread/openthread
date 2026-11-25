@@ -41,6 +41,7 @@
 #include "instance/instance.hpp"
 #include "mac/sub_mac.hpp"
 #include "thread_direct/td_listener.hpp"
+#include "thread_direct/td_local_radio_avail.hpp"
 #include "thread_direct/td_types.hpp"
 
 namespace ot {
@@ -632,6 +633,147 @@ void TestRadioAvailabilityRebaseStartTime(void)
     }
 
     printf("TestRadioAvailabilityRebaseStartTime() passed\n");
+}
+
+static Error               sRadioAvailabilityError = kErrorNotImplemented;
+static Radio::Availability sRadioAvailability;
+
+extern "C" otError otPlatRadioGetAvailability(otInstance *aInstance, otRadioAvailability *aAvailability)
+{
+    OT_UNUSED_VARIABLE(aInstance);
+
+    if (sRadioAvailabilityError == kErrorNone)
+    {
+        *aAvailability = sRadioAvailability;
+    }
+
+    return sRadioAvailabilityError;
+}
+
+void TestLocalRadioAvailability(void)
+{
+    static const uint8_t kZeroBitmap[RadioAvailability::kMaxBitmapSize] = {0};
+
+    Instance               *instance;
+    LocalRadioAvailability *localAvail;
+
+    sRadioAvailabilityError = kErrorNotImplemented;
+    ClearAllBytes(sRadioAvailability);
+
+    instance = testInitInstance();
+    VerifyOrQuit(instance != nullptr);
+
+    localAvail = &instance->Get<LocalRadioAvailability>();
+    VerifyOrQuit(!localAvail->GetAvailability().IsSpecified());
+    VerifyOrQuit(memcmp(localAvail->GetPreferredBitmap(), kZeroBitmap, sizeof(kZeroBitmap)) == 0);
+
+    // Update with a valid schedule; `IsPreferredAt()` treats a slot as preferred only when set in both bitmaps.
+    // Available: 0xf0 = 1111_0000 (slots 0..3 available, 4..7 unavailable)
+    // Preferred: 0xaa = 1010_1010 -> effective preferred slots: 0 and 2 (0xa0)
+    sRadioAvailabilityError               = kErrorNone;
+    sRadioAvailability.mStartTime         = 10000;
+    sRadioAvailability.mSlotDuration      = OT_RADIO_AVAILABILITY_SLOT_DURATION_625_US;
+    sRadioAvailability.mNumSlots          = 8;
+    sRadioAvailability.mAvailableSlots[0] = 0xf0;
+    sRadioAvailability.mPreferredSlots[0] = 0xaa;
+
+    otPlatRadioAvailabilityUpdated(instance);
+
+    VerifyOrQuit(localAvail->GetAvailability().IsSpecified());
+    VerifyOrQuit(localAvail->GetAvailability().GetStartTime() == 10000);
+    VerifyOrQuit(localAvail->GetAvailability().GetSlotDuration() == kSlotDuration625Usec);
+    VerifyOrQuit(localAvail->GetAvailability().GetBitLength() == 8);
+    VerifyOrQuit(localAvail->GetAvailability().GetBitmap()[0] == 0xf0);
+    VerifyOrQuit(localAvail->GetPreferredBitmap()[0] == 0xaa);
+
+    VerifyOrQuit(localAvail->IsPreferredAt(10000));
+    VerifyOrQuit(!localAvail->IsPreferredAt(10000 + 625));
+    VerifyOrQuit(localAvail->IsPreferredAt(10000 + 2 * 625));
+    VerifyOrQuit(!localAvail->IsPreferredAt(10000 + 4 * 625));
+    VerifyOrQuit(!localAvail->IsPreferredAt(10000 + 5 * 625));
+
+    // Invalid schedule (bit length too large) should keep previous cached values.
+    sRadioAvailability.mNumSlots = RadioAvailability::kMaxBitmapLength + 1;
+    otPlatRadioAvailabilityUpdated(instance);
+
+    VerifyOrQuit(localAvail->GetAvailability().IsSpecified());
+    VerifyOrQuit(localAvail->GetAvailability().GetBitLength() == 8);
+    VerifyOrQuit(localAvail->GetAvailability().GetBitmap()[0] == 0xf0);
+    VerifyOrQuit(localAvail->GetPreferredBitmap()[0] == 0xaa);
+
+    // Invalid `mSlotDuration` should keep previous cached values.
+    sRadioAvailability.mSlotDuration = static_cast<otRadioAvailabilitySlotDuration>(2);
+    sRadioAvailability.mNumSlots     = 8;
+    otPlatRadioAvailabilityUpdated(instance);
+
+    VerifyOrQuit(localAvail->GetAvailability().IsSpecified());
+    VerifyOrQuit(localAvail->GetAvailability().GetSlotDuration() == kSlotDuration625Usec);
+    VerifyOrQuit(localAvail->GetAvailability().GetBitLength() == 8);
+    VerifyOrQuit(localAvail->GetAvailability().GetBitmap()[0] == 0xf0);
+    VerifyOrQuit(localAvail->GetPreferredBitmap()[0] == 0xaa);
+
+    // Invalid schedule (total duration > `kMaxDuration` for 1250 us slots) should keep previous cached values.
+    sRadioAvailability.mSlotDuration = OT_RADIO_AVAILABILITY_SLOT_DURATION_1250_US;
+    sRadioAvailability.mNumSlots     = 49; // 49 * 1250 = 61250 us > 60000 us
+    otPlatRadioAvailabilityUpdated(instance);
+
+    VerifyOrQuit(localAvail->GetAvailability().IsSpecified());
+    VerifyOrQuit(localAvail->GetAvailability().GetSlotDuration() == kSlotDuration625Usec);
+    VerifyOrQuit(localAvail->GetAvailability().GetBitLength() == 8);
+
+    // Exact max duration (`48 * 1250 = 60000 us`) should succeed.
+    sRadioAvailability.mNumSlots = 48;
+    otPlatRadioAvailabilityUpdated(instance);
+
+    VerifyOrQuit(localAvail->GetAvailability().IsSpecified());
+    VerifyOrQuit(localAvail->GetAvailability().GetSlotDuration() == kSlotDuration1250Usec);
+    VerifyOrQuit(localAvail->GetAvailability().GetBitLength() == 48);
+
+    // `mNumSlots == 0` resets schedule and clears `mPreferredBitmap`.
+    sRadioAvailability.mNumSlots = 0;
+    otPlatRadioAvailabilityUpdated(instance);
+
+    VerifyOrQuit(!localAvail->GetAvailability().IsSpecified());
+    VerifyOrQuit(localAvail->IsPreferredAt(10000));
+    VerifyOrQuit(memcmp(localAvail->GetPreferredBitmap(), kZeroBitmap, sizeof(kZeroBitmap)) == 0);
+
+    // Error from `otPlatRadioGetAvailability()` after a valid schedule clears schedule and `mPreferredBitmap`.
+    sRadioAvailability.mSlotDuration = OT_RADIO_AVAILABILITY_SLOT_DURATION_625_US;
+    sRadioAvailability.mNumSlots     = 8;
+    otPlatRadioAvailabilityUpdated(instance);
+    VerifyOrQuit(localAvail->GetAvailability().IsSpecified());
+    VerifyOrQuit(localAvail->GetPreferredBitmap()[0] == 0xaa);
+
+    sRadioAvailabilityError = kErrorFailed;
+    otPlatRadioAvailabilityUpdated(instance);
+
+    VerifyOrQuit(!localAvail->GetAvailability().IsSpecified());
+    VerifyOrQuit(memcmp(localAvail->GetPreferredBitmap(), kZeroBitmap, sizeof(kZeroBitmap)) == 0);
+
+    testFreeInstance(instance);
+
+    // `AfterInit()` loads a schedule already available during `testInitInstance()`.
+    sRadioAvailabilityError               = kErrorNone;
+    sRadioAvailability.mStartTime         = 20000;
+    sRadioAvailability.mSlotDuration      = OT_RADIO_AVAILABILITY_SLOT_DURATION_1250_US;
+    sRadioAvailability.mNumSlots          = 8;
+    sRadioAvailability.mAvailableSlots[0] = 0xf0;
+    sRadioAvailability.mPreferredSlots[0] = 0xaa;
+
+    instance = testInitInstance();
+    VerifyOrQuit(instance != nullptr);
+
+    localAvail = &instance->Get<LocalRadioAvailability>();
+    VerifyOrQuit(localAvail->GetAvailability().IsSpecified());
+    VerifyOrQuit(localAvail->GetAvailability().GetStartTime() == 20000);
+    VerifyOrQuit(localAvail->GetAvailability().GetSlotDuration() == kSlotDuration1250Usec);
+    VerifyOrQuit(localAvail->GetAvailability().GetBitLength() == 8);
+    VerifyOrQuit(localAvail->GetAvailability().GetBitmap()[0] == 0xf0);
+    VerifyOrQuit(localAvail->GetPreferredBitmap()[0] == 0xaa);
+
+    testFreeInstance(instance);
+
+    printf("TestLocalRadioAvailability() passed\n");
 }
 
 #endif // OT_CONFIG_THREAD_DIRECT_ENABLE
@@ -1671,6 +1813,7 @@ int main(void)
     ot::ThreadDirect::TestRadioAvailabilityFindNextAvailableWindow();
     ot::ThreadDirect::TestRadioAvailabilityCompare();
     ot::ThreadDirect::TestRadioAvailabilityRebaseStartTime();
+    ot::ThreadDirect::TestLocalRadioAvailability();
 
 #if OPENTHREAD_CONFIG_TD_WAKE_LISTENER_ENABLE
     ot::ThreadDirect::TestListenerConfigAndApi();
