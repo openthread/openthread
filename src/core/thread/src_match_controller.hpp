@@ -69,6 +69,8 @@ class Child;
  */
 class SourceMatchController : public InstanceLocator, private NonCopyable
 {
+    friend class Instance;
+
 public:
     /**
      * Initializes the object.
@@ -115,6 +117,10 @@ public:
     void SetSrcMatchAsShort(Child &aChild, bool aUseShortAddress);
 
 private:
+    // Called from `Instance::AfterInit()` after `Mac::Init()`, since the radio must be enabled
+    // before the source match table can be cleared (e.g., on an RCP).
+    void Init(void) { ClearTable(); }
+
     /**
      * Clears the source match table.
      */
