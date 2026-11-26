@@ -1,0 +1,175 @@
+#!/usr/bin/expect -f
+#
+#  Copyright (c) 2026, The OpenThread Authors.
+#  All rights reserved.
+#
+#  Redistribution and use in source and binary forms, with or without
+#  modification, are permitted provided that the following conditions are met:
+#  1. Redistributions of source code must retain the above copyright
+#     notice, this list of conditions and the following disclaimer.
+#  2. Redistributions in binary form must reproduce the above copyright
+#     notice, this list of conditions and the following disclaimer in the
+#     documentation and/or other materials provided with the distribution.
+#  3. Neither the name of the copyright holder nor the
+#     names of its contributors may be used to endorse or promote products
+#     derived from this software without specific prior written permission.
+#
+#  THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+#  AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+#  IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+#  ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+#  LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+#  CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+#  SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+#  INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+#  CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+#  ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+#  POSSIBILITY OF SUCH DAMAGE.
+#
+
+source "tests/scripts/expect/_common.exp"
+
+# Configure node 1
+spawn_node 1
+send "channel 11\n"
+expect_line "Done"
+send "panid 0x1234\n"
+expect_line "Done"
+send "ifconfig up\n"
+expect_line "Done"
+set addr_1 [get_ipaddr linklocal]
+send "unsecureport add 50000\n"
+expect_line "Done"
+send "unsecureport add 50001\n"
+expect_line "Done"
+
+# Configure CoAP on node 1
+send "coap linksecurity\n"
+expect_line "Enabled"
+expect_line "Done"
+send "coap linksecurity disable\n"
+expect_line "Done"
+send "coap linksecurity\n"
+expect_line "Disabled"
+expect_line "Done"
+send "coap start 50000\n"
+expect_line "Done"
+send "coap resource test/coap\n"
+expect_line "Done"
+send "coap set Testing123\n"
+expect_line "Done"
+
+# Configure CoAPs on node 1
+send "coaps x509\n"
+expect_line "Done"
+send "coaps linksecurity\n"
+expect_line "Enabled"
+expect_line "Done"
+send "coaps linksecurity disable\n"
+expect_line "Done"
+send "coaps linksecurity\n"
+expect_line "Disabled"
+expect_line "Done"
+send "coaps start true 50001\n"
+expect_line "Done"
+send "coaps resource test/coaps\n"
+expect_line "Done"
+send "coaps set Testing123\n"
+expect_line "Done"
+
+# Configure node 2
+spawn_node 2
+send "channel 11\n"
+expect_line "Done"
+send "panid 0x1234\n"
+expect_line "Done"
+send "ifconfig up\n"
+expect_line "Done"
+send "unsecureport add 50000\n"
+expect_line "Done"
+send "unsecureport add 50001\n"
+expect_line "Done"
+
+# Configure CoAP on node 2
+send "coap linksecurity disable\n"
+expect_line "Done"
+send "coap start 50000\n"
+expect_line "Done"
+
+# Configure CoAPs on node 2
+send "coaps x509\n"
+expect_line "Done"
+send "coaps linksecurity disable\n"
+expect_line "Done"
+send "coaps start true 50001\n"
+expect_line "Done"
+
+# Test CoAP over unsecure port
+send "coap get $addr_1 test/coap\n"
+expect_line "Done"
+expect "coap response from $addr_1 with payload: 54657374696e67313233" # ASCII of "Testing123"
+send "coap post $addr_1 test/coap none Testing123\n"
+expect_line "Done"
+send "coap post $addr_1 test/coap none -x 11223344\n"
+expect_line "Done"
+send "coap post $addr_1 test/coap con Testing123\n"
+expect_line "Done"
+expect "coap response from $addr_1"
+send "coap post $addr_1 test/coap con -x 11223344\n"
+expect_line "Done"
+expect "coap response from $addr_1"
+send "coap put $addr_1 test/coap con Testing123\n"
+expect_line "Done"
+expect "coap response from $addr_1"
+send "coap put $addr_1 test/coap con -x 11223344\n"
+expect_line "Done"
+expect "coap response from $addr_1"
+send "coap delete $addr_1 test/coap con\n"
+expect_line "Done"
+expect "coap response from $addr_1"
+send "coap stop\n"
+expect_line "Done"
+
+# Test CoAPs over unsecure port
+send "coaps connect $addr_1\n"
+expect_line "Done"
+expect "coaps connected"
+send "coaps get test/coaps\n"
+expect_line "Done"
+expect "coaps response from $addr_1 with payload: 54657374696e67313233" # ASCII of "Testing123"
+send "coaps post test/coaps none Testing123\n"
+expect_line "Done"
+send "coaps post test/coaps none -x 11223344\n"
+expect_line "Done"
+send "coaps post test/coaps con Testing123\n"
+expect_line "Done"
+expect "coaps response from $addr_1"
+send "coaps post test/coaps con -x 11223344\n"
+expect_line "Done"
+expect "coaps response from $addr_1"
+send "coaps put test/coaps con Testing123\n"
+expect_line "Done"
+expect "coaps response from $addr_1"
+send "coaps put test/coaps con -x 11223344\n"
+expect_line "Done"
+expect "coaps response from $addr_1"
+send "coaps delete test/coaps con\n"
+expect_line "Done"
+expect "coaps response from $addr_1"
+send "coaps disconnect\n"
+expect_line "Done"
+expect "coaps disconnected"
+send "coaps stop\n"
+expect_line "Done"
+send "unsecureport remove all\n"
+expect_line "Done"
+
+switch_node 1
+send "coap stop\n"
+expect_line "Done"
+send "coaps stop\n"
+expect_line "Done"
+send "unsecureport remove all\n"
+expect_line "Done"
+
+dispose_all

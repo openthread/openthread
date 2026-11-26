@@ -90,12 +90,13 @@ coaps response sent
 - [isclosed](#isclosed)
 - [isconnactive](#isconnactive)
 - [isconnected](#isconnected)
-- [post](#post-uri-path-type-payload)
+- [linksecurity](#linksecurity)
+- [post](#post-uri-path-type-encoding-payload)
 - [psk](#psk-psk-pskid)
-- [put](#put-uri-path-type-payload)
+- [put](#put-uri-path-type-encoding-payload)
 - [resource](#resource-uri-path)
 - [set](#set-new-content)
-- [start](#start)
+- [start](#start-check-peer-certmax-conn-attempts-port)
 - [stop](#stop)
 - [x509](#x509)
 
@@ -112,6 +113,7 @@ get
 isclosed
 isconnactive
 isconnected
+linksecurity
 post
 psk
 put
@@ -137,10 +139,11 @@ Done
 coaps connected
 ```
 
-### delete \<uri-path\> \[type\] \[payload\]
+### delete \<uri-path\> \[type\] \[encoding\] \[payload\]
 
 - uri-path: URI path of the resource.
 - type: "con" for Confirmable or "non-con" for Non-confirmable (default).
+- encoding: "-x" for hexadecimal payload
 - payload: CoAPS request payload.
 
 ```bash
@@ -171,14 +174,48 @@ Done
 Done
 ```
 
-### post \<uri-path\> \[type\] \[payload\]
+### linksecurity
+
+Indicates whether the link security is enabled or disabled.
+
+```bash
+> coaps linksecurity
+Enabled
+Done
+```
+
+### linksecurity enable
+
+Enable link security.
+
+```bash
+> coaps linksecurity enable
+Done
+```
+
+### linksecurity disable
+
+Disable link security.
+
+```bash
+> coaps linksecurity disable
+Done
+```
+
+### post \<uri-path\> \[type\] \[encoding\] \[payload\]
 
 - uri-path: URI path of the resource.
 - type: "con" for Confirmable or "non-con" for Non-confirmable (default). Use "block-<block-size>" to send blocks with random payload. ("block-16","block-32","block-64","block-128","block-256","block-512","block-1024")
+- encoding: "-x" for hexadecimal payload
 - payload: CoAP request payload. If \[type\] is "block-<block-size>", the amount of blocks to be sent can be set here.
 
 ```bash
 > coaps post test-resource con payload
+Done
+```
+
+```bash
+> coaps post test-resource con -x 11223344
 Done
 ```
 
@@ -199,14 +236,20 @@ Set DTLS ciphersuite to `TLS_PSK_WITH_AES_128_CCM_8`.
 Done
 ```
 
-### put \<uri-path\> \[type\] \[payload\]
+### put \<uri-path\> \[type\] \[encoding\] \[payload\]
 
 - uri-path: URI path of the resource.
 - type: "con" for Confirmable or "non-con" for Non-confirmable (default). Use "block-<block-size>" to send blocks with random payload. ("block-16","block-32","block-64","block-128","block-256","block-512","block-1024")
+- encoding: "-x" for hexadecimal payload
 - payload: CoAP request payload. If \[type\] is "block-<block-size>", the amount of blocks to be sent can be set here.
 
 ```bash
 > coaps put test-resource con payload
+Done
+```
+
+```bash
+> coaps put test-resource con -x 11223344
 Done
 ```
 
@@ -236,7 +279,7 @@ Sets the content sent by the test resource.
 Done
 ```
 
-### start \[check-peer-cert\|max-conn-attempts\]
+### start \[check-peer-cert\|max-conn-attempts\] \[port\]
 
 Starts the application coaps service.
 
@@ -246,9 +289,20 @@ The `check-peer-cert` parameter determines if the peer-certificate check is enab
 - Setting `check-peer-cert` to `true`: Has the same effect as as omitting the argument, which is that the `check-peer-cert` value is `true`, and the `max-conn-attempts` value is 0.
 - Setting `check-peer-cert` to `false`: `check-peer-cert` value is `false`, and the `max-conn-attempts` value is `0`.
 - Specifying a number: `check-peer-cert` is `true`, and the `max-conn-attempts` value is the number specified in the argument.
+- port: Use the specified port instead of the default CoAPS port.
 
 ```bash
 > coaps start
+Done
+```
+
+```bash
+> coaps start false
+Done
+```
+
+```bash
+> coaps start false 1234
 Done
 ```
 

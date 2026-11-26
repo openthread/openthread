@@ -93,7 +93,8 @@ private:
     void    CancelSubscriber(void);
 #endif
 
-    void PrintPayload(otMessage *aMessage);
+    void    PrintPayload(otMessage *aMessage);
+    otError PrepareHexStringPayload(otMessage &aMessage, const char *aHexString);
 
 #if OPENTHREAD_CONFIG_COAP_OBSERVE_API_ENABLE
     otError ProcessRequest(Arg aArgs[], otCoapCode aCoapCode, bool aCoapObserve = false);
@@ -156,6 +157,8 @@ private:
 
     otCoapTxParameters mRequestTxParameters;
     otCoapTxParameters mResponseTxParameters;
+    bool               mLinkSecurityEnabled;
+    uint16_t           mPort;
 
 #if OPENTHREAD_CONFIG_COAP_BLOCKWISE_TRANSFER_ENABLE
     otCoapBlockwiseResource mResource;

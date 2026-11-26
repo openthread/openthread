@@ -98,6 +98,7 @@ private:
 
     template <CommandId kCommandId> otError Process(Arg aArgs[]);
 
+    otError PrepareHexStringPayload(otMessage &aMessage, const char *aHexString);
     otError ProcessRequest(Arg aArgs[], otCoapCode aCoapCode);
     otError ProcessIsRequest(Arg aArgs[], bool (*IsChecker)(otInstance *));
 
@@ -143,8 +144,9 @@ private:
 #else
     otCoapResource mResource;
 #endif
-    char mUriPath[kMaxUriLength];
-    char mResourceContent[kMaxBufferSize];
+    char     mUriPath[kMaxUriLength];
+    char     mResourceContent[kMaxBufferSize];
+    uint16_t mPort;
 
     bool    mShutdownFlag;
     bool    mUseCertificate;
