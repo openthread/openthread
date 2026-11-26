@@ -338,14 +338,14 @@ public:
 
 #if OPENTHREAD_CONFIG_MLE_FAST_ATTACH_ENABLE
     /**
-     * Indicates whether MLE Fast Attach is enabled at runtime.
+     * Indicates whether MLE Fast Attach is enabled for any current or next attach attempt(s).
      *
      * @returns TRUE if Fast Attach is enabled, FALSE otherwise.
      */
     bool IsFastAttachEnabled(void) const { return mFastAttachEnabled; }
 
     /**
-     * Enables or disables MLE Fast Attach at runtime.
+     * Enables or disables MLE Fast Attach.
      *
      * Fast Attach stays in effect for all attach attempts until the device attaches (by any path), at which point it
      * is auto-cleared. Enabling is allowed only while the device is not attached (i.e., role is Disabled or
@@ -1314,7 +1314,7 @@ private:
     static constexpr uint32_t kMulticastRetxDelayMax         = kMulticastRetxDelay * 11 / 10; // 1.1 * base delay
     static constexpr uint32_t kAnnounceBackoffForPendingDataset = 60000; // Max delay left to block Announce processing.
 
-#if OPENTHREAD_CONFIG_MLE_FAST_ATTACH_ENABLE
+#if OPENTHREAD_CONFIG_MLE_FAST_ATTACH_PARENT_ENABLE
     static constexpr uint32_t kFastAttachJitterPerRouter = 32; // MLE_FAST_ATTACH_JITTER_PER_ROUTER, ms
 #endif
 

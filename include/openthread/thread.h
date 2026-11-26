@@ -251,13 +251,14 @@ otError otThreadSetEnabled(otInstance *aInstance, bool aEnabled);
  * Fast Attach applies starting from the next Parent Request sent, and stays in effect for all
  * attach attempts (including retries with backoff) until the device attaches by any path (Child ID
  * Response, becoming Leader, or role restore), at which point it is automatically cleared. The
- * application must re-enable it for each new attach.
+ * application must re-enable it for each new Fast Attach.
  *
  * Enabling is allowed only while the device is not attached (role Disabled or Detached), and
  * stays in effect across stopping and restarting Thread. Disabling is always allowed.
  *
- * Note: Router-side handling of an incoming F flag does not require this API; when
- * `OPENTHREAD_CONFIG_MLE_FAST_ATTACH_ENABLE` is 1, any Router/Leader honors F=1 by applying reduced response jitter.
+ * Note: Router-side handling of an incoming F flag does not require this API and does not depend on its setting; when
+ * `OPENTHREAD_CONFIG_MLE_FAST_ATTACH_PARENT_ENABLE` is 1, any Router/Leader honors F=1 by applying reduced response
+ * jitter.
  *
  * @param[in] aInstance  A pointer to an OpenThread instance.
  * @param[in] aEnabled   TRUE to enable Fast Attach, FALSE to disable.
@@ -268,7 +269,7 @@ otError otThreadSetEnabled(otInstance *aInstance, bool aEnabled);
 otError otThreadSetFastAttachEnabled(otInstance *aInstance, bool aEnabled);
 
 /**
- * Indicates whether MLE Fast Attach is enabled at runtime.
+ * Indicates whether MLE Fast Attach is enabled for any current or next attach attempt(s).
  *
  * Available only when `OPENTHREAD_CONFIG_MLE_FAST_ATTACH_ENABLE` is 1.
  *

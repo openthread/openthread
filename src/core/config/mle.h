@@ -371,15 +371,31 @@
 /**
  * @def OPENTHREAD_CONFIG_MLE_FAST_ATTACH_ENABLE
  *
- * Define as 1 to enable the MLE Fast Attach feature (SPEC-1333, a Thread 2.0 proposal). When enabled, the
- * application may opt in (per attach) via `otThreadSetFastAttachEnabled()` to set the F flag in its Parent
- * Request and early-select a Parent on the first acceptable LQ3 Parent Response. A Router or Leader also honors the
- * F flag in a received Parent Request by applying a reduced response jitter.
+ * Define as 1 to enable the attach side of the MLE Fast Attach feature (SPEC-1333, a Thread 2.0 proposal). When
+ * enabled, the application may opt in (per attach) via `otThreadSetFastAttachEnabled()` to set the F flag in its
+ * Parent Request and early-select a Parent on the first acceptable LQ3 Parent Response.
  *
- * Bit 5 of the Scan Mask TLV is reserved in Thread 1.4, so this is disabled by default until the spec is finalized.
+ * Bit 5 of the Scan Mask TLV is reserved in Thread 1.4, so this is disabled by default until the spec is finalized
+ * and it is determined which device types can make use of the feature.
  */
 #ifndef OPENTHREAD_CONFIG_MLE_FAST_ATTACH_ENABLE
 #define OPENTHREAD_CONFIG_MLE_FAST_ATTACH_ENABLE 0
+#endif
+
+/**
+ * @def OPENTHREAD_CONFIG_MLE_FAST_ATTACH_PARENT_ENABLE
+ *
+ * Define as 1 to enable the parent side of the MLE Fast Attach feature (SPEC-1333, a Thread 2.0 proposal). When
+ * enabled, a Router or Leader that receives a Parent Request with the F flag set responds with a reduced response
+ * jitter, to support devices that attach using Fast Attach. This is independent of
+ * `OPENTHREAD_CONFIG_MLE_FAST_ATTACH_ENABLE`.
+ *
+ * It is disabled by default until the spec is finalized. SPEC-1333 applies it only when the requester's Thread
+ * Version and this device's Thread Version are both >= 6, so once that version is defined, the default value of this
+ * configuration should depend on the Thread version.
+ */
+#ifndef OPENTHREAD_CONFIG_MLE_FAST_ATTACH_PARENT_ENABLE
+#define OPENTHREAD_CONFIG_MLE_FAST_ATTACH_PARENT_ENABLE 0
 #endif
 
 /**

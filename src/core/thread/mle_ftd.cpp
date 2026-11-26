@@ -1618,7 +1618,13 @@ void Mle::HandleParentRequest(RxInfo &aRxInfo)
 
     maxDelay = !ScanMaskTlv::IsEndDeviceFlagSet(scanMask) ? kParentResponseMaxDelayRouters : kParentResponseMaxDelayAll;
 
-#if OPENTHREAD_CONFIG_MLE_FAST_ATTACH_ENABLE
+#if OPENTHREAD_CONFIG_MLE_FAST_ATTACH_PARENT_ENABLE
+    // SPEC-1333 applies the reduced response jitter only if the requester's
+    // Version and this device's Version are both >= 6 (and this device
+    // satisfies the Child Impacting Criteria). Add these checks, and make
+    // the default of `OPENTHREAD_CONFIG_MLE_FAST_ATTACH_PARENT_ENABLE`
+    // depend on the Thread version, once Thread Version 6 is defined.
+
     if (ScanMaskTlv::IsFastAttachFlagSet(scanMask) && IsRouterOrLeader())
     {
         maxDelay =
