@@ -156,6 +156,7 @@ private:
 
     otCoapTxParameters mRequestTxParameters;
     otCoapTxParameters mResponseTxParameters;
+    uint16_t           mPort;
 
 #if OPENTHREAD_CONFIG_COAP_BLOCKWISE_TRANSFER_ENABLE
     otCoapBlockwiseResource mResource;

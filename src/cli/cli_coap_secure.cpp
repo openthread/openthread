@@ -48,6 +48,7 @@ namespace Cli {
 
 CoapSecure::CoapSecure(otInstance *aInstance, OutputImplementer &aOutputImplementer)
     : Utils(aInstance, aOutputImplementer)
+    , mPort(OT_DEFAULT_COAP_SECURE_PORT)
     , mShutdownFlag(false)
     , mUseCertificate(false)
     , mPskLength(0)
@@ -187,7 +188,11 @@ exit:
  * coaps start 8
  * Done
  * @endcode
- * @cparam coaps start [@ca{check-peer-cert} | @ca{max-conn-attempts}]
+ * @code
+ * coaps start false 1234
+ * Done
+ * @endcode
+ * @cparam coaps start [@ca{check-peer-cert} | @ca{max-conn-attempts}] [@ca{port}]
  * The `check-peer-cert` parameter determines if the peer-certificate check is
  * enabled (default) or disabled.
  * The `max-conn-attempts` parameter sets the maximum number of allowed
@@ -200,12 +205,17 @@ exit:
  *   * No argument specified: Defaults are used.
  *   * Setting `check-peer-cert` to `true`:
  *     Has the same effect as omitting the argument, which is that the
- *     `check-peer-cert` value is `true`, and the `max-conn-attempts` value is 0.
+ *     `check-peer-cert` value is `true`, and the `max-conn-attempts` value is 0,
+ *     and the `port` value is the default.
  *   * Setting `check-peer-cert` to `false`:
- *    `check-peer-cert` value is `false`, and the `max-conn-attempts` value is 0.
+ *     `check-peer-cert` value is `false`, and the `max-conn-attempts` value is 0,
+ *     and the `port` value is the default.
  *   * Specifying a number:
  *     `check-peer-cert` is `true`, and the `max-conn-attempts` value is the
- *     number specified in the argument.
+ *     number specified in the argument, and the `port` value is the default.
+ * two arguments:
+ *   * The first argument is `check-peer-cert` or `max-conn-attempts` as described above.
+ *   * The second argument is the `port` value.
  * @par
  * Starts the CoAP Secure service. @moreinfo{@coaps}.
  * @sa otCoapSecureStart
@@ -217,6 +227,7 @@ template <> otError CoapSecure::Process<Cmd("start")>(Arg aArgs[])
     otError  error           = OT_ERROR_NONE;
     bool     verifyPeerCert  = true;
     uint16_t maxConnAttempts = 0;
+    uint16_t port            = OT_DEFAULT_COAP_SECURE_PORT;
 
     if (!aArgs[0].IsEmpty())
     {
@@ -232,17 +243,25 @@ template <> otError CoapSecure::Process<Cmd("start")>(Arg aArgs[])
         {
             SuccessOrExit(error = aArgs[0].ParseAsUint16(maxConnAttempts));
         }
+
+        if (!aArgs[1].IsEmpty())
+        {
+            SuccessOrExit(error = aArgs[1].ParseAsUint16(port));
+        }
     }
 
+    VerifyOrExit(aArgs[2].IsEmpty(), error = OT_ERROR_INVALID_ARGS);
+
+    SuccessOrExit(error =
+                      otCoapSecureStartWithMaxConnAttempts(GetInstancePtr(), port, maxConnAttempts, nullptr, nullptr));
+
+    mPort = port;
     otCoapSecureSetSslAuthMode(GetInstancePtr(), verifyPeerCert);
     otCoapSecureSetClientConnectEventCallback(GetInstancePtr(), &CoapSecure::HandleConnectEvent, this);
 
 #if CLI_COAP_SECURE_USE_COAP_DEFAULT_HANDLER
     otCoapSecureSetDefaultHandler(GetInstancePtr(), &CoapSecure::DefaultHandler, this);
 #endif
-
-    error = otCoapSecureStartWithMaxConnAttempts(GetInstancePtr(), OT_DEFAULT_COAP_SECURE_PORT, maxConnAttempts,
-                                                 nullptr, nullptr);
 
 exit:
     return error;
@@ -342,6 +361,34 @@ exit:
     return error;
 }
 
+template <> otError CoapSecure::Process<Cmd("linksecurity")>(Arg aArgs[])
+{
+    /**
+     * @cli coaps linksecurity (enable,disable)
+     * @code
+     * coaps linksecurity
+     * Enabled
+     * Done
+     * @endcode
+     * @code
+     * coaps linksecurity enable
+     * Done
+     * @endcode
+     * @code
+     * coaps linksecurity disable
+     * Done
+     * @endcode
+     * @cparam coaps linksecurity [@ca{enable}|@ca{disable}]
+     * @par
+     * Enables or disables link security.
+     * @par
+     * CoAP Secure service must be stopped to change the setting.
+     * @sa otCoapSecureIsLinkSecurityEnabled
+     * @sa otCoapSecureSetLinkSecurityEnabled
+     */
+    return ProcessEnableDisable(aArgs, otCoapSecureIsLinkSecurityEnabled, otCoapSecureSetLinkSecurityEnabled);
+}
+
 /**
  * @cli coaps get
  * @code
@@ -374,10 +421,14 @@ template <> otError CoapSecure::Process<Cmd("get")>(Arg aArgs[]) { return Proces
  * Done
  * @endcode
  * @code
+ * coaps post test-resource con -x 11223344
+ * Done
+ * @endcode
+ * @code
  * coaps post test-resource block-1024 10
  * Done
  * @endcode
- * @cparam @ca{uri-path} [@ca{type}] [@ca{payload}]
+ * @cparam @ca{uri-path} [@ca{type}] [@ca{encoding}] [@ca{payload}]
  *   * `uri-path`: URI path of the resource.
  *   * `type`:
  *       * `con`: Confirmable
@@ -386,14 +437,17 @@ template <> otError CoapSecure::Process<Cmd("get")>(Arg aArgs[]) { return Proces
  *         to send blocks with a randomly generated number of bytes for the payload.
  *         Valid values are: `block-16`, `block-32`, `block-64`, `block-128`,
  *         `block-256`, `block-512`, or `block-1024`.
- *	 * `payload`:  CoAPS payload request, which if used is either a string
- *	   or an integer, depending on the `type`. If the `type` is `con` or `non-con`,
- *	   the payload parameter is optional. If you leave out the payload
- *	   parameter, an empty payload is sent. However, If you use the payload
- *	   parameter, its value must be a string, such as `hellothere`. If the
- *	   `type` is `block-`, the value of the payload parameter must be an
- *	   integer that specifies the number of blocks to send. The `block-` type
- *	   requires `OPENTHREAD_CONFIG_COAP_BLOCKWISE_TRANSFER_ENABLE` to be set.
+ *   * `encoding`:
+ *       * `-x`: Use this option to specify that the payload is a hex string
+ *	 * `payload`:  CoAPS payload request, which if used is either a string,
+ *	   a hex string or an integer, depending on the `type` and `encoding`.
+ *     If the `type` is `con` or `non-con`, the payload parameter is optional.
+ *     If you leave out the payload parameter, an empty payload is sent.
+ *     However, If you use the payload parameter, its value must be a string,
+ *     such as `hellothere` or a hex string such as `11223344` if the `encoding`
+ *     is `-x`. If the `type` is `block-`, the value of the payload parameter
+ *     must be an integer that specifies the number of blocks to send. The `block-`
+ *     type requires `OPENTHREAD_CONFIG_COAP_BLOCKWISE_TRANSFER_ENABLE` to be set.
  * @par
  * Creates the specified CoAPS resource. @moreinfo{@coaps}.
  */
@@ -406,10 +460,14 @@ template <> otError CoapSecure::Process<Cmd("post")>(Arg aArgs[]) { return Proce
  * Done
  * @endcode
  * @code
+ * coaps put test-resource con -x 11223344
+ * Done
+ * @endcode
+ * @code
  * coaps put test-resource block-1024 10
  * Done
  * @endcode
- * @cparam @ca{uri-path} [@ca{type}] [@ca{payload}]
+ * @cparam @ca{uri-path} [@ca{type}] [@ca{encoding}] [@ca{payload}]
  *   * `uri-path`: URI path of the resource.
  *   * `type`:
  *       * `con`: Confirmable
@@ -418,14 +476,17 @@ template <> otError CoapSecure::Process<Cmd("post")>(Arg aArgs[]) { return Proce
  *         to send blocks with a randomly generated number of bytes for the payload.
  *         Valid values are: `block-16`, `block-32`, `block-64`, `block-128`,
  *         `block-256`, `block-512`, or `block-1024`.
- *	 * `payload`:  CoAPS payload request, which if used is either a string
- *	   or an integer, depending on the `type`. If the `type` is `con` or `non-con`,
- *	   the payload parameter is optional. If you leave out the payload
- *	   parameter, an empty payload is sent. However, If you use the payload
- *	   parameter, its value must be a string, such as `hellothere`. If the
- *	   `type` is `block-`, the value of the payload parameter must be an
- *	   integer that specifies the number of blocks to send. The `block-` type
- *	   requires `OPENTHREAD_CONFIG_COAP_BLOCKWISE_TRANSFER_ENABLE` to be set.
+ *   * `encoding`:
+ *       * `-x`: Use this option to specify that the payload is a hex string
+ *	 * `payload`:  CoAPS payload request, which if used is either a string,
+ *	   a hex string or an integer, depending on the `type` and `encoding`.
+ *     If the `type` is `con` or `non-con`, the payload parameter is optional.
+ *     If you leave out the payload parameter, an empty payload is sent.
+ *     However, If you use the payload parameter, its value must be a string,
+ *     such as `hellothere` or a hex string such as `11223344` if the `encoding`
+ *     is `-x`. If the `type` is `block-`, the value of the payload parameter
+ *     must be an integer that specifies the number of blocks to send. The `block-`
+ *     type requires `OPENTHREAD_CONFIG_COAP_BLOCKWISE_TRANSFER_ENABLE` to be set.
  * @par
  * Modifies the specified CoAPS resource. @moreinfo{@coaps}.
  */
@@ -437,14 +498,20 @@ template <> otError CoapSecure::Process<Cmd("put")>(Arg aArgs[]) { return Proces
  * coaps delete test-resource con hellothere
  * Done
  * @endcode
- * @cparam coaps delete @ca{uri-path} [@ca{type}] [@ca{payload}]
+ * @code
+ * coaps delete test-resource con -x 11223344
+ * Done
+ * @endcode
+ * @cparam coaps delete @ca{uri-path} [@ca{type}] [@ca{encoding}] [@ca{payload}]
  *   * `uri-path`: URI path of the resource.
  *   * `type`:
  *       * `con`: Confirmable
  *       * `non-con`: Non-confirmable (default)
+ *   * `encoding`:
+ *       * `-x`: Use this option to specify that the payload is a hex string
  *   * `payload`: CoAPS payload request.
  * @par
- * The CoAPS payload string to delete.
+ * The CoAPS payload string or hex string. For example, `hellothere`.
  */
 template <> otError CoapSecure::Process<Cmd("delete")>(Arg aArgs[])
 {
@@ -548,25 +615,28 @@ otError CoapSecure::ProcessRequest(Arg aArgs[], otCoapCode aCoapCode)
 #if OPENTHREAD_CONFIG_COAP_BLOCKWISE_TRANSFER_ENABLE
         if (coapBlock)
         {
+            VerifyOrExit(aArgs[3].IsEmpty(), error = OT_ERROR_INVALID_ARGS);
             SuccessOrExit(error = aArgs[2].ParseAsUint32(mBlockCount));
         }
         else
         {
 #endif
-            payloadLength = aArgs[2].GetLength();
-
-            if (payloadLength > 0)
+            if (aArgs[2] == "-x")
             {
+                VerifyOrExit(!aArgs[3].IsEmpty() && aArgs[4].IsEmpty(), error = OT_ERROR_INVALID_ARGS);
                 SuccessOrExit(error = otCoapMessageSetPayloadMarker(message));
+                SuccessOrExit(error = PrepareHexStringPayload(*message, aArgs[3].GetCString()));
+            }
+            else
+            {
+                VerifyOrExit(aArgs[3].IsEmpty(), error = OT_ERROR_INVALID_ARGS);
+                payloadLength = aArgs[2].GetLength();
+                SuccessOrExit(error = otCoapMessageSetPayloadMarker(message));
+                SuccessOrExit(error = otMessageAppend(message, aArgs[2].GetCString(), payloadLength));
             }
 #if OPENTHREAD_CONFIG_COAP_BLOCKWISE_TRANSFER_ENABLE
         }
 #endif
-    }
-
-    if (payloadLength > 0)
-    {
-        SuccessOrExit(error = otMessageAppend(message, aArgs[2].GetCString(), payloadLength));
     }
 
     if ((coapType == OT_COAP_TYPE_CONFIRMABLE) || (aCoapCode == OT_COAP_CODE_GET))
@@ -622,7 +692,7 @@ template <> otError CoapSecure::Process<Cmd("connect")>(Arg aArgs[])
 
     ClearAllBytes(sockaddr);
     SuccessOrExit(error = aArgs[0].ParseAsIp6Address(sockaddr.mAddress));
-    sockaddr.mPort = OT_DEFAULT_COAP_SECURE_PORT;
+    sockaddr.mPort = mPort;
 
     if (!aArgs[1].IsEmpty())
     {
@@ -736,13 +806,14 @@ otError CoapSecure::Process(Arg aArgs[])
 #define CmdEntry(aCommandString) {aCommandString, &CoapSecure::Process<Cmd(aCommandString)>}
 
     static constexpr Command kCommands[] = {
-        CmdEntry("connect"),  CmdEntry("delete"),       CmdEntry("disconnect"),  CmdEntry("get"),
-        CmdEntry("isclosed"), CmdEntry("isconnactive"), CmdEntry("isconnected"), CmdEntry("post"),
+        CmdEntry("connect"),     CmdEntry("delete"),       CmdEntry("disconnect"),
+        CmdEntry("get"),         CmdEntry("isclosed"),     CmdEntry("isconnactive"),
+        CmdEntry("isconnected"), CmdEntry("linksecurity"), CmdEntry("post"),
 #ifdef MBEDTLS_KEY_EXCHANGE_PSK_ENABLED
         CmdEntry("psk"),
 #endif
-        CmdEntry("put"),      CmdEntry("resource"),     CmdEntry("set"),         CmdEntry("start"),
-        CmdEntry("stop"),
+        CmdEntry("put"),         CmdEntry("resource"),     CmdEntry("set"),
+        CmdEntry("start"),       CmdEntry("stop"),
 #ifdef MBEDTLS_KEY_EXCHANGE_ECDHE_ECDSA_ENABLED
         CmdEntry("x509"),
 #endif

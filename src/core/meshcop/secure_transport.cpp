@@ -823,8 +823,8 @@ const char *SecureSession::StateToString(State aState)
 //---------------------------------------------------------------------------------------------------------------------
 // SecureTransport
 
-SecureTransport::SecureTransport(Instance &aInstance, LinkSecurityMode aLayerTwoSecurity, bool aDatagramTransport)
-    : mLayerTwoSecurity(aLayerTwoSecurity)
+SecureTransport::SecureTransport(Instance &aInstance, LinkSecurityMode aLinkSecurity, bool aDatagramTransport)
+    : mLinkSecurityEnabled(aLinkSecurity)
     , mDatagramTransport(aDatagramTransport)
     , mIsOpen(false)
     , mIsClosing(false)
@@ -1046,6 +1046,18 @@ exit:
     return error;
 }
 
+Error SecureTransport::SetLinkSecurityEnabled(bool aEnabled)
+{
+    Error error = kErrorNone;
+
+    VerifyOrExit(!mIsOpen, error = kErrorInvalidState);
+
+    mLinkSecurityEnabled = aEnabled;
+
+exit:
+    return error;
+}
+
 void SecureTransport::HandleReceive(Message &aMessage, const Ip6::MessageInfo &aMessageInfo)
 {
     SecureSession *session;
@@ -1193,7 +1205,7 @@ int SecureTransport::Transmit(const unsigned char    *aBuf,
 
     SuccessOrExit(error = mSocket.NewMessage(message));
     message->SetSubType(aMessageSubType);
-    message->SetLinkSecurityEnabled(mLayerTwoSecurity);
+    message->SetLinkSecurityEnabled(mLinkSecurityEnabled);
 
     SuccessOrExit(error = message->AppendBytes(aBuf, static_cast<uint16_t>(aLength)));
 

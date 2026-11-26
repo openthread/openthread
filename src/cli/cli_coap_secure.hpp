@@ -143,8 +143,9 @@ private:
 #else
     otCoapResource mResource;
 #endif
-    char mUriPath[kMaxUriLength];
-    char mResourceContent[kMaxBufferSize];
+    char     mUriPath[kMaxUriLength];
+    char     mResourceContent[kMaxBufferSize];
+    uint16_t mPort;
 
     bool    mShutdownFlag;
     bool    mUseCertificate;

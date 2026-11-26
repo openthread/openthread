@@ -43,8 +43,7 @@ otMessage *otCoapNewMessage(otInstance *aInstance, const otMessageSettings *aSet
 {
     OwnedPtr<Coap::Message> message;
 
-    IgnoreError(
-        AsCoreType(aInstance).Get<Coap::ApplicationCoap>().NewMessage(Message::Settings::From(aSettings), message));
+    IgnoreError(AsCoreType(aInstance).Get<Coap::ApplicationCoap>().NewMessageWithSettings(aSettings, message));
 
     return message.Release();
 }
@@ -286,6 +285,16 @@ otError otCoapStart(otInstance *aInstance, uint16_t aPort)
 }
 
 otError otCoapStop(otInstance *aInstance) { return AsCoreType(aInstance).Get<Coap::ApplicationCoap>().Stop(); }
+
+bool otCoapIsLinkSecurityEnabled(otInstance *aInstance)
+{
+    return AsCoreType(aInstance).Get<Coap::ApplicationCoap>().IsLinkSecurityEnabled();
+}
+
+otError otCoapSetLinkSecurityEnabled(otInstance *aInstance, bool aEnabled)
+{
+    return AsCoreType(aInstance).Get<Coap::ApplicationCoap>().SetLinkSecurityEnabled(aEnabled);
+}
 
 void otCoapAddResource(otInstance *aInstance, otCoapResource *aResource)
 {

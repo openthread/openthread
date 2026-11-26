@@ -376,6 +376,29 @@ void otCoapSecureSetClientConnectEventCallback(otInstance                     *a
                                                void                           *aContext);
 
 /**
+ * Indicates whether or not link security is enabled.
+ *
+ * @param[in]  aInstance    A pointer to an OpenThread instance.
+ *
+ * @retval TRUE   If link security is enabled.
+ * @retval FALSE  If link security is not enabled.
+ */
+bool otCoapSecureIsLinkSecurityEnabled(otInstance *aInstance);
+
+/**
+ * Enables or disables link security for CoAP Secure communication.
+ *
+ * Link security is enabled by default. This function must be called while the CoAP Secure service is stopped.
+ *
+ * @param[in]  aInstance  A pointer to an OpenThread instance.
+ * @param[in]  aEnabled   TRUE to enable link security, FALSE to disable it.
+ *
+ * @retval OT_ERROR_NONE           Successfully updated the link security setting.
+ * @retval OT_ERROR_INVALID_STATE  The CoAP Secure service is already started.
+ */
+otError otCoapSecureSetLinkSecurityEnabled(otInstance *aInstance, bool aEnabled);
+
+/**
  * Sends a CoAP response block-wise from the CoAP Secure server.
  *
  * Is available when OPENTHREAD_CONFIG_COAP_BLOCKWISE_TRANSFER_ENABLE configuration

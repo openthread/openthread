@@ -150,6 +150,23 @@ public:
     }
 
     /**
+     * Allocates a new message with given link security setting and default priority (`kPriorityNormal`) and
+     * the `kReservedHeader` reserved header size.
+     *
+     * @param[in] aLinkSecurityEnabled  Whether to enable link security.
+     * @param[out] aMessage             An `OwnedPtr` to return the newly allocated message.
+     *
+     * @retval kErrorNone     Successfully allocated the message.
+     * @retval kErrorNoBufs   Insufficient available buffers to allocate the message.
+     */
+    Error NewMessageWithLinkSecurity(bool aLinkSecurityEnabled, OwnedPtr<MessageType> &aMessage)
+    {
+        return NewMessage(
+            Message::Settings(aLinkSecurityEnabled ? kWithLinkSecurity : kNoLinkSecurity, Message::kPriorityNormal),
+            aMessage);
+    }
+
+    /**
      * Allocates a new message with link security enabled and `kPriorityNet` and the `kReservedHeader` reserved header
      * size.
      *
