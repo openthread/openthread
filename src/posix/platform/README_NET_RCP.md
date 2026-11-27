@@ -1,0 +1,74 @@
+# Network RCP: Spinel over UDP and QUIC
+
+The network RCP interfaces let a POSIX host (`otbr-agent`, `ot-daemon`, `ot-cli`) drive an RCP that sits behind a network-attached bridge instead of a local UART or SPI bus. The bridge, for example a microcontroller wired to the RCP's UART, unwraps Spinel frames from HDLC and carries them over the network. The host is the server and the bridge dials it.
+
+Two transports are available, each behind its own build option (both off by default):
+
+| URL | Build option | Transport |
+| --- | --- | --- |
+| `spinel+shim://<bind-address>:<port>` | `OT_POSIX_RCP_SHIM_BUS` | UDP with a small retry layer; no encryption, for trusted links |
+| `spinel+quic://<bind-address>:<port>` | `OT_POSIX_RCP_QUIC_BUS` | QUIC v1 with TLS 1.3, both ends authenticated by pinned certificates; needs ngtcp2 (with `ngtcp2_crypto_ossl`) and OpenSSL 3.5 or later |
+
+The design keeps the protocol on top of the transport minimal: the payload is the Spinel frame itself (unescaped, without HDLC flags or FCS, 1 to 1500 bytes), and liveness, ordering and security come from the transport.
+
+## Sessions
+
+A connection is a session. The bridge resets the RCP whenever a new connection comes up, before it forwards anything, so the host sees a genuine RCP reset and the Spinel driver's usual reset handling and RCP recovery apply. A new connection replaces the previous one. When no connection is up, frames from the host are dropped; the Spinel driver's timeouts take over, as on a broken serial link.
+
+`Init()` waits until a bridge has connected, because the Spinel driver resets the RCP right after and expects an answer within 2 s. `HardwareReset()` is not implemented: the bridge resets the RCP itself.
+
+## `spinel+quic://`
+
+```
+spinel+quic://<bind-address>:<port>?quic-cert=<file>&quic-key=<file>&quic-peer-pin=<sha256-hex>[&idle-timeout-ms=<ms>]
+```
+
+| Parameter | Meaning |
+| --- | --- |
+| `quic-cert`, `quic-key` | The host's certificate and private key, PEM or DER. |
+| `quic-peer-pin` | SHA-256 of the bridge certificate's DER encoding, 64 hex digits. |
+| `idle-timeout-ms` | QUIC idle timeout, 100 to 600000; default 10000. |
+
+- QUIC version 1, TLS 1.3 only, ALPN `spinel`.
+- Both ends present a certificate. The host accepts exactly the client certificate with the configured pin, so self-signed certificates work without a CA; a missing or different client certificate fails the handshake. The bridge is expected to pin the host's certificate the same way.
+- The bridge opens one client-initiated bidirectional stream. Each Spinel frame travels on it, in both directions, as `length (u16, big-endian) | frame`. A length of 0 or more than 1500 closes the connection. The host allows one bidirectional stream and no unidirectional ones; frames from the host wait until the bridge has opened its stream.
+- Liveness is QUIC's own: the idle timeout, with keep-alive PINGs at half of it. No DATAGRAM frames are used.
+
+A pin can be computed with:
+
+```bash
+openssl x509 -in bridge.crt -outform DER | sha256sum
+```
+
+## `spinel+shim://`
+
+```
+spinel+shim://<bind-address>:<port>[?retry-ms=<ms>&idle-timeout-ms=<ms>]
+```
+
+| Parameter | Meaning |
+| --- | --- |
+| `retry-ms` | Retry interval, 1 to 1000; default 5. |
+| `idle-timeout-ms` | Idle timeout, 100 to 600000; default 10000. |
+
+The shim is a small selective-repeat ARQ. Each datagram is one message, big-endian:
+
+```
+DATA = 0x01 | seq (u32) | base (u32) | frame (0 to 1500 bytes)
+ACK  = 0x02 | next (u32) | mask (u32)
+```
+
+- Each direction has its own sequence, starting at 0 on every connection and wrapping at 2^32; comparisons use serial-number arithmetic (RFC 1982).
+- **Sender:** at most 64 frames and 16 KiB in flight. A frame is sent at once, then again every `retry-ms` until acknowledged, at a fixed interval with no backoff: a Spinel answer later than the host's 2 s response timeout is useless, so the shim trades bandwidth for latency. A frame unacknowledged for 2 s is given up. `base` is the oldest `seq` the sender still holds.
+- **Receiver:** delivers frames in `seq` order, each once. It accepts up to 64 ahead of `next` and buffers up to 8 out of order; a frame it cannot buffer is not acknowledged, so it comes again. Every DATA is acknowledged at once: `next` is the next `seq` to deliver, bit `i` of `mask` says `next + 1 + i` is buffered. When `base` is ahead of `next`, the sender gave up on the gap: the receiver delivers what it holds from the gap, in order, and continues from `base`.
+- **Keep-alive:** a DATA with no frame is sequenced and acknowledged like any other, never delivered. The bridge sends one when it has been idle (recommended: after 1 s); the host's ACK tells the bridge the host is alive. The host sends no keep-alives of its own.
+- **Connection:** a DATA with `seq` 0 and `base` 0 from a new source address and port opens a connection and replaces the previous one; the bridge uses a fresh source port for every connection. Any other datagram from a source that is not the connection's peer is dropped, so late datagrams of an old connection never reach the Spinel driver. No datagram from the peer for `idle-timeout-ms` ends the connection.
+
+The shim has no encryption or authentication: anyone who can send UDP to the host can take the radio. Use it only on a trusted link; use `spinel+quic://` otherwise.
+
+## Example
+
+```bash
+otbr-agent -I wpan0 -B eth0 \
+    'spinel+quic://0.0.0.0:47104?quic-cert=/etc/otbr/host.crt&quic-key=/etc/otbr/host.key&quic-peer-pin=<sha256-of-bridge-cert>'
+```

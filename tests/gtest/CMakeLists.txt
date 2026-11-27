@@ -151,6 +151,83 @@ if(OT_FTD)
         gtest_discover_tests(ot-posix-infra-if-gtest)
     endif()
 
+    add_executable(ot-posix-net-rcp-gtest
+        net_rcp_test.cpp
+        ${openthread_SOURCE_DIR}/src/posix/platform/net_rcp_framing.cpp
+        ${openthread_SOURCE_DIR}/src/posix/platform/net_rcp_interface.cpp
+        ${openthread_SOURCE_DIR}/src/posix/platform/net_rcp_shim.cpp
+        ${openthread_SOURCE_DIR}/src/posix/platform/net_rcp_shim_transport.cpp
+        ${openthread_SOURCE_DIR}/src/posix/platform/net_rcp_transport.cpp
+    )
+
+    target_compile_definitions(ot-posix-net-rcp-gtest PRIVATE
+        OPENTHREAD_POSIX_CONFIG_SPINEL_SHIM_INTERFACE_ENABLE=1
+    )
+
+    target_include_directories(ot-posix-net-rcp-gtest PRIVATE
+        ${openthread_SOURCE_DIR}/src
+        ${openthread_SOURCE_DIR}/src/core
+        ${openthread_SOURCE_DIR}/src/posix/platform
+        ${openthread_SOURCE_DIR}/src/posix/platform/include
+    )
+
+    target_link_libraries(ot-posix-net-rcp-gtest
+        openthread-platform
+        openthread-url
+        ot-fake-ftd
+        GTest::gtest
+        GTest::gtest_main
+    )
+
+    gtest_discover_tests(ot-posix-net-rcp-gtest)
+
+    find_package(PkgConfig)
+    if(PKG_CONFIG_FOUND)
+        pkg_check_modules(OT_GTEST_NGTCP2 IMPORTED_TARGET
+            libngtcp2>=1.12.0
+            libngtcp2_crypto_ossl>=1.12.0
+            libssl>=3.5.0
+            libcrypto>=3.5.0
+        )
+    endif()
+
+    if(OT_GTEST_NGTCP2_FOUND)
+        add_executable(ot-posix-net-rcp-quic-gtest
+            net_rcp_quic_test.cpp
+            ${openthread_SOURCE_DIR}/src/posix/platform/net_rcp_framing.cpp
+            ${openthread_SOURCE_DIR}/src/posix/platform/net_rcp_interface.cpp
+            ${openthread_SOURCE_DIR}/src/posix/platform/net_rcp_quic_transport.cpp
+            ${openthread_SOURCE_DIR}/src/posix/platform/net_rcp_shim.cpp
+            ${openthread_SOURCE_DIR}/src/posix/platform/net_rcp_shim_transport.cpp
+            ${openthread_SOURCE_DIR}/src/posix/platform/net_rcp_transport.cpp
+        )
+
+        target_compile_definitions(ot-posix-net-rcp-quic-gtest PRIVATE
+            OPENTHREAD_POSIX_CONFIG_SPINEL_SHIM_INTERFACE_ENABLE=1
+            OPENTHREAD_POSIX_CONFIG_SPINEL_QUIC_INTERFACE_ENABLE=1
+        )
+
+        target_include_directories(ot-posix-net-rcp-quic-gtest PRIVATE
+            ${openthread_SOURCE_DIR}/src
+            ${openthread_SOURCE_DIR}/src/core
+            ${openthread_SOURCE_DIR}/src/posix/platform
+            ${openthread_SOURCE_DIR}/src/posix/platform/include
+        )
+
+        target_link_libraries(ot-posix-net-rcp-quic-gtest
+            openthread-platform
+            openthread-url
+            ot-fake-ftd
+            PkgConfig::OT_GTEST_NGTCP2
+            GTest::gtest
+            GTest::gtest_main
+        )
+
+        gtest_discover_tests(ot-posix-net-rcp-quic-gtest)
+    else()
+        message(STATUS "ngtcp2 with OpenSSL >= 3.5 not found: skipping ot-posix-net-rcp-quic-gtest")
+    endif()
+
     # The BPF tap exists only where BPF does. Its source is compiled under the Backbone Router multicast routing
     # configuration, which the test turns on for itself so that it runs whether or not the build enables the Backbone
     # Router; only an explicit OT_BACKBONE_ROUTER=OFF, where ot-config already defines the guard as 0, leaves it out.
