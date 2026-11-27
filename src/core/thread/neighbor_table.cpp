@@ -104,6 +104,30 @@ Neighbor *NeighborTable::FindNeighbor(const Mac::Address &aMacAddress, Neighbor:
     return FindNeighbor(Neighbor::AddressMatcher(aMacAddress, aFilter));
 }
 
+Neighbor *NeighborTable::FindAnyNeighbor(const Mac::ExtAddress &aExtAddress)
+{
+    return FindAnyNeighbor(Neighbor::AddressMatcher(aExtAddress, Neighbor::kInStateAnyExceptInvalid));
+}
+
+Neighbor *NeighborTable::FindAnyNeighbor(const Mac::Address &aMacAddress)
+{
+    return FindAnyNeighbor(Neighbor::AddressMatcher(aMacAddress, Neighbor::kInStateAnyExceptInvalid));
+}
+
+Neighbor *NeighborTable::FindAnyNeighbor(const Neighbor::AddressMatcher &aMatcher)
+{
+    Neighbor *neighbor = FindNeighbor(aMatcher);
+
+#if OPENTHREAD_FTD
+    if ((neighbor == nullptr) && Get<Mle::Mle>().IsChild() && Get<Mle::Mle>().IsFullThreadDevice())
+    {
+        neighbor = FindChildOrRouter(aMatcher);
+    }
+#endif
+
+    return neighbor;
+}
+
 #if OPENTHREAD_FTD
 
 Neighbor *NeighborTable::FindChildOrRouter(const Neighbor::AddressMatcher &aMatcher)

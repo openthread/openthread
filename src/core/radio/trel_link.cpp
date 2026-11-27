@@ -142,7 +142,7 @@ void Link::BeginTransmit(void)
     else
     {
         type     = Header::kTypeUnicast;
-        neighbor = Get<NeighborTable>().FindNeighbor(destAddr, Neighbor::kInStateAnyExceptInvalid);
+        neighbor = Get<NeighborTable>().FindAnyNeighbor(destAddr);
 
         if (destAddr.IsShort())
         {
@@ -445,7 +445,7 @@ void Link::HandleAck(Packet &aAckPacket)
     LogDebg("HandleAck() [%s]", aAckPacket.GetHeader().ToString().AsCString());
 
     srcAddress.SetExtended(aAckPacket.GetHeader().GetSource());
-    neighbor = Get<NeighborTable>().FindNeighbor(srcAddress, Neighbor::kInStateAnyExceptInvalid);
+    neighbor = Get<NeighborTable>().FindAnyNeighbor(srcAddress);
     VerifyOrExit(neighbor != nullptr);
 
     ackNumber = aAckPacket.GetHeader().GetPacketNumber();

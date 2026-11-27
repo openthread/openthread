@@ -136,6 +136,32 @@ public:
     Neighbor *FindNeighbor(const Mac::Address   &aMacAddress,
                            Neighbor::StateFilter aFilter = Neighbor::kInStateValidOrRestoring);
 
+    /**
+     * Searches across all neighbor tables to find a `Neighbor` corresponding to a given MAC Extended Address.
+     *
+     * Matches neighbors in any state except `kStateInvalid`. Unlike `FindNeighbor()`, the child and router tables are
+     * also searched when the device is an FTD child (e.g., a REED handling attach requests, or an FTD child
+     * establishing links with neighboring routers).
+     *
+     * @param[in]  aExtAddress   A MAC Extended Address.
+     *
+     * @returns A pointer to the `Neighbor` corresponding to @p aExtAddress, `nullptr` otherwise.
+     */
+    Neighbor *FindAnyNeighbor(const Mac::ExtAddress &aExtAddress);
+
+    /**
+     * Searches across all neighbor tables to find a `Neighbor` corresponding to a given MAC address.
+     *
+     * Matches neighbors in any state except `kStateInvalid`. Unlike `FindNeighbor()`, the child and router tables are
+     * also searched when the device is an FTD child (e.g., a REED handling attach requests, or an FTD child
+     * establishing links with neighboring routers).
+     *
+     * @param[in]  aMacAddress  A MAC address.
+     *
+     * @returns A pointer to the `Neighbor` corresponding to @p aMacAddress, `nullptr` otherwise.
+     */
+    Neighbor *FindAnyNeighbor(const Mac::Address &aMacAddress);
+
 #if OPENTHREAD_FTD
 
     /**
@@ -218,6 +244,7 @@ public:
 private:
     Neighbor *FindParent(const Neighbor::AddressMatcher &aMatcher);
     Neighbor *FindNeighbor(const Neighbor::AddressMatcher &aMatcher);
+    Neighbor *FindAnyNeighbor(const Neighbor::AddressMatcher &aMatcher);
 #if OPENTHREAD_FTD
     Neighbor *FindChildOrRouter(const Neighbor::AddressMatcher &aMatcher);
 #endif
