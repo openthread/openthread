@@ -174,6 +174,14 @@ public:
     virtual bool IsConnected(void) const = 0;
 
     /**
+     * Ends the connection, if any, without reporting it. Datagrams from its peer are dropped from then on; only a new
+     * connection is accepted.
+     *
+     * @param[in] aNowUs  The current time in microseconds.
+     */
+    virtual void Disconnect(uint64_t aNowUs) = 0;
+
+    /**
      * Closes the connection without reporting it and releases what the transport holds.
      */
     virtual void Deinit(void) = 0;

@@ -15,12 +15,14 @@ The design keeps the protocol on top of the transport minimal: the payload is th
 
 A connection is a session. The bridge resets the RCP whenever a new connection comes up, before it forwards anything, so the host sees a genuine RCP reset and the Spinel driver's usual reset handling and RCP recovery apply. A new connection replaces the previous one. When no connection is up, frames from the host are dropped; the Spinel driver's timeouts take over, as on a broken serial link.
 
-`Init()` waits until a bridge has connected, because the Spinel driver resets the RCP right after and expects an answer within 2 s. `HardwareReset()` is not implemented: the bridge resets the RCP itself.
+`Init()` waits until a bridge has connected, because the Spinel driver resets the RCP right after and expects an answer within 2 s.
+
+`HardwareReset()`, which the Spinel driver calls when a software reset got no answer, ends the session: it closes the connection, whether it still looks alive or not, and waits up to `reset-wait-ms` for the bridge to connect again. The new connection resets the RCP, so the reset notification the driver waits for follows. Over QUIC the bridge learns of the close at once if the path works; over the shim, which has no close message, it learns through its own idle timeout. While the bridge is unreachable (a reboot, a network outage) each recovery attempt thus waits for it instead of failing within 2 s, so an outage shorter than `reset-wait-ms` costs one attempt of the driver's RCP restoration budget. `reset-wait-ms=0` turns this off: `HardwareReset()` then reports that it is not implemented and the connection is kept.
 
 ## `spinel+quic://`
 
 ```
-spinel+quic://<bind-address>:<port>?quic-cert=<file>&quic-key=<file>&quic-peer-pin=<sha256-hex>[&idle-timeout-ms=<ms>]
+spinel+quic://<bind-address>:<port>?quic-cert=<file>&quic-key=<file>&quic-peer-pin=<sha256-hex>[&idle-timeout-ms=<ms>][&reset-wait-ms=<ms>]
 ```
 
 | Parameter | Meaning |
@@ -28,6 +30,7 @@ spinel+quic://<bind-address>:<port>?quic-cert=<file>&quic-key=<file>&quic-peer-p
 | `quic-cert`, `quic-key` | The host's certificate and private key, PEM or DER. |
 | `quic-peer-pin` | SHA-256 of the bridge certificate's DER encoding, 64 hex digits. |
 | `idle-timeout-ms` | QUIC idle timeout, 100 to 600000; default 10000. |
+| `reset-wait-ms` | How long `HardwareReset()` waits for the bridge, 0 to 600000; default 15000. |
 
 - QUIC version 1, TLS 1.3 only, ALPN `spinel`.
 - Both ends present a certificate. The host accepts exactly the client certificate with the configured pin, so self-signed certificates work without a CA; a missing or different client certificate fails the handshake. The bridge is expected to pin the host's certificate the same way.
@@ -43,13 +46,14 @@ openssl x509 -in bridge.crt -outform DER | sha256sum
 ## `spinel+shim://`
 
 ```
-spinel+shim://<bind-address>:<port>[?retry-ms=<ms>&idle-timeout-ms=<ms>]
+spinel+shim://<bind-address>:<port>[?retry-ms=<ms>&idle-timeout-ms=<ms>&reset-wait-ms=<ms>]
 ```
 
 | Parameter | Meaning |
 | --- | --- |
 | `retry-ms` | Retry interval, 1 to 1000; default 5. |
 | `idle-timeout-ms` | Idle timeout, 100 to 600000; default 10000. |
+| `reset-wait-ms` | How long `HardwareReset()` waits for the bridge, 0 to 600000; default 15000. |
 
 The shim is a small selective-repeat ARQ. Each datagram is one message, big-endian:
 

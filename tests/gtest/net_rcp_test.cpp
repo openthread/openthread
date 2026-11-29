@@ -657,6 +657,7 @@ TEST(PosixNetRcpInterface, OpenRefusesBadUrl)
         "spinel+shim://127.0.0.1",
         "spinel+shim://127.0.0.1:0?retry-ms=0",
         "spinel+shim://127.0.0.1:0?idle-timeout-ms=1",
+        "spinel+shim://127.0.0.1:0?reset-wait-ms=600001",
         "spinel+shim://[::1:0",
     };
 
@@ -730,6 +731,105 @@ TEST(PosixNetRcpInterface, ShimLoopbackExchangesFrames)
 
     EXPECT_EQ(interface.GetRcpInterfaceMetrics()->mRxFrameCount, 1u);
     EXPECT_EQ(interface.GetRcpInterfaceMetrics()->mTxFrameCount, 1u);
+
+    interface.Deinit();
+}
+
+// Opens a shim interface and connects `aBridge` with one frame; the bridge's ACK is consumed.
+void ConnectShim(NetRcpInterface &aInterface, LoopbackBridge &aBridge)
+{
+    aBridge.Send(Data(0, 0, Bytes{0x80, 0x06, 0x00, 0x01}));
+    ASSERT_EQ(aInterface.WaitForFrame(1000000), OT_ERROR_NONE);
+    ASSERT_TRUE(aInterface.IsConnected());
+    ASSERT_EQ(aBridge.ReceiveAll(), std::vector<Bytes>{Ack(1, 0)});
+}
+
+// After a hardware reset the old connection's datagrams are dropped: not delivered, not acknowledged.
+void ExpectOldBridgeIgnored(NetRcpInterface &aInterface,
+                            LoopbackBridge  &aOld,
+                            int              aFramesBefore,
+                            ReceiveCounter  &aCounter)
+{
+    aOld.Send(Data(1, 1, Bytes{0x80, 0x06, 0x00, 0x02}));
+    EXPECT_EQ(aInterface.WaitForFrame(50000), OT_ERROR_RESPONSE_TIMEOUT);
+    EXPECT_EQ(aCounter.mCount, aFramesBefore);
+    EXPECT_TRUE(aOld.ReceiveAll().empty());
+}
+
+TEST(PosixNetRcpInterface, HardwareResetWaitsForNewConnection)
+{
+    Spinel::SpinelInterface::RxFrameBuffer rxBuffer;
+    ReceiveCounter                         counter;
+    char                                   urlString[] = "spinel+shim://127.0.0.1:0?retry-ms=20";
+    Url::Url                               url;
+
+    ASSERT_EQ(url.Init(urlString), OT_ERROR_NONE);
+
+    NetRcpInterface interface(url);
+    ASSERT_EQ(interface.Open(CountFrame, &counter, rxBuffer), OT_ERROR_NONE);
+
+    LoopbackBridge first(interface.GetBoundPort());
+    ConnectShim(interface, first);
+
+    // The bridge's next connection is already waiting in the socket when the reset ends the current one.
+    LoopbackBridge second(interface.GetBoundPort());
+    second.Send(Data(0, 0, Bytes{}));
+
+    EXPECT_EQ(interface.HardwareReset(), OT_ERROR_NONE);
+    EXPECT_TRUE(interface.IsConnected());
+    EXPECT_EQ(second.ReceiveAll(), std::vector<Bytes>{Ack(1, 0)});
+    ExpectOldBridgeIgnored(interface, first, 1, counter);
+
+    // The new connection carries frames.
+    second.Send(Data(1, 1, Bytes{0x80, 0x06, 0x00, 0x03}));
+    ASSERT_EQ(interface.WaitForFrame(1000000), OT_ERROR_NONE);
+    EXPECT_EQ(counter.mCount, 2);
+
+    interface.Deinit();
+}
+
+TEST(PosixNetRcpInterface, HardwareResetTimesOutWithoutBridge)
+{
+    Spinel::SpinelInterface::RxFrameBuffer rxBuffer;
+    ReceiveCounter                         counter;
+    char                                   urlString[] = "spinel+shim://127.0.0.1:0?retry-ms=20&reset-wait-ms=100";
+    Url::Url                               url;
+    uint64_t                               start;
+
+    ASSERT_EQ(url.Init(urlString), OT_ERROR_NONE);
+
+    NetRcpInterface interface(url);
+    ASSERT_EQ(interface.Open(CountFrame, &counter, rxBuffer), OT_ERROR_NONE);
+
+    LoopbackBridge bridge(interface.GetBoundPort());
+    ConnectShim(interface, bridge);
+
+    start = MonotonicNowUs();
+    EXPECT_EQ(interface.HardwareReset(), OT_ERROR_RESPONSE_TIMEOUT);
+    EXPECT_GE(MonotonicNowUs() - start, 100000u);
+    EXPECT_FALSE(interface.IsConnected());
+    ExpectOldBridgeIgnored(interface, bridge, 1, counter);
+
+    interface.Deinit();
+}
+
+TEST(PosixNetRcpInterface, HardwareResetDisabledKeepsConnection)
+{
+    Spinel::SpinelInterface::RxFrameBuffer rxBuffer;
+    ReceiveCounter                         counter;
+    char                                   urlString[] = "spinel+shim://127.0.0.1:0?retry-ms=20&reset-wait-ms=0";
+    Url::Url                               url;
+
+    ASSERT_EQ(url.Init(urlString), OT_ERROR_NONE);
+
+    NetRcpInterface interface(url);
+    ASSERT_EQ(interface.Open(CountFrame, &counter, rxBuffer), OT_ERROR_NONE);
+
+    LoopbackBridge bridge(interface.GetBoundPort());
+    ConnectShim(interface, bridge);
+
+    EXPECT_EQ(interface.HardwareReset(), OT_ERROR_NOT_IMPLEMENTED);
+    EXPECT_TRUE(interface.IsConnected());
 
     interface.Deinit();
 }

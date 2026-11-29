@@ -119,6 +119,7 @@ public:
     otError  SendFrame(const uint8_t *aFrame, uint16_t aLength, uint64_t aNowUs) override;
     uint64_t Process(uint64_t aNowUs) override;
     bool     IsConnected(void) const override { return mActive != nullptr; }
+    void     Disconnect(uint64_t aNowUs) override;
     void     Deinit(void) override;
 
     /**

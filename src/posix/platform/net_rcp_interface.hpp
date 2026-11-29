@@ -161,11 +161,14 @@ public:
     uint32_t GetBusSpeed(void) const override { return 0; }
 
     /**
-     * Hardware resets the RCP.
+     * Hardware resets the RCP: ends the connection, if any, and waits up to `reset-wait-ms` for the bridge to connect
+     * again. The bridge resets the RCP on every new connection, so its reset notification follows.
      *
-     * @retval OT_ERROR_NOT_IMPLEMENTED  The bridge resets the RCP itself on every new connection.
+     * @retval OT_ERROR_NONE              A new connection is up.
+     * @retval OT_ERROR_RESPONSE_TIMEOUT  No bridge connected within `reset-wait-ms`.
+     * @retval OT_ERROR_NOT_IMPLEMENTED   `reset-wait-ms` is 0.
      */
-    otError HardwareReset(void) override { return OT_ERROR_NOT_IMPLEMENTED; }
+    otError HardwareReset(void) override;
 
     /**
      * Returns the RCP interface metrics.
@@ -222,6 +225,7 @@ private:
 
     static constexpr uint32_t kDefaultIdleTimeoutMs = 10000; ///< Default idle timeout.
     static constexpr uint32_t kDefaultShimRetryMs   = 5;     ///< Default shim retry interval.
+    static constexpr uint32_t kDefaultResetWaitMs   = 15000; ///< Default wait for the bridge in `HardwareReset()`.
 
     // NetRcp::Transport::Callbacks
     void HandleFrame(const uint8_t *aFrame, uint16_t aLength) override;
@@ -244,6 +248,7 @@ private:
     int                   mSockFd;
     uint16_t              mBoundPort;
     uint64_t              mNextDeadlineUs;
+    uint64_t              mResetWaitUs;
     bool                  mFrameDelivered;
     NetRcp::Transport    *mTransport;
 #if OPENTHREAD_POSIX_CONFIG_SPINEL_SHIM_INTERFACE_ENABLE

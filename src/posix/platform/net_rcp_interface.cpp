@@ -90,6 +90,7 @@ NetRcpInterface::NetRcpInterface(const Url::Url &aRadioUrl)
     , mSockFd(-1)
     , mBoundPort(0)
     , mNextDeadlineUs(UINT64_MAX)
+    , mResetWaitUs(0)
     , mFrameDelivered(false)
     , mTransport(nullptr)
 #if OPENTHREAD_POSIX_CONFIG_SPINEL_SHIM_INTERFACE_ENABLE
@@ -194,12 +195,15 @@ otError NetRcpInterface::Open(ReceiveFrameCallback aCallback, void *aCallbackCon
     otError               error    = OT_ERROR_NONE;
     const char           *protocol = mRadioUrl.GetProtocol();
     uint32_t              idleTimeoutMs;
+    uint32_t              resetWaitMs;
     NetRcp::SocketAddress local;
 
     VerifyOrExit(mSockFd == -1, error = OT_ERROR_ALREADY);
 
     mTransport = nullptr;
     SuccessOrExit(error = ParseMs("idle-timeout-ms", kDefaultIdleTimeoutMs, 100, 600000, idleTimeoutMs));
+    SuccessOrExit(error = ParseMs("reset-wait-ms", kDefaultResetWaitMs, 0, 600000, resetWaitMs));
+    mResetWaitUs = static_cast<uint64_t>(resetWaitMs) * 1000;
 
 #if OPENTHREAD_POSIX_CONFIG_SPINEL_SHIM_INTERFACE_ENABLE
     if (ProtocolIs(protocol, kShimProtocol))
@@ -269,6 +273,41 @@ otError NetRcpInterface::Init(ReceiveFrameCallback aCallback, void *aCallbackCon
         }
 
         WaitAndService(nextLog);
+    }
+
+exit:
+    return error;
+}
+
+otError NetRcpInterface::HardwareReset(void)
+{
+    otError  error = OT_ERROR_NOT_IMPLEMENTED;
+    uint64_t end;
+
+    VerifyOrExit(mTransport != nullptr && mResetWaitUs != 0);
+
+    // The Spinel driver gave up on the RCP: end the session, whether the connection still looks alive or not, and let
+    // the bridge start a new one. The bridge resets the RCP before it forwards anything on a new connection, so the
+    // reset notification the driver then waits for comes after the connection is up.
+    LogNote("Resetting the RCP: waiting for the radio bridge to reconnect");
+    mTransport->Disconnect(Now());
+    end   = Now() + mResetWaitUs;
+    error = OT_ERROR_RESPONSE_TIMEOUT;
+
+    while (Now() < end)
+    {
+        WaitAndService(end);
+
+        if (mTransport->IsConnected())
+        {
+            error = OT_ERROR_NONE;
+            break;
+        }
+    }
+
+    if (error != OT_ERROR_NONE)
+    {
+        LogWarn("No radio bridge connected within %lu ms", static_cast<unsigned long>(mResetWaitUs / 1000));
     }
 
 exit:

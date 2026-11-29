@@ -202,6 +202,17 @@ exit:
     return error;
 }
 
+void QuicTransport::Disconnect(uint64_t aNowUs)
+{
+    VerifyOrExit(mActive != nullptr);
+
+    QuicLog::LogNote("Closing the connection");
+    Close(*mActive, kCloseApplication, static_cast<int>(kAppErrorNone), aNowUs);
+
+exit:
+    return;
+}
+
 void QuicTransport::Deinit(void)
 {
     // ngtcp2 requires time never to go backwards, so closing uses the current time, not the last one seen.

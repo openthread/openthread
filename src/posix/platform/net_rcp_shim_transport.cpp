@@ -76,6 +76,15 @@ void ShimTransport::Init(uint64_t aRetryUs, uint64_t aIdleTimeoutUs)
 
 void ShimTransport::Deinit(void) { Close(); }
 
+void ShimTransport::Disconnect(uint64_t aNowUs)
+{
+    OT_UNUSED_VARIABLE(aNowUs);
+
+    // The shim has no close message: the bridge finds out through its own idle timeout, since its datagrams now go
+    // unanswered.
+    Close();
+}
+
 void ShimTransport::Close(void)
 {
     VerifyOrExit(mConnected);

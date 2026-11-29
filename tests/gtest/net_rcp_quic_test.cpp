@@ -43,8 +43,10 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <atomic>
 #include <functional>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <ngtcp2/ngtcp2.h>
@@ -658,6 +660,52 @@ TEST_F(PosixNetRcpQuic, KeepAliveHoldsIdleConnection)
     ASSERT_TRUE(RunUntil([&] { return mInterface->IsConnected(); }, {&client}, 2000));
     EXPECT_FALSE(RunUntil([&] { return !mInterface->IsConnected(); }, {&client}, 1000));
     EXPECT_EQ(Counters().mIdleTimeouts, 0u);
+}
+
+TEST_F(PosixNetRcpQuic, HardwareResetClosesConnection)
+{
+    Open("&reset-wait-ms=100");
+    TestClient client(mInterface->GetBoundPort(), sBridge, "spinel");
+
+    ASSERT_TRUE(RunUntil([&] { return mInterface->IsConnected(); }, {&client}, 2000));
+
+    // No bridge connects within the wait; the old connection was closed with CONNECTION_CLOSE.
+    EXPECT_EQ(mInterface->HardwareReset(), OT_ERROR_RESPONSE_TIMEOUT);
+    EXPECT_FALSE(mInterface->IsConnected());
+    EXPECT_TRUE(RunUntil([&] { return client.IsClosed(); }, {&client}, 2000));
+}
+
+TEST_F(PosixNetRcpQuic, HardwareResetWaitsForNewConnection)
+{
+    Open("");
+    TestClient first(mInterface->GetBoundPort(), sBridge, "spinel");
+
+    ASSERT_TRUE(RunUntil([&] { return mInterface->IsConnected(); }, {&first}, 2000));
+
+    // A new bridge connection runs its side of the handshake while the host waits in HardwareReset().
+    TestClient        second(mInterface->GetBoundPort(), sBridge, "spinel");
+    std::atomic<bool> stop(false);
+    std::thread       bridge([&] {
+        uint64_t end = NowNs() + 3000000000ull;
+
+        while (!stop && NowNs() < end)
+        {
+            second.Step();
+            usleep(1000);
+        }
+    });
+
+    EXPECT_EQ(mInterface->HardwareReset(), OT_ERROR_NONE);
+    stop = true;
+    bridge.join();
+
+    EXPECT_TRUE(mInterface->IsConnected());
+    EXPECT_EQ(Counters().mConnections, 2u);
+    EXPECT_TRUE(RunUntil([&] { return first.IsClosed(); }, {&first, &second}, 2000));
+
+    ASSERT_TRUE(second.OpenStream());
+    second.SendFrame(Bytes{0x80, 0x06});
+    ASSERT_TRUE(RunUntil([&] { return mCounter.mCount == 1; }, {&second}, 2000));
 }
 
 } // namespace
