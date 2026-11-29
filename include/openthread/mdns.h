@@ -96,6 +96,9 @@ typedef otPlatDnssdRegisterCallback otMdnsRegisterCallback;
  * A NULL @p aServiceType indicates that conflict is for a host entry. In this case @p Name specifies the host name. It
  * does not include the domain name.
  *
+ * When `OPENTHREAD_CONFIG_MULTICAST_DNS_LOCAL_HOST_AUTO_RENAME_ENABLE` is enabled, conflicts on the local host name are
+ * not reported; the mDNS module renames the local host instead (see `otMdnsSetLocalHostName()`).
+ *
  * @param[in] aInstance      The OpenThread instance.
  * @param[in] aName          The host name or the service instance label.
  * @param[in] aServiceType   The service type (e.g., `_tst._udp`).
@@ -255,6 +258,9 @@ void otMdnsSetConflictCallback(otInstance *aInstance, otMdnsConflictCallback aCa
 /**
  * Gets the local host name.
  *
+ * After the mDNS module renamed the local host on a conflict, this is the new name. A rename may free or overwrite
+ * the previously returned string, so copy it if it is needed later.
+ *
  * @param[in] aInstance     The OpenThread instance.
  *
  * @returns The local host name.
@@ -266,6 +272,11 @@ const char *otMdnsGetLocalHostName(otInstance *aInstance);
  *
  * The local host name can be set only when the mDNS module is disabled. If not set the mDNS module itself will
  * auto-generate the local host name.
+ *
+ * When `OPENTHREAD_CONFIG_MULTICAST_DNS_LOCAL_HOST_AUTO_RENAME_ENABLE` is enabled and another host on the link defends
+ * the name, the mDNS module renames the local host by appending "-2" to the first label of the name, or by
+ * incrementing a number appended that way, and probes again (RFC 6762 section 9). The new name is kept until the
+ * name is set again. Services registered without a host name, or with the local host name, move to it.
  *
  * @param[in] aInstance   The OpenThread instance.
  * @param[in] aName       The local host name to use, can be to `NULL` to allow the mDNS module to choose the name.
