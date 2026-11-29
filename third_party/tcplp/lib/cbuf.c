@@ -366,7 +366,7 @@ int cbuf_reass_within_offset(struct cbufhead* chdr, size_t offset, size_t index)
         return 0;
     }
     if (offset >= chdr->size) {
-        /* The range covers the whole buffer (offset may even exceed the size if the caller overcounted). */
+        /* The range covers the whole buffer so we just check that the index sits in the buffer. */
         return index < chdr->size;
     }
 

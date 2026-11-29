@@ -1112,6 +1112,53 @@ static void TestOutOfOrderFinOnFullyBufferedData(void)
     testFreeInstance(instance);
 }
 
+static void TestOutOfOrderFinFillingReceiveBuffer(bool aWrapAround)
+{
+    Instance       *instance = InitTestInstance();
+    EndpointContext serverCtx;
+    EndpointContext clientCtx;
+    ListenerContext listenerCtx;
+    uint32_t        offset = 0;
+    uint32_t        size;
+
+    printf("TestOutOfOrderFinFillingReceiveBuffer(%s)\n", aWrapAround ? "wraps around" : "no wrap");
+
+    InitHeapEndpoint(instance, serverCtx);
+    InitHeapEndpoint(instance, clientCtx);
+    InitListener(instance, listenerCtx, &serverCtx, nullptr);
+
+    ConnectClient(instance, clientCtx, kClientPort1);
+    RemoveUnicastAddress(instance, kClientAddrString);
+
+    size = static_cast<uint32_t>(GetTcb(serverCtx).recvbuf.size);
+
+    if (aWrapAround)
+    {
+        AdvanceReceiveStream(instance, serverCtx, offset, size - 50);
+    }
+
+    // Receive everything but the first byte out of order, the last segment carrying the FIN.
+    for (uint32_t position = 1; position < size; position += 1000)
+    {
+        uint16_t length = static_cast<uint16_t>(Min<uint32_t>(1000, size - position));
+
+        InjectSegment(instance, serverCtx, offset + position, length, (position + length == size));
+    }
+
+    VerifyOrQuit(!serverCtx.mLastEndOfStream);
+
+    // Filling the first byte completes the stream, which exactly fills the whole receive buffer.
+    InjectSegment(instance, serverCtx, offset, 1, false);
+    VerifyOrQuit(serverCtx.mLastBytesAvailable == size);
+    VerifyOrQuit(serverCtx.mLastEndOfStream);
+    VerifyOrQuit(GetTcb(serverCtx).t_state == TCPS_CLOSE_WAIT);
+
+    SuccessOrQuit(otTcpListenerDeinitialize(&listenerCtx.mListener));
+    CleanupHeapEndpoint(clientCtx);
+    CleanupHeapEndpoint(serverCtx);
+    testFreeInstance(instance);
+}
+
 #endif // OPENTHREAD_CONFIG_TCP_ENABLE
 
 } // namespace ot
@@ -1133,6 +1180,8 @@ int main(void)
     ot::TestOutOfOrderEmptyFin(ot::kEmptyFinNothingBuffered);
     ot::TestOutOfOrderEmptyFin(ot::kEmptyFinWrapsAround);
     ot::TestOutOfOrderFinOnFullyBufferedData();
+    ot::TestOutOfOrderFinFillingReceiveBuffer(true);
+    ot::TestOutOfOrderFinFillingReceiveBuffer(false);
 #endif
 
     printf("All tests passed\n");
