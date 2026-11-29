@@ -969,7 +969,8 @@ static void TestOutOfOrderFinInLargeReceiveBuffer(bool aWrapAround)
 
     // Move the read index so that the FIN segment [20, 120) either wraps around the end of the buffer, or does not
     // and lies entirely above `INT16_MAX`.
-    AdvanceReceiveStream(instance, serverCtx, offset, aWrapAround ? (GetTcb(serverCtx).recvbuf.size - 50) : INT16_MAX + 10);
+    AdvanceReceiveStream(instance, serverCtx, offset,
+                         aWrapAround ? (GetTcb(serverCtx).recvbuf.size - 50) : (INT16_MAX + 10));
 
     InjectSegment(instance, serverCtx, offset + 20, 100, true);
     InjectSegment(instance, serverCtx, offset, 20, false);
