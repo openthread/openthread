@@ -907,6 +907,10 @@ private:
     static constexpr uint32_t kMaxProbeDelay  = 250; // In msec
     static constexpr uint32_t kProbeWaitTime  = 250; // In msec
 
+#if OPENTHREAD_CONFIG_MULTICAST_DNS_LOCAL_HOST_AUTO_RENAME_ENABLE
+    static constexpr uint32_t kProbeTiebreakDelay = 1000; // In msec (RFC 6762 section 8.2)
+#endif
+
     static constexpr uint8_t  kNumberOfAnnounces = 3;
     static constexpr uint32_t kAnnounceInterval  = 1000; // In msec - time between first two announces
 
@@ -1214,6 +1218,10 @@ private:
         void MarkToInvokeCallbackUnconditionally(void);
         void DecideToProbeOnRegister(void);
         void StartProbing(void);
+#if OPENTHREAD_CONFIG_MULTICAST_DNS_LOCAL_HOST_AUTO_RENAME_ENABLE
+        void StartProbingAt(TimeMilli aFirstProbeTime);
+        bool HasSentProbe(void) const { return mProbeCount > 0; }
+#endif
         void SetStateToConflict(void);
         void SetStateToRemoving(void);
         void UpdateRecordsState(const TxMessage &aResponse);
@@ -1273,9 +1281,23 @@ private:
         void                HandleAddressRemoveAll(uint32_t aInfraIfIndex);
         void                HandleEventTimer(void);
         void                ClearAddresses(void);
+#if OPENTHREAD_CONFIG_MULTICAST_DNS_LOCAL_HOST_AUTO_RENAME_ENABLE
+        void      SetAlternativeName(const char *aCurrentName);
+        void      CountConflict(void);
+        TimeMilli DetermineProbeTime(void);
+#endif
 
     private:
         static constexpr uint32_t kGuardTimeToProcessAddrEvents = 4; // msec
+
+#if OPENTHREAD_CONFIG_MULTICAST_DNS_LOCAL_HOST_AUTO_RENAME_ENABLE
+        // RFC 6762 section 8.1: After 15 conflicts within 10 seconds, wait five seconds before each probe.
+        // Section 9: Log an error if no unused name is found within a minute.
+        static constexpr uint8_t  kMaxConflictsBeforeRateLimit = 15;
+        static constexpr uint32_t kConflictInterval            = 10 * Time::kOneSecondInMsec;
+        static constexpr uint32_t kRateLimitedProbeDelay       = 5 * Time::kOneSecondInMsec;
+        static constexpr uint32_t kConflictLogInterval         = Time::kOneMinuteInMsec;
+#endif
 
         struct AddrEvent : public LinkedListEntry<AddrEvent>, public Heap::Allocatable<AddrEvent>
         {
@@ -1297,7 +1319,34 @@ private:
         AddressArray          mIp6Addresses;
         OwningList<AddrEvent> mAddrEvents;
         EventTimer            mEventTimer;
+#if OPENTHREAD_CONFIG_MULTICAST_DNS_LOCAL_HOST_AUTO_RENAME_ENABLE
+        uint8_t   mConflictCount;
+        TimeMilli mFirstConflictTime;
+        TimeMilli mLastConflictTime;
+#endif
     };
+
+    // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+
+#if OPENTHREAD_CONFIG_MULTICAST_DNS_LOCAL_HOST_AUTO_RENAME_ENABLE
+    struct TiebreakRecord
+    {
+        // A record as compared in simultaneous probe tiebreaking (RFC 6762 section 8.2): by class, then type, then
+        // rdata. Only the first `kMaxDataLength` bytes of rdata are kept, all of an address record. Longer records
+        // are ordered by those bytes, then by length.
+
+        static constexpr uint16_t kMaxDataLength = sizeof(Ip6::Address);
+
+        void  Init(uint16_t aType, const void *aData, uint16_t aLength);
+        Error ReadFrom(const Message &aMessage, uint16_t aRecordOffset, const ResourceRecord &aRecord);
+        int   Compare(const TiebreakRecord &aOther) const;
+
+        uint16_t mClass;
+        uint16_t mType;
+        uint16_t mLength;
+        uint8_t  mData[kMaxDataLength];
+    };
+#endif
 
     // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 
@@ -1331,6 +1380,12 @@ private:
         void  PrepareResponse(EntryContext &aContext);
         void  HandleConflict(void);
         void  DetermineNextAggrTxTime(NextFireTime &aNextAggrTxTime) const;
+#if OPENTHREAD_CONFIG_MULTICAST_DNS_LOCAL_HOST_AUTO_RENAME_ENABLE
+        bool IsLocalHost(void) const;
+        bool HasActiveAddressRecord(void) const;
+        void HandleLocalHostConflict(const Message &aMessage, const ResourceRecord &aRecord, uint16_t aRecordOffset);
+        void HandleLocalHostProbe(const Message &aMessage, uint16_t aOffset, uint16_t aNumRecords, const Name &aName);
+#endif
 #if OPENTHREAD_CONFIG_MULTICAST_DNS_ENTRY_ITERATION_API_ENABLE
         Error CopyInfoTo(Host &aHost, EntryState &aState) const;
         Error CopyInfoTo(Key &aKey, EntryState &aState) const;
@@ -1361,6 +1416,35 @@ private:
         void  AppendNsecRecordTo(TxMessage &aTxMessage, Section aSection);
         void  AppendNameTo(TxMessage &aTxMessage, Section aSection);
         void  MarkToAppendAddrRecordsInAdditionalData(void);
+#if OPENTHREAD_CONFIG_MULTICAST_DNS_LOCAL_HOST_AUTO_RENAME_ENABLE
+        enum AddressRecordMatch : uint8_t
+        {
+            kNotAddressRecord,
+            kOwnAddressRecord,
+            kOtherAddressRecord,
+        };
+
+        void               RenameLocalHost(void);
+        AddressRecordMatch MatchAddressRecord(const Message        &aMessage,
+                                              const ResourceRecord &aRecord,
+                                              uint16_t              aRecordOffset) const;
+        int                CompareForTiebreak(const Message &aMessage,
+                                              uint16_t       aOffset,
+                                              uint16_t       aNumRecords,
+                                              const Name    &aName) const;
+        bool               FindNextTiebreakRecord(const TiebreakRecord *aPrevious, TiebreakRecord &aNext) const;
+
+        static bool FindNextTiebreakRecord(const Message        &aMessage,
+                                           uint16_t              aOffset,
+                                           uint16_t              aNumRecords,
+                                           const Name           &aName,
+                                           const TiebreakRecord *aPrevious,
+                                           TiebreakRecord       &aNext);
+        static void UpdateNextTiebreakRecord(const TiebreakRecord &aRecord,
+                                             const TiebreakRecord *aPrevious,
+                                             TiebreakRecord       &aNext,
+                                             bool                 &aFound);
+#endif
 
         static void AppendEntryName(Entry &aEntry, TxMessage &aTxMessage, Section aSection);
 
@@ -1369,6 +1453,9 @@ private:
         AddrRecord           mIp6AddrRecord;
         OwnedPtr<AddrRecord> mIp4AddrRecord;
         CompressOffset       mNameOffset;
+#if OPENTHREAD_CONFIG_MULTICAST_DNS_LOCAL_HOST_AUTO_RENAME_ENABLE
+        bool mIsHostRegistered; // Registered through `RegisterHost()`, under the same name as the local host.
+#endif
     };
 
     // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -1403,6 +1490,10 @@ private:
         void  PrepareResponse(EntryContext &aContext);
         void  HandleConflict(void);
         void  DetermineNextAggrTxTime(NextFireTime &aNextAggrTxTime) const;
+#if OPENTHREAD_CONFIG_MULTICAST_DNS_LOCAL_HOST_AUTO_RENAME_ENABLE
+        void HandleLocalHostRename(const char *aOldName);
+        void HandleLocalHostClaimed(const char *aHostName);
+#endif
 #if OPENTHREAD_CONFIG_MULTICAST_DNS_ENTRY_ITERATION_API_ENABLE
         Error CopyInfoTo(Service &aService, EntryState &aState, EntryIterator &aIterator) const;
         Error CopyInfoTo(Key &aKey, EntryState &aState) const;
@@ -1475,6 +1566,9 @@ private:
         CompressOffset      mHostNameOffset;
         HostEntry          *mHostEntry;
         bool                mIsAddedInServiceTypes;
+#if OPENTHREAD_CONFIG_MULTICAST_DNS_LOCAL_HOST_AUTO_RENAME_ENABLE
+        bool mFollowsLocalHost;
+#endif
     };
 
     // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -

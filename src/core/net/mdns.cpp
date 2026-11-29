@@ -1415,6 +1415,20 @@ void Core::Entry::StartProbing(void)
     ScheduleTimer();
 }
 
+#if OPENTHREAD_CONFIG_MULTICAST_DNS_LOCAL_HOST_AUTO_RENAME_ENABLE
+void Core::Entry::StartProbingAt(TimeMilli aFirstProbeTime)
+{
+    // Unlike `StartProbing()`, this also drops an earlier fire time,
+    // so that no probe is sent before `aFirstProbeTime`.
+
+    ClearFireTime();
+    SetState(kProbing);
+    mProbeCount = 0;
+    SetFireTime(aFirstProbeTime);
+    ScheduleTimer();
+}
+#endif
+
 void Core::Entry::SetStateToConflict(void)
 {
     switch (GetState())
@@ -1812,6 +1826,9 @@ void Core::Entry::RecordAndTypeArray::Add(RecordInfo &aRecord, uint16_t aType)
 Core::LocalHost::LocalHost(Instance &aInstance)
     : InstanceLocator(aInstance)
     , mEventTimer(aInstance)
+#if OPENTHREAD_CONFIG_MULTICAST_DNS_LOCAL_HOST_AUTO_RENAME_ENABLE
+    , mConflictCount(0)
+#endif
 {
     GenerateName();
 }
@@ -1852,6 +1869,9 @@ void Core::LocalHost::ClearAddresses(void)
     mIp6Addresses.Free();
     mAddrEvents.Clear();
     mEventTimer.Stop();
+#if OPENTHREAD_CONFIG_MULTICAST_DNS_LOCAL_HOST_AUTO_RENAME_ENABLE
+    mConflictCount = 0;
+#endif
 }
 
 void Core::LocalHost::HandleAddressEvent(const Ip6::Address &aAddress, bool aAdded, uint32_t aInfraIfIndex)
@@ -1987,6 +2007,179 @@ void Core::LocalHost::LogAddressChange(bool aAdded, AddrType aAddrType, const Ip
 void Core::LocalHost::LogAddressChange(bool, AddrType, const Ip6::Address &) const {}
 #endif
 
+#if OPENTHREAD_CONFIG_MULTICAST_DNS_LOCAL_HOST_AUTO_RENAME_ENABLE
+
+void Core::LocalHost::SetAlternativeName(const char *aCurrentName)
+{
+    // Picks a new name after a conflict (RFC 6762 section 9). Appends
+    // "-2" to the first label of `aCurrentName`, or increments a number
+    // appended that way, until no other entry uses the name. The label
+    // is shortened to make room for the suffix if needed, without
+    // cutting a UTF-8 character apart.
+
+    static constexpr uint8_t kMaxNumberDigits = 9;
+
+    // On the wire, the name is followed by ".local.".
+    static constexpr uint16_t kMaxLength = Name::kMaxNameLength - sizeof(".local.") + 1;
+
+    const char *rest;
+    uint16_t    labelLength;
+    uint16_t    baseLength;
+    uint16_t    keepLength;
+    uint16_t    restLength;
+    uint16_t    index;
+    uint32_t    number = 1;
+
+    rest        = StringFind(aCurrentName, Name::kLabelSeparatorChar);
+    rest        = (rest != nullptr) ? rest : "";
+    restLength  = StringLength(rest, Name::kMaxNameSize);
+    labelLength = StringLength(aCurrentName, Name::kMaxNameSize) - restLength;
+    baseLength  = labelLength;
+
+    index = labelLength;
+
+    while ((index > 0) && IsDigit(aCurrentName[index - 1]))
+    {
+        index--;
+    }
+
+    if ((index > 1) && (aCurrentName[index - 1] == '-') && (labelLength - index <= kMaxNumberDigits) &&
+        (index < labelLength) && (aCurrentName[index] != '0'))
+    {
+        number     = 0;
+        baseLength = index - 1;
+
+        for (; index < labelLength; index++)
+        {
+            number = number * 10 + static_cast<uint32_t>(aCurrentName[index] - '0');
+        }
+    }
+
+    // The first character of the label is always kept, so the label
+    // keeps a base for the suffix.
+    keepLength = (baseLength > 0) ? 1 : 0;
+
+    while ((keepLength < baseLength) && ((static_cast<uint8_t>(aCurrentName[keepLength]) & 0xc0) == 0x80))
+    {
+        keepLength++;
+    }
+
+    do
+    {
+        Name::Buffer newName;
+        char         suffix[kMaxNumberDigits + 3]; // '-', up to 10 digits, null char
+        StringWriter suffixWriter(suffix, sizeof(suffix));
+        StringWriter writer(newName, sizeof(newName));
+        uint16_t     length     = baseLength;
+        const char  *tail       = rest;
+        uint16_t     tailLength = restLength;
+
+        number++;
+        suffixWriter.Append("-%lu", ToUlong(number));
+
+        if (keepLength + suffixWriter.GetLength() + tailLength > kMaxLength)
+        {
+            // Only the first label fits.
+            tail       = "";
+            tailLength = 0;
+        }
+
+        while ((length > keepLength) && ((length + suffixWriter.GetLength() > Name::kMaxLabelLength) ||
+                                         (length + suffixWriter.GetLength() + tailLength > kMaxLength) ||
+                                         ((static_cast<uint8_t>(aCurrentName[length]) & 0xc0) == 0x80)))
+        {
+            length--;
+        }
+
+        writer.Append("%.*s%s%s", static_cast<int>(length), aCurrentName, suffix, tail);
+        SuccessOrAssert(mName.Set(newName));
+
+    } while (Get<Core>().mHostEntries.ContainsMatching(mName));
+}
+
+void Core::LocalHost::CountConflict(void)
+{
+    // Counts conflicts in a row, ended by 10 seconds without one. This
+    // covers any 10 second period for the rate limit.
+
+    TimeMilli now = TimerMilli::GetNow();
+
+    if ((mConflictCount == 0) || (now - mLastConflictTime >= kConflictInterval))
+    {
+        mConflictCount     = 0;
+        mFirstConflictTime = now;
+    }
+
+    mLastConflictTime = now;
+
+    if (mConflictCount < kMaxConflictsBeforeRateLimit)
+    {
+        mConflictCount++;
+
+        if (mConflictCount == kMaxConflictsBeforeRateLimit)
+        {
+            LogWarn("Local host name keeps conflicting, waiting %lu msec before each probe",
+                    ToUlong(kRateLimitedProbeDelay));
+        }
+    }
+
+    if (now - mFirstConflictTime >= kConflictLogInterval)
+    {
+        LogWarn("No unused local host name found for a minute");
+        mFirstConflictTime = now;
+    }
+}
+
+TimeMilli Core::LocalHost::DetermineProbeTime(void)
+{
+    return (mConflictCount >= kMaxConflictsBeforeRateLimit) ? TimerMilli::GetNow() + kRateLimitedProbeDelay
+                                                            : Get<Core>().RandomizeFirstProbeTxTime();
+}
+
+//----------------------------------------------------------------------------------------------------------------------
+// Core::TiebreakRecord
+
+void Core::TiebreakRecord::Init(uint16_t aType, const void *aData, uint16_t aLength)
+{
+    mClass  = ResourceRecord::kClassInternet;
+    mType   = aType;
+    mLength = aLength;
+    ClearAllBytes(mData);
+    memcpy(mData, aData, Min(aLength, kMaxDataLength));
+}
+
+Error Core::TiebreakRecord::ReadFrom(const Message &aMessage, uint16_t aRecordOffset, const ResourceRecord &aRecord)
+{
+    mClass  = aRecord.GetClass() & kClassMask;
+    mType   = aRecord.GetType();
+    mLength = aRecord.GetLength();
+    ClearAllBytes(mData);
+
+    return aMessage.Read(static_cast<uint16_t>(aRecordOffset + sizeof(ResourceRecord)), mData,
+                         Min(mLength, kMaxDataLength));
+}
+
+int Core::TiebreakRecord::Compare(const TiebreakRecord &aOther) const
+{
+    int result;
+
+    result = ThreeWayCompare(mClass, aOther.mClass);
+    VerifyOrExit(result == 0);
+
+    result = ThreeWayCompare(mType, aOther.mType);
+    VerifyOrExit(result == 0);
+
+    result = memcmp(mData, aOther.mData, Min(Min(mLength, aOther.mLength), kMaxDataLength));
+    VerifyOrExit(result == 0);
+
+    result = ThreeWayCompare(mLength, aOther.mLength);
+
+exit:
+    return result;
+}
+
+#endif // OPENTHREAD_CONFIG_MULTICAST_DNS_LOCAL_HOST_AUTO_RENAME_ENABLE
+
 //----------------------------------------------------------------------------------------------------------------------
 // Core::LocalHost::AddrEvent
 
@@ -2020,6 +2213,9 @@ bool Core::LocalHost::AddrEvent::Matches(AddrType aType) const
 
 Core::HostEntry::HostEntry(void)
     : mNext(nullptr)
+#if OPENTHREAD_CONFIG_MULTICAST_DNS_LOCAL_HOST_AUTO_RENAME_ENABLE
+    , mIsHostRegistered(false)
+#endif
 {
 }
 
@@ -2083,6 +2279,10 @@ void Core::HostEntry::Register(const Host &aHost, const Callback &aCallback)
     mIp6AddrRecord.UpdateTtl(DetermineTtl(aHost.mTtl, kDefaultAddrTtl));
     mIp6AddrRecord.UpdateAddresses(aHost);
 
+#if OPENTHREAD_CONFIG_MULTICAST_DNS_LOCAL_HOST_AUTO_RENAME_ENABLE
+    mIsHostRegistered = true;
+#endif
+
     DetermineNextFireTime();
     ScheduleTimer();
 
@@ -2142,6 +2342,10 @@ void Core::HostEntry::Unregister(const Host &aHost)
 {
     OT_UNUSED_VARIABLE(aHost);
 
+#if OPENTHREAD_CONFIG_MULTICAST_DNS_LOCAL_HOST_AUTO_RENAME_ENABLE
+    mIsHostRegistered = false;
+#endif
+
     VerifyOrExit(mIp6AddrRecord.IsPresent());
 
     ClearCallback();
@@ -2171,6 +2375,15 @@ exit:
 void Core::HostEntry::Unregister(const Key &aKey)
 {
     Entry::Unregister(aKey);
+
+#if OPENTHREAD_CONFIG_MULTICAST_DNS_LOCAL_HOST_AUTO_RENAME_ENABLE
+    // Without the KEY record, the entry is the local host again,
+    // which is not left in the conflict state.
+    if ((GetState() == kConflict) && IsLocalHost() && HasActiveAddressRecord())
+    {
+        StartProbing();
+    }
+#endif
 
     DetermineNextFireTime();
     ScheduleTimer();
@@ -2208,6 +2421,280 @@ void Core::HostEntry::HandleConflict(void)
 exit:
     return;
 }
+
+#if OPENTHREAD_CONFIG_MULTICAST_DNS_LOCAL_HOST_AUTO_RENAME_ENABLE
+
+bool Core::HostEntry::HasActiveAddressRecord(void) const
+{
+    return mIp6AddrRecord.CanAnswer() || ((mIp4AddrRecord != nullptr) && mIp4AddrRecord->CanAnswer());
+}
+
+bool Core::HostEntry::IsLocalHost(void) const
+{
+    // An entry shared with a host registered through `RegisterHost()`
+    // or with a KEY record, as the SRP Advertising Proxy registers for
+    // its hosts, is not handled as the local host.
+
+    return !mIsHostRegistered && !HasKeyRecord() && Matches(Get<Core>().mLocalHost);
+}
+
+void Core::HostEntry::HandleLocalHostConflict(const Message        &aMessage,
+                                              const ResourceRecord &aRecord,
+                                              uint16_t              aRecordOffset)
+{
+    // A local host without an active address, such as one sending
+    // goodbyes, claims no name.
+    VerifyOrExit(HasActiveAddressRecord());
+
+    switch (GetState())
+    {
+    case kProbing:
+        // RFC 6762 section 8.1: While probing, any record with the
+        // name conflicts, unless it arrives before the first probe.
+        // A copy of one of our own address records, such as a delayed
+        // echo, is not taken as a conflict (section 9), nor is an NSEC
+        // record, which a reflector echoes along with our records; a
+        // host defending the name answers with its own address records.
+        VerifyOrExit(HasSentProbe());
+        VerifyOrExit(aRecord.GetType() != ResourceRecord::kTypeNsec);
+        VerifyOrExit(MatchAddressRecord(aMessage, aRecord, aRecordOffset) != kOwnAddressRecord);
+        RenameLocalHost();
+        break;
+
+    case kRegistered:
+        // RFC 6762 section 9: Once the name is claimed, only an
+        // inconsistent record conflicts. Probing again determines
+        // which host keeps the name.
+        VerifyOrExit(MatchAddressRecord(aMessage, aRecord, aRecordOffset) == kOtherAddressRecord);
+        LogInfo("Conflict on local host name %s, probing again", mName.AsCString());
+        Get<Core>().mLocalHost.CountConflict();
+        StartProbingAt(Get<Core>().mLocalHost.DetermineProbeTime());
+        break;
+
+    case kConflict:
+    case kRemoving:
+        break;
+    }
+
+exit:
+    return;
+}
+
+void Core::HostEntry::HandleLocalHostProbe(const Message &aMessage,
+                                           uint16_t       aOffset,
+                                           uint16_t       aNumRecords,
+                                           const Name    &aName)
+{
+    // RFC 6762 section 8.2: Another host probes for the name at the
+    // same time. The lexicographically later records win. The loser
+    // waits one second and probes again, which the winner answers
+    // once it has claimed the name.
+
+    TimeMilli probeTime;
+
+    VerifyOrExit(GetState() == kProbing);
+    VerifyOrExit(HasActiveAddressRecord());
+    VerifyOrExit(CompareForTiebreak(aMessage, aOffset, aNumRecords, aName) < 0);
+
+    LogInfo("Lost probe tiebreak for local host name %s, probing again", mName.AsCString());
+
+    // A later probe time, such as the rate limit's, is kept.
+    probeTime = TimerMilli::GetNow() + kProbeTiebreakDelay;
+
+    if (HasFireTime() && (probeTime < GetFireTime()))
+    {
+        probeTime = GetFireTime();
+    }
+
+    StartProbingAt(probeTime);
+
+exit:
+    return;
+}
+
+void Core::HostEntry::RenameLocalHost(void)
+{
+    LocalHost &localHost = Get<Core>().mLocalHost;
+
+    localHost.SetAlternativeName(mName.AsCString());
+    LogNote("Local host name %s is in use, renamed to %s", mName.AsCString(), localHost.GetName());
+
+    for (ServiceEntry &serviceEntry : Get<Core>().mServiceEntries)
+    {
+        serviceEntry.HandleLocalHostRename(mName.AsCString());
+    }
+
+    SuccessOrAssert(mName.Set(localHost.GetName()));
+
+    localHost.CountConflict();
+    StartProbingAt(localHost.DetermineProbeTime());
+}
+
+Core::HostEntry::AddressRecordMatch Core::HostEntry::MatchAddressRecord(const Message        &aMessage,
+                                                                        const ResourceRecord &aRecord,
+                                                                        uint16_t              aRecordOffset) const
+{
+    // Tells an A or AAAA record with one of our addresses, such as our
+    // own record reflected back by another device, from one with an
+    // address we do not have, which is inconsistent.
+
+    AddressRecordMatch match = kNotAddressRecord;
+    Ip6::Address       address;
+
+    switch (aRecord.GetType())
+    {
+    case ResourceRecord::kTypeAaaa:
+    {
+        AaaaRecord aaaaRecord;
+
+        VerifyOrExit(aRecord.GetLength() == sizeof(Ip6::Address));
+        SuccessOrExit(aMessage.Read(aRecordOffset, aaaaRecord));
+        match = (mIp6AddrRecord.CanAnswer() && mIp6AddrRecord.mAddresses.Contains(aaaaRecord.GetAddress()))
+                    ? kOwnAddressRecord
+                    : kOtherAddressRecord;
+        break;
+    }
+
+    case ResourceRecord::kTypeA:
+    {
+        ARecord ip4Record;
+
+        VerifyOrExit(aRecord.GetLength() == sizeof(Ip4::Address));
+        SuccessOrExit(aMessage.Read(aRecordOffset, ip4Record));
+        address.InitAsIp4Mapped(ip4Record.GetAddress());
+        match =
+            ((mIp4AddrRecord != nullptr) && mIp4AddrRecord->CanAnswer() && mIp4AddrRecord->mAddresses.Contains(address))
+                ? kOwnAddressRecord
+                : kOtherAddressRecord;
+        break;
+    }
+
+    default:
+        break;
+    }
+
+exit:
+    return match;
+}
+
+int Core::HostEntry::CompareForTiebreak(const Message &aMessage,
+                                        uint16_t       aOffset,
+                                        uint16_t       aNumRecords,
+                                        const Name    &aName) const
+{
+    // RFC 6762 section 8.2.1: Our records and those with the name in
+    // the Authority section of the other probe are each sorted, then
+    // compared pairwise. The first difference decides; a side with
+    // records left over wins. Returns a negative value if the other
+    // host wins and zero if both are identical (no conflict).
+
+    TiebreakRecord own;
+    TiebreakRecord other;
+    TiebreakRecord previousOwn;
+    TiebreakRecord previousOther;
+    bool           hasPrevious = false;
+    bool           hasOwn;
+    bool           hasOther;
+    int            result;
+
+    do
+    {
+        hasOwn   = FindNextTiebreakRecord(hasPrevious ? &previousOwn : nullptr, own);
+        hasOther = FindNextTiebreakRecord(aMessage, aOffset, aNumRecords, aName, hasPrevious ? &previousOther : nullptr,
+                                          other);
+
+        if (!hasOwn || !hasOther)
+        {
+            result = ThreeWayCompare(hasOwn, hasOther);
+            break;
+        }
+
+        result        = own.Compare(other);
+        previousOwn   = own;
+        previousOther = other;
+        hasPrevious   = true;
+
+    } while (result == 0);
+
+    return result;
+}
+
+bool Core::HostEntry::FindNextTiebreakRecord(const TiebreakRecord *aPrevious, TiebreakRecord &aNext) const
+{
+    // Finds our record which follows `aPrevious` in tiebreak order,
+    // or the first one if `aPrevious` is `nullptr`. These are the
+    // records our probes carry, those being removed included.
+
+    bool           found = false;
+    TiebreakRecord record;
+
+    if ((mIp4AddrRecord != nullptr) && mIp4AddrRecord->IsPresent())
+    {
+        for (const Ip6::Address &address : mIp4AddrRecord->mAddresses)
+        {
+            Ip4::Address ip4Address;
+
+            IgnoreError(ip4Address.ExtractFromIp4MappedIp6Address(address));
+            record.Init(ResourceRecord::kTypeA, &ip4Address, sizeof(ip4Address));
+            UpdateNextTiebreakRecord(record, aPrevious, aNext, found);
+        }
+    }
+
+    if (mIp6AddrRecord.IsPresent())
+    {
+        for (const Ip6::Address &address : mIp6AddrRecord.mAddresses)
+        {
+            record.Init(ResourceRecord::kTypeAaaa, &address, sizeof(address));
+            UpdateNextTiebreakRecord(record, aPrevious, aNext, found);
+        }
+    }
+
+    return found;
+}
+
+bool Core::HostEntry::FindNextTiebreakRecord(const Message        &aMessage,
+                                             uint16_t              aOffset,
+                                             uint16_t              aNumRecords,
+                                             const Name           &aName,
+                                             const TiebreakRecord *aPrevious,
+                                             TiebreakRecord       &aNext)
+{
+    // Same as above, for the records with `aName` among `aNumRecords`
+    // records at `aOffset` in `aMessage`.
+
+    bool           found = false;
+    TiebreakRecord record;
+    ResourceRecord resourceRecord;
+
+    while (ResourceRecord::FindRecord(aMessage, aOffset, aNumRecords, aName) == kErrorNone)
+    {
+        SuccessOrExit(aMessage.Read(aOffset, resourceRecord));
+        SuccessOrExit(record.ReadFrom(aMessage, aOffset, resourceRecord));
+        aOffset += static_cast<uint16_t>(resourceRecord.GetSize());
+
+        UpdateNextTiebreakRecord(record, aPrevious, aNext, found);
+    }
+
+exit:
+    return found;
+}
+
+void Core::HostEntry::UpdateNextTiebreakRecord(const TiebreakRecord &aRecord,
+                                               const TiebreakRecord *aPrevious,
+                                               TiebreakRecord       &aNext,
+                                               bool                 &aFound)
+{
+    VerifyOrExit((aPrevious == nullptr) || (aRecord.Compare(*aPrevious) > 0));
+    VerifyOrExit(!aFound || (aRecord.Compare(aNext) < 0));
+
+    aNext  = aRecord;
+    aFound = true;
+
+exit:
+    return;
+}
+
+#endif // OPENTHREAD_CONFIG_MULTICAST_DNS_LOCAL_HOST_AUTO_RENAME_ENABLE
 
 void Core::HostEntry::AnswerQuestion(const AnswerInfo &aInfo)
 {
@@ -2288,6 +2775,16 @@ void Core::HostEntry::StartAnnouncing(void)
     }
 
     mKeyRecord.StartAnnouncing();
+
+#if OPENTHREAD_CONFIG_MULTICAST_DNS_LOCAL_HOST_AUTO_RENAME_ENABLE
+    if (IsLocalHost() && HasActiveAddressRecord())
+    {
+        for (ServiceEntry &serviceEntry : Get<Core>().mServiceEntries)
+        {
+            serviceEntry.HandleLocalHostClaimed(mName.AsCString());
+        }
+    }
+#endif
 }
 
 void Core::HostEntry::PrepareResponse(EntryContext &aContext)
@@ -2571,6 +3068,9 @@ Core::ServiceEntry::ServiceEntry(void)
     , mPort(0)
     , mHostEntry(nullptr)
     , mIsAddedInServiceTypes(false)
+#if OPENTHREAD_CONFIG_MULTICAST_DNS_LOCAL_HOST_AUTO_RENAME_ENABLE
+    , mFollowsLocalHost(false)
+#endif
 {
 }
 
@@ -2686,6 +3186,13 @@ void Core::ServiceEntry::Register(const Service &aService, const Callback &aCall
 
     hostName = (aService.mHostName != nullptr) ? aService.mHostName : Get<Core>().mLocalHost.GetName();
 
+#if OPENTHREAD_CONFIG_MULTICAST_DNS_LOCAL_HOST_AUTO_RENAME_ENABLE
+    if (!NameMatch(mHostName, hostName))
+    {
+        mFollowsLocalHost = false;
+    }
+#endif
+
     mSrvRecord.UpdateTtl(ttl);
     mSrvRecord.UpdateProperty(mHostName, hostName);
     mSrvRecord.UpdateProperty(mPriority, aService.mPriority);
@@ -2722,6 +3229,10 @@ void Core::ServiceEntry::Register(const Key &aKey, const Callback &aCallback)
 void Core::ServiceEntry::Unregister(const Service &aService)
 {
     OT_UNUSED_VARIABLE(aService);
+
+#if OPENTHREAD_CONFIG_MULTICAST_DNS_LOCAL_HOST_AUTO_RENAME_ENABLE
+    mFollowsLocalHost = false;
+#endif
 
     VerifyOrExit(mPtrRecord.IsPresent());
 
@@ -2788,6 +3299,36 @@ void Core::ServiceEntry::ScheduleToRemoveIfEmpty(void)
         Get<Core>().mEntryTask.Post();
     }
 }
+
+#if OPENTHREAD_CONFIG_MULTICAST_DNS_LOCAL_HOST_AUTO_RENAME_ENABLE
+void Core::ServiceEntry::HandleLocalHostRename(const char *aOldName)
+{
+    // A service on the local host, registered without a host name or
+    // with the local host name, follows the local host to its new name
+    // once the name is claimed (`HandleLocalHostClaimed()`). One being
+    // removed does not.
+
+    if (mSrvRecord.CanAnswer() && NameMatch(mHostName, aOldName))
+    {
+        mFollowsLocalHost = true;
+    }
+}
+
+void Core::ServiceEntry::HandleLocalHostClaimed(const char *aHostName)
+{
+    VerifyOrExit(mFollowsLocalHost);
+    mFollowsLocalHost = false;
+
+    VerifyOrExit(mSrvRecord.CanAnswer());
+
+    mSrvRecord.UpdateProperty(mHostName, aHostName);
+    DetermineNextFireTime();
+    ScheduleTimer();
+
+exit:
+    return;
+}
+#endif
 
 void Core::ServiceEntry::HandleConflict(void)
 {
@@ -4486,7 +5027,21 @@ void Core::RxMessage::ProcessQuestion(Question &aQuestion)
                 // Handling probe conflicts deviates from RFC 6762.
                 // We allow the conflict to happen and report it
                 // let the caller handle it. In future, TSR can
-                // help select the winner.
+                // help select the winner. The local host is the
+                // exception, tiebroken as RFC 6762 describes.
+
+#if OPENTHREAD_CONFIG_MULTICAST_DNS_LOCAL_HOST_AUTO_RENAME_ENABLE
+                if (!aQuestion.mIsForService && !IsSelfOriginating())
+                {
+                    HostEntry *hostEntry = static_cast<HostEntry *>(aQuestion.mEntry);
+
+                    if (hostEntry->IsLocalHost())
+                    {
+                        hostEntry->HandleLocalHostProbe(*mMessagePtr, mStartOffset[kAuthoritySection],
+                                                        mRecordCounts.GetFor(kAuthoritySection), name);
+                    }
+                }
+#endif
             }
             break;
 
@@ -4909,7 +5464,16 @@ void Core::RxMessage::ProcessRecordForConflict(const Name &aName, const Resource
 
     if (hostEntry != nullptr)
     {
-        hostEntry->HandleConflict();
+#if OPENTHREAD_CONFIG_MULTICAST_DNS_LOCAL_HOST_AUTO_RENAME_ENABLE
+        if (hostEntry->IsLocalHost())
+        {
+            hostEntry->HandleLocalHostConflict(*mMessagePtr, aRecord, aRecordOffset);
+        }
+        else
+#endif
+        {
+            hostEntry->HandleConflict();
+        }
     }
 
     serviceEntry = Get<Core>().mServiceEntries.FindMatching(aName);
