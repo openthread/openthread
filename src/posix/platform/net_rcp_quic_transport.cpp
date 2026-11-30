@@ -142,9 +142,15 @@ otError QuicTransport::LoadKeys(const Url::Url &aUrl)
         ExitNow(error = OT_ERROR_INVALID_ARGS);
     }
 
-    if (!ParseHex(pin, mPeerPin, sizeof(mPeerPin)))
+    if (strcmp(pin, "any") == 0)
     {
-        QuicLog::LogCrit("quic-peer-pin must be the SHA-256 of the bridge certificate, 64 hex digits");
+        // No client certificate is requested, so any bridge that reaches the port can take the radio.
+        QuicLog::LogWarn("quic-peer-pin=any: accepting any bridge without authenticating it");
+        SSL_CTX_set_verify(mSslCtx, SSL_VERIFY_NONE, nullptr);
+    }
+    else if (!ParseHex(pin, mPeerPin, sizeof(mPeerPin)))
+    {
+        QuicLog::LogCrit("quic-peer-pin must be the SHA-256 of the bridge certificate, 64 hex digits, or 'any'");
         ExitNow(error = OT_ERROR_INVALID_ARGS);
     }
 

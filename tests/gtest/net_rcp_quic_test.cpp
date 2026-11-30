@@ -455,11 +455,11 @@ protected:
         sStray  = MakeKeyPair(sDir, "stray");
     }
 
-    void Open(const char *aExtra)
+    void Open(const char *aExtra, const char *aPin = nullptr)
     {
         snprintf(mUrlString, sizeof(mUrlString),
                  "spinel+quic://127.0.0.1:0?quic-cert=%s&quic-key=%s&quic-peer-pin=%s%s", sHost.mCertPath.c_str(),
-                 sHost.mKeyPath.c_str(), sBridge.mPin.c_str(), aExtra);
+                 sHost.mKeyPath.c_str(), (aPin != nullptr) ? aPin : sBridge.mPin.c_str(), aExtra);
         ASSERT_EQ(mUrl.Init(mUrlString), OT_ERROR_NONE);
         mInterface = new NetRcpInterface(mUrl);
         ASSERT_EQ(mInterface->Open(CountFrame, &mCounter, mRxBuffer), OT_ERROR_NONE);
@@ -630,6 +630,18 @@ TEST_F(PosixNetRcpQuic, UnpinnedClientCertificateIsRefused)
     EXPECT_EQ(Counters().mBadCertificates, 1u);
     EXPECT_FALSE(mInterface->IsConnected());
     EXPECT_TRUE(RunUntil([&] { return client.IsClosed(); }, {&client}, 2000));
+}
+
+TEST_F(PosixNetRcpQuic, AnyPinAcceptsUnpinnedClient)
+{
+    Open("", "any");
+    TestClient client(mInterface->GetBoundPort(), sStray, "spinel");
+
+    ASSERT_TRUE(RunUntil([&] { return mInterface->IsConnected(); }, {&client}, 2000));
+    EXPECT_EQ(Counters().mBadCertificates, 0u);
+    ASSERT_TRUE(client.OpenStream());
+    client.SendFrame(Bytes{0x80, 0x06, 0x00, 0x01});
+    ASSERT_TRUE(RunUntil([&] { return mCounter.mCount == 1; }, {&client}, 2000));
 }
 
 TEST_F(PosixNetRcpQuic, WrongAlpnIsRefused)

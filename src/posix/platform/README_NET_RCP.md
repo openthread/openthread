@@ -28,13 +28,13 @@ spinel+quic://<bind-address>:<port>?quic-cert=<file>&quic-key=<file>&quic-peer-p
 | Parameter | Meaning |
 | --- | --- |
 | `quic-cert`, `quic-key` | The host's certificate and private key, PEM or DER. |
-| `quic-peer-pin` | SHA-256 of the bridge certificate's DER encoding, 64 hex digits. |
+| `quic-peer-pin` | SHA-256 of the bridge certificate's DER encoding, 64 hex digits, or `any` to accept any bridge. |
 | `idle-timeout-ms` | QUIC idle timeout, 100 to 600000; default 10000. |
 | `reset-wait-ms` | How long `HardwareReset()` waits for the bridge, 0 to 600000; default 15000. |
 | `quic-initial-rtt-ms` | RTT assumed before the first sample, 1 to 10000; default 333. See below. |
 
 - QUIC version 1, TLS 1.3 only, ALPN `spinel`.
-- Both ends present a certificate. The host accepts exactly the client certificate with the configured pin, so self-signed certificates work without a CA; a missing or different client certificate fails the handshake. The bridge is expected to pin the host's certificate the same way.
+- Both ends present a certificate. The host accepts exactly the client certificate with the configured pin, so self-signed certificates work without a CA; a missing or different client certificate fails the handshake. The bridge is expected to pin the host's certificate the same way. With `quic-peer-pin=any` the host requests no client certificate and accepts any bridge: the link is still encrypted, and the bridge can still authenticate the host, but anyone who can reach the port can take the radio, as with the shim.
 - The bridge opens one client-initiated bidirectional stream. Each Spinel frame travels on it, in both directions, as `length (u16, big-endian) | frame`. A length of 0 or more than 1500 closes the connection. The host allows one bidirectional stream and no unidirectional ones; frames from the host wait until the bridge has opened its stream.
 - Liveness is QUIC's own: the idle timeout, with keep-alive PINGs at half of it. No DATAGRAM frames are used.
 - Loss recovery is QUIC's own. After persistent congestion (RFC 9002 §7.6), ngtcp2 forgets its RTT estimate and falls back to the initial RTT until the next sample, so with the default of 333 ms a burst of loss on a LAN stalls the connection for about a second. On a LAN, set `quic-initial-rtt-ms` near the real round trip (for example 10) on the host and configure the bridge alike.
