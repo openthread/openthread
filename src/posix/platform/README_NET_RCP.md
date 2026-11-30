@@ -58,6 +58,10 @@ spinel+shim://<bind-address>:<port>[?retry-ms=<ms>&idle-timeout-ms=<ms>&reset-wa
 | `idle-timeout-ms` | Idle timeout, 100 to 600000; default 10000. |
 | `reset-wait-ms` | How long `HardwareReset()` waits for the bridge, 0 to 600000; default 15000. |
 
+The shim is a thin reliability layer over plain UDP, for a bridge too small to run QUIC or a link where encryption is not needed. Each Spinel frame goes in its own datagram with a sequence number, and the receiver acknowledges every datagram at once. Anything not acknowledged is sent again every few milliseconds until it is, and frames are delivered in order, each exactly once. Unlike TCP or QUIC, the retry interval is fixed and never backs off: a Spinel response that comes later than the host's 2 s timeout is useless anyway, so the shim spends a little bandwidth to keep the delay after a lost packet short.
+
+The bridge opens a connection by sending its first datagram from a new source port, and sends an empty keep-alive when it has nothing else to send. The host treats a peer that has been silent for `idle-timeout-ms` as gone. There is no handshake, encryption or authentication.
+
 The shim is a small selective-repeat ARQ. Each datagram is one message, big-endian:
 
 ```
@@ -73,9 +77,17 @@ ACK  = 0x02 | next (u32) | mask (u32)
 
 The shim has no encryption or authentication: anyone who can send UDP to the host can take the radio. Use it only on a trusted link; use `spinel+quic://` otherwise.
 
-## Example
+## Examples
+
+Over QUIC, with the bridge's certificate pinned:
 
 ```bash
 otbr-agent -I wpan0 -B eth0 \
     'spinel+quic://0.0.0.0:47104?quic-cert=/etc/otbr/host.crt&quic-key=/etc/otbr/host.key&quic-peer-pin=<sha256-of-bridge-cert>'
+```
+
+Over the shim, on a trusted link, with a 10 ms retry interval:
+
+```bash
+otbr-agent -I wpan0 -B eth0 'spinel+shim://0.0.0.0:47102?retry-ms=10'
 ```
