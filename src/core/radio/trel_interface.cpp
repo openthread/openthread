@@ -47,6 +47,7 @@ Interface::Interface(Instance &aInstance)
     , mStackEnabled(false)
     , mFiltered(false)
     , mState(kStateUninitialized)
+    , mUdpPort(0)
 {
 }
 
@@ -65,9 +66,11 @@ void Interface::SetEnabled(bool aEnable, Requester aRequester)
     switch (aRequester)
     {
     case kRequesterUser:
-        VerifyOrExit(mUserEnabled != aEnable);
-        mUserEnabled = aEnable;
-        LogInfo("User %sabled interface", aEnable ? "en" : "dis");
+        if (mUserEnabled != aEnable)
+        {
+            mUserEnabled = aEnable;
+            LogInfo("User requested to %sable interface", aEnable ? "en" : "dis");
+        }
         break;
 
     case kRequesterStack:
@@ -88,10 +91,15 @@ void Interface::UpdateState(void)
 
     if (mUserEnabled && mStackEnabled)
     {
-        VerifyOrExit(mState == kStateDisabled);
-        mState = kStateEnabled;
+        uint16_t udpPort = 0;
 
-        otPlatTrelEnable(&GetInstance(), &mUdpPort);
+        VerifyOrExit(mState == kStateDisabled);
+
+        otPlatTrelEnable(&GetInstance(), &udpPort);
+        VerifyOrExit(udpPort != 0);
+
+        mUdpPort = udpPort;
+        mState   = kStateEnabled;
         Get<PeerDiscoverer>().Start();
 
         LogInfo("Enabled interface, local port:%u", mUdpPort);
@@ -99,7 +107,8 @@ void Interface::UpdateState(void)
     else
     {
         VerifyOrExit(mState == kStateEnabled);
-        mState = kStateDisabled;
+        mState   = kStateDisabled;
+        mUdpPort = 0;
 
         otPlatTrelDisable(&GetInstance());
         Get<PeerDiscoverer>().Stop();
