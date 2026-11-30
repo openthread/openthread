@@ -37,7 +37,8 @@ spinel+quic://<bind-address>:<port>?quic-cert=<file>&quic-key=<file>&quic-peer-p
 - Both ends present a certificate. The host accepts exactly the client certificate with the configured pin, so self-signed certificates work without a CA; a missing or different client certificate fails the handshake. The bridge is expected to pin the host's certificate the same way.
 - The bridge opens one client-initiated bidirectional stream. Each Spinel frame travels on it, in both directions, as `length (u16, big-endian) | frame`. A length of 0 or more than 1500 closes the connection. The host allows one bidirectional stream and no unidirectional ones; frames from the host wait until the bridge has opened its stream.
 - Liveness is QUIC's own: the idle timeout, with keep-alive PINGs at half of it. No DATAGRAM frames are used.
-- Loss recovery is QUIC's own. After persistent congestion (RFC 9002 §7.6), ngtcp2 forgets its RTT estimate and falls back to the initial RTT until the next sample, so with the default of 333 ms a burst of loss on a LAN stalls the connection for about a second, longer if the probes are lost too. On a LAN, set `quic-initial-rtt-ms` near the real round trip (for example 10) on the host and configure the bridge alike.
+- Loss recovery is QUIC's own. After persistent congestion (RFC 9002 §7.6), ngtcp2 forgets its RTT estimate and falls back to the initial RTT until the next sample, so with the default of 333 ms a burst of loss on a LAN stalls the connection for about a second. On a LAN, set `quic-initial-rtt-ms` near the real round trip (for example 10) on the host and configure the bridge alike.
+- Each probe lost in a burst doubles the probe timeout (RFC 9002 §6.2.1). Even with a low initial RTT, five or six probes lost in a row stall the stream for one to two seconds; ngtcp2 has no setting to cap this backoff.
 
 A pin can be computed with:
 

@@ -624,6 +624,9 @@ QuicTransport::Connection *QuicTransport::Accept(const uint8_t       *aDatagram,
     settings.initial_ts        = ToNs(aNowUs);
     settings.handshake_timeout = kHandshakeNs;
     settings.initial_rtt       = ToNs(mInitialRttUs);
+    // TODO: Each probe lost in a burst of loss doubles the probe timeout (RFC 9002 section 6.2.1), so five or six
+    // lost in a row stall the stream for one to two seconds even with a low initial RTT. ngtcp2 has no setting to
+    // cap this backoff.
 
     ngtcp2_transport_params_default(&params);
     params.initial_max_streams_bidi            = 1;
