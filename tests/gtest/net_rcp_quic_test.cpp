@@ -308,7 +308,11 @@ public:
         Write();
     }
 
-    bool                      IsHandshakeDone(void) const { return mHandshakeDone; }
+    bool     IsHandshakeDone(void) const { return mHandshakeDone; }
+    uint64_t GetPeerMaxUdpPayloadSize(void) const
+    {
+        return ngtcp2_conn_get_remote_transport_params(mConn)->max_udp_payload_size;
+    }
     bool                      IsClosed(void) const { return mClosed; }
     const std::vector<Bytes> &GetFrames(void) const { return mFrames; }
 
@@ -572,6 +576,15 @@ TEST_F(PosixNetRcpQuic, InitialRttAcceptedAndConnects)
     ASSERT_TRUE(client.OpenStream());
     client.SendFrame(Bytes{0x80, 0x06, 0x00, 0x01});
     ASSERT_TRUE(RunUntil([&] { return mCounter.mCount == 1; }, {&client}, 2000));
+}
+
+TEST_F(PosixNetRcpQuic, AdvertisesMaxDatagramLength)
+{
+    Open("");
+    TestClient client(mInterface->GetBoundPort(), sBridge, "spinel");
+
+    ASSERT_TRUE(RunUntil([&] { return client.IsHandshakeDone(); }, {&client}, 2000));
+    EXPECT_EQ(client.GetPeerMaxUdpPayloadSize(), kMaxDatagramLength);
 }
 
 TEST_F(PosixNetRcpQuic, HandshakeThenFramesBothWays)

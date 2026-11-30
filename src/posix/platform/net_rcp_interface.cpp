@@ -340,7 +340,9 @@ void NetRcpInterface::Deinit(void)
 
 void NetRcpInterface::ReceiveAll(void)
 {
-    uint8_t datagram[65536];
+    // One byte more than the largest accepted datagram, so that a larger one shows up as too long instead of being
+    // silently truncated by recvfrom().
+    uint8_t datagram[NetRcp::kMaxDatagramLength + 1];
 
     while (mSockFd != -1)
     {
@@ -356,6 +358,11 @@ void NetRcpInterface::ReceiveAll(void)
             VerifyOrDie(errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR || errno == ECONNREFUSED,
                         OT_EXIT_ERROR_ERRNO);
             break;
+        }
+
+        if (static_cast<size_t>(length) > NetRcp::kMaxDatagramLength)
+        {
+            continue;
         }
 
         mTransport->HandleDatagram(datagram, static_cast<size_t>(length), peer, Now());

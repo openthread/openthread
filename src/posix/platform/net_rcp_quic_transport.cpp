@@ -636,6 +636,7 @@ QuicTransport::Connection *QuicTransport::Accept(const uint8_t       *aDatagram,
     params.initial_max_stream_data_bidi_remote = kStreamWindow;
     params.initial_max_data                    = kStreamWindow;
     params.max_idle_timeout                    = ToNs(mIdleTimeoutUs);
+    params.max_udp_payload_size                = kMaxDatagramLength;
     params.original_dcid                       = header.dcid;
     params.original_dcid_present               = 1;
 

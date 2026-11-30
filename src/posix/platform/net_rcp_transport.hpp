@@ -49,6 +49,12 @@ namespace Posix {
 namespace NetRcp {
 
 /**
+ * Largest datagram either transport accepts. A shim datagram is at most a 9-byte header and a `kMaxFrameLength`
+ * frame; QUIC advertises this as its `max_udp_payload_size`. Larger datagrams are dropped.
+ */
+static constexpr size_t kMaxDatagramLength = 2048;
+
+/**
  * Returns the monotonic time that the network RCP interface and its transports run on.
  *
  * @returns The time in microseconds.
