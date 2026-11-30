@@ -607,6 +607,8 @@ void otPlatTrelEnable(otInstance *aInstance, uint16_t *aUdpPort)
 {
     OT_UNUSED_VARIABLE(aInstance);
 
+    *aUdpPort = 0;
+
     VerifyOrExit(!IsSystemDryRun());
 
     VerifyOrExit(sInitialized && !sEnabled);

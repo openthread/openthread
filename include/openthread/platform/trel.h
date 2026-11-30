@@ -58,12 +58,13 @@ extern "C" {
 /**
  * Initializes and enables TREL platform layer.
  *
- * Upon this call, the platform layer MUST perform the following:
+ * If the platform cannot enable TREL, it MUST return zero in @p aUdpPort and leave TREL inactive. Otherwise, the
+ * platform layer MUST perform the following:
  *
  * 1) TREL platform layer MUST open a UDP socket to listen for and receive TREL messages from peers. The socket is
- * bound to an ephemeral port number chosen by the platform layer. The port number MUST be returned in @p aUdpPort.
- * The socket is also bound to network interface(s) on which TREL is to be supported. The socket and the chosen port
- * should stay valid while TREL is enabled.
+ * bound to a port chosen by the platform layer. The platform MUST write the bound, nonzero port to @p aUdpPort
+ * before returning. The socket is also bound to the network interface(s) on which TREL is to be supported. The socket
+ * and port should stay valid while TREL is enabled.
  *
  * 2) If `OPENTHREAD_CONFIG_TREL_MANAGE_DNSSD_ENABLE` is enabled, the OpenThread core TREL implementation itself will
  * handle mDNS (DNS-SD) TREL service registration and peer discovery. Otherwise the platform layer MUST initiate an
@@ -80,7 +81,7 @@ extern "C" {
  * peer is removed.
  *
  * @param[in]  aInstance  The OpenThread instance.
- * @param[out] aUdpPort   A pointer to return the selected port number by platform layer.
+ * @param[out] aUdpPort   A pointer to return the bound UDP port, or zero if TREL could not be enabled.
  */
 void otPlatTrelEnable(otInstance *aInstance, uint16_t *aUdpPort);
 
