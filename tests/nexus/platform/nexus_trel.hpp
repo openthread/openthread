@@ -58,6 +58,7 @@ struct Trel
     Node    *mNode;
     bool     mEnabled;
     uint16_t mUdpPort;
+    uint32_t mEnableCalls;
     Counters mCounters;
 };
 
