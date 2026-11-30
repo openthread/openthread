@@ -109,6 +109,7 @@ constexpr char QuicTransport::kAlpn[];
 QuicTransport::QuicTransport(Callbacks &aCallbacks)
     : mCallbacks(aCallbacks)
     , mIdleTimeoutUs(0)
+    , mInitialRttUs(0)
     , mSslCtx(nullptr)
     , mActive(nullptr)
     , mCallbackNowUs(0)
@@ -169,13 +170,14 @@ exit:
     return error;
 }
 
-otError QuicTransport::Init(const Url::Url &aUrl, uint64_t aIdleTimeoutUs)
+otError QuicTransport::Init(const Url::Url &aUrl, uint64_t aIdleTimeoutUs, uint64_t aInitialRttUs)
 {
     otError error = OT_ERROR_NONE;
 
     Deinit();
     memset(&mCounters, 0, sizeof(mCounters));
     mIdleTimeoutUs = aIdleTimeoutUs;
+    mInitialRttUs  = aInitialRttUs;
 
     // The radio interface lives in a static object that is destroyed after `atexit()` handlers have run, so keep
     // OpenSSL from cleaning itself up at exit before the connections are freed.
@@ -621,6 +623,7 @@ QuicTransport::Connection *QuicTransport::Accept(const uint8_t       *aDatagram,
     ngtcp2_settings_default(&settings);
     settings.initial_ts        = ToNs(aNowUs);
     settings.handshake_timeout = kHandshakeNs;
+    settings.initial_rtt       = ToNs(mInitialRttUs);
 
     ngtcp2_transport_params_default(&params);
     params.initial_max_streams_bidi            = 1;

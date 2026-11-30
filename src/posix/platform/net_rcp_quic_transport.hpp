@@ -101,12 +101,14 @@ public:
      *
      * @param[in] aUrl            The radio URL.
      * @param[in] aIdleTimeoutUs  The idle timeout in microseconds.
+     * @param[in] aInitialRttUs   The RTT assumed before the first sample, and again after persistent congestion, in
+     *                            microseconds.
      *
      * @retval OT_ERROR_NONE          The transport is ready.
      * @retval OT_ERROR_INVALID_ARGS  A parameter is missing or its file cannot be used.
      * @retval OT_ERROR_FAILED        The TLS library could not be set up.
      */
-    otError Init(const Url::Url &aUrl, uint64_t aIdleTimeoutUs);
+    otError Init(const Url::Url &aUrl, uint64_t aIdleTimeoutUs, uint64_t aInitialRttUs);
 
     /**
      * Sets the local address of the owner's socket, used as the local end of every QUIC path.
@@ -210,6 +212,7 @@ private:
     Callbacks    &mCallbacks;
     Counters      mCounters;
     uint64_t      mIdleTimeoutUs;
+    uint64_t      mInitialRttUs;
     SSL_CTX      *mSslCtx;
     uint8_t       mPeerPin[kPinSize];
     SocketAddress mLocal;

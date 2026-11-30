@@ -539,6 +539,36 @@ TEST_F(PosixNetRcpQuic, OpenRefusesMissingOrBadKeys)
     }
 }
 
+TEST_F(PosixNetRcpQuic, OpenRefusesBadInitialRtt)
+{
+    static const char *kValues[] = {"0", "10001", "x"};
+
+    for (const char *value : kValues)
+    {
+        char     copy[1024];
+        Url::Url url;
+
+        snprintf(copy, sizeof(copy),
+                 "spinel+quic://127.0.0.1:0?quic-cert=%s&quic-key=%s&quic-peer-pin=%s&quic-initial-rtt-ms=%s",
+                 sHost.mCertPath.c_str(), sHost.mKeyPath.c_str(), sBridge.mPin.c_str(), value);
+        ASSERT_EQ(url.Init(copy), OT_ERROR_NONE);
+
+        NetRcpInterface interface(url);
+        EXPECT_EQ(interface.Open(CountFrame, &mCounter, mRxBuffer), OT_ERROR_INVALID_ARGS) << value;
+    }
+}
+
+TEST_F(PosixNetRcpQuic, InitialRttAcceptedAndConnects)
+{
+    Open("&quic-initial-rtt-ms=10");
+    TestClient client(mInterface->GetBoundPort(), sBridge, "spinel");
+
+    ASSERT_TRUE(RunUntil([&] { return mInterface->IsConnected(); }, {&client}, 2000));
+    ASSERT_TRUE(client.OpenStream());
+    client.SendFrame(Bytes{0x80, 0x06, 0x00, 0x01});
+    ASSERT_TRUE(RunUntil([&] { return mCounter.mCount == 1; }, {&client}, 2000));
+}
+
 TEST_F(PosixNetRcpQuic, HandshakeThenFramesBothWays)
 {
     Open("");

@@ -223,9 +223,10 @@ public:
 private:
     static constexpr uint64_t kWaitLogIntervalUs = 10000000; ///< How often `Init()` logs that it waits.
 
-    static constexpr uint32_t kDefaultIdleTimeoutMs = 10000; ///< Default idle timeout.
-    static constexpr uint32_t kDefaultShimRetryMs   = 5;     ///< Default shim retry interval.
-    static constexpr uint32_t kDefaultResetWaitMs   = 15000; ///< Default wait for the bridge in `HardwareReset()`.
+    static constexpr uint32_t kDefaultIdleTimeoutMs    = 10000; ///< Default idle timeout.
+    static constexpr uint32_t kDefaultShimRetryMs      = 5;     ///< Default shim retry interval.
+    static constexpr uint32_t kDefaultResetWaitMs      = 15000; ///< Default wait for the bridge in `HardwareReset()`.
+    static constexpr uint32_t kDefaultQuicInitialRttMs = 333;   ///< Default QUIC initial RTT (RFC 9002 kInitialRtt).
 
     // NetRcp::Transport::Callbacks
     void HandleFrame(const uint8_t *aFrame, uint16_t aLength) override;

@@ -218,7 +218,11 @@ otError NetRcpInterface::Open(ReceiveFrameCallback aCallback, void *aCallbackCon
 #if OPENTHREAD_POSIX_CONFIG_SPINEL_QUIC_INTERFACE_ENABLE
     if (ProtocolIs(protocol, kQuicProtocol))
     {
-        SuccessOrExit(error = mQuic.Init(mRadioUrl, static_cast<uint64_t>(idleTimeoutMs) * 1000));
+        uint32_t initialRttMs;
+
+        SuccessOrExit(error = ParseMs("quic-initial-rtt-ms", kDefaultQuicInitialRttMs, 1, 10000, initialRttMs));
+        SuccessOrExit(error = mQuic.Init(mRadioUrl, static_cast<uint64_t>(idleTimeoutMs) * 1000,
+                                         static_cast<uint64_t>(initialRttMs) * 1000));
         mTransport = &mQuic;
     }
 #endif
