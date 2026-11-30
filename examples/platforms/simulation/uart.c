@@ -28,7 +28,6 @@
 
 #include "platform-simulation.h"
 
-#include <assert.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -61,6 +60,15 @@ static struct termios original_stdout_termios;
 static void restore_stdin_termios(void) { tcsetattr(s_in_fd, TCSAFLUSH, &original_stdin_termios); }
 
 static void restore_stdout_termios(void) { tcsetattr(s_out_fd, TCSAFLUSH, &original_stdout_termios); }
+
+static bool IsWouldBlockError(int aErrno)
+{
+#if defined(EWOULDBLOCK) && (EWOULDBLOCK != EAGAIN)
+    return (aErrno == EAGAIN) || (aErrno == EWOULDBLOCK);
+#else
+    return (aErrno == EAGAIN);
+#endif
+}
 
 void platformUartRestore(void)
 {
@@ -238,21 +246,54 @@ otError otPlatUartFlush(void)
 
     otEXPECT_ACTION(s_write_buffer != NULL && s_write_length > 0, error = OT_ERROR_INVALID_STATE);
 
-    while ((count = write(s_out_fd, s_write_buffer, s_write_length)) > 0 && (s_write_length -= count) > 0)
+    while (s_write_length > 0)
     {
-        s_write_buffer += count;
+        count = write(s_out_fd, s_write_buffer, s_write_length);
+
+        if (count > 0)
+        {
+            s_write_buffer += (uint16_t)count;
+            s_write_length -= (uint16_t)count;
+        }
+        else if (count == 0)
+        {
+            fprintf(stderr, "write(UART): EOF\n");
+            DieNow(OT_EXIT_FAILURE);
+        }
+        else if (errno == EINTR)
+        {
+            continue;
+        }
+        else if (IsWouldBlockError(errno))
+        {
+            struct pollfd pollfd = {s_out_fd, POLLOUT, 0};
+            int           rval;
+
+            do
+            {
+                rval = poll(&pollfd, 1, -1);
+            } while ((rval < 0) && (errno == EINTR));
+
+            if (rval < 0)
+            {
+                perror("poll(UART)");
+                DieNow(OT_EXIT_ERROR_ERRNO);
+            }
+
+            if ((pollfd.revents & (POLLERR | POLLHUP | POLLNVAL)) != 0)
+            {
+                fprintf(stderr, "poll(UART): error/hangup\n");
+                DieNow(OT_EXIT_FAILURE);
+            }
+        }
+        else
+        {
+            perror("write(UART)");
+            DieNow(OT_EXIT_ERROR_ERRNO);
+        }
     }
 
-    if (count != -1)
-    {
-        assert(s_write_length == 0);
-        s_write_buffer = NULL;
-    }
-    else
-    {
-        perror("write(UART)");
-        DieNow(OT_EXIT_ERROR_ERRNO);
-    }
+    s_write_buffer = NULL;
 
 exit:
     return error;
@@ -271,9 +312,11 @@ void platformUartProcess(void)
     otEXPECT(!gVirtualUart);
 #endif
 
-    errno = 0;
-
-    rval = poll(pollfd, sizeof(pollfd) / sizeof(*pollfd), 0);
+    do
+    {
+        errno = 0;
+        rval  = poll(pollfd, sizeof(pollfd) / sizeof(*pollfd), 0);
+    } while ((rval < 0) && (errno == EINTR));
 
     if (rval < 0)
     {
@@ -299,20 +342,27 @@ void platformUartProcess(void)
         {
             rval = read(s_in_fd, s_receive_buffer, sizeof(s_receive_buffer));
 
-            if (rval <= 0)
+            if (rval > 0)
+            {
+                otPlatUartReceived(s_receive_buffer, (uint16_t)rval);
+            }
+            else if (rval == 0)
+            {
+                fprintf(stderr, "read(UART): EOF\n");
+                DieNow(OT_EXIT_FAILURE);
+            }
+            else if ((errno != EINTR) && !IsWouldBlockError(errno))
             {
                 perror("read");
                 DieNow(OT_EXIT_ERROR_ERRNO);
             }
-
-            otPlatUartReceived(s_receive_buffer, (uint16_t)rval);
         }
 
         if ((s_write_length > 0) && (pollfd[1].revents & POLLOUT))
         {
             rval = write(s_out_fd, s_write_buffer, s_write_length);
 
-            if (rval >= 0)
+            if (rval > 0)
             {
                 s_write_buffer += (uint16_t)rval;
                 s_write_length -= (uint16_t)rval;
@@ -322,7 +372,12 @@ void platformUartProcess(void)
                     otPlatUartSendDone();
                 }
             }
-            else if (errno != EINTR)
+            else if (rval == 0)
+            {
+                fprintf(stderr, "write(UART): EOF\n");
+                DieNow(OT_EXIT_FAILURE);
+            }
+            else if ((errno != EINTR) && !IsWouldBlockError(errno))
             {
                 perror("write");
                 DieNow(OT_EXIT_ERROR_ERRNO);

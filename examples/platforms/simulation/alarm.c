@@ -107,7 +107,8 @@ void platformAlarmInit(uint32_t aSpeedUpFactor)
     {
         struct sigaction sa;
 
-        sa.sa_flags     = SA_SIGINFO;
+        memset(&sa, 0, sizeof(sa));
+        sa.sa_flags     = SA_SIGINFO | SA_RESTART;
         sa.sa_sigaction = microTimerHandler;
         sigemptyset(&sa.sa_mask);
 
