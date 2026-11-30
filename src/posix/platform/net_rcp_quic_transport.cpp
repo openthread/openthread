@@ -37,6 +37,7 @@
 
 #if OPENTHREAD_POSIX_CONFIG_SPINEL_QUIC_INTERFACE_ENABLE
 
+#include <ctype.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -82,7 +83,8 @@ bool ParseHex(const char *aHex, uint8_t *aOut, size_t aSize)
     {
         unsigned int value;
 
-        ok      = (sscanf(&aHex[i * 2], "%2x", &value) == 1);
+        ok      = isxdigit(static_cast<unsigned char>(aHex[i * 2])) &&
+                  isxdigit(static_cast<unsigned char>(aHex[i * 2 + 1])) && (sscanf(&aHex[i * 2], "%2x", &value) == 1);
         aOut[i] = static_cast<uint8_t>(value);
     }
 

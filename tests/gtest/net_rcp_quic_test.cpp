@@ -526,16 +526,21 @@ TEST_F(PosixNetRcpQuic, OpenRefusesMissingOrBadKeys)
         EXPECT_EQ(interface.Open(CountFrame, &mCounter, mRxBuffer), OT_ERROR_INVALID_ARGS) << urlString;
     }
 
+    // Too short, and the right length but not all hex digits (a sign or a space that sscanf alone would accept).
+    static const char *kBadPins[] = {"abcd", "-f00000000000000000000000000000000000000000000000000000000000000",
+                                     " f00000000000000000000000000000000000000000000000000000000000000"};
+
+    for (const char *pin : kBadPins)
     {
         char     copy[1024];
         Url::Url url;
 
-        snprintf(copy, sizeof(copy), "spinel+quic://127.0.0.1:0?quic-cert=%s&quic-key=%s&quic-peer-pin=abcd",
-                 sHost.mCertPath.c_str(), sHost.mKeyPath.c_str());
+        snprintf(copy, sizeof(copy), "spinel+quic://127.0.0.1:0?quic-cert=%s&quic-key=%s&quic-peer-pin=%s",
+                 sHost.mCertPath.c_str(), sHost.mKeyPath.c_str(), pin);
         ASSERT_EQ(url.Init(copy), OT_ERROR_NONE);
 
         NetRcpInterface interface(url);
-        EXPECT_EQ(interface.Open(CountFrame, &mCounter, mRxBuffer), OT_ERROR_INVALID_ARGS);
+        EXPECT_EQ(interface.Open(CountFrame, &mCounter, mRxBuffer), OT_ERROR_INVALID_ARGS) << pin;
     }
 }
 
