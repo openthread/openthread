@@ -802,17 +802,56 @@ void Core::ProcessRadio(Node &aNode)
     }
 }
 
+Core::AckPriority Core::DetermineAckPriority(const Node &aTxNode, const Node &aRxNode, const Neighbor *aDstNeighbor)
+{
+    AckPriority priority = kAckPriorityMatch;
+
+    if ((aDstNeighbor != nullptr) && (aDstNeighbor->GetExtAddress() == aRxNode.Get<Mac::Mac>().GetExtAddress()))
+    {
+        ExitNow(priority = kAckPriorityNeighbor);
+    }
+
+#if OPENTHREAD_CONFIG_MAC_FILTER_ENABLE
+    {
+        int8_t rss;
+        bool   txAllowsRx =
+            (aTxNode.Get<Mac::Filter>().Apply(aRxNode.Get<Mac::Mac>().GetExtAddress(), rss) == kErrorNone);
+        bool rxAllowsTx =
+            (aRxNode.Get<Mac::Filter>().Apply(aTxNode.Get<Mac::Mac>().GetExtAddress(), rss) == kErrorNone);
+
+        if (txAllowsRx && rxAllowsTx)
+        {
+            priority = kAckPriorityFilterAllowed;
+        }
+        else if (aDstNeighbor != nullptr)
+        {
+            // `aTxNode` knows a different neighbor for the destination address and
+            // MAC filter isolates `aTxNode` and `aRxNode`, so `aRxNode` is a
+            // colliding node in another partition and should not ACK this frame.
+            priority = kAckPriorityNone;
+        }
+    }
+#else
+    OT_UNUSED_VARIABLE(aTxNode);
+#endif
+
+exit:
+    return priority;
+}
+
 void Core::ProcessRadioTx(Node &aNode, Radio::Frame &aTxFrame, TxType aTxType)
 {
     Mac::TxFrame::ParseInfo txFrameInfo;
     Mac::Address            dstAddr;
     uint16_t                dstPanId;
     bool                    ackRequested;
-    AckMode                 ackMode = kNoAck;
-    Node                   *ackNode = nullptr;
+    bool                    ackFramePending = false;
+    AckPriority             ackPriority     = kAckPriorityNone;
+    Node                   *ackNode         = nullptr;
     Radio::Frame            ackFrame;
     Radio::Frame           *ackFramePtr = nullptr;
     Error                   txError;
+    const Neighbor         *dstNeighbor = nullptr;
 
     IgnoreError(txFrameInfo.ParseFrom(aTxFrame, Mac::Frame::kParseFully));
 
@@ -820,6 +859,11 @@ void Core::ProcessRadioTx(Node &aNode, Radio::Frame &aTxFrame, TxType aTxType)
     dstPanId     = txFrameInfo.mPanIds.GetDestinationOr(Mac::kPanIdBroadcast);
     ackRequested = txFrameInfo.mIsAckRequest;
     txError      = ackRequested ? kErrorNoAck : kErrorNone;
+
+    if (dstAddr.IsShort())
+    {
+        dstNeighbor = aNode.Get<NeighborTable>().FindNeighbor(dstAddr.GetShort());
+    }
 
     SuccessOrQuit(otMacFrameProcessTxSfd(&aTxFrame, mNow, &aNode.mRadio.mRadioContext));
     aTxFrame.UpdateFcs();
@@ -829,7 +873,8 @@ void Core::ProcessRadioTx(Node &aNode, Radio::Frame &aTxFrame, TxType aTxType)
 
     if (!mObservers.IsEmpty())
     {
-        uint32_t dstNodeId = 0xffff; // Default to broadcast / unknown
+        uint32_t    dstNodeId   = 0xffff; // Default to broadcast / unknown
+        AckPriority dstPriority = kAckPriorityNone;
 
         if (!dstAddr.IsBroadcast())
         {
@@ -842,8 +887,13 @@ void Core::ProcessRadioTx(Node &aNode, Radio::Frame &aTxFrame, TxType aTxType)
 
                 if (rxNode.mRadio.Matches(dstAddr, dstPanId))
                 {
-                    dstNodeId = rxNode.GetInstance().GetId();
-                    break;
+                    AckPriority priority = DetermineAckPriority(aNode, rxNode, dstNeighbor);
+
+                    if (priority > dstPriority)
+                    {
+                        dstPriority = priority;
+                        dstNodeId   = rxNode.GetInstance().GetId();
+                    }
                 }
             }
         }
@@ -897,24 +947,24 @@ void Core::ProcessRadioTx(Node &aNode, Radio::Frame &aTxFrame, TxType aTxType)
 
             if (matchesDst && !dstAddr.IsNone() && !dstAddr.IsBroadcast() && ackRequested)
             {
-                ackMode = kSendAckNoFramePending;
-                ackNode = &rxNode;
+                AckPriority priority = DetermineAckPriority(aNode, rxNode, dstNeighbor);
 
-                if (rxNode.mRadio.HasFramePendingFor(txFrameInfo.mAddrs.mSource))
+                if (priority > kAckPriorityNone)
                 {
-                    ackMode                                      = kSendAckFramePending;
-                    rxFrame.mInfo.mRxInfo.mAckedWithFramePending = true;
+                    bool framePending = rxNode.mRadio.HasFramePendingFor(txFrameInfo.mAddrs.mSource);
+
+                    rxFrame.mInfo.mRxInfo.mAckedWithFramePending = framePending;
+
+                    if (priority > ackPriority)
+                    {
+                        ackPriority     = priority;
+                        ackFramePending = framePending;
+                        ackNode         = &rxNode;
+                    }
                 }
             }
 
             otPlatRadioReceiveDone(&rxNode.GetInstance(), &rxFrame, kErrorNone);
-        }
-
-        if (ackMode != kNoAck)
-        {
-            // No need to go through rest of `mNodes`
-            // if already acked by a node.
-            break;
         }
     }
 
@@ -960,13 +1010,12 @@ void Core::ProcessRadioTx(Node &aNode, Radio::Frame &aTxFrame, TxType aTxType)
                 }
             }
 #endif
-            SuccessOrExit(
-                ackFrame.GenerateEnhAck(rxFrame, (ackMode == kSendAckFramePending), ackIeData, ackIeDataLength));
+            SuccessOrExit(ackFrame.GenerateEnhAck(rxFrame, ackFramePending, ackIeData, ackIeDataLength));
             SuccessOrExit(otMacFrameProcessTxSfd(&ackFrame, mNow, &ackNode->mRadio.mRadioContext));
         }
         else
         {
-            ackFrame.GenerateImmAck(rxFrame, (ackMode == kSendAckFramePending));
+            ackFrame.GenerateImmAck(rxFrame, ackFramePending);
         }
 
         ackFrame.UpdateFcs();

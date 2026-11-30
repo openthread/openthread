@@ -133,11 +133,12 @@ private:
     static constexpr int8_t  kDefaultRxRssi = -20;
     static constexpr uint8_t kDefaultRxLqi  = 255;
 
-    enum AckMode : uint8_t
+    enum AckPriority : uint8_t
     {
-        kNoAck,
-        kSendAckNoFramePending,
-        kSendAckFramePending,
+        kAckPriorityNone,
+        kAckPriorityMatch,
+        kAckPriorityFilterAllowed,
+        kAckPriorityNeighbor,
     };
 
     enum TxType : uint8_t
@@ -170,6 +171,8 @@ private:
     void ProcessRadio(Node &aNode);
     void ProcessRadioTx(Node &aNode, Radio::Frame &aTxFrame, TxType aTxType);
     void ProcessInfraIf(Node &aNode);
+
+    static AckPriority DetermineAckPriority(const Node &aTxNode, const Node &aRxNode, const Neighbor *aDstNeighbor);
 
     static void HandleIcmpResponse(void                *aContext,
                                    otMessage           *aMessage,
