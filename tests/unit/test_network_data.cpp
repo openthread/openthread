@@ -1057,14 +1057,12 @@ void TestNetworkDataDsnSrpAnycastSeqNumSelection(void)
 
 void TestNetworkDataContextLength(void)
 {
-    Instance *instance;
-    Iterator  iter;
+    static constexpr uint8_t kOuterPrefixLength = 64;
 
-    printf("\n\n-------------------------------------------------");
-    printf("\nTestNetworkDataContextLength()\n");
-
-    instance = testInitInstance();
-    VerifyOrQuit(instance != nullptr);
+    static const uint8_t kExpectedPrefix[Ip6::Prefix::kMaxSize] = {
+        0x20, 0x01, 0x0d, 0xb8, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    };
+    static const uint8_t kContextLengthCases[] = {32, 64, Ip6::Prefix::kMaxLength, 129, 255};
 
     // Prefix TLV (stable) for 2001:db8:0:1::/64 carrying a 6LoWPAN Context sub-TLV
     // (context id 1, compress flag set). The trailing Context Length byte is varied
@@ -1078,28 +1076,40 @@ void TestNetworkDataContextLength(void)
         0x03, 0x0E, 0x00, 0x40, 0x20, 0x01, 0x0D, 0xB8, 0x00, 0x00, 0x00, 0x01, 0x07, 0x02, 0x11, 0x00,
     };
 
-    const uint16_t kContextLengthOffset  = sizeof(networkData) - 1;
-    const uint8_t  kOuterPrefixLength    = 64;
-    const uint8_t  kContextLengthCases[] = {32, 64, Ip6::Prefix::kMaxLength, 129, 255};
+    const uint16_t kContextLengthOffset = sizeof(networkData) - 1;
+
+    Instance *instance;
+
+    printf("\n\n-------------------------------------------------");
+    printf("\nTestNetworkDataContextLength()\n");
+
+    instance = testInitInstance();
+    VerifyOrQuit(instance != nullptr);
 
     for (uint8_t contextLength : kContextLengthCases)
     {
-        LowpanContextInfo info;
-
         networkData[kContextLengthOffset] = contextLength;
-
-        NetworkData netData(*instance, networkData, sizeof(networkData));
 
         printf("\nContext Length %-3u -> expect prefix length %u (from outer Prefix TLV)", contextLength,
                kOuterPrefixLength);
 
-        SuccessOrQuit(netData.ValidateTlvs());
+        {
+            Iterator          iter = kIteratorInit;
+            LowpanContextInfo info;
+            NetworkData       netData(*instance, networkData, sizeof(networkData));
 
-        iter = kIteratorInit;
-        SuccessOrQuit(netData.GetNext(iter, info));
-        VerifyOrQuit(info.mContextId == 1);
-        VerifyOrQuit(AsConst(info).GetPrefix().GetLength() == kOuterPrefixLength);
-        VerifyOrQuit(netData.GetNext(iter, info) == kErrorNotFound);
+            SuccessOrQuit(netData.ValidateTlvs());
+
+            memset(&info, 0xaa, sizeof(info));
+
+            SuccessOrQuit(netData.GetNext(iter, info));
+            VerifyOrQuit(info.mContextId == 1);
+            VerifyOrQuit(info.mCompressFlag);
+            VerifyOrQuit(info.mStable);
+            VerifyOrQuit(AsConst(info).GetPrefix().GetLength() == kOuterPrefixLength);
+            VerifyOrQuit(memcmp(AsConst(info).GetPrefix().GetBytes(), kExpectedPrefix, sizeof(kExpectedPrefix)) == 0);
+            VerifyOrQuit(netData.GetNext(iter, info) == kErrorNotFound);
+        }
     }
 
     printf("\n");
