@@ -55,7 +55,9 @@ CACERTFILE="ca/${CANAME}_cert.pem"
 
 echo "  TCAT commissioner name    : ${NAME}"
 echo "  TCAT commissioner CA name : ${CANAME}"
-echo "  Additional trusted CA name: ${TRUSTEDCANAME}"
+if [ "${TRUSTEDCANAME}" != "${CANAME}" ]; then
+    echo "  Additional trusted CA name: ${TRUSTEDCANAME}"
+fi
 echo "  Numeric serial ID         : ${ID}"
 
 # create csr for TCAT Commissioner
