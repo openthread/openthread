@@ -197,6 +197,13 @@ public:
      */
     PeerList &GetPeers(void) { return mPeers; }
 
+    /**
+     * Gets the list of tracked peers associated with the Thread Direct key.
+     *
+     * @returns A constant reference to the `PeerList`.
+     */
+    const PeerList &GetPeers(void) const { return mPeers; }
+
 private:
     static constexpr uint32_t kStoredCounterAhead = OPENTHREAD_CONFIG_TD_FRAME_COUNTER_AHEAD;
 

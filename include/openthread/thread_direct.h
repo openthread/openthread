@@ -37,6 +37,7 @@
 
 #include <stdint.h>
 
+#include <openthread/error.h>
 #include <openthread/instance.h>
 #include <openthread/platform/radio.h>
 #include <openthread/platform/toolchain.h>
@@ -224,6 +225,66 @@ const otThreadDirectKeyId *otThreadDirectKeyGetId(otThreadDirectKey *aKey);
  * @returns The MAC security frame counter associated with @p aKey.
  */
 uint32_t otThreadDirectKeyGetFrameCounter(otThreadDirectKey *aKey);
+
+/**
+ * Represents an iterator for iterating through tracked peers associated with a registered Thread Direct key.
+ *
+ * Use `otThreadDirectKeyInitPeerIterator()` to initialize the iterator before using it with
+ * `otThreadDirectKeyGetNextPeerInfo()`.
+ *
+ * The caller MUST NOT access or update the fields in this struct. It is intended for OpenThread internal use only.
+ */
+typedef struct otThreadDirectKeyPeerIterator
+{
+    const void *mPtr;
+    uint32_t    mData1;
+    uint16_t    mData2;
+} otThreadDirectKeyPeerIterator;
+
+/**
+ * Represents information about a tracked peer associated with a registered Thread Direct key.
+ *
+ * To ensure consistent `mAge` calculations across entries, the iterator's initialization time is stored within
+ * `otThreadDirectKeyPeerIterator`, and each peer's `mAge` is calculated relative to this time.
+ */
+typedef struct otThreadDirectKeyPeerInfo
+{
+    otExtAddress mExtAddress;   ///< Extended MAC address of the peer.
+    uint32_t     mFrameCounter; ///< Last received MAC security frame counter from the peer.
+    uint32_t     mAge;          ///< Seconds elapsed since a valid frame was last received from the peer.
+} otThreadDirectKeyPeerInfo;
+
+/**
+ * Initializes an `otThreadDirectKeyPeerIterator` to iterate over tracked peers associated with a registered key.
+ *
+ * An iterator MUST be initialized before it is used with `otThreadDirectKeyGetNextPeerInfo()`. An iterator can be
+ * initialized again to restart iteration from the beginning of the peer list (or to iterate over peers of a different
+ * key).
+ *
+ * The initialization time is recorded in @p aIterator and used to calculate a consistent `mAge` for each retrieved
+ * peer entry.
+ *
+ * @param[in]  aKey       The registered `otThreadDirectKey` whose tracked peers to iterate over.
+ * @param[out] aIterator  The iterator to initialize.
+ */
+void otThreadDirectKeyInitPeerIterator(otThreadDirectKey *aKey, otThreadDirectKeyPeerIterator *aIterator);
+
+/**
+ * Retrieves information about the next tracked peer associated with the Thread Direct key.
+ *
+ * After an iterator is initialized via `otThreadDirectKeyInitPeerIterator()`, it MUST be used within the same
+ * execution context to retrieve all peer entries (without returning to the OpenThread stack / main loop). If the
+ * associated key is unregistered (or its peer list is modified), the iterator becomes invalid and MUST NOT be used
+ * (doing so results in undefined behavior).
+ *
+ * @param[in,out] aIterator  The iterator. MUST be initialized via `otThreadDirectKeyInitPeerIterator()`.
+ * @param[out]    aPeerInfo  A pointer to an `otThreadDirectKeyPeerInfo` to populate.
+ *
+ * @retval OT_ERROR_NONE       Successfully retrieved the next peer info.
+ * @retval OT_ERROR_NOT_FOUND  No more peers are available. The end of the list has been reached.
+ */
+otError otThreadDirectKeyGetNextPeerInfo(otThreadDirectKeyPeerIterator *aIterator,
+                                         otThreadDirectKeyPeerInfo     *aPeerInfo);
 
 //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 // Thread Direct Link
