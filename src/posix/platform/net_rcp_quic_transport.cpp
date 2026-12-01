@@ -1015,7 +1015,7 @@ otError QuicTransport::SendFrame(const uint8_t *aFrame, uint16_t aLength, uint64
     Connection *connection = mActive;
     uint8_t     prefix[kLengthFieldSize];
 
-    VerifyOrExit(aLength > 0 && aLength <= kMaxFrameLength, error = OT_ERROR_INVALID_ARGS);
+    VerifyOrExit((aLength > 0) && (aLength <= kMaxFrameLength), error = OT_ERROR_INVALID_ARGS);
     VerifyOrExit(connection != nullptr, error = OT_ERROR_INVALID_STATE);
 
     if (connection->mQueuedOffset - connection->mAckedOffset + kLengthFieldSize + aLength > kSendBufferSize)

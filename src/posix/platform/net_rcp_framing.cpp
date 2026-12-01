@@ -50,7 +50,7 @@ otError EncodeFramePrefix(uint16_t aLength, uint8_t *aPrefix)
 {
     otError error = OT_ERROR_NONE;
 
-    VerifyOrExit(aLength > 0 && aLength <= kMaxFrameLength, error = OT_ERROR_INVALID_ARGS);
+    VerifyOrExit((aLength > 0) && (aLength <= kMaxFrameLength), error = OT_ERROR_INVALID_ARGS);
     BigEndian::WriteUint16(aLength, aPrefix);
 
 exit:
@@ -87,7 +87,7 @@ otError FrameReassembler::Feed(const uint8_t *aData, size_t aLength, FrameHandle
         {
             uint16_t length = BigEndian::ReadUint16(mBuffer);
 
-            VerifyOrExit(length > 0 && length <= kMaxFrameLength, error = OT_ERROR_PARSE);
+            VerifyOrExit((length > 0) && (length <= kMaxFrameLength), error = OT_ERROR_PARSE);
         }
         else if (mFill > kLengthFieldSize && mFill == kLengthFieldSize + BigEndian::ReadUint16(mBuffer))
         {

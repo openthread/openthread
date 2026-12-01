@@ -190,7 +190,7 @@ otError ShimTransport::SendFrame(const uint8_t *aFrame, uint16_t aLength, uint64
 {
     otError error = OT_ERROR_NONE;
 
-    VerifyOrExit(aLength > 0 && aLength <= kMaxFrameLength, error = OT_ERROR_INVALID_ARGS);
+    VerifyOrExit((aLength > 0) && (aLength <= kMaxFrameLength), error = OT_ERROR_INVALID_ARGS);
     VerifyOrExit(mConnected, error = OT_ERROR_INVALID_STATE);
 
     if (!mSender.Push(aFrame, aLength, aNowUs))

@@ -56,7 +56,7 @@ otError DecodeShim(const uint8_t *aDatagram, size_t aLength, ShimMessage &aMessa
     switch (aMessage.mKind)
     {
     case kShimData:
-        VerifyOrExit(aLength >= kShimDataHeaderSize && aLength - kShimDataHeaderSize <= kMaxFrameLength);
+        VerifyOrExit((aLength >= kShimDataHeaderSize) && (aLength - kShimDataHeaderSize <= kMaxFrameLength));
         aMessage.mSeq         = BigEndian::ReadUint32(&aDatagram[1]);
         aMessage.mBase        = BigEndian::ReadUint32(&aDatagram[5]);
         aMessage.mFrame       = &aDatagram[kShimDataHeaderSize];

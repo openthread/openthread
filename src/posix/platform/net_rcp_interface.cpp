@@ -119,14 +119,14 @@ otError NetRcpInterface::Bind(NetRcp::SocketAddress &aLocal)
     struct addrinfo *result = nullptr;
     int              flags;
 
-    VerifyOrExit(path != nullptr && path[0] != '\0', error = OT_ERROR_INVALID_ARGS);
+    VerifyOrExit((path != nullptr) && (path[0] != '\0'), error = OT_ERROR_INVALID_ARGS);
 
     // `host:port` or `[v6-host]:port`.
     if (path[0] == '[')
     {
         const char *close = strchr(path, ']');
 
-        VerifyOrExit(close != nullptr && close[1] == ':', error = OT_ERROR_INVALID_ARGS);
+        VerifyOrExit((close != nullptr) && (close[1] == ':'), error = OT_ERROR_INVALID_ARGS);
         VerifyOrExit(static_cast<size_t>(close - path - 1) < sizeof(host), error = OT_ERROR_INVALID_ARGS);
         memcpy(host, path + 1, static_cast<size_t>(close - path - 1));
         host[close - path - 1] = '\0';
@@ -159,7 +159,7 @@ otError NetRcpInterface::Bind(NetRcp::SocketAddress &aLocal)
     VerifyOrExit(mSockFd != -1, error = OT_ERROR_FAILED);
 
     flags = fcntl(mSockFd, F_GETFL, 0);
-    VerifyOrExit(flags != -1 && fcntl(mSockFd, F_SETFL, flags | O_NONBLOCK) == 0, error = OT_ERROR_FAILED);
+    VerifyOrExit((flags != -1) && (fcntl(mSockFd, F_SETFL, flags | O_NONBLOCK) == 0), error = OT_ERROR_FAILED);
     VerifyOrExit(fcntl(mSockFd, F_SETFD, FD_CLOEXEC) == 0, error = OT_ERROR_FAILED);
 
     if (bind(mSockFd, result->ai_addr, result->ai_addrlen) != 0)
@@ -288,7 +288,7 @@ otError NetRcpInterface::HardwareReset(void)
     otError  error = OT_ERROR_NOT_IMPLEMENTED;
     uint64_t end;
 
-    VerifyOrExit(mTransport != nullptr && mResetWaitUs != 0);
+    VerifyOrExit((mTransport != nullptr) && (mResetWaitUs != 0));
 
     // The Spinel driver gave up on the RCP: end the session, whether the connection still looks alive or not, and let
     // the bridge start a new one. The bridge resets the RCP before it forwards anything on a new connection, so the
@@ -517,7 +517,7 @@ exit:
 
 void NetRcpInterface::HandleFrame(const uint8_t *aFrame, uint16_t aLength)
 {
-    VerifyOrExit(mReceiveFrameCallback != nullptr && mReceiveFrameBuffer != nullptr);
+    VerifyOrExit((mReceiveFrameCallback != nullptr) && (mReceiveFrameBuffer != nullptr));
 
     if (mReceiveFrameBuffer->GetFrameMaxLength() < aLength)
     {
