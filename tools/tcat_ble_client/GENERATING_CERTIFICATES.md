@@ -10,7 +10,7 @@ Extensions were introduced in version 3 of the X.509 standard for certificates. 
 
 ## Certificate Validity
 
-The TCAT Device certificates built into devices apply a validity policy of "forever valid", in this case encoded by using a year 2999. This mimics the validity policy for IDevID certificates that use the year 9999. The Commissioner certificates however are usually expected to be of a short lifetime, e.g. project-specific, and then would require interaction with the device vendor to renew. In this repo, a validity of 31 days is used as an example. To select another validity, use e.g. `make commValidDays=365` in the generation by script below.
+The TCAT Device certificates built into devices apply a validity policy of "forever valid", in this case encoded by using a year 2999. This mimics the validity policy for IDevID certificates that use the year 9999. The Commissioner certificates however are usually expected to be of a short lifetime, e.g. project-specific, and then would require interaction with the device vendor to renew. By default, the generation scripts use a validity of 31 days as an example. The pre-generated certificates in `auth-cert` use a 4-year validity. To select another validity, use e.g. `make commValidDays=365` in the generation by script as shown below.
 
 ## Certificates generation (by script)
 
