@@ -87,6 +87,13 @@ test:
 	done
 	@if [ -d "output/CommCert3" ]; then \
 	    openssl verify -CAfile "ca/$(strip $(otherCa))_cert.pem" "output/CommCert3/commissioner_cert.pem" || exit 1; \
+	    echo "Testing trusted CA certificates of CommCert3..."; \
+	    openssl verify -CAfile "output/CommCert3/ca_cert.pem" "output/CommCert3/commissioner_cert.pem" || exit 1; \
+	    for name in DeviceCert1 DeviceCert2; do \
+	        if [ -f "output/$$name/device_cert.pem" ]; then \
+	            openssl verify -CAfile "output/CommCert3/ca_cert.pem" "output/$$name/device_cert.pem" || exit 1; \
+	        fi; \
+	    done; \
 	else \
 	    echo "SKIP CommCert3: output directory not found (run 'make' first)"; \
 	fi
