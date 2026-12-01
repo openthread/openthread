@@ -1491,12 +1491,22 @@ exit:
     return error;
 }
 
+void Leader::ContextIds::MarkAsInUse(uint8_t aId)
+{
+    VerifyOrExit(IsValidId(aId));
+    mRemoveTimes[aId - kMinId].SetValue(kInUse);
+
+exit:
+    return;
+}
+
 void Leader::ContextIds::ScheduleToRemove(uint8_t aId)
 {
 #if OPENTHREAD_CONFIG_BORDER_ROUTER_SIGNAL_NETWORK_DATA_FULL
     VerifyOrExit(!mIsClone);
 #endif
 
+    VerifyOrExit(IsValidId(aId));
     VerifyOrExit(IsInUse(aId));
 
     SetRemoveTime(aId, TimerMilli::GetNow() + Time::SecToMsec(mReuseDelay));
