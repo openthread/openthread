@@ -1423,6 +1423,241 @@ void TestNetworkDataServiceTlvValidation(void)
     testFreeInstance(instance);
 }
 
+static Error SetLeaderNetworkData(Instance      &aInstance,
+                                  uint8_t        aVersion,
+                                  uint8_t        aStableVersion,
+                                  const uint8_t *aData,
+                                  uint8_t        aLength)
+{
+    Error       error;
+    Message    *message = aInstance.Get<MessagePool>().Allocate(Message::kTypeIp6);
+    OffsetRange offsetRange;
+
+    VerifyOrQuit(message != nullptr);
+
+    SuccessOrQuit(message->AppendBytes(aData, aLength));
+    offsetRange.Init(0, aLength);
+
+    error = aInstance.Get<Leader>().SetNetworkData(aVersion, aStableVersion, kFullSet, *message, offsetRange);
+    message->Free();
+
+    return error;
+}
+
+void TestNetworkDataContextIdValidation(void)
+{
+    static constexpr uint8_t kMinContextId         = 1;
+    static constexpr uint8_t kMaxContextId         = 15;
+    static constexpr uint8_t kCompressFlag         = 1 << 4;
+    static constexpr uint8_t kExpectedContextBytes = sizeof(ContextTlv) - sizeof(NetworkDataTlv);
+
+    static const bool    kCompressFlags[]   = {false, true};
+    static const uint8_t kBaseNetworkData[] = {
+        0x03, 0x0e, 0x00, 0x40, 0x20, 0x01, 0x0d, 0xb8, 0x00, 0x00, 0x00, 0x01, 0x07, 0x02, 0x11, 0x40,
+    };
+
+    static constexpr uint16_t kContextFlagsOffset = sizeof(kBaseNetworkData) - 2;
+
+    Instance *instance;
+
+    printf("\n\n-------------------------------------------------");
+    printf("\nTestNetworkDataContextIdValidation()\n");
+
+    instance = testInitInstance();
+    VerifyOrQuit(instance != nullptr);
+
+    for (uint8_t contextId = 0; contextId <= kMaxContextId; contextId++)
+    {
+        for (bool compress : kCompressFlags)
+        {
+            ContextTlv tlv;
+
+            tlv.Init(contextId, /* aContextLength */ 64);
+
+            if (compress)
+            {
+                tlv.SetCompress();
+            }
+            else
+            {
+                tlv.ClearCompress();
+            }
+
+            VerifyOrQuit(tlv.GetContextId() == contextId);
+            VerifyOrQuit(tlv.IsCompress() == compress);
+            VerifyOrQuit(tlv.IsValid() == (contextId >= kMinContextId));
+        }
+    }
+
+    {
+        ContextTlv tlv;
+
+        tlv.Init(kMinContextId, /* aContextLength */ 64);
+        tlv.SetCompress();
+        VerifyOrQuit(tlv.IsValid());
+
+        tlv.SetLength(kExpectedContextBytes - 1);
+        VerifyOrQuit(!tlv.IsValid());
+
+        tlv.SetLength(0);
+        VerifyOrQuit(!tlv.IsValid());
+    }
+
+    {
+        uint8_t     networkData[sizeof(kBaseNetworkData)];
+        NetworkData netData(*instance, networkData, sizeof(networkData));
+
+        memcpy(networkData, kBaseNetworkData, sizeof(kBaseNetworkData));
+
+        for (uint8_t contextId = 0; contextId <= kMaxContextId; contextId++)
+        {
+            for (bool compress : kCompressFlags)
+            {
+                Iterator          iter = kIteratorInit;
+                LowpanContextInfo info;
+
+                networkData[kContextFlagsOffset] = static_cast<uint8_t>(contextId | (compress ? kCompressFlag : 0));
+
+                if (contextId == 0)
+                {
+                    VerifyOrQuit(netData.ValidateTlvs() == kErrorParse);
+                    VerifyOrQuit(netData.GetNext(iter, info) == kErrorNotFound);
+                }
+                else
+                {
+                    SuccessOrQuit(netData.ValidateTlvs());
+                    SuccessOrQuit(netData.GetNext(iter, info));
+                    VerifyOrQuit(info.mContextId == contextId);
+                    VerifyOrQuit(info.mCompressFlag == compress);
+                    VerifyOrQuit(netData.GetNext(iter, info) == kErrorNotFound);
+                }
+            }
+        }
+
+        {
+            static const uint8_t kShortContextTlv1[] = {
+                0x03, 0x0d, 0x00, 0x40, 0x20, 0x01, 0x0d, 0xb8, 0x00, 0x00, 0x00, 0x01, 0x07, 0x01, 0x11,
+            };
+            static const uint8_t kShortContextTlv0[] = {
+                0x03, 0x0c, 0x00, 0x40, 0x20, 0x01, 0x0d, 0xb8, 0x00, 0x00, 0x00, 0x01, 0x07, 0x00,
+            };
+
+            NetworkData shortNetData1(*instance, kShortContextTlv1, sizeof(kShortContextTlv1));
+            NetworkData shortNetData0(*instance, kShortContextTlv0, sizeof(kShortContextTlv0));
+
+            VerifyOrQuit(shortNetData1.ValidateTlvs() == kErrorParse);
+            VerifyOrQuit(shortNetData0.ValidateTlvs() == kErrorParse);
+        }
+    }
+
+    {
+        static constexpr uint8_t kInitialVersion       = 10;
+        static constexpr uint8_t kInitialStableVersion = 20;
+
+        Leader &leader = instance->Get<Leader>();
+        uint8_t networkData[sizeof(kBaseNetworkData)];
+        uint8_t version       = kInitialVersion;
+        uint8_t stableVersion = kInitialStableVersion;
+
+        SuccessOrQuit(
+            SetLeaderNetworkData(*instance, version, stableVersion, kBaseNetworkData, sizeof(kBaseNetworkData)));
+        VerifyOrQuit(leader.GetVersion(kFullSet) == version);
+        VerifyOrQuit(leader.GetVersion(kStableSubset) == stableVersion);
+        VerifyOrQuit(leader.GetLength() == sizeof(kBaseNetworkData));
+        VerifyOrQuit(memcmp(leader.GetBytes(), kBaseNetworkData, sizeof(kBaseNetworkData)) == 0);
+
+        memcpy(networkData, kBaseNetworkData, sizeof(kBaseNetworkData));
+
+        for (bool compress : kCompressFlags)
+        {
+            networkData[kContextFlagsOffset] = compress ? kCompressFlag : 0;
+
+            VerifyOrQuit(SetLeaderNetworkData(*instance, version + 1, stableVersion + 1, networkData,
+                                              sizeof(networkData)) == kErrorParse);
+            VerifyOrQuit(leader.GetVersion(kFullSet) == version);
+            VerifyOrQuit(leader.GetVersion(kStableSubset) == stableVersion);
+            VerifyOrQuit(leader.GetLength() == sizeof(kBaseNetworkData));
+            VerifyOrQuit(memcmp(leader.GetBytes(), kBaseNetworkData, sizeof(kBaseNetworkData)) == 0);
+        }
+
+        for (uint8_t contextId = kMinContextId; contextId <= kMaxContextId; contextId++)
+        {
+            for (bool compress : kCompressFlags)
+            {
+                version++;
+                stableVersion++;
+                networkData[kContextFlagsOffset] = static_cast<uint8_t>(contextId | (compress ? kCompressFlag : 0));
+
+                SuccessOrQuit(
+                    SetLeaderNetworkData(*instance, version, stableVersion, networkData, sizeof(networkData)));
+                VerifyOrQuit(leader.GetVersion(kFullSet) == version);
+                VerifyOrQuit(leader.GetVersion(kStableSubset) == stableVersion);
+                VerifyOrQuit(leader.GetLength() == sizeof(networkData));
+                VerifyOrQuit(memcmp(leader.GetBytes(), networkData, sizeof(networkData)) == 0);
+            }
+        }
+    }
+
+    {
+        static const uint8_t kContextIds[] = {0, kMinContextId, kMaxContextId};
+
+        TestLeader     *leader = reinterpret_cast<TestLeader *>(&instance->Get<Leader>());
+        uint8_t         networkData[sizeof(kBaseNetworkData)];
+        Ip6::Address    address;
+        Ip6::Prefix     expectedPrefix;
+        Ip6::Prefix     meshLocalPrefix;
+        Lowpan::Context context;
+
+        SuccessOrQuit(address.FromString("2001:db8:0:1::1"));
+        SuccessOrQuit(expectedPrefix.FromString("2001:db8:0:1::/64"));
+        meshLocalPrefix.InitFrom(instance->Get<Mle::Mle>().GetMeshLocalPrefix());
+        memcpy(networkData, kBaseNetworkData, sizeof(kBaseNetworkData));
+
+        for (uint8_t contextId : kContextIds)
+        {
+            for (bool compress : kCompressFlags)
+            {
+                leader->Reset();
+                networkData[kContextFlagsOffset] = static_cast<uint8_t>(contextId | (compress ? kCompressFlag : 0));
+                leader->Populate(networkData, sizeof(networkData));
+
+                leader->FindContextForAddress(address, context);
+
+                if (contextId == 0)
+                {
+                    VerifyOrQuit(!context.IsValid());
+                }
+                else
+                {
+                    VerifyOrQuit(context.MatchesContextId(contextId));
+                    VerifyOrQuit(context.GetCompressFlag() == compress);
+                    VerifyOrQuit(context.GetPrefix() == expectedPrefix);
+                }
+
+                leader->FindContextForId(contextId, context);
+
+                if (contextId == 0)
+                {
+                    VerifyOrQuit(context.MatchesContextId(0));
+                    VerifyOrQuit(context.GetPrefix() == meshLocalPrefix);
+                }
+                else
+                {
+                    VerifyOrQuit(context.MatchesContextId(contextId));
+                    VerifyOrQuit(context.GetCompressFlag() == compress);
+                    VerifyOrQuit(context.GetPrefix() == expectedPrefix);
+                }
+
+#if OPENTHREAD_FTD
+                leader->HandleNetworkDataRestoredAfterReset();
+#endif
+            }
+        }
+    }
+
+    testFreeInstance(instance);
+}
+
 } // namespace NetworkData
 } // namespace ot
 
@@ -1437,6 +1672,7 @@ int main(void)
     ot::NetworkData::TestNetworkDataContextLength();
     ot::NetworkData::TestNetworkDataCommissioningData();
     ot::NetworkData::TestNetworkDataServiceTlvValidation();
+    ot::NetworkData::TestNetworkDataContextIdValidation();
 
     printf("\nAll tests passed\n");
     return 0;

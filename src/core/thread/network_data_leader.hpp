@@ -506,7 +506,7 @@ private:
 
         void     Clear(void);
         Error    GetUnallocatedId(uint8_t &aId);
-        void     MarkAsInUse(uint8_t aId) { mRemoveTimes[aId - kMinId].SetValue(kInUse); }
+        void     MarkAsInUse(uint8_t aId);
         void     ScheduleToRemove(uint8_t aId);
         uint32_t GetReuseDelay(void) const { return mReuseDelay; }
         void     SetReuseDelay(uint32_t aDelay) { mReuseDelay = aDelay; }
@@ -529,6 +529,8 @@ private:
 
         static constexpr uint32_t kUnallocated = 0;
         static constexpr uint32_t kInUse       = 1;
+
+        static bool IsValidId(uint8_t aId) { return (aId >= kMinId) && (aId <= kMaxId); }
 
         bool      IsUnallocated(uint8_t aId) const { return mRemoveTimes[aId - kMinId].GetValue() == kUnallocated; }
         bool      IsInUse(uint8_t aId) const { return mRemoveTimes[aId - kMinId].GetValue() == kInUse; }
