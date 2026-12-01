@@ -52,7 +52,7 @@ bool LocalRadioAvailability::IsPreferredAt(Radio::Time64 aTime) const
 
     VerifyOrExit(mAvailability.IsSpecified());
 
-    mAvailability.DetermineSlotInfo(aTime, mAvailability.GetBitLength(), slotInfo);
+    mAvailability.DetermineSlot(RadioAvailability::kSlotContaining, aTime, mAvailability.GetBitLength(), slotInfo);
     isPreferred = IsPreferred(slotInfo.GetIndexAsUint8());
 
 exit:
