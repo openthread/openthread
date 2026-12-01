@@ -1148,6 +1148,165 @@ void TestTrelFilterBroadcastPendingAck(void)
 }
 #endif // OPENTHREAD_CONFIG_MULTI_RADIO
 
+void TestTrelSendAbortPendingAcks(void)
+{
+    // Validate that synchronous `mInterface.Send()` failures (`kErrorAbort`)
+    // in `Trel::Link::BeginTransmit()` do not leak `mTrelCurrentPendingAcks`
+    // or advance `mTrelTxPacketNumber` (which would cause spurious deferred
+    // ACK timeouts or in-flight ACK number desynchronization).
+
+    Core         nexus;
+    Node        &leader = nexus.CreateNode();
+    Node        &router = nexus.CreateNode();
+    Mac::Address routerExtAddr;
+    Neighbor    *neighbor;
+    uint64_t     txPacketsBefore;
+#if OPENTHREAD_CONFIG_MULTI_RADIO
+    auto getTrelPref = [](Neighbor &aNeighbor) -> uint8_t {
+        RadioSelector::NeighborInfo::MultiRadioInfo info;
+
+        aNeighbor.PopulateMultiRadioInfo(info);
+        VerifyOrQuit(info.mSupportsTrelUdp6);
+        return info.mTrelUdp6Info.mPreference;
+    };
+    uint8_t trelPrefAfterAbort;
+#endif
+
+    Log("---------------------------------------------------------------------------------------");
+    Log("TestTrelSendAbortPendingAcks()");
+
+    nexus.AdvanceTime(0);
+
+    SuccessOrQuit(Instance::SetGlobalLogLevel(kLogLevelWarn));
+
+    for (Node &node : nexus.GetNodes())
+    {
+        SuccessOrQuit(node.Get<Dns::Multicast::Core>().SetEnabled(true, kInfraIfIndex));
+    }
+
+    // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+    Log("Form network with leader and router");
+
+    leader.Form();
+    nexus.AdvanceTime(13 * 1000);
+    VerifyOrQuit(leader.Get<Mle::Mle>().IsLeader());
+
+    router.Join(leader);
+    nexus.AdvanceTime(300 * 1000);
+    VerifyOrQuit(router.Get<Mle::Mle>().IsRouter());
+
+    VerifyOrQuit(leader.Get<ot::Trel::PeerTable>().GetNumberOfPeers() == 1);
+
+    routerExtAddr.SetExtended(router.Get<Mac::Mac>().GetExtAddress());
+    neighbor = leader.Get<NeighborTable>().FindNeighbor(routerExtAddr, Neighbor::kInStateValid);
+    VerifyOrQuit(neighbor != nullptr);
+    VerifyOrQuit(neighbor->GetLinkFailures() == 0);
+
+    // Warm up the TREL link with a baseline unicast echo exchange.
+    leader.SendEchoRequest(router.Get<Mle::Mle>().GetMeshLocalEid(), 0x1001);
+    nexus.AdvanceTime(1000);
+    VerifyOrQuit(neighbor->GetLinkFailures() == 0);
+
+#if OPENTHREAD_CONFIG_MULTI_RADIO
+    VerifyOrQuit(getTrelPref(*neighbor) == 255);
+#endif
+
+    // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+    Log("Part 1: Disable TREL interface so mInterface.Send() returns kErrorAbort and verify no pending-ACK leak");
+
+    leader.Get<ot::Trel::Interface>().SetEnabled(false, ot::Trel::Interface::kRequesterUser);
+    VerifyOrQuit(!leader.Get<ot::Trel::Interface>().IsEnabled());
+
+    txPacketsBefore = leader.mTrel.mCounters.mTxPackets;
+    leader.SendEchoRequest(router.Get<Mle::Mle>().GetMeshLocalEid(), 0x1002);
+    nexus.AdvanceTime(100);
+
+    // No TREL packet was actually transmitted on the wire.
+    VerifyOrQuit(leader.mTrel.mCounters.mTxPackets == txPacketsBefore);
+    VerifyOrQuit(neighbor->GetLinkFailures() == 0);
+
+#if OPENTHREAD_CONFIG_MULTI_RADIO
+    trelPrefAfterAbort = getTrelPref(*neighbor);
+    VerifyOrQuit(trelPrefAfterAbort < 255);
+#endif
+
+    // Advance past 2 * kAckWaitWindow (1500ms). If `mTrelCurrentPendingAcks`
+    // leaked on `kErrorAbort`, `Link::HandleTimer()` will report a spurious
+    // deferred ACK timeout (`kErrorNoAck`).
+    nexus.AdvanceTime(2 * 1000);
+
+    VerifyOrQuit(neighbor->IsStateValid());
+    VerifyOrQuit(neighbor->GetLinkFailures() == 0);
+#if OPENTHREAD_CONFIG_MULTI_RADIO
+    VerifyOrQuit(getTrelPref(*neighbor) == trelPrefAfterAbort);
+#endif
+
+    // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+    Log("Part 2: Verify no in-flight ACK desync when TREL recovers within ACK wait window");
+
+    leader.Get<ot::Trel::Interface>().SetEnabled(true, ot::Trel::Interface::kRequesterUser);
+    nexus.AdvanceTime(5 * 1000);
+    VerifyOrQuit(leader.Get<ot::Trel::PeerTable>().GetNumberOfPeers() == 1);
+
+    // Restore TREL preference to max via router-to-leader echo exchanges.
+    for (uint16_t i = 0; i < 3; i++)
+    {
+        router.SendEchoRequest(leader.Get<Mle::Mle>().GetMeshLocalEid(), static_cast<uint16_t>(0x1010 + i));
+        nexus.AdvanceTime(500);
+    }
+
+#if OPENTHREAD_CONFIG_MULTI_RADIO
+    VerifyOrQuit(getTrelPref(*neighbor) == 255);
+#endif
+    VerifyOrQuit(neighbor->GetLinkFailures() == 0);
+
+    // Trigger synchronous `kErrorAbort` failures on TREL, then re-enable TREL
+    // before `kAckWaitWindow` expires.
+    leader.Get<ot::Trel::Interface>().SetEnabled(false, ot::Trel::Interface::kRequesterUser);
+
+#if OPENTHREAD_CONFIG_MULTI_RADIO
+    leader.SendEchoRequest(router.Get<Mle::Mle>().GetMeshLocalEid(), 0x1020);
+    nexus.AdvanceTime(10);
+#else
+    for (uint16_t i = 0; i < 4; i++)
+    {
+        leader.SendEchoRequest(router.Get<Mle::Mle>().GetMeshLocalEid(), static_cast<uint16_t>(0x1020 + i));
+        nexus.AdvanceTime(10);
+    }
+#endif
+
+    leader.Get<ot::Trel::Interface>().SetEnabled(true, ot::Trel::Interface::kRequesterUser);
+
+    for (uint16_t i = 0; (i < 50) && (leader.Get<ot::Trel::PeerTable>().GetNumberOfPeers() == 0); i++)
+    {
+        nexus.AdvanceTime(10);
+    }
+
+    VerifyOrQuit(leader.Get<ot::Trel::PeerTable>().GetNumberOfPeers() == 1);
+
+    // Drive a real unicast TREL transmission + TREL ACK from `leader` to `router`
+    // while any leaked pending ACKs would still be in-flight.
+    txPacketsBefore = leader.mTrel.mCounters.mTxPackets;
+
+#if OPENTHREAD_CONFIG_MULTI_RADIO
+    for (uint16_t i = 0; i < 3; i++)
+    {
+        router.SendEchoRequest(leader.Get<Mle::Mle>().GetMeshLocalEid(), static_cast<uint16_t>(0x1030 + i));
+        nexus.AdvanceTime(20);
+    }
+#else
+    leader.SendEchoRequest(router.Get<Mle::Mle>().GetMeshLocalEid(), 0x1030);
+    nexus.AdvanceTime(100);
+#endif
+
+    VerifyOrQuit(leader.mTrel.mCounters.mTxPackets > txPacketsBefore);
+    VerifyOrQuit(neighbor->IsStateValid());
+    VerifyOrQuit(neighbor->GetLinkFailures() == 0);
+#if OPENTHREAD_CONFIG_MULTI_RADIO
+    VerifyOrQuit(getTrelPref(*neighbor) == 255);
+#endif
+}
+
 #endif // OPENTHREAD_CONFIG_RADIO_LINK_TREL_ENABLE
 
 } // namespace Nexus
@@ -1169,6 +1328,7 @@ int main(void)
 #endif
     ot::Nexus::TestTrelFilterBroadcastPendingAck();
 #endif
+    ot::Nexus::TestTrelSendAbortPendingAcks();
     printf("All tests passed\n");
 #else
     printf("TREL is not enabled - test skipped\n");

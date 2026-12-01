@@ -206,7 +206,21 @@ void Link::BeginTransmit(void)
 
     LogDebg("BeginTransmit() [%s] plen:%d", txPacket.GetHeader().ToString().AsCString(), txPacket.GetPayloadLength());
 
-    VerifyOrExit(mInterface.Send(txPacket, isDiscovery) == kErrorNone, InvokeSendDone(kErrorAbort));
+    if (mInterface.Send(txPacket, isDiscovery) != kErrorNone)
+    {
+        if (neighbor == nullptr)
+        {
+            mTxPacketNumber--;
+        }
+        else
+        {
+            neighbor->mTrelTxPacketNumber--;
+            neighbor->mTrelCurrentPendingAcks--;
+        }
+
+        InvokeSendDone(kErrorAbort);
+        ExitNow();
+    }
 
     if (txFrameInfo.mIsAckRequest)
     {
