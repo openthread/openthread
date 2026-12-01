@@ -1686,11 +1686,24 @@ private:
 
     //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 
+    struct AnnounceInfo
+    {
+        Ip6::Address mDestination;
+        uint8_t      mChannel;
+        AnnounceMode mMode;
+#if OPENTHREAD_CONFIG_MULTI_RADIO
+        Radio::Type mRadioType;
+#endif
+    };
+
     struct ChildUpdateResponseInfo
     {
         TlvList      mTlvList;     // The TLVs to include in the Child Update Response.
         RxChallenge  mChallenge;   // The received challenge from the Child Update Request (can be empty if none).
         Ip6::Address mDestination; // The destination address.
+#if OPENTHREAD_CONFIG_MULTI_RADIO
+        Radio::Type mRadioType; // The radio link on which the Child Update Request was received.
+#endif
     };
 
 #if OPENTHREAD_FTD
@@ -1709,6 +1722,9 @@ private:
         RxChallenge     mRxChallenge;      // The challenge in Link Request.
         uint16_t        mRloc16;           // The neighbor/router RLOC16.
         uint8_t         mLinkMargin;       // Link margin of the received Link Request.
+#if OPENTHREAD_CONFIG_MULTI_RADIO
+        Radio::Type mRadioType; // The radio link on which the Link Request was received.
+#endif
     };
 #endif
 
@@ -2370,7 +2386,7 @@ private:
     Error      HandleLeaderData(RxInfo &aRxInfo);
     uint32_t   GetAttachStartDelay(void) const;
     void       SendAnnounce(uint8_t aChannel, AnnounceMode aMode);
-    void       SendAnnounce(uint8_t aChannel, const Ip6::Address &aDestination, AnnounceMode aMode = kNormalAnnounce);
+    void       SendAnnounce(const AnnounceInfo &aInfo);
     bool       IsNetworkDataNewer(const LeaderData &aLeaderData);
     bool       HasUnregisteredAddress(void) const;
     bool       ShouldRegisterUnicastAddrWithParent(const Ip6::Netif::UnicastAddress &aUnicastAddress) const;
