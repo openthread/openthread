@@ -291,8 +291,6 @@ int QuicTransport::VerifyPeer(int aPreverifyOk, X509_STORE_CTX *aStoreCtx)
     QuicTransport          *transport;
     ngtcp2_crypto_conn_ref *connRef;
     X509                   *cert;
-    unsigned char          *der = nullptr;
-    int                     derLength;
     uint8_t                 digest[EVP_MAX_MD_SIZE];
     unsigned int            digestLength = 0;
 
@@ -307,11 +305,10 @@ int QuicTransport::VerifyPeer(int aPreverifyOk, X509_STORE_CTX *aStoreCtx)
     ssl       = static_cast<SSL *>(X509_STORE_CTX_get_ex_data(aStoreCtx, SSL_get_ex_data_X509_STORE_CTX_idx()));
     transport = static_cast<QuicTransport *>(SSL_CTX_get_app_data(SSL_get_SSL_CTX(ssl)));
     cert      = X509_STORE_CTX_get_current_cert(aStoreCtx);
-    derLength = (cert != nullptr) ? i2d_X509(cert, &der) : -1;
 
-    if (derLength > 0 &&
-        EVP_Digest(der, static_cast<size_t>(derLength), digest, &digestLength, EVP_sha256(), nullptr) == 1 &&
-        digestLength == kPinSize && memcmp(digest, transport->mPeerPin, kPinSize) == 0)
+    // X509_digest() hashes the certificate's DER encoding, which is what the pin is computed over.
+    if (cert != nullptr && X509_digest(cert, EVP_sha256(), digest, &digestLength) == 1 && digestLength == kPinSize &&
+        memcmp(digest, transport->mPeerPin, kPinSize) == 0)
     {
         ok = 1;
     }
@@ -323,7 +320,6 @@ int QuicTransport::VerifyPeer(int aPreverifyOk, X509_STORE_CTX *aStoreCtx)
     }
 
 exit:
-    OPENSSL_free(der);
     return ok;
 }
 

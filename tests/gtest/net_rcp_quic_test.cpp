@@ -90,16 +90,14 @@ struct KeyPair
 
 KeyPair MakeKeyPair(const std::string &aDir, const char *aName)
 {
-    KeyPair        pair;
-    EVP_PKEY      *key  = EVP_EC_gen("P-256");
-    X509          *cert = X509_new();
-    X509_NAME     *name;
-    FILE          *file;
-    unsigned char *der = nullptr;
-    int            derLength;
-    uint8_t        digest[32];
-    unsigned int   digestLength = 0;
-    char           hex[65];
+    KeyPair      pair;
+    EVP_PKEY    *key  = EVP_EC_gen("P-256");
+    X509        *cert = X509_new();
+    X509_NAME   *name;
+    FILE        *file;
+    uint8_t      digest[32];
+    unsigned int digestLength = 0;
+    char         hex[65];
 
     X509_set_version(cert, 2);
     ASN1_INTEGER_set(X509_get_serialNumber(cert), 1);
@@ -122,8 +120,7 @@ KeyPair MakeKeyPair(const std::string &aDir, const char *aName)
     PEM_write_PrivateKey(file, key, nullptr, nullptr, 0, nullptr, nullptr);
     fclose(file);
 
-    derLength = i2d_X509(cert, &der);
-    EVP_Digest(der, static_cast<size_t>(derLength), digest, &digestLength, EVP_sha256(), nullptr);
+    EXPECT_EQ(X509_digest(cert, EVP_sha256(), digest, &digestLength), 1);
 
     for (unsigned int i = 0; i < digestLength; i++)
     {
@@ -132,7 +129,6 @@ KeyPair MakeKeyPair(const std::string &aDir, const char *aName)
 
     pair.mPin = hex;
 
-    OPENSSL_free(der);
     X509_free(cert);
     EVP_PKEY_free(key);
 
