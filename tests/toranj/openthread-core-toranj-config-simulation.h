@@ -144,11 +144,15 @@
 
 #define OPENTHREAD_CONFIG_TD_KEY_LIST_USE_HEAP_ENABLE 1
 
+#define OPENTHREAD_CONFIG_TD_PEER_LIST_USE_HEAP_ENABLE 1
+
 #else
 //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 // Alternate config
 
 #define OPENTHREAD_CONFIG_TD_KEY_LIST_USE_HEAP_ENABLE 0
+
+#define OPENTHREAD_CONFIG_TD_PEER_LIST_USE_HEAP_ENABLE 0
 
 #endif
 //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
