@@ -663,6 +663,16 @@ tcplp_input(struct ip6_hdr* ip6, struct tcphdr* th, otMessage* msg, struct tcpcb
 		 */
 
 		/*
+		 * Ignore any incoming RST on a listen socket (RFC 9293 Section 3.10.7.2).
+		 */
+		if (thflags & TH_RST) {
+			tcplp_sys_log("%s; %s: Listen socket: "
+			    "RST received, segment ignored",
+			    "<addrs go here>", __func__);
+			goto dropunlock;
+		}
+
+		/*
 		 * We can't do anything without SYN.
 		 */
 		if ((thflags & TH_SYN) == 0) {
@@ -2543,7 +2553,7 @@ step6:
 	 */
 	tfo_syn = ((tp->t_state == TCPS_SYN_RECEIVED) &&
 		   IS_FASTOPEN(tp->t_flags));
-	if ((tlen || (thflags & TH_FIN) || tfo_syn) &&
+	if ((tlen || (thflags & TH_FIN) || (tfo_syn && th->th_seq == tp->rcv_nxt)) &&
 	    TCPS_HAVERCVDFIN(tp->t_state) == 0) {
 		tcp_seq save_start = th->th_seq;
 		/*
@@ -2580,7 +2590,7 @@ step6:
 			else
 				tp->t_flags |= TF_ACKNOW;
 			tp->rcv_nxt += tlen;
-			thflags = th->th_flags & TH_FIN;
+			thflags &= TH_FIN;
 
 			/*
 			 * samkumar: I replaced the code that used to be here (which would
@@ -2629,6 +2639,9 @@ step6:
 			 * m_adj() doesn't actually frees any mbufs
 			 * when trimming from the head.
 			 */
+			if ((thflags & TH_FIN) == 0) {
+				th->th_flags &= ~TH_FIN;
+			}
 			thflags = tcp_reass(tp, th, &tlen, msg, otMessageGetOffset(msg) + drop_hdrlen, sig);
 			tp->t_flags |= TF_ACKNOW;
 		}
