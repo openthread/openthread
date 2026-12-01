@@ -87,6 +87,34 @@ static Ip6::Address ComposePrefixAloc(Node &aNode, const char *aPrefixString, bo
     return aloc;
 }
 
+struct ChildAttachContext
+{
+    Node               *mBr;
+    const Ip6::Address *mServiceAloc;
+    const Ip6::Address *mDhcpAloc;
+    const Ip6::Address *mNdAloc;
+    uint16_t            mRouterRloc16;
+    bool                mObservedChild;
+};
+
+static void HandleBrStateChanged(otChangedFlags aFlags, void *aContext)
+{
+    ChildAttachContext &context = *static_cast<ChildAttachContext *>(aContext);
+
+    VerifyOrExit((aFlags & (kEventThreadRoleChanged | kEventThreadNetdataChanged | kEventThreadRlocAdded |
+                            kEventIp6AddressAdded)) != 0);
+    VerifyOrExit(context.mBr->Get<Mle::Mle>().IsChild());
+
+    context.mObservedChild = true;
+    VerifyOrQuit(context.mBr->Get<Mle::Mle>().GetRloc16() != context.mRouterRloc16);
+    VerifyOrQuit(!context.mBr->Get<ThreadNetif>().HasUnicastAddress(*context.mServiceAloc));
+    VerifyOrQuit(!context.mBr->Get<ThreadNetif>().HasUnicastAddress(*context.mDhcpAloc));
+    VerifyOrQuit(!context.mBr->Get<ThreadNetif>().HasUnicastAddress(*context.mNdAloc));
+
+exit:
+    return;
+}
+
 void TestAlocRestoredAfterRouterBriefDetach(void)
 {
     /**
@@ -115,6 +143,7 @@ void TestAlocRestoredAfterRouterBriefDetach(void)
     uint16_t                 brRouterRloc16;
     uint8_t                  netDataVersionBeforeDetach;
     uint8_t                  netDataVersionBeforeUpgrade;
+    ChildAttachContext       childContext;
 
     leader.SetName("LEADER");
     br.SetName("BR");
@@ -181,28 +210,27 @@ void TestAlocRestoredAfterRouterBriefDetach(void)
     Log("---------------------------------------------------------------------------------------");
     Log("Step 4: Reconnect BR so it attaches as Child and then upgrades reclaiming its RLOC16");
 
-    AllowLinkBetween(leader, br);
-
-    for (uint32_t i = 0; (i < kMaxWaitSteps) && !br.Get<Mle::Mle>().IsChild(); i++)
-    {
-        nexus.AdvanceTime(kWaitStepMs);
-    }
-
-    VerifyOrQuit(br.Get<Mle::Mle>().IsChild());
-    VerifyOrQuit(br.Get<Mle::Mle>().GetRloc16() != brRouterRloc16);
-
-    nexus.AdvanceTime(kWaitStepMs);
-    VerifyOrQuit(!br.Get<ThreadNetif>().HasUnicastAddress(serviceAloc));
-    VerifyOrQuit(!br.Get<ThreadNetif>().HasUnicastAddress(dhcpAloc));
-    VerifyOrQuit(!br.Get<ThreadNetif>().HasUnicastAddress(ndAloc));
+    ClearAllBytes(childContext);
+    childContext.mBr           = &br;
+    childContext.mServiceAloc  = &serviceAloc;
+    childContext.mDhcpAloc     = &dhcpAloc;
+    childContext.mNdAloc       = &ndAloc;
+    childContext.mRouterRloc16 = brRouterRloc16;
 
     netDataVersionBeforeUpgrade = leader.Get<NetworkData::Leader>().GetVersion(NetworkData::kFullSet);
+
+    SuccessOrQuit(br.Get<Notifier>().RegisterCallback(HandleBrStateChanged, &childContext));
+
+    AllowLinkBetween(leader, br);
 
     for (uint32_t i = 0; (i < kMaxWaitSteps) && !br.Get<Mle::Mle>().IsRouter(); i++)
     {
         nexus.AdvanceTime(kWaitStepMs);
     }
 
+    br.Get<Notifier>().RemoveCallback(HandleBrStateChanged, &childContext);
+
+    VerifyOrQuit(childContext.mObservedChild);
     VerifyOrQuit(br.Get<Mle::Mle>().IsRouter());
     VerifyOrQuit(br.Get<Mle::Mle>().GetRloc16() == brRouterRloc16);
 
