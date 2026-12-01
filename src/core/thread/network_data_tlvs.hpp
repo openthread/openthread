@@ -1150,13 +1150,6 @@ public:
      */
     uint8_t GetContextId(void) const { return mFlags & kContextIdMask; }
 
-    /**
-     * Returns the Context Length value.
-     *
-     * @returns The Context Length value.
-     */
-    uint8_t GetContextLength(void) const { return mContextLength; }
-
 private:
     static constexpr uint8_t kCompressFlag    = 1 << 4;
     static constexpr uint8_t kContextIdOffset = 0;
