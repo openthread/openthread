@@ -208,7 +208,7 @@ void RunTest6_3_1(Topology aTopology, const char *aJsonFile)
         /** Send multiple pings to parent to trigger parent loss detection. */
         for (int i = 0; i < 5; i++)
         {
-            dut.SendEchoRequest(router1.Get<Mle::Mle>().GetLinkLocalAddress(), kNudgeEchoIdentifier);
+            dut.SendEchoRequest(router1.Get<ThreadNetif>().GetLinkLocalAddress(), kNudgeEchoIdentifier);
             nexus.AdvanceTime(1000);
         }
     }
@@ -263,7 +263,8 @@ void RunTest6_3_1(Topology aTopology, const char *aJsonFile)
      * - Pass Criteria:
      *   - The DUT MUST respond with ICMPv6 Echo Reply.
      */
-    nexus.SendAndVerifyEchoRequest(leader, dut.Get<Mle::Mle>().GetLinkLocalAddress(), 0, kEchoHopLimit, kEchoTimeout);
+    nexus.SendAndVerifyEchoRequest(leader, dut.Get<ThreadNetif>().GetLinkLocalAddress(), 0, kEchoHopLimit,
+                                   kEchoTimeout);
 
     nexus.SaveTestInfo(aJsonFile);
 }

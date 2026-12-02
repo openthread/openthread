@@ -41,6 +41,36 @@ ThreadNetif::ThreadNetif(Instance &aInstance)
     : Netif(aInstance)
     , mIsUp(false)
 {
+    mLinkLocalAddress.InitAsThreadOrigin();
+}
+
+void ThreadNetif::AfterInit(void)
+{
+    Mac::ExtAddress extAddress;
+
+    extAddress.GenerateRandom();
+    Get<Mac::Mac>().SetExtAddress(extAddress);
+    mLinkLocalAddress.GetAddress().InitAsLinkLocalAddress(extAddress);
+}
+
+void ThreadNetif::SetExtAddress(const Mac::ExtAddress &aExtAddress)
+{
+    VerifyOrExit(Get<Mac::Mac>().GetExtAddress() != aExtAddress);
+
+    Get<Mac::Mac>().SetExtAddress(aExtAddress);
+
+    RemoveUnicastAddress(mLinkLocalAddress);
+    mLinkLocalAddress.GetAddress().GetIid().InitFromExtAddress(aExtAddress);
+
+    if (mIsUp)
+    {
+        AddUnicastAddress(mLinkLocalAddress);
+    }
+
+    Get<Notifier>().Signal(kEventThreadLinkLocalAddrChanged);
+
+exit:
+    return;
 }
 
 void ThreadNetif::Up(void)
@@ -57,6 +87,7 @@ void ThreadNetif::Up(void)
     mIsUp = true;
 
     SubscribeAllNodesMulticast();
+    AddUnicastAddress(mLinkLocalAddress);
     IgnoreError(Get<Mle::Mle>().Enable());
     IgnoreError(Get<Tmf::Agent>().Start());
 #if OPENTHREAD_CONFIG_DNSSD_SERVER_ENABLE
@@ -89,6 +120,7 @@ void ThreadNetif::Down(void)
 #endif
     IgnoreError(Get<Tmf::Agent>().Stop());
     IgnoreError(Get<Mle::Mle>().Disable());
+    RemoveUnicastAddress(mLinkLocalAddress);
     RemoveAllExternalUnicastAddresses();
     UnsubscribeAllExternalMulticastAddresses();
     UnsubscribeAllRoutersMulticast();

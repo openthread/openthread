@@ -171,7 +171,7 @@ exit:
 
 const otIp6Address *otThreadGetLinkLocalIp6Address(otInstance *aInstance)
 {
-    return &AsCoreType(aInstance).Get<Mle::Mle>().GetLinkLocalAddress();
+    return &AsCoreType(aInstance).Get<ThreadNetif>().GetLinkLocalAddress();
 }
 
 const otIp6Address *otThreadGetLinkLocalAllThreadNodesMulticastAddress(otInstance *aInstance)

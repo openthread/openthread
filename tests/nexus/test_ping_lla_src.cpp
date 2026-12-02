@@ -76,7 +76,7 @@ void TestPingLlaSrc(void)
     VerifyOrQuit(router3.Get<Mle::Mle>().IsRouter());
 
     Ip6::Address router1Mleid     = router1.Get<Mle::Mle>().GetMeshLocalEid();
-    Ip6::Address router2LinkLocal = router2.Get<Mle::Mle>().GetLinkLocalAddress();
+    Ip6::Address router2LinkLocal = router2.Get<ThreadNetif>().GetLinkLocalAddress();
     Ip6::Address router3Mleid     = router3.Get<Mle::Mle>().GetMeshLocalEid();
 
     Log("---------------------------------------------------------------------------------------");

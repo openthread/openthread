@@ -103,7 +103,7 @@ void Test5_1_6(void)
      * - Pass Criteria:
      *   - The DUT MUST respond with an ICMPv6 Echo Reply
      */
-    nexus.SendAndVerifyEchoRequest(leader, router.Get<Mle::Mle>().GetLinkLocalAddress());
+    nexus.SendAndVerifyEchoRequest(leader, router.Get<ThreadNetif>().GetLinkLocalAddress());
 
     Log("---------------------------------------------------------------------------------------");
     Log("Step 2: Harness instructs the Leader to remove the Router ID of Router_1 (the DUT)");
@@ -139,7 +139,7 @@ void Test5_1_6(void)
      * - Pass Criteria:
      *   - The DUT MUST respond with an ICMPv6 Echo Reply
      */
-    nexus.SendAndVerifyEchoRequest(leader, router.Get<Mle::Mle>().GetLinkLocalAddress());
+    nexus.SendAndVerifyEchoRequest(leader, router.Get<ThreadNetif>().GetLinkLocalAddress());
 
     nexus.SaveTestInfo("test_1_1_5_1_6.json");
 }

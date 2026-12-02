@@ -205,10 +205,85 @@ void TestNetifMulticastAddresses(void)
     }
 }
 
+static void HandleStateChanged(otChangedFlags aFlags, void *aContext)
+{
+    if (aFlags & OT_CHANGED_THREAD_LL_ADDR)
+    {
+        (*static_cast<uint32_t *>(aContext))++;
+    }
+}
+
+void TestThreadNetifLinkLocalAddress(void)
+{
+    static const uint8_t kExtAddr1[] = {0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17};
+    static const uint8_t kExtAddr2[] = {0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27};
+
+    Instance       *instance     = testInitInstance();
+    uint32_t        changedCount = 0;
+    Mac::ExtAddress extAddr1;
+    Mac::ExtAddress extAddr2;
+    Ip6::Address    expected1;
+    Ip6::Address    expected2;
+    Ip6::Address    initialExpected;
+
+    VerifyOrQuit(instance != nullptr);
+
+    {
+        ThreadNetif &netif = instance->Get<ThreadNetif>();
+
+        extAddr1.Set(kExtAddr1);
+        extAddr2.Set(kExtAddr2);
+        expected1.InitAsLinkLocalAddress(extAddr1);
+        expected2.InitAsLinkLocalAddress(extAddr2);
+        initialExpected.InitAsLinkLocalAddress(instance->Get<Mac::Mac>().GetExtAddress());
+
+        instance->Get<Tasklet::Scheduler>().ProcessQueuedTasklets();
+        SuccessOrQuit(instance->Get<Notifier>().RegisterCallback(HandleStateChanged, &changedCount));
+
+        VerifyOrQuit(!netif.IsUp());
+        VerifyOrQuit(netif.GetLinkLocalAddress() == initialExpected);
+        VerifyOrQuit(!netif.HasUnicastAddress(initialExpected));
+
+        netif.SetExtAddress(extAddr1);
+        instance->Get<Tasklet::Scheduler>().ProcessQueuedTasklets();
+        VerifyOrQuit(instance->Get<Mac::Mac>().GetExtAddress() == extAddr1);
+        VerifyOrQuit(netif.GetLinkLocalAddress() == expected1);
+        VerifyOrQuit(!netif.HasUnicastAddress(expected1));
+        VerifyOrQuit(changedCount == 1);
+
+        netif.SetExtAddress(extAddr1);
+        instance->Get<Tasklet::Scheduler>().ProcessQueuedTasklets();
+        VerifyOrQuit(changedCount == 1);
+
+        netif.Up();
+        instance->Get<Tasklet::Scheduler>().ProcessQueuedTasklets();
+        VerifyOrQuit(netif.HasUnicastAddress(expected1));
+        VerifyOrQuit(changedCount == 1);
+
+        netif.SetExtAddress(extAddr2);
+        instance->Get<Tasklet::Scheduler>().ProcessQueuedTasklets();
+        VerifyOrQuit(instance->Get<Mac::Mac>().GetExtAddress() == extAddr2);
+        VerifyOrQuit(netif.GetLinkLocalAddress() == expected2);
+        VerifyOrQuit(!netif.HasUnicastAddress(expected1));
+        VerifyOrQuit(netif.HasUnicastAddress(expected2));
+        VerifyOrQuit(changedCount == 2);
+
+        netif.Down();
+        instance->Get<Tasklet::Scheduler>().ProcessQueuedTasklets();
+        VerifyOrQuit(!netif.HasUnicastAddress(expected2));
+        VerifyOrQuit(netif.GetLinkLocalAddress() == expected2);
+        VerifyOrQuit(changedCount == 2);
+    }
+
+    testFreeInstance(instance);
+    printf("TestThreadNetifLinkLocalAddress passed\n");
+}
+
 } // namespace ot
 
 int main(void)
 {
+    ot::TestThreadNetifLinkLocalAddress();
     ot::TestNetifMulticastAddresses();
     printf("All tests passed\n");
     return 0;

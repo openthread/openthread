@@ -163,11 +163,11 @@ void Test1_2_LP_7_2_1(void)
         static const uint8_t kSsedAddr[]   = {0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x8a};
 
         addr.Set(kLeaderAddr);
-        leader.Get<Mac::Mac>().SetExtAddress(addr);
+        leader.Get<ThreadNetif>().SetExtAddress(addr);
         addr.Set(kSedAddr);
-        sed1.Get<Mac::Mac>().SetExtAddress(addr);
+        sed1.Get<ThreadNetif>().SetExtAddress(addr);
         addr.Set(kSsedAddr);
-        ssed1.Get<Mac::Mac>().SetExtAddress(addr);
+        ssed1.Get<ThreadNetif>().SetExtAddress(addr);
     }
 
     nexus.AdvanceTime(0);
@@ -222,8 +222,8 @@ void Test1_2_LP_7_2_1(void)
      *   - 3.2: The DUT MUST send an ICMPv6 Echo Reply to SSED_1.
      */
     Log("Step 3: Harness verifies connectivity.");
-    nexus.SendAndVerifyEchoRequest(sed1, leader.Get<Mle::Mle>().GetLinkLocalAddress(), 0, 64, kEchoTimeout);
-    nexus.SendAndVerifyEchoRequest(ssed1, leader.Get<Mle::Mle>().GetLinkLocalAddress(), 0, 64, kEchoTimeout);
+    nexus.SendAndVerifyEchoRequest(sed1, leader.Get<ThreadNetif>().GetLinkLocalAddress(), 0, 64, kEchoTimeout);
+    nexus.SendAndVerifyEchoRequest(ssed1, leader.Get<ThreadNetif>().GetLinkLocalAddress(), 0, 64, kEchoTimeout);
     nexus.AdvanceTime(kStabilizationTime);
 
     /**
@@ -257,7 +257,7 @@ void Test1_2_LP_7_2_1(void)
         sMgmtResponseReceived = false;
 
         SuccessOrQuit(sed1.Get<LinkMetrics::Initiator>().SendMgmtRequestForwardTrackingSeries(
-            leader.Get<Mle::Mle>().GetLinkLocalAddress(), kSeriesId4, flags, &metrics));
+            leader.Get<ThreadNetif>().GetLinkLocalAddress(), kSeriesId4, flags, &metrics));
     }
     nexus.AdvanceTime(kSedPollPeriod);
 
@@ -296,8 +296,8 @@ void Test1_2_LP_7_2_1(void)
         sed1.Get<LinkMetrics::Initiator>().SetReportCallback(HandleReport, nullptr);
         sReportReceived = false;
 
-        SuccessOrQuit(sed1.Get<LinkMetrics::Initiator>().Query(leader.Get<Mle::Mle>().GetLinkLocalAddress(), kSeriesId4,
-                                                               nullptr));
+        SuccessOrQuit(sed1.Get<LinkMetrics::Initiator>().Query(leader.Get<ThreadNetif>().GetLinkLocalAddress(),
+                                                               kSeriesId4, nullptr));
     }
     nexus.AdvanceTime(kSedPollPeriod);
 
@@ -340,7 +340,7 @@ void Test1_2_LP_7_2_1(void)
         sMgmtResponseReceived = false;
 
         SuccessOrQuit(sed1.Get<LinkMetrics::Initiator>().SendMgmtRequestForwardTrackingSeries(
-            leader.Get<Mle::Mle>().GetLinkLocalAddress(), kSeriesId4, flags, nullptr));
+            leader.Get<ThreadNetif>().GetLinkLocalAddress(), kSeriesId4, flags, nullptr));
     }
     nexus.AdvanceTime(kSedPollPeriod);
 
@@ -386,7 +386,7 @@ void Test1_2_LP_7_2_1(void)
         sMgmtResponseReceived = false;
 
         SuccessOrQuit(sed1.Get<LinkMetrics::Initiator>().SendMgmtRequestForwardTrackingSeries(
-            leader.Get<Mle::Mle>().GetLinkLocalAddress(), kSeriesId11, flags, &metrics));
+            leader.Get<ThreadNetif>().GetLinkLocalAddress(), kSeriesId11, flags, &metrics));
     }
     nexus.AdvanceTime(kSedPollPeriod);
 
@@ -424,7 +424,7 @@ void Test1_2_LP_7_2_1(void)
     {
         sReportReceived = false;
 
-        SuccessOrQuit(sed1.Get<LinkMetrics::Initiator>().Query(leader.Get<Mle::Mle>().GetLinkLocalAddress(),
+        SuccessOrQuit(sed1.Get<LinkMetrics::Initiator>().Query(leader.Get<ThreadNetif>().GetLinkLocalAddress(),
                                                                kSeriesId11, nullptr));
     }
     nexus.AdvanceTime(kSedPollPeriod);
@@ -478,7 +478,7 @@ void Test1_2_LP_7_2_1(void)
         sMgmtResponseReceived = false;
 
         SuccessOrQuit(ssed1.Get<LinkMetrics::Initiator>().SendMgmtRequestForwardTrackingSeries(
-            leader.Get<Mle::Mle>().GetLinkLocalAddress(), kSeriesId16, flags, &metrics));
+            leader.Get<ThreadNetif>().GetLinkLocalAddress(), kSeriesId16, flags, &metrics));
     }
     nexus.AdvanceTime(kSedPollPeriod);
 
@@ -502,7 +502,7 @@ void Test1_2_LP_7_2_1(void)
     Log("Step 18: SSED_1 sends MAC Data packets every 1 second for 30 seconds.");
     for (uint32_t i = 0; i < kWaitTime / kSsedDataInterval; i++)
     {
-        ssed1.SendEchoRequest(leader.Get<Mle::Mle>().GetLinkLocalAddress(), 0);
+        ssed1.SendEchoRequest(leader.Get<ThreadNetif>().GetLinkLocalAddress(), 0);
         nexus.AdvanceTime(kSsedDataInterval);
     }
 
@@ -521,7 +521,7 @@ void Test1_2_LP_7_2_1(void)
         ssed1.Get<LinkMetrics::Initiator>().SetReportCallback(HandleReport, nullptr);
         sReportReceived = false;
 
-        SuccessOrQuit(ssed1.Get<LinkMetrics::Initiator>().Query(leader.Get<Mle::Mle>().GetLinkLocalAddress(),
+        SuccessOrQuit(ssed1.Get<LinkMetrics::Initiator>().Query(leader.Get<ThreadNetif>().GetLinkLocalAddress(),
                                                                 kSeriesId16, nullptr));
     }
     nexus.AdvanceTime(kSedPollPeriod);
@@ -563,7 +563,7 @@ void Test1_2_LP_7_2_1(void)
 
         flags.SetFrom(kSeriesFlagsClear);
         SuccessOrQuit(ssed1.Get<LinkMetrics::Initiator>().SendMgmtRequestForwardTrackingSeries(
-            leader.Get<Mle::Mle>().GetLinkLocalAddress(), kSeriesId16, flags, nullptr));
+            leader.Get<ThreadNetif>().GetLinkLocalAddress(), kSeriesId16, flags, nullptr));
     }
     nexus.AdvanceTime(kSedPollPeriod);
 
@@ -594,7 +594,7 @@ void Test1_2_LP_7_2_1(void)
     {
         sReportReceived = false;
 
-        SuccessOrQuit(ssed1.Get<LinkMetrics::Initiator>().Query(leader.Get<Mle::Mle>().GetLinkLocalAddress(),
+        SuccessOrQuit(ssed1.Get<LinkMetrics::Initiator>().Query(leader.Get<ThreadNetif>().GetLinkLocalAddress(),
                                                                 kSeriesId16, nullptr));
     }
     nexus.AdvanceTime(kSedPollPeriod);

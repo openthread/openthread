@@ -271,7 +271,7 @@ void Agent::PrepareMessageInfo(Ip6::MessageInfo &aMessageInfo) const
 
     aMessageInfo.SetPeerPort(kUdpPort);
     aMessageInfo.SetSockAddr(aMessageInfo.GetPeerAddr().IsLinkLocalUnicastOrMulticast()
-                                 ? Get<Mle::Mle>().GetLinkLocalAddress()
+                                 ? Get<ThreadNetif>().GetLinkLocalAddress()
                                  : Get<Mle::Mle>().GetMeshLocalRloc());
 }
 

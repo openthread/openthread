@@ -96,10 +96,6 @@ Mac::Mac(Instance &aInstance)
     , mTxError(kErrorNone)
 #endif
 {
-    ExtAddress randomExtAddress;
-
-    randomExtAddress.GenerateRandom();
-
     mCcaSuccessRateTracker.Clear();
     ResetCounters();
 
@@ -112,7 +108,6 @@ Mac::Mac(Instance &aInstance)
     mLinks.Enable();
 
     mLinks.SetPanId(GetPanId());
-    SetExtAddress(randomExtAddress);
     SetShortAddress(GetShortAddress());
 #if OPENTHREAD_FTD
     SetAlternateShortAddress(kShortAddrInvalid);

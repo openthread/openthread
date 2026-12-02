@@ -205,7 +205,7 @@ void RunTest6_5_1(Topology aTopology, const char *aJsonFile)
      */
     Log("Step 6: Leader");
 
-    nexus.SendAndVerifyEchoRequest(leader, dut.Get<Mle::Mle>().GetLinkLocalAddress(), 0, 64, kEchoTimeout);
+    nexus.SendAndVerifyEchoRequest(leader, dut.Get<ThreadNetif>().GetLinkLocalAddress(), 0, 64, kEchoTimeout);
 
     nexus.SaveTestInfo(aJsonFile);
 }

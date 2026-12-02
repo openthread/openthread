@@ -465,6 +465,7 @@ void Instance::AfterInit(void)
 
     Get<KeyManager>().Init();
     Get<Mac::Mac>().Init();
+    Get<ThreadNetif>().AfterInit();
 
     // Restore datasets and network information
 

@@ -373,22 +373,6 @@ public:
 #endif
 
     /**
-     * Returns a reference to the Thread link-local address.
-     *
-     * The Thread link local address is derived using IEEE802.15.4 Extended Address as Interface Identifier.
-     *
-     * @returns A reference to the Thread link local address.
-     */
-    const Ip6::Address &GetLinkLocalAddress(void) const { return mLinkLocalAddress.GetAddress(); }
-
-    /**
-     * Updates the link local address.
-     *
-     * Call this method when the IEEE 802.15.4 Extended Address has changed.
-     */
-    void UpdateLinkLocalAddress(void);
-
-    /**
      * Returns a reference to the link-local all Thread nodes multicast address.
      *
      * @returns A reference to the link-local all Thread nodes multicast address.
@@ -2555,7 +2539,6 @@ private:
     ParentSearch mParentSearch;
 #endif
     Ip6::NetworkPrefix           mMeshLocalPrefix;
-    Ip6::Netif::UnicastAddress   mLinkLocalAddress;
     Ip6::Netif::UnicastAddress   mMeshLocalEid;
     Ip6::Netif::UnicastAddress   mMeshLocalRloc;
     Ip6::Netif::MulticastAddress mLinkLocalAllThreadNodes;

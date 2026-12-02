@@ -163,7 +163,7 @@ void RunTest6_4_1(Topology aTopology, const char *aJsonFile)
      * - Pass Criteria:
      *   - The DUT MUST respond with an ICMPv6 Echo Reply.
      */
-    nexus.SendAndVerifyEchoRequest(leader, dut.Get<Mle::Mle>().GetLinkLocalAddress(), kLargePayloadSize, kHopLimit,
+    nexus.SendAndVerifyEchoRequest(leader, dut.Get<ThreadNetif>().GetLinkLocalAddress(), kLargePayloadSize, kHopLimit,
                                    kEchoTimeout);
 
     Log("---------------------------------------------------------------------------------------");
@@ -176,7 +176,7 @@ void RunTest6_4_1(Topology aTopology, const char *aJsonFile)
      * - Pass Criteria:
      *   - The DUT MUST respond with an ICMPv6 Echo Reply.
      */
-    nexus.SendAndVerifyEchoRequest(leader, dut.Get<Mle::Mle>().GetLinkLocalAddress(), kSmallPayloadSize, kHopLimit,
+    nexus.SendAndVerifyEchoRequest(leader, dut.Get<ThreadNetif>().GetLinkLocalAddress(), kSmallPayloadSize, kHopLimit,
                                    kEchoTimeout);
 
     Log("---------------------------------------------------------------------------------------");

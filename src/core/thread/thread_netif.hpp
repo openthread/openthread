@@ -36,6 +36,7 @@
 
 #include "openthread-core-config.h"
 
+#include "mac/mac_types.hpp"
 #include "net/ip6_address.hpp"
 #include "net/netif.hpp"
 
@@ -52,6 +53,8 @@ namespace ot {
 
 class ThreadNetif : public Ip6::Netif
 {
+    friend class Instance;
+
 public:
     /**
      * Initializes the Thread network interface.
@@ -78,8 +81,31 @@ public:
      */
     bool IsUp(void) const { return mIsUp; }
 
+    /**
+     * Sets the IEEE 802.15.4 Extended Address.
+     *
+     * Updates the MAC Extended Address and the link-local address derived from it.
+     *
+     * @param[in]  aExtAddress  The IEEE 802.15.4 Extended Address.
+     */
+    void SetExtAddress(const Mac::ExtAddress &aExtAddress);
+
+    /**
+     * Returns the link-local address.
+     *
+     * The link-local address uses the IEEE 802.15.4 Extended Address as its Interface Identifier.
+     *
+     * @returns The link-local address.
+     */
+    const Ip6::Address &GetLinkLocalAddress(void) const { return mLinkLocalAddress.GetAddress(); }
+
 private:
-    bool mIsUp;
+    // Generates the initial random Extended Address and derives the link-local address. Called once from
+    // `Instance::AfterInit()` since `ThreadNetif` is constructed before `Mac`.
+    void AfterInit(void);
+
+    bool           mIsUp;
+    UnicastAddress mLinkLocalAddress;
 };
 
 /**

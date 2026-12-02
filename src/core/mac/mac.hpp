@@ -63,6 +63,7 @@
 namespace ot {
 
 class Neighbor;
+class ThreadNetif;
 
 /**
  * @addtogroup core-mac
@@ -94,6 +95,7 @@ typedef otEnergyScanResult EnergyScanResult;
 class Mac : public InstanceLocator, private NonCopyable
 {
     friend class ot::Instance;
+    friend class ot::ThreadNetif;
     friend class SubMac::Callbacks;
 #if OPENTHREAD_CONFIG_RADIO_LINK_TREL_ENABLE
     friend class ot::Trel::Link;
@@ -211,13 +213,6 @@ public:
      * @returns A pointer to the IEEE 802.15.4 Extended Address.
      */
     const ExtAddress &GetExtAddress(void) const { return mLinks.GetExtAddress(); }
-
-    /**
-     * Sets the IEEE 802.15.4 Extended Address.
-     *
-     * @param[in]  aExtAddress  A reference to the IEEE 802.15.4 Extended Address.
-     */
-    void SetExtAddress(const ExtAddress &aExtAddress) { mLinks.SetExtAddress(aExtAddress); }
 
     /**
      * Returns the IEEE 802.15.4 Short Address.
@@ -651,6 +646,9 @@ private:
         kStarting,
         kFinishing,
     };
+
+    // Accessed by `ThreadNetif`, which owns the public Extended Address API.
+    void SetExtAddress(const ExtAddress &aExtAddress) { mLinks.SetExtAddress(aExtAddress); }
 
     // Callbacks from `SubMac` or `Trel::Link`
     void HandleReceivedFrame(RxFrame::ParseInfo &aFrameInfo, Error aError);

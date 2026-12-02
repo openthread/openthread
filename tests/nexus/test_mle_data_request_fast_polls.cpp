@@ -111,7 +111,7 @@ static void SendLinkMetricsSingleProbe(Node &aSed, Node &aLeader)
     metrics.mLqi    = true;
     sReportReceived = false;
 
-    SuccessOrQuit(aSed.Get<LinkMetrics::Initiator>().Query(aLeader.Get<Mle::Mle>().GetLinkLocalAddress(),
+    SuccessOrQuit(aSed.Get<LinkMetrics::Initiator>().Query(aLeader.Get<ThreadNetif>().GetLinkLocalAddress(),
                                                            /* aSeriesId */ 0, &metrics));
 }
 

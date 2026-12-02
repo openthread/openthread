@@ -127,7 +127,7 @@ void Test5_5_1(void)
      *     between Link Requests sent before and after reset.
      */
     nexus.AdvanceTime(kStabilizationTime);
-    nexus.SendAndVerifyEchoRequest(router1, leader.Get<Mle::Mle>().GetLinkLocalAddress());
+    nexus.SendAndVerifyEchoRequest(router1, leader.Get<ThreadNetif>().GetLinkLocalAddress());
 
     Log("---------------------------------------------------------------------------------------");
     Log("Step 3: Leader");
@@ -204,7 +204,7 @@ void Test5_5_1(void)
      * - Pass Criteria:
      *   - For DUT = Router: Router_1 MUST respond with an ICMPv6 Echo Reply.
      */
-    nexus.SendAndVerifyEchoRequest(leader, router1.Get<Mle::Mle>().GetLinkLocalAddress());
+    nexus.SendAndVerifyEchoRequest(leader, router1.Get<ThreadNetif>().GetLinkLocalAddress());
 
     nexus.SaveTestInfo("test_1_1_5_5_1.json");
 }

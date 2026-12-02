@@ -109,9 +109,7 @@ otError otLinkSetExtendedAddress(otInstance *aInstance, const otExtAddress *aExt
 
     VerifyOrExit(instance.Get<Mle::Mle>().IsDisabled(), error = kErrorInvalidState);
 
-    instance.Get<Mac::Mac>().SetExtAddress(AsCoreType(aExtAddress));
-
-    instance.Get<Mle::Mle>().UpdateLinkLocalAddress();
+    instance.Get<ThreadNetif>().SetExtAddress(AsCoreType(aExtAddress));
 
 exit:
     return error;

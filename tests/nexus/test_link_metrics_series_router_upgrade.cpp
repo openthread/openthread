@@ -102,7 +102,7 @@ static void SendForwardTrackingSeries(Node &aInitiator, Node &aSubject, uint8_t 
     sMgmtResponseReceived = false;
 
     SuccessOrQuit(aInitiator.Get<LinkMetrics::Initiator>().SendMgmtRequestForwardTrackingSeries(
-        aSubject.Get<Mle::Mle>().GetLinkLocalAddress(), aSeriesId, flags,
+        aSubject.Get<ThreadNetif>().GetLinkLocalAddress(), aSeriesId, flags,
         (aFlags == kSeriesFlagsClear) ? nullptr : &metrics));
 
     Core::Get().AdvanceTime(kStabilizationTime);
@@ -115,7 +115,7 @@ static void QueryForwardTrackingSeries(Node &aInitiator, Node &aSubject, uint8_t
 {
     sReportReceived = false;
 
-    SuccessOrQuit(aInitiator.Get<LinkMetrics::Initiator>().Query(aSubject.Get<Mle::Mle>().GetLinkLocalAddress(),
+    SuccessOrQuit(aInitiator.Get<LinkMetrics::Initiator>().Query(aSubject.Get<ThreadNetif>().GetLinkLocalAddress(),
                                                                  aSeriesId, nullptr));
 
     Core::Get().AdvanceTime(kStabilizationTime);

@@ -263,7 +263,7 @@ void Test6_1_4(void)
      * - Pass Criteria:
      *   - The DUT MUST respond with ICMPv6 Echo Reply.
      */
-    nexus.SendAndVerifyEchoRequest(router3, dut.Get<Mle::Mle>().GetLinkLocalAddress(), 0, 64, kEchoTimeout);
+    nexus.SendAndVerifyEchoRequest(router3, dut.Get<ThreadNetif>().GetLinkLocalAddress(), 0, 64, kEchoTimeout);
 
     nexus.SaveTestInfo("test_1_1_6_1_4.json");
 }

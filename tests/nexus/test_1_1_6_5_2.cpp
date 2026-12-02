@@ -251,7 +251,7 @@ void RunTest_6_5_2(Topology aTopology, const char *aJsonFile)
      * - Pass Criteria:
      *   - The DUT MUST respond with ICMPv6 Echo Reply
      */
-    nexus.SendAndVerifyEchoRequest(leader, dut.Get<Mle::Mle>().GetLinkLocalAddress(), 0, 64, kEchoTimeout);
+    nexus.SendAndVerifyEchoRequest(leader, dut.Get<ThreadNetif>().GetLinkLocalAddress(), 0, 64, kEchoTimeout);
 
     nexus.SaveTestInfo(aJsonFile);
 }

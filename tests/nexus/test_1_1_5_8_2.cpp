@@ -128,7 +128,7 @@ void Test5_8_2(void)
      *     - Key ID Mode = 0x01 (1)
      *     - Key Index = 0x01 (1)
      */
-    nexus.SendAndVerifyEchoRequest(leader, router1.Get<Mle::Mle>().GetLinkLocalAddress());
+    nexus.SendAndVerifyEchoRequest(leader, router1.Get<ThreadNetif>().GetLinkLocalAddress());
 
     Log("---------------------------------------------------------------------------------------");
     Log("Step 4: Leader increments KeySequenceCounter by 1 to force a key switch");
@@ -154,7 +154,7 @@ void Test5_8_2(void)
      *     - Key ID Mode = 0x01 (1)
      *     - Key Index = 0x02 (2)
      */
-    nexus.SendAndVerifyEchoRequest(leader, router1.Get<Mle::Mle>().GetLinkLocalAddress());
+    nexus.SendAndVerifyEchoRequest(leader, router1.Get<ThreadNetif>().GetLinkLocalAddress());
 
     Log("---------------------------------------------------------------------------------------");
     Log("Step 6: Router_1 (DUT) automatically reflects the Key Index update in its Advertisements");
