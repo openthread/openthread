@@ -89,11 +89,14 @@ readonly RESULT_PATTERN=' (OK|NotSupported)( \(.*\))?$'
 # - It has no power settings table.
 # - Its `diag cw` doesn't occupy the channel, so the CCA of other simulated radios never fails, and the
 #   `mMaxCsmaBackoffs` results only measure the `diag send` round trip.
+# - It doesn't perform CCA, and real-time OS scheduling jitter under parallel execution can exceed the 64 us
+#   (half-CCA) tolerance of `mTxDelay,mCsmaCaEnabled=1 vs 0`.
 # - It doesn't support IEEE 802.15.4 multipurpose frames.
 readonly NOT_SUPPORTED_ALLOWLIST=(
     'diag powersettings( 20)?'
     'mCsmaCaEnabled=1'
     'mMaxCsmaBackoffs=(0|100)'
+    'mTxDelay,mCsmaCaEnabled=1 vs 0'
     '3 (TX|RX) ver:2015,MP,.*'
 )
 

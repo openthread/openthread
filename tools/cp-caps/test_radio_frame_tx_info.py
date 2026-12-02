@@ -388,7 +388,7 @@ class TestRadioFrameTxInfo(unittest.TestCase):
             median_us = statistics.median(offsets_us)
             ret = 'OK' if abs(median_us) <= self.TX_DELAY_CCA_TOLERANCE_US else 'NotSupported'
             self.__device_manager.output_test_result_string(
-                name, f'{ret} (median {round(median_us):+d} us, mean {round(statistics.mean(offsets_us)):+d} us,'
+                name, f'{ret} (median {median_us:+.1f} us, mean {statistics.mean(offsets_us):+.1f} us,'
                 f' {len(offsets_us)} frames)')
         else:
             self.__device_manager.output_test_result_string(name, 'NotSupported (no frames to compare)')
