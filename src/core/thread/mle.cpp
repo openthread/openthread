@@ -1417,6 +1417,9 @@ Error Mle::SendChildUpdateResponse(const ChildUpdateResponseInfo &aInfo)
 
         case Tlv::kStatus:
             SuccessOrExit(error = message->AppendStatusTlv(kStatusError));
+#if OPENTHREAD_CONFIG_MULTI_RADIO
+            message->SetRadioType(aInfo.mRadioType);
+#endif
             break;
 
         case Tlv::kAddressRegistration:
@@ -1488,23 +1491,30 @@ exit:
 
 void Mle::SendAnnounce(uint8_t aChannel, AnnounceMode aMode)
 {
-    SendAnnounce(aChannel, Ip6::Address::GetLinkLocalAllNodesMulticast(), aMode);
+    AnnounceInfo info;
+
+    ClearAllBytes(info);
+    info.mDestination = Ip6::Address::GetLinkLocalAllNodesMulticast();
+    info.mChannel     = aChannel;
+    info.mMode        = aMode;
+
+    SendAnnounce(info);
 }
 
-void Mle::SendAnnounce(uint8_t aChannel, const Ip6::Address &aDestination, AnnounceMode aMode)
+void Mle::SendAnnounce(const AnnounceInfo &aInfo)
 {
     Error              error = kErrorNone;
     MeshCoP::Timestamp activeTimestamp;
     TxMessage         *message = nullptr;
 
-    VerifyOrExit(Get<Mac::Mac>().GetSupportedChannelMask().ContainsChannel(aChannel), error = kErrorInvalidArgs);
+    VerifyOrExit(Get<Mac::Mac>().GetSupportedChannelMask().ContainsChannel(aInfo.mChannel), error = kErrorInvalidArgs);
     VerifyOrExit((message = NewMleMessage(kCommandAnnounce)) != nullptr, error = kErrorNoBufs);
     message->SetLinkSecurityEnabled(true);
-    message->SetChannel(aChannel);
+    message->SetChannel(aInfo.mChannel);
 
     SuccessOrExit(error = Tlv::Append<ChannelTlv>(*message, ChannelTlvValue(Get<Mac::Mac>().GetPanChannel())));
 
-    switch (aMode)
+    switch (aInfo.mMode)
     {
     case kOrphanAnnounce:
         activeTimestamp.SetToOrphanAnnounce();
@@ -1518,9 +1528,16 @@ void Mle::SendAnnounce(uint8_t aChannel, const Ip6::Address &aDestination, Annou
 
     SuccessOrExit(error = Tlv::Append<PanIdTlv>(*message, Get<Mac::Mac>().GetPanId()));
 
-    SuccessOrExit(error = message->SendTo(aDestination));
+#if OPENTHREAD_CONFIG_MULTI_RADIO
+    if (!aInfo.mDestination.IsMulticast())
+    {
+        message->SetRadioType(aInfo.mRadioType);
+    }
+#endif
 
-    LogInfo("Send Announce on channel %d", aChannel);
+    SuccessOrExit(error = message->SendTo(aInfo.mDestination));
+
+    LogInfo("Send Announce on channel %d", aInfo.mChannel);
 
 exit:
     FreeMessageOnError(message, error);
@@ -2305,6 +2322,9 @@ void Mle::HandleChildUpdateRequestOnChild(RxInfo &aRxInfo)
     Log(kMessageReceive, kTypeChildUpdateRequestAsChild, aRxInfo.mMessageInfo.GetPeerAddr(), sourceAddress);
 
     info.mDestination = aRxInfo.mMessageInfo.GetPeerAddr();
+#if OPENTHREAD_CONFIG_MULTI_RADIO
+    info.mRadioType = aRxInfo.mMessage.GetRadioType();
+#endif
 
     info.mTlvList.Add(Tlv::kSourceAddress);
     info.mTlvList.Add(Tlv::kLeaderData);
@@ -6115,7 +6135,17 @@ void Mle::AnnounceHandler::HandleAnnounce(RxInfo &aRxInfo)
     case kSendAnnouceBack:
         Get<Mle>().SendAnnounce(channel);
 #if OPENTHREAD_CONFIG_MLE_SEND_UNICAST_ANNOUNCE_RESPONSE
-        Get<Mle>().SendAnnounce(channel, aRxInfo.mMessageInfo.GetPeerAddr());
+        {
+            AnnounceInfo info;
+
+            info.mDestination = aRxInfo.mMessageInfo.GetPeerAddr();
+            info.mChannel     = channel;
+            info.mMode        = kNormalAnnounce;
+#if OPENTHREAD_CONFIG_MULTI_RADIO
+            info.mRadioType = aRxInfo.mMessage.GetRadioType();
+#endif
+            Get<Mle>().SendAnnounce(info);
+        }
 #endif
         break;
 
