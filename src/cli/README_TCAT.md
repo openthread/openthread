@@ -9,6 +9,7 @@ The OpenThread BLE-Secure/TCAT APIs may be invoked via the OpenThread CLI for te
 - [active](#active)
 - [advid](#advid)
 - [certid](#certid)
+- [commcert](#commcert)
 - [devid](#devid)
 - [help](#help)
 - [standby](#standby)
@@ -101,6 +102,56 @@ Selects the ID of the TCAT device certificate. A TCAT device supports multiple i
 
 ```bash
 tcat certid 1
+Done
+```
+
+### commcert
+
+Displays the stored X.509 certificate of the TCAT Commissioner that last commissioned or decommissioned this device. This is the same certificate a TCAT Commissioner retrieves with the Get Commissioner Certificate TLV (0x25). Returns `NotFound` if no certificate is stored.
+
+Without an argument, the certificate fields are printed in human-readable form, followed by the Thread attributes (OID 1.3.6.1.4.1.44970.x) present in the certificate: Thread version, Thread domain name, network name, extended PAN ID and the decoded TCAT authorization field. For each command class, the TCAT authorization field shows whether the TCAT Commissioner is `allowed` to use it and, if so, which requirements it must meet first: proof-of-possession of the device's PSKd (`pskd`) or of the network's PSKc (`pskc`), or a match of the network name, extended PAN ID or Thread domain name in its certificate with those of the device. All listed requirements must be met. The raw flags byte is shown in hex. A command class without access shows as `not allowed`.
+
+```bash
+tcat commcert
+cert. version     : 3
+serial number     : 0E:1A:84
+issuer name       : CN=Thread Certification DeviceCA, O=Thread Group Inc, L=San Ramon, ST=CA, C=US
+subject name      : CN=TCAT Example CommCert2, serialNumber=3523-1543-0002
+issued  on        : 2026-11-26 15:21:54
+expires on        : 2030-11-26 15:21:54
+signed using      : ECDSA with SHA256
+EC key size       : 256 bits
+Thread domain name: DefaultDomain
+network name      : OpenThread-c64e
+extended PAN ID   : ef1398c2fd504b67
+TCAT authorization: version 1
+  commissioning   : allowed (requires pskd, network name, extended pan id, thread domain (0x1f))
+  extraction      : allowed (requires pskd, network name, extended pan id, thread domain, pskc (0x3f))
+  decommissioning : allowed (requires pskd, network name, extended pan id, thread domain, pskc (0x3f))
+  application     : allowed (requires pskd, network name, extended pan id, thread domain, pskc (0x3f))
+Done
+```
+
+### commcert -p
+
+Prints the stored TCAT Commissioner certificate in PEM format, e.g. for inspection with `openssl x509 -noout -text`.
+
+```bash
+tcat commcert -p
+-----BEGIN CERTIFICATE-----
+MIIB1TCCAXugAwIBAgIDDhqDMAoGCCqGSM49BAMCMHExJjAkBgNVBAMMHVRocmVh
+...
+-----END CERTIFICATE-----
+Done
+```
+
+### commcert -x
+
+Prints the stored TCAT Commissioner certificate as a hex string of the DER encoding.
+
+```bash
+tcat commcert -x
+308201d53082017ba003020102...
 Done
 ```
 

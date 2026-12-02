@@ -494,6 +494,62 @@ otError otBleSecureFlush(otInstance *aInstance);
 bool otBleSecureGetInstallCodeVerifyStatus(otInstance *aInstance);
 
 /**
+ * Gets the stored DER-encoded X.509 certificate of the TCAT Commissioner.
+ *
+ * The device stores the certificate of the TCAT Commissioner that last set the Active Operational Dataset or
+ * decommissioned the device. This is the same certificate a TCAT Commissioner retrieves with the Get Commissioner
+ * Certificate TLV (`OT_TCAT_TLV_GET_COMMISSIONER_CERTIFICATE`).
+ *
+ * @param[in]     aInstance    A pointer to an OpenThread instance.
+ * @param[out]    aCert        A pointer to a buffer to output the DER-encoded certificate.
+ * @param[in,out] aCertLength  On input, the size of @p aCert. On output, the length of the certificate.
+ *
+ * @retval OT_ERROR_NONE       Successfully retrieved the certificate.
+ * @retval OT_ERROR_NOT_FOUND  No TCAT Commissioner certificate is stored.
+ * @retval OT_ERROR_NO_BUFS    @p aCert is too small to hold the certificate.
+ */
+otError otBleSecureGetTcatCommissionerCertificate(otInstance *aInstance, uint8_t *aCert, uint16_t *aCertLength);
+
+/**
+ * Returns an attribute value for the OID 1.3.6.1.4.1.44970.x from the v3 extensions of the stored TCAT
+ * Commissioner certificate, where the last digit x is set to @p aThreadOidDescriptor.
+ *
+ * The stored certificate is the one returned by `otBleSecureGetTcatCommissionerCertificate()`. No connection is
+ * required. The attribute length is set if the attribute was successfully read or zero if unsuccessful.
+ *
+ * @param[in]     aInstance             A pointer to an OpenThread instance.
+ * @param[in]     aThreadOidDescriptor  The last digit of the Thread attribute OID, see `otTcatCertificateAttribute`.
+ * @param[out]    aAttributeBuffer      A pointer to the attribute buffer.
+ * @param[in,out] aAttributeLength      On input, the size of @p aAttributeBuffer.
+ *                                      On output, the length of the attribute written to the buffer.
+ *
+ * @retval OT_ERROR_NONE             Successfully read attribute.
+ * @retval OT_ERROR_NOT_FOUND        No TCAT Commissioner certificate is stored, or it lacks the attribute.
+ * @retval OT_ERROR_NO_BUFS          Insufficient memory for storing the attribute value.
+ * @retval OT_ERROR_NOT_IMPLEMENTED  The value of @p aThreadOidDescriptor is >127.
+ * @retval OT_ERROR_PARSE            The certificate or its extensions could not be parsed.
+ */
+otError otBleSecureGetThreadAttributeFromTcatCommissionerCertificate(otInstance *aInstance,
+                                                                     int         aThreadOidDescriptor,
+                                                                     uint8_t    *aAttributeBuffer,
+                                                                     size_t     *aAttributeLength);
+
+/**
+ * Gets the decoded TCAT authorization field of the stored TCAT Commissioner certificate.
+ *
+ * The authorization field (attribute 1.3.6.1.4.1.44970.3) holds the command class permissions of the TCAT
+ * Commissioner. It is decoded the same way as when the TCAT Commissioner connects.
+ *
+ * @param[in]  aInstance  A pointer to an OpenThread instance.
+ * @param[out] aField     A pointer to output the decoded authorization field.
+ *
+ * @retval OT_ERROR_NONE       Successfully decoded the authorization field.
+ * @retval OT_ERROR_NOT_FOUND  No TCAT Commissioner certificate is stored, or it lacks the authorization field.
+ * @retval OT_ERROR_PARSE      The authorization field is too short or is not one of a TCAT Commissioner.
+ */
+otError otBleSecureGetTcatCommissionerAuthorizationField(otInstance *aInstance, otTcatAuthorizationField *aField);
+
+/**
  * @}
  */
 
