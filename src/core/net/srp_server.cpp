@@ -1296,7 +1296,7 @@ Error Server::ProcessServiceDescriptionInstructions(Host            &aHost,
 
             if (service != nullptr)
             {
-                VerifyOrExit(!service->mParsedDeleteAllRrset);
+                VerifyOrExit(!service->mParsedDeleteAllRrset, error = kErrorFailed);
                 service->mParsedDeleteAllRrset = true;
             }
 
