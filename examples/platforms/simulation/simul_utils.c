@@ -470,9 +470,12 @@ void utilsSendOverSocket(const utilsSocket *aSocket, const void *aBuffer, uint16
 {
     ssize_t rval;
 
-    rval =
-        sendto(aSocket->mTxFd, (const char *)aBuffer, aBufferLength, 0, (const struct sockaddr *)&aSocket->mGroupAddr,
-               (aSocket->mUseIp6 ? sizeof(aSocket->mGroupAddr.mSockAddr6) : sizeof(aSocket->mGroupAddr.mSockAddr4)));
+    do
+    {
+        rval = sendto(
+            aSocket->mTxFd, (const char *)aBuffer, aBufferLength, 0, (const struct sockaddr *)&aSocket->mGroupAddr,
+            (aSocket->mUseIp6 ? sizeof(aSocket->mGroupAddr.mSockAddr6) : sizeof(aSocket->mGroupAddr.mSockAddr4)));
+    } while ((rval < 0) && (errno == EINTR));
 
     if (rval < 0)
     {
