@@ -46,6 +46,7 @@ EnergyScanServer::EnergyScanServer(Instance &aInstance)
     , mPeriod(0)
     , mScanDuration(0)
     , mCount(0)
+    , mRetryCount(0)
     , mTimer(aInstance)
 {
 }
@@ -88,6 +89,7 @@ template <> void EnergyScanServer::HandleTmf<kUriEnergyScan>(Coap::Msg &aMsg)
     mCount              = count;
     mPeriod             = period;
     mScanDuration       = scanDuration;
+    mRetryCount         = 0;
     mCommissioner       = aMsg.mMessageInfo.GetPeerAddr();
 
     mReportMessage = newMessage.PassOwnership();
@@ -107,9 +109,22 @@ void EnergyScanServer::HandleTimer(void)
     {
         // grab the lowest channel to scan
         uint32_t channelMask = mChannelMaskCurrent & ~(mChannelMaskCurrent - 1);
+        Error    error;
 
-        if (Get<Mac::Mac>().EnergyScan(channelMask, mScanDuration, HandleScanResult, this) != kErrorNone)
+        error = Get<Mac::Mac>().EnergyScan(channelMask, mScanDuration, HandleScanResult, this);
+
+        if (error == kErrorNone)
         {
+            mRetryCount = 0;
+        }
+        else if ((error == kErrorBusy) && (mRetryCount < kMaxScanRetries))
+        {
+            mRetryCount++;
+            mTimer.Start(Random::NonCrypto::AddJitter(kScanRetryDelay, kScanRetryJitter));
+        }
+        else
+        {
+            LogWarnOnError(error, "start energy scan");
             Stop();
         }
     }

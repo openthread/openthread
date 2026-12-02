@@ -43,6 +43,7 @@ PanIdQueryServer::PanIdQueryServer(Instance &aInstance)
     : InstanceLocator(aInstance)
     , mChannelMask(0)
     , mPanId(Mac::kPanIdBroadcast)
+    , mRetryCount(0)
     , mIsRunning(false)
     , mTimer(aInstance)
 {
@@ -63,6 +64,7 @@ template <> void PanIdQueryServer::HandleTmf<kUriPanIdQuery>(Coap::Msg &aMsg)
     mChannelMask  = mask;
     mCommissioner = aMsg.mMessageInfo.GetPeerAddr();
     mPanId        = panId;
+    mRetryCount   = 0;
     mIsRunning    = true;
     mTimer.Start(kScanDelay);
 
@@ -109,12 +111,24 @@ exit:
 
 void PanIdQueryServer::HandleTimer(void)
 {
-    if (Get<Mac::Mac>().ActiveScan(mChannelMask, 0, HandleScanResult, this) != kErrorNone)
+    Error error;
+
+    error = Get<Mac::Mac>().ActiveScan(mChannelMask, 0, HandleScanResult, this);
+
+    if (error == kErrorNone)
     {
+        mChannelMask = 0;
+    }
+    else if ((error == kErrorBusy) && (mRetryCount < kMaxScanRetries))
+    {
+        mRetryCount++;
+        mTimer.Start(Random::NonCrypto::AddJitter(kScanRetryDelay, kScanRetryJitter));
+    }
+    else
+    {
+        LogWarnOnError(error, "start panid scan");
         mIsRunning = false;
     }
-
-    mChannelMask = 0;
 }
 
 } // namespace ot

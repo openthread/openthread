@@ -60,7 +60,10 @@ public:
     explicit PanIdQueryServer(Instance &aInstance);
 
 private:
-    static constexpr uint32_t kScanDelay = 1000; ///< SCAN_DELAY (in msec)
+    static constexpr uint32_t kScanDelay       = 1000; ///< SCAN_DELAY (in msec)
+    static constexpr uint32_t kScanRetryDelay  = 500;  ///< Delay before retrying a busy scan (in msec)
+    static constexpr uint16_t kScanRetryJitter = 100;  ///< Jitter for scan retry delay (in msec)
+    static constexpr uint8_t  kMaxScanRetries  = 20;   ///< Max retries when MAC scan is busy
 
     template <Uri kUri> void HandleTmf(Coap::Msg &aMsg);
 
@@ -76,6 +79,7 @@ private:
     Ip6::Address mCommissioner;
     uint32_t     mChannelMask;
     uint16_t     mPanId;
+    uint8_t      mRetryCount;
     bool         mIsRunning;
     DelayTimer   mTimer;
 };
