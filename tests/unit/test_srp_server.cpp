@@ -1655,10 +1655,11 @@ void SendRawSrpUpdate(Ip6::Udp::Socket                   &aSocket,
                       const Crypto::Ecdsa::P256::KeyPair &aKeyPair,
                       const char                         *aPtrServiceName,
                       const char                         *aInstanceName,
-                      const char                         *aSubPtrServiceName   = nullptr,
-                      const char                         *aSubPtrRdataName     = nullptr,
-                      const char                         *aSubPtrFirstLabel    = nullptr,
-                      const char                         *aInstanceSecondLabel = nullptr)
+                      const char                         *aSubPtrServiceName         = nullptr,
+                      const char                         *aSubPtrRdataName           = nullptr,
+                      const char                         *aSubPtrFirstLabel          = nullptr,
+                      const char                         *aInstanceSecondLabel       = nullptr,
+                      bool                                aDuplicateServiceDeleteAll = false)
 {
     static constexpr uint32_t kTtl            = 300;
     static constexpr uint16_t kUdpPayloadSize = 1280;
@@ -1753,6 +1754,13 @@ void SendRawSrpUpdate(Ip6::Udp::Socket                   &aSocket,
     rr.SetLength(0);
     SuccessOrQuit(msg->Append(rr));
     recordCount++;
+
+    if (aDuplicateServiceDeleteAll)
+    {
+        SuccessOrQuit(Dns::Name::AppendPointerLabel(instanceNameOffset, *msg));
+        SuccessOrQuit(msg->Append(rr));
+        recordCount++;
+    }
 
     SuccessOrQuit(Dns::Name::AppendPointerLabel(instanceNameOffset, *msg));
     ClearAllBytes(srv);
@@ -2009,6 +2017,76 @@ void TestSrpServerServiceNameValidation(void)
     Log("End of TestSrpServerServiceNameValidation");
 }
 
+void TestSrpServerDuplicateServiceDeleteAll(void)
+{
+    Srp::Server *srpServer;
+    uint16_t     heapAllocations;
+    uint16_t     serverPort;
+
+    Log("--------------------------------------------------------------------------------------------");
+    Log("TestSrpServerDuplicateServiceDeleteAll");
+
+    InitTest();
+
+    srpServer       = &sInstance->Get<Srp::Server>();
+    heapAllocations = sHeapAllocatedPtrs.GetLength();
+
+    SuccessOrQuit(srpServer->SetAddressMode(Srp::Server::kAddressModeUnicast));
+    srpServer->SetServiceHandler(HandleSrpServerUpdate, sInstance);
+    sUpdateHandlerMode = kAccept;
+    srpServer->SetEnabled(true);
+
+    AdvanceTime(10000);
+    VerifyOrQuit(srpServer->GetState() == Srp::Server::kStateRunning);
+    VerifyOrQuit(srpServer->GetResponseCounters()->mRefused == 0);
+    VerifyOrQuit(srpServer->GetResponseCounters()->mServerFailure == 0);
+    VerifyOrQuit(srpServer->GetResponseCounters()->mSuccess == 0);
+    serverPort = srpServer->GetPort();
+
+    {
+        Ip6::Udp::Socket             clientSocket(*sInstance, HandleRawClientUdpReceive, nullptr);
+        Crypto::Ecdsa::P256::KeyPair keyPair;
+
+        SuccessOrQuit(clientSocket.Open(Ip6::kNetifThreadInternal));
+        SuccessOrQuit(clientSocket.Bind());
+        SuccessOrQuit(keyPair.Generate());
+
+        // Duplicate "Delete All RRsets From A Name" RR for the same service instance must be refused.
+        sProcessedUpdateCallback = false;
+        SendRawSrpUpdate(clientSocket, serverPort, keyPair, "_srv._udp.default.service.arpa.",
+                         "inst._srv._udp.default.service.arpa.", nullptr, nullptr, nullptr, nullptr,
+                         /* aDuplicateServiceDeleteAll */ true);
+        AdvanceTime(100);
+        VerifyOrQuit(!sProcessedUpdateCallback);
+        VerifyOrQuit(srpServer->GetResponseCounters()->mRefused == 1);
+        VerifyOrQuit(srpServer->GetResponseCounters()->mServerFailure == 0);
+        VerifyOrQuit(srpServer->GetResponseCounters()->mSuccess == 0);
+        VerifyOrQuit(srpServer->GetNextHost(nullptr) == nullptr);
+
+        // Well-formed update with a single service Delete-All RR succeeds.
+        sProcessedUpdateCallback = false;
+        SendRawSrpUpdate(clientSocket, serverPort, keyPair, "_srv._udp.default.service.arpa.",
+                         "inst._srv._udp.default.service.arpa.");
+        AdvanceTime(100);
+        VerifyOrQuit(sProcessedUpdateCallback);
+        VerifyOrQuit(srpServer->GetResponseCounters()->mSuccess == 1);
+        VerifyOrQuit(srpServer->GetResponseCounters()->mRefused == 1);
+        VerifyOrQuit(srpServer->GetResponseCounters()->mServerFailure == 0);
+        VerifyOrQuit(srpServer->GetNextHost(nullptr) != nullptr);
+
+        SuccessOrQuit(clientSocket.Close());
+    }
+
+    srpServer->SetEnabled(false);
+    AdvanceTime(100);
+    VerifyOrQuit(heapAllocations == sHeapAllocatedPtrs.GetLength());
+
+    FinalizeTest();
+    VerifyOrQuit(sHeapAllocatedPtrs.IsEmpty());
+
+    Log("End of TestSrpServerDuplicateServiceDeleteAll");
+}
+
 void TestSrpServerAddressModeForceAdd(void)
 {
     Srp::Server *srpServer;
@@ -2207,6 +2285,7 @@ int main(void)
     ot::TestSrpServerClientRemove(/* aShouldRemoveKeyLease */ false);
     ot::TestSrpServerRetainedServiceKeyLease();
     ot::TestSrpServerServiceNameValidation();
+    ot::TestSrpServerDuplicateServiceDeleteAll();
 #if OPENTHREAD_CONFIG_REFERENCE_DEVICE_ENABLE
     ot::TestUpdateLeaseShortVariant();
     ot::TestSrpClientDelayedResponse();
