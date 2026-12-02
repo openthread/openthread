@@ -406,7 +406,7 @@ mMaxCsmaBackoffs=0 --------------------------------------- OK (12 ms)
 mMaxCsmaBackoffs=100 ------------------------------------- OK (541 ms)
 mRxChannelAfterTxDone ------------------------------------ OK
 mTxDelayBaseTime=now,mTxDelay=500000 --------------------- OK
-mTxDelay,mCsmaCaEnabled=1 vs 0 --------------------------- OK (median -3 us, mean -5 us, 10 frames)
+mTxDelay,mCsmaCaEnabled=1 vs 0 --------------------------- OK (median -3.0 us, mean -5.0 us, 10 frames)
 mTxDelay past due,mCsmaCaEnabled=0 ----------------------- OK (20 sent, 0 aborted, 0 CCA failures, 0 other errors, up to 1994 us late)
 mTxDelay past due,mCsmaCaEnabled=1 ----------------------- OK (20 sent, 0 aborted, 0 CCA failures, 0 other errors, up to 1917 us late)
 ```
