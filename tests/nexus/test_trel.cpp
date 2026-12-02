@@ -1146,6 +1146,51 @@ void TestTrelFilterBroadcastPendingAck(void)
     nexus.SendAndVerifyEchoRequest(router, leader.Get<Mle::Mle>().GetMeshLocalEid());
     VerifyOrQuit(router.Get<ot::Trel::Interface>().GetCounters()->mTxPackets > txPackets);
 }
+
+static uint32_t GetTxErrAbort(Node &aNode) { return aNode.Get<Mac::Mac>().GetCounters().mTxErrAbort; }
+
+void TestMultiRadioDiscoveryResponseRadio(void)
+{
+    // Validates that a locally originated message keeps its explicitly
+    // set radio type when sent through `Ip6::HandleDatagram()`.
+    // `scanner` has TREL disabled, so a TREL unicast to it is aborted
+    // locally and counted in `mTxErrAbort`.
+
+    Core     nexus;
+    Node    &leader  = nexus.CreateNode();
+    Node    &scanner = nexus.CreateNode();
+    uint32_t txErrAbort;
+    uint32_t txUnicast;
+
+    Log("---------------------------------------------------------------------------------------");
+    Log("TestMultiRadioDiscoveryResponseRadio()");
+
+    nexus.AdvanceTime(0);
+
+    SuccessOrQuit(Instance::SetGlobalLogLevel(kLogLevelWarn));
+
+    SuccessOrQuit(leader.Get<Dns::Multicast::Core>().SetEnabled(true, kInfraIfIndex));
+    SuccessOrQuit(scanner.Get<Dns::Multicast::Core>().SetEnabled(true, kInfraIfIndex));
+
+    scanner.Get<ot::Trel::Interface>().SetEnabled(false, ot::Trel::Interface::kRequesterUser);
+
+    leader.Form();
+    nexus.AdvanceTime(13 * 1000);
+    VerifyOrQuit(leader.Get<Mle::Mle>().IsLeader());
+
+    txErrAbort = GetTxErrAbort(leader);
+    txUnicast  = leader.Get<Mac::Mac>().GetCounters().mTxUnicast;
+
+    scanner.Get<ThreadNetif>().Up();
+    SuccessOrQuit(scanner.Get<Mle::DiscoverScanner>().Discover(
+        Mac::ChannelMask(1 << leader.Get<Mac::Mac>().GetPanChannel()), Mac::kPanIdBroadcast, /* aJoiner */ false,
+        /* aEnableFiltering */ false, /* aFilterIndexes */ nullptr,
+        /* aHandler */ nullptr, /* aContext */ nullptr));
+    nexus.AdvanceTime(5 * 1000);
+
+    VerifyOrQuit(leader.Get<Mac::Mac>().GetCounters().mTxUnicast > txUnicast);
+    VerifyOrQuit(GetTxErrAbort(leader) == txErrAbort);
+}
 #endif // OPENTHREAD_CONFIG_MULTI_RADIO
 
 #endif // OPENTHREAD_CONFIG_RADIO_LINK_TREL_ENABLE
@@ -1168,6 +1213,7 @@ int main(void)
     ot::Nexus::TestMultiRadioTimeSync();
 #endif
     ot::Nexus::TestTrelFilterBroadcastPendingAck();
+    ot::Nexus::TestMultiRadioDiscoveryResponseRadio();
 #endif
     printf("All tests passed\n");
 #else
