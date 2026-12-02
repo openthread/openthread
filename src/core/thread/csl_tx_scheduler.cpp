@@ -231,9 +231,24 @@ Radio::Time64 CslTxScheduler::NeighborInfo::DetermineNextCslWindow(Radio::Time64
 Mac::TxFrame *CslTxScheduler::PrepareFrame(Mac::TxFrames &aTxFrames)
 {
     Mac::TxFrame *frame = nullptr;
+    Radio::Time64 radioNow;
 
     VerifyOrExit(mCslTxNeighbor != nullptr);
     VerifyOrExit(mCslTxNeighbor->IsCslSynchronized());
+
+    // Verify that the CSL target window is imminent. If MAC was
+    // delayed by other operations and started the CSL TX operation
+    // late, the target window may have already passed. While the CSL
+    // TX operation was pending, `mNeighborCslWindow` may also have
+    // been moved to a later CSL period (e.g., `RescheduleCslTx()` on
+    // a CSL IE received in an Enh-ACK). Handing such a frame to the
+    // radio now would block MAC (and the radio) until that far-away
+    // target time, so we abort in both cases and let the TX done
+    // callback reschedule for the correct window.
+
+    radioNow = Get<Radio::Radio>().GetNow();
+    VerifyOrExit(IsValueInRange(mNeighborCslWindow, radioNow,
+                                radioNow + mCslFrameRequestAheadUs + kFramePreparationGuardInterval));
 
 #if OPENTHREAD_CONFIG_MULTI_RADIO
     frame = &aTxFrames.GetTxFrame(Radio::kTypeIeee802154);
@@ -276,16 +291,6 @@ Mac::TxFrame *CslTxScheduler::PrepareFrame(Mac::TxFrames &aTxFrames)
     if (frame->GetChannel() != Get<Mac::Mac>().GetPanChannel())
     {
         frame->SetRxChannelAfterTxDone(Get<Mac::Mac>().GetPanChannel());
-    }
-
-    // Verify that the CSL target window has not already passed.
-    // If MAC was delayed by other operations and started the CSL TX
-    // operation late, the target window may be missed, so we abort.
-
-    if (mNeighborCslWindow < Get<Radio::Radio>().GetNow())
-    {
-        frame = nullptr;
-        ExitNow();
     }
 
     frame->SetTargetTxTime(mNeighborCslWindow, mCslTxNeighbor->GetLastRxTimestamp());
