@@ -363,6 +363,7 @@ void PeerDiscoverer::HandleBrowseResult(const Dnssd::BrowseResult &aResult)
         }
         else
         {
+            VerifyOrExit(peer->GetDnssdState() == Peer::kDnssdRemoved);
             action = Peer::kReAdded;
         }
 
