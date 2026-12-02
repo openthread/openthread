@@ -64,10 +64,13 @@ public:
     explicit EnergyScanServer(Instance &aInstance);
 
 private:
-    static constexpr uint32_t kScanDelay   = 1000; // SCAN_DELAY (milliseconds)
-    static constexpr uint32_t kReportDelay = 500;  // Delay before sending a report (milliseconds)
-    static constexpr uint8_t  kMinCount    = 1;
-    static constexpr uint8_t  kMaxCount    = 3;
+    static constexpr uint32_t kScanDelay       = 1000; // SCAN_DELAY (milliseconds)
+    static constexpr uint32_t kReportDelay     = 500;  // Delay before sending a report (milliseconds)
+    static constexpr uint32_t kScanRetryDelay  = 500;  // Delay before retrying a busy scan (milliseconds)
+    static constexpr uint16_t kScanRetryJitter = 100;  // Jitter for scan retry delay (milliseconds)
+    static constexpr uint8_t  kMaxScanRetries  = 20;   // Max retries when MAC scan is busy
+    static constexpr uint8_t  kMinCount        = 1;
+    static constexpr uint8_t  kMaxCount        = 3;
 
     template <Uri kUri> void HandleTmf(Coap::Msg &aMsg);
 
@@ -87,6 +90,7 @@ private:
     uint16_t                mPeriod;
     uint16_t                mScanDuration;
     uint8_t                 mCount;
+    uint8_t                 mRetryCount;
     Tlv::Bookmark           mEnergyListTlvBookmark;
     OwnedPtr<Coap::Message> mReportMessage;
     ScanTimer               mTimer;
