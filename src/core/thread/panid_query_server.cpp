@@ -81,10 +81,14 @@ void PanIdQueryServer::HandleScanResult(const ScanResult *aScanResult)
             SetBit<uint32_t>(mChannelMask, aScanResult->mChannel);
         }
     }
-    else if (mChannelMask != 0)
+    else
     {
         mIsRunning = false;
-        SendConflict();
+
+        if (mChannelMask != 0)
+        {
+            SendConflict();
+        }
     }
 }
 
