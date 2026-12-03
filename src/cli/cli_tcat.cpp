@@ -34,6 +34,9 @@
 #include "common/debug.hpp"
 #include "common/string.hpp"
 
+#include <mbedtls/base64.h>
+#include <mbedtls/x509_crt.h>
+
 #include <openthread/ble_secure.h>
 #include <openthread/error.h>
 #include <openthread/netdiag.h>
@@ -118,6 +121,9 @@ namespace Cli {
 
 otTcatAdvertisedDeviceId sAdvertisedDeviceIds[OT_TCAT_DEVICE_ID_MAX];
 otTcatGeneralDeviceId    sGeneralDeviceId;
+
+// Scratch buffer for rendering a certificate as text (human-readable info or PEM).
+static char sTextBuffer[2048];
 
 const char kPskdVendor[]              = "JJJJJJ";
 const char kInstallVendor[]           = "InstallCode";
@@ -305,6 +311,327 @@ template <> otError Tcat::Process<Cmd("certid")>(Arg aArgs[])
     VerifyOrExit(certCandidate < CERT_SET_COUNT, error = OT_ERROR_INVALID_ARGS);
 
     mSelectedCert = certCandidate;
+
+exit:
+    return error;
+}
+
+/**
+ * @cli tcat commcert
+ * @code
+ * tcat commcert
+ * cert. version     : 3
+ * serial number     : 0E:1A:84
+ * issuer name       : CN=Thread Certification DeviceCA, O=Thread Group Inc, L=San Ramon, ST=CA, C=US
+ * subject name      : CN=TCAT Example CommCert2, serialNumber=3523-1543-0002
+ * issued  on        : 2026-11-26 15:21:54
+ * expires on        : 2030-11-26 15:21:54
+ * signed using      : ECDSA with SHA256
+ * EC key size       : 256 bits
+ * Thread domain name: DefaultDomain
+ * network name      : OpenThread-c64e
+ * extended PAN ID   : ef1398c2fd504b67
+ * TCAT authorization: version 1
+ *   commissioning   : allowed (requires pskd, network name, extended pan id, thread domain (0x1f))
+ *   extraction      : allowed (requires pskd, network name, extended pan id, thread domain, pskc (0x3f))
+ *   decommissioning : allowed (requires pskd, network name, extended pan id, thread domain, pskc (0x3f))
+ *   application     : allowed (requires pskd, network name, extended pan id, thread domain, pskc (0x3f))
+ * Done
+ * @endcode
+ * @code
+ * tcat commcert -p
+ * -----BEGIN CERTIFICATE-----
+ * MIIB1TCCAXugAwIBAgIDDhqDMAoGCCqGSM49BAMCMHExJjAkBgNVBAMMHVRocmVh
+ * ...
+ * -----END CERTIFICATE-----
+ * Done
+ * @endcode
+ * @code
+ * tcat commcert -x
+ * 308201d53082017ba003020102...
+ * Done
+ * @endcode
+ * @cparam tcat commcert [-p|-x]
+ * * No argument: prints the certificate fields in human-readable form, followed by the Thread attributes
+ *   (OID 1.3.6.1.4.1.44970.x) present in the certificate, including the decoded TCAT authorization field.
+ * * `-p`: prints the certificate in PEM format.
+ * * `-x`: prints the DER-encoded certificate as a hex string.
+ * @par
+ * Prints the stored X.509 certificate of the TCAT Commissioner. This is the certificate a TCAT Commissioner
+ * retrieves with the Get Commissioner Certificate TLV (0x25).
+ * @sa otBleSecureGetTcatCommissionerCertificate
+ * @sa otBleSecureGetThreadAttributeFromTcatCommissionerCertificate
+ * @sa otBleSecureGetTcatCommissionerAuthorizationField
+ */
+template <> otError Tcat::Process<Cmd("commcert")>(Arg aArgs[])
+{
+    enum Format : uint8_t
+    {
+        kFormatInfo,
+        kFormatPem,
+        kFormatHex,
+    };
+
+    otError  error = OT_ERROR_NONE;
+    Format   format;
+    uint8_t  cert[kCommissionerCertMaxLength];
+    uint16_t certLength = sizeof(cert);
+
+    if (aArgs[0].IsEmpty())
+    {
+        format = kFormatInfo;
+    }
+    else if (aArgs[0] == "-p")
+    {
+        format = kFormatPem;
+    }
+    else if (aArgs[0] == "-x")
+    {
+        format = kFormatHex;
+    }
+    else
+    {
+        ExitNow(error = OT_ERROR_INVALID_ARGS);
+    }
+
+    VerifyOrExit(aArgs[1].IsEmpty(), error = OT_ERROR_INVALID_ARGS);
+
+    SuccessOrExit(error = otBleSecureGetTcatCommissionerCertificate(GetInstancePtr(), cert, &certLength));
+
+    switch (format)
+    {
+    case kFormatInfo:
+        SuccessOrExit(error = OutputCertificateInfo(cert, certLength));
+        error = OutputCertificateThreadAttributes();
+        break;
+    case kFormatPem:
+        error = OutputCertificatePem(cert, certLength);
+        break;
+    case kFormatHex:
+        OutputBytesLine(cert, certLength);
+        break;
+    }
+
+exit:
+    return error;
+}
+
+otError Tcat::OutputCertificateInfo(const uint8_t *aCert, uint16_t aCertLength)
+{
+#if defined(MBEDTLS_X509_REMOVE_INFO)
+    // The generic certificate fields cannot be decoded, only the Thread attributes are output.
+    OT_UNUSED_VARIABLE(aCert);
+    OT_UNUSED_VARIABLE(aCertLength);
+
+    return OT_ERROR_NONE;
+#else
+    otError          error = OT_ERROR_NONE;
+    mbedtls_x509_crt crt;
+    char            *line;
+
+    mbedtls_x509_crt_init(&crt);
+
+    VerifyOrExit(mbedtls_x509_crt_parse_der_nocopy(&crt, aCert, aCertLength) == 0, error = OT_ERROR_PARSE);
+    VerifyOrExit(mbedtls_x509_crt_info(sTextBuffer, sizeof(sTextBuffer), "", &crt) >= 0, error = OT_ERROR_NO_BUFS);
+
+    line = sTextBuffer;
+
+    while (*line != '\0')
+    {
+        char *end = strchr(line, '\n');
+
+        if (end != nullptr)
+        {
+            *end = '\0';
+        }
+
+        OutputLine("%s", line);
+
+        if (end == nullptr)
+        {
+            break;
+        }
+
+        line = end + 1;
+    }
+
+exit:
+    mbedtls_x509_crt_free(&crt);
+    return error;
+#endif
+}
+
+otError Tcat::OutputCertificateThreadAttributes(void)
+{
+    static constexpr uint8_t kMaxAttributeLength = 64;
+
+    struct StringAttribute
+    {
+        otTcatCertificateAttribute mAttribute;
+        const char                *mLabel;
+    };
+
+    static const StringAttribute kStringAttributes[] = {
+        {OT_TCAT_CERTIFICATE_ATTRIBUTE_DOMAIN_NAME, "Thread domain name"},
+        {OT_TCAT_CERTIFICATE_ATTRIBUTE_NETWORK_NAME, "network name"},
+    };
+
+    otError                  error;
+    uint8_t                  attribute[kMaxAttributeLength];
+    size_t                   length;
+    otTcatAuthorizationField authField;
+
+    length = sizeof(attribute);
+    error  = otBleSecureGetThreadAttributeFromTcatCommissionerCertificate(
+        GetInstancePtr(), OT_TCAT_CERTIFICATE_ATTRIBUTE_THREAD_VERSION, attribute, &length);
+
+    if (error == OT_ERROR_NONE)
+    {
+        uint32_t version = 0;
+
+        // DER INTEGER content: big-endian, at most four bytes for a Thread version.
+        VerifyOrExit((length > 0) && (length <= sizeof(version)), error = OT_ERROR_PARSE);
+
+        for (size_t i = 0; i < length; i++)
+        {
+            version = (version << 8) | attribute[i];
+        }
+
+        OutputLine("%-18s: %lu", "Thread version", ToUlong(version));
+    }
+    else
+    {
+        VerifyOrExit(error == OT_ERROR_NOT_FOUND);
+    }
+
+    for (const StringAttribute &stringAttribute : kStringAttributes)
+    {
+        length = sizeof(attribute);
+        error  = otBleSecureGetThreadAttributeFromTcatCommissionerCertificate(
+            GetInstancePtr(), stringAttribute.mAttribute, attribute, &length);
+
+        if (error == OT_ERROR_NONE)
+        {
+            OutputLine("%-18s: %.*s", stringAttribute.mLabel, static_cast<int>(length),
+                       reinterpret_cast<const char *>(attribute));
+        }
+        else
+        {
+            VerifyOrExit(error == OT_ERROR_NOT_FOUND);
+        }
+    }
+
+    length = sizeof(attribute);
+    error  = otBleSecureGetThreadAttributeFromTcatCommissionerCertificate(
+        GetInstancePtr(), OT_TCAT_CERTIFICATE_ATTRIBUTE_EXTENDED_PAN_ID, attribute, &length);
+
+    if (error == OT_ERROR_NONE)
+    {
+        OutputFormat("%-18s: ", "extended PAN ID");
+        OutputBytesLine(attribute, static_cast<uint16_t>(length));
+    }
+    else
+    {
+        VerifyOrExit(error == OT_ERROR_NOT_FOUND);
+    }
+
+    SuccessOrExit(error = otBleSecureGetTcatCommissionerAuthorizationField(GetInstancePtr(), &authField));
+
+    OutputLine("%-18s: version %u", "TCAT authorization", authField.mVersion);
+    OutputAuthorizationFlags("  commissioning", authField.mCommissioningFlags);
+    OutputAuthorizationFlags("  extraction", authField.mExtractionFlags);
+    OutputAuthorizationFlags("  decommissioning", authField.mDecommissioningFlags);
+    OutputAuthorizationFlags("  application", authField.mApplicationFlags);
+
+exit:
+    return error;
+}
+
+void Tcat::OutputAuthorizationFlags(const char *aLabel, uint8_t aFlags)
+{
+    // In a TCAT Commissioner certificate, the access flag allows the command class, and every other set flag is a
+    // requirement that must be met before access is granted.
+
+    struct FlagName
+    {
+        uint8_t     mFlag;
+        const char *mName;
+    };
+
+    static constexpr uint8_t kKnownFlags = OT_TCAT_AUTHORIZATION_FLAG_ACCESS | OT_TCAT_AUTHORIZATION_FLAG_PSKD |
+                                           OT_TCAT_AUTHORIZATION_FLAG_NETWORK_NAME |
+                                           OT_TCAT_AUTHORIZATION_FLAG_EXTENDED_PAN_ID |
+                                           OT_TCAT_AUTHORIZATION_FLAG_THREAD_DOMAIN | OT_TCAT_AUTHORIZATION_FLAG_PSKC;
+
+    static const FlagName kRequirementNames[] = {
+        {OT_TCAT_AUTHORIZATION_FLAG_PSKD, "pskd"},
+        {OT_TCAT_AUTHORIZATION_FLAG_NETWORK_NAME, "network name"},
+        {OT_TCAT_AUTHORIZATION_FLAG_EXTENDED_PAN_ID, "extended pan id"},
+        {OT_TCAT_AUTHORIZATION_FLAG_THREAD_DOMAIN, "thread domain"},
+        {OT_TCAT_AUTHORIZATION_FLAG_PSKC, "pskc"},
+    };
+
+    OutputFormat("%-18s: ", aLabel);
+
+    if (!(aFlags & OT_TCAT_AUTHORIZATION_FLAG_ACCESS))
+    {
+        OutputLine("not allowed (0x%02x)", aFlags);
+    }
+    else if ((aFlags & ~OT_TCAT_AUTHORIZATION_FLAG_ACCESS) == 0)
+    {
+        OutputLine("allowed (0x%02x)", aFlags);
+    }
+    else
+    {
+        const char *separator = "";
+
+        OutputFormat("allowed (requires ");
+
+        for (const FlagName &requirement : kRequirementNames)
+        {
+            if (aFlags & requirement.mFlag)
+            {
+                OutputFormat("%s%s", separator, requirement.mName);
+                separator = ", ";
+            }
+        }
+
+        if (aFlags & ~kKnownFlags)
+        {
+            // Unknown requirements can never be met by this device.
+            OutputFormat("%sunknown 0x%02x", separator, aFlags & ~kKnownFlags);
+        }
+
+        OutputLine(" (0x%02x))", aFlags);
+    }
+}
+
+otError Tcat::OutputCertificatePem(const uint8_t *aCert, uint16_t aCertLength)
+{
+    static constexpr size_t kPemLineLength = 64;
+
+    otError error = OT_ERROR_NONE;
+    size_t  base64Length;
+
+    VerifyOrExit(mbedtls_base64_encode(reinterpret_cast<unsigned char *>(sTextBuffer), sizeof(sTextBuffer),
+                                       &base64Length, aCert, aCertLength) == 0,
+                 error = OT_ERROR_NO_BUFS);
+
+    OutputLine("-----BEGIN CERTIFICATE-----");
+
+    for (size_t offset = 0; offset < base64Length; offset += kPemLineLength)
+    {
+        size_t length = base64Length - offset;
+
+        if (length > kPemLineLength)
+        {
+            length = kPemLineLength;
+        }
+
+        OutputLine("%.*s", static_cast<int>(length), &sTextBuffer[offset]);
+    }
+
+    OutputLine("-----END CERTIFICATE-----");
 
 exit:
     return error;
@@ -504,9 +831,9 @@ otError Tcat::Process(Arg aArgs[])
 {
 #define CmdEntry(aCommandString) {aCommandString, &Tcat::Process<Cmd(aCommandString)>}
 
-    static constexpr Command kCommands[] = {CmdEntry("active"), CmdEntry("advid"),   CmdEntry("certid"),
-                                            CmdEntry("devid"),  CmdEntry("standby"), CmdEntry("start"),
-                                            CmdEntry("stop")};
+    static constexpr Command kCommands[] = {CmdEntry("active"),   CmdEntry("advid"), CmdEntry("certid"),
+                                            CmdEntry("commcert"), CmdEntry("devid"), CmdEntry("standby"),
+                                            CmdEntry("start"),    CmdEntry("stop")};
 
     static_assert(BinarySearch::IsSorted(kCommands), "kCommands is not sorted");
 

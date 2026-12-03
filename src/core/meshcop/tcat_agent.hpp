@@ -120,13 +120,14 @@ public:
      */
     enum CommandClassFlags : uint8_t
     {
-        kAccessFlag        = 1 << 0, ///< Access to the command class (device: without without additional requirements).
-        kPskdFlag          = 1 << 1, ///< Access requires proof-of-possession of the device's PSKd
-        kNetworkNameFlag   = 1 << 2, ///< Access requires matching network name
-        kExtendedPanIdFlag = 1 << 3, ///< Access requires matching XPANID
-        kThreadDomainFlag  = 1 << 4, ///< Access requires matching Thread Domain Name
-        kPskcFlag          = 1 << 5, ///< Access requires proof-of-possession of the device's PSKc
-        kMaxFlag           = 1 << 6, ///< Maximum value of access flags
+        kAccessFlag = OT_TCAT_AUTHORIZATION_FLAG_ACCESS,      ///< Access to the command class (device: without
+                                                              ///< additional requirements).
+        kPskdFlag          = OT_TCAT_AUTHORIZATION_FLAG_PSKD, ///< Access requires proof-of-possession of the PSKd
+        kNetworkNameFlag   = OT_TCAT_AUTHORIZATION_FLAG_NETWORK_NAME,    ///< Access requires matching network name
+        kExtendedPanIdFlag = OT_TCAT_AUTHORIZATION_FLAG_EXTENDED_PAN_ID, ///< Access requires matching XPANID
+        kThreadDomainFlag  = OT_TCAT_AUTHORIZATION_FLAG_THREAD_DOMAIN,   ///< Access requires matching Domain Name
+        kPskcFlag          = OT_TCAT_AUTHORIZATION_FLAG_PSKC, ///< Access requires proof-of-possession of the PSKc
+        kMaxFlag           = 1 << 6,                          ///< Maximum value of access flags
     };
 
     /**
@@ -285,11 +286,11 @@ public:
      */
     enum TcatCertificateAttribute
     {
-        kCertificateDomainName         = 1,
-        kCertificateThreadVersion      = 2,
-        kCertificateAuthorizationField = 3,
-        kCertificateNetworkName        = 4,
-        kCertificateExtendedPanId      = 5,
+        kCertificateDomainName         = OT_TCAT_CERTIFICATE_ATTRIBUTE_DOMAIN_NAME,
+        kCertificateThreadVersion      = OT_TCAT_CERTIFICATE_ATTRIBUTE_THREAD_VERSION,
+        kCertificateAuthorizationField = OT_TCAT_CERTIFICATE_ATTRIBUTE_AUTHORIZATION_FIELD,
+        kCertificateNetworkName        = OT_TCAT_CERTIFICATE_ATTRIBUTE_NETWORK_NAME,
+        kCertificateExtendedPanId      = OT_TCAT_CERTIFICATE_ATTRIBUTE_EXTENDED_PAN_ID,
     };
 
     /**
@@ -454,6 +455,54 @@ public:
      * @retval FALSE The install code was not verified.
      */
     bool GetInstallCodeVerifyStatus(void) const { return mInstallCodeVerified; }
+
+    /**
+     * Gets the stored DER-encoded X.509 certificate of the TCAT Commissioner that last commissioned or
+     * decommissioned this device.
+     *
+     * This is the same certificate returned to a TCAT Commissioner by the Get Commissioner Certificate TLV.
+     *
+     * @param[out]    aCert        A pointer to a buffer to output the certificate.
+     * @param[in,out] aCertLength  On input, the size of @p aCert. On output, the length of the certificate.
+     *
+     * @retval kErrorNone      Successfully retrieved the certificate.
+     * @retval kErrorNotFound  No TCAT Commissioner certificate is stored.
+     * @retval kErrorNoBufs    @p aCert is too small to hold the certificate.
+     */
+    Error GetCommissionerCertificate(uint8_t *aCert, uint16_t &aCertLength) const;
+
+    /**
+     * Gets an attribute value for the OID 1.3.6.1.4.1.44970.x from the v3 extensions of the stored TCAT Commissioner
+     * certificate, where the last digit x is set to @p aThreadOidDescriptor.
+     *
+     * @param[in]      aThreadOidDescriptor  The last digit of the Thread attribute OID.
+     * @param[out]     aAttributeBuffer      A pointer to the attribute buffer.
+     * @param[in,out]  aAttributeLength      On input, the size of @p aAttributeBuffer.
+     *                                       On output, the length of the attribute written to the buffer.
+     * @param[in]      aAllowTruncation      TRUE to write only the first bytes of an attribute that is longer
+     *                                       than @p aAttributeBuffer, as many as fit. FALSE to fail in this case.
+     *
+     * @retval kErrorNone            Successfully read attribute.
+     * @retval kErrorNotFound        No TCAT Commissioner certificate is stored, or it lacks the attribute.
+     * @retval kErrorNoBufs          Insufficient memory for storing the attribute value.
+     * @retval kErrorNotImplemented  The value of @p aThreadOidDescriptor is >127.
+     * @retval kErrorParse           The certificate or its extensions could not be parsed.
+     */
+    Error GetCommissionerCertificateAttribute(int      aThreadOidDescriptor,
+                                              uint8_t *aAttributeBuffer,
+                                              size_t  &aAttributeLength,
+                                              bool     aAllowTruncation = false) const;
+
+    /**
+     * Gets the decoded TCAT authorization field of the stored TCAT Commissioner certificate.
+     *
+     * @param[out] aField  A reference to output the decoded authorization field.
+     *
+     * @retval kErrorNone      Successfully decoded the authorization field.
+     * @retval kErrorNotFound  No TCAT Commissioner certificate is stored, or it lacks the authorization field.
+     * @retval kErrorParse     The authorization field is too short or is not one of a TCAT Commissioner.
+     */
+    Error GetCommissionerAuthorizationField(otTcatAuthorizationField &aField) const;
 
     /**
      * Gets the current pending state for an application protocol response from the

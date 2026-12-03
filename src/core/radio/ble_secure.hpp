@@ -301,6 +301,56 @@ public:
     bool GetInstallCodeVerifyStatus(void) const { return Get<MeshCoP::TcatAgent>().GetInstallCodeVerifyStatus(); }
 
     /**
+     * @brief Gets the stored DER-encoded X.509 certificate of the last TCAT Commissioner.
+     *
+     * @param[out]    aCert        A pointer to a buffer to output the certificate.
+     * @param[in,out] aCertLength  On input, the size of @p aCert. On output, the length of the certificate.
+     *
+     * @retval kErrorNone      Successfully retrieved the certificate.
+     * @retval kErrorNotFound  No TCAT Commissioner certificate is stored.
+     * @retval kErrorNoBufs    @p aCert is too small to hold the certificate.
+     */
+    Error GetTcatCommissionerCertificate(uint8_t *aCert, uint16_t &aCertLength) const
+    {
+        return Get<MeshCoP::TcatAgent>().GetCommissionerCertificate(aCert, aCertLength);
+    }
+
+    /**
+     * @brief Gets a Thread attribute (OID 1.3.6.1.4.1.44970.x) of the stored TCAT Commissioner certificate.
+     *
+     * @param[in]     aThreadOidDescriptor  The last digit of the Thread attribute OID.
+     * @param[out]    aAttributeBuffer      A pointer to the attribute buffer.
+     * @param[in,out] aAttributeLength      On input, the size of @p aAttributeBuffer. On output, the attribute length.
+     *
+     * @retval kErrorNone            Successfully read attribute.
+     * @retval kErrorNotFound        No TCAT Commissioner certificate is stored, or it lacks the attribute.
+     * @retval kErrorNoBufs          Insufficient memory for storing the attribute value.
+     * @retval kErrorNotImplemented  The value of @p aThreadOidDescriptor is >127.
+     * @retval kErrorParse           The certificate or its extensions could not be parsed.
+     */
+    Error GetThreadAttributeFromTcatCommissionerCertificate(int      aThreadOidDescriptor,
+                                                            uint8_t *aAttributeBuffer,
+                                                            size_t  &aAttributeLength) const
+    {
+        return Get<MeshCoP::TcatAgent>().GetCommissionerCertificateAttribute(aThreadOidDescriptor, aAttributeBuffer,
+                                                                             aAttributeLength);
+    }
+
+    /**
+     * @brief Gets the decoded TCAT authorization field of the stored TCAT Commissioner certificate.
+     *
+     * @param[out] aField  A reference to output the decoded authorization field.
+     *
+     * @retval kErrorNone      Successfully decoded the authorization field.
+     * @retval kErrorNotFound  No TCAT Commissioner certificate is stored, or it lacks the authorization field.
+     * @retval kErrorParse     The authorization field is too short or is not one of a TCAT Commissioner.
+     */
+    Error GetTcatCommissionerAuthorizationField(otTcatAuthorizationField &aField) const
+    {
+        return Get<MeshCoP::TcatAgent>().GetCommissionerAuthorizationField(aField);
+    }
+
+    /**
      * @brief Notifies the BLE layer that the TCAT advertisement data was changed, so
      * BLE advertisement message content should be updated.
      *
