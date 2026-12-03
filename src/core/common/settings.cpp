@@ -262,7 +262,16 @@ void Settings::SaveTcatCommissionerCertificate(const uint8_t *aCert, uint16_t aC
 
 Error Settings::ReadTcatCommissionerCertificate(uint8_t *aCert, uint16_t &aCertLen) const
 {
-    return Get<SettingsDriver>().Get(kKeyTcatCommrCert, aCert, &aCertLen);
+    uint16_t maxLength = aCertLen;
+    Error    error;
+
+    SuccessOrExit(error = Get<SettingsDriver>().Get(kKeyTcatCommrCert, aCert, &aCertLen));
+
+    // The settings store reports the full length of the stored value, but only writes as much as fits.
+    VerifyOrExit(aCertLen <= maxLength, error = kErrorNoBufs);
+
+exit:
+    return error;
 }
 #endif
 

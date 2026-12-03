@@ -178,6 +178,44 @@ typedef enum otTcatCommandClass
 } otTcatCommandClass;
 
 /**
+ * Represents a Thread attribute in a TCAT certificate.
+ *
+ * The value is the last digit x of the X.509 v3 extension OID 1.3.6.1.4.1.44970.x.
+ */
+typedef enum otTcatCertificateAttribute
+{
+    OT_TCAT_CERTIFICATE_ATTRIBUTE_DOMAIN_NAME         = 1, ///< Thread Domain Name (string)
+    OT_TCAT_CERTIFICATE_ATTRIBUTE_THREAD_VERSION      = 2, ///< Thread Version (integer)
+    OT_TCAT_CERTIFICATE_ATTRIBUTE_AUTHORIZATION_FIELD = 3, ///< TCAT authorization field
+    OT_TCAT_CERTIFICATE_ATTRIBUTE_NETWORK_NAME        = 4, ///< Network Name (string)
+    OT_TCAT_CERTIFICATE_ATTRIBUTE_EXTENDED_PAN_ID     = 5, ///< Extended PAN ID (8 bytes)
+} otTcatCertificateAttribute;
+
+/**
+ * TCAT authorization flags of a command class, as carried in the TCAT authorization field of a certificate.
+ */
+#define OT_TCAT_AUTHORIZATION_FLAG_ACCESS (1 << 0)          ///< Access to the command class
+#define OT_TCAT_AUTHORIZATION_FLAG_PSKD (1 << 1)            ///< Access requires proof-of-possession of the PSKd
+#define OT_TCAT_AUTHORIZATION_FLAG_NETWORK_NAME (1 << 2)    ///< Access requires a matching Network Name
+#define OT_TCAT_AUTHORIZATION_FLAG_EXTENDED_PAN_ID (1 << 3) ///< Access requires a matching Extended PAN ID
+#define OT_TCAT_AUTHORIZATION_FLAG_THREAD_DOMAIN (1 << 4)   ///< Access requires a matching Thread Domain Name
+#define OT_TCAT_AUTHORIZATION_FLAG_PSKC (1 << 5)            ///< Access requires proof-of-possession of the PSKc
+
+/**
+ * Represents a decoded TCAT authorization field (certificate attribute 1.3.6.1.4.1.44970.3).
+ *
+ * Each command class flags field is a combination of `OT_TCAT_AUTHORIZATION_FLAG_*` values.
+ */
+typedef struct otTcatAuthorizationField
+{
+    uint8_t mVersion;              ///< Version of the authorization field
+    uint8_t mCommissioningFlags;   ///< Flags of command class Commissioning
+    uint8_t mExtractionFlags;      ///< Flags of command class Extraction
+    uint8_t mDecommissioningFlags; ///< Flags of command class Decommissioning
+    uint8_t mApplicationFlags;     ///< Flags of command class Application
+} otTcatAuthorizationField;
+
+/**
  * Represents Advertised Device ID type. Used during TCAT advertisement.
  */
 typedef enum otTcatAdvertisedDeviceIdType

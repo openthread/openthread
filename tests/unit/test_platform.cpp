@@ -388,12 +388,9 @@ OT_TOOL_WEAK otError otPlatSettingsGet(otInstance *, uint16_t aKey, int aIndex, 
         return OT_ERROR_NONE;
     }
 
-    if (*aValueLength >= data.size())
-    {
-        *aValueLength = data.size();
-    }
-
-    memcpy(aValue, &data[0], *aValueLength);
+    // Copy as much as fits, and always report the actual length of the setting.
+    memcpy(aValue, &data[0], (*aValueLength < data.size()) ? *aValueLength : data.size());
+    *aValueLength = static_cast<uint16_t>(data.size());
 
     return OT_ERROR_NONE;
 }

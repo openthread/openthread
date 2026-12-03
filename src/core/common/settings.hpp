@@ -889,7 +889,7 @@ public:
      * @param[in,out] aCertLen  On input, the max size of @p aCert. On output, the length of
      *                          the DER encoded peer certificate.
      *
-     * @retval kErrorNone       Successfully read the Dataset.
+     * @retval kErrorNone       Successfully read the certificate.
      * @retval kErrorNotFound   No corresponding value in the setting store.
      * @retval kErrorNoBufs     Buffer has not enough space to store the data.
      */
