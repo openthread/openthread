@@ -776,5 +776,9 @@ void otPlatDnssdStartRecordQuerier(otInstance *, const otPlatDnssdRecordQuerier 
 
 void otPlatDnssdStopRecordQuerier(otInstance *, const otPlatDnssdRecordQuerier *) {}
 
-void otPlatAssertFail(const char *, int) {}
+void otPlatAssertFail(const char *aFilename, int aLineNumber)
+{
+    fprintf(stderr, "Assert failed at %s:%d\n", aFilename, aLineNumber);
+    abort();
+}
 } // extern "C"
