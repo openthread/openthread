@@ -83,10 +83,10 @@ exit:
 
 void Leader::SendPetitionResponse(const Coap::Msg &aMsg, StateTlv::State aState)
 {
-    Error          error = kErrorNone;
-    Coap::Message *message;
+    Error                   error = kErrorNone;
+    OwnedPtr<Coap::Message> message;
 
-    message = Get<Tmf::Agent>().AllocateAndInitPriorityResponseFor(aMsg.mMessage);
+    message.Reset(Get<Tmf::Agent>().AllocateAndInitPriorityResponseFor(aMsg.mMessage));
     VerifyOrExit(message != nullptr, error = kErrorNoBufs);
 
     SuccessOrExit(error = Tlv::Append<StateTlv>(*message, aState));
@@ -101,12 +101,11 @@ void Leader::SendPetitionResponse(const Coap::Msg &aMsg, StateTlv::State aState)
         SuccessOrExit(error = Tlv::Append<CommissionerSessionIdTlv>(*message, mSessionId));
     }
 
-    SuccessOrExit(error = Get<Tmf::Agent>().SendMessage(*message, aMsg.mMessageInfo));
+    SuccessOrExit(error = Get<Tmf::Agent>().SendMessage(message.PassOwnership(), aMsg.mMessageInfo));
 
     LogInfo("Sent %s response", UriToString<kUriLeaderPetition>());
 
 exit:
-    FreeMessageOnError(message, error);
     LogWarnOnError(error, "send petition response");
 }
 
@@ -160,18 +159,18 @@ exit:
 
 void Leader::SendDatasetChanged(const Ip6::Address &aAddress)
 {
-    Error          error = kErrorNone;
-    Coap::Message *message;
+    Error                   error = kErrorNone;
+    OwnedPtr<Coap::Message> message;
 
-    message = Get<Tmf::Agent>().AllocateAndInitPriorityConfirmablePostMessage(kUriDatasetChanged);
+    message.Reset(Get<Tmf::Agent>().AllocateAndInitPriorityConfirmablePostMessage(kUriDatasetChanged));
     VerifyOrExit(message != nullptr, error = kErrorNoBufs);
 
     SuccessOrExit(error = Get<Tmf::Agent>().SendMessageTo(*message, aAddress));
+    message.Release();
 
     LogInfo("Sent %s", UriToString<kUriDatasetChanged>());
 
 exit:
-    FreeMessageOnError(message, error);
     LogWarnOnError(error, "send dataset changed");
 }
 

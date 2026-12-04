@@ -904,9 +904,9 @@ int SecureTransport::Transmit(const unsigned char    *aBuf,
                               const Ip6::MessageInfo &aMessageInfo,
                               Message::SubType        aMessageSubType)
 {
-    Error    error   = kErrorNone;
-    Message *message = mSocket.NewMessage();
-    int      rval;
+    Error             error = kErrorNone;
+    OwnedPtr<Message> message(mSocket.NewMessage());
+    int               rval;
 
     VerifyOrExit(message != nullptr, error = kErrorNoBufs);
     message->SetSubType(aMessageSubType);
@@ -916,16 +916,16 @@ int SecureTransport::Transmit(const unsigned char    *aBuf,
 
     if (UsesSocket())
     {
-        error = mSocket.SendTo(*message, aMessageInfo);
+        SuccessOrExit(error = mSocket.SendTo(*message, aMessageInfo));
     }
     else
     {
-        error = mTransportCallback.Invoke(*message, aMessageInfo);
+        SuccessOrExit(error = mTransportCallback.Invoke(*message, aMessageInfo));
     }
 
-exit:
-    FreeMessageOnError(message, error);
+    message.Release();
 
+exit:
     switch (error)
     {
     case kErrorNone:
