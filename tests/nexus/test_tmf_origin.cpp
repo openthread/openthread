@@ -346,7 +346,7 @@ void TestTmfOrigin(void)
     VerifyOrQuit(node.Get<Mle::Mle>().IsLeader());
 
     Ip6::Address mlEid     = node.Get<Mle::Mle>().GetMeshLocalEid();
-    Ip6::Address linkLocal = node.Get<Mle::Mle>().GetLinkLocalAddress();
+    Ip6::Address linkLocal = node.Get<ThreadNetif>().GetLinkLocalAddress();
 
     // Allocate and construct the message:
     // Outer IPv6 Header + Inner IPv6 Header + Inner UDP Header
@@ -407,7 +407,7 @@ void TestTmfOriginBypassed(void)
     VerifyOrQuit(node.Get<Mle::Mle>().IsLeader());
 
     Ip6::Address mlEid     = node.Get<Mle::Mle>().GetMeshLocalEid();
-    Ip6::Address linkLocal = node.Get<Mle::Mle>().GetLinkLocalAddress();
+    Ip6::Address linkLocal = node.Get<ThreadNetif>().GetLinkLocalAddress();
 
     // Allocate and construct the message:
     // Outer IPv6 Header + Destination Options Header + Inner IPv6 Header + Inner UDP Header

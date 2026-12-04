@@ -113,7 +113,7 @@ Error Udp::Send(Ip6::Udp::SocketHandle &aSocket, Message &aMessage, const Ip6::M
     {
         if (Core::Get().IsThreadAddress(aMessageInfo.GetPeerAddr()))
         {
-            srcAddr = GetNode().Get<Mle::Mle>().GetLinkLocalAddress();
+            srcAddr = GetNode().Get<ThreadNetif>().GetLinkLocalAddress();
         }
         else
         {

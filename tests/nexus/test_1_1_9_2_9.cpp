@@ -184,13 +184,13 @@ void Test9_2_9(void)
         Mac::ExtAddress      extAddr;
 
         extAddr.Set(kExtAddr0);
-        commissioner.Get<Mac::Mac>().SetExtAddress(extAddr);
+        commissioner.Get<ThreadNetif>().SetExtAddress(extAddr);
         extAddr.Set(kExtAddr1);
-        leader.Get<Mac::Mac>().SetExtAddress(extAddr);
+        leader.Get<ThreadNetif>().SetExtAddress(extAddr);
         extAddr.Set(kExtAddr2);
-        router1.Get<Mac::Mac>().SetExtAddress(extAddr);
+        router1.Get<ThreadNetif>().SetExtAddress(extAddr);
         extAddr.Set(kExtAddr3);
-        router2.Get<Mac::Mac>().SetExtAddress(extAddr);
+        router2.Get<ThreadNetif>().SetExtAddress(extAddr);
     }
 
     commissioner.SetName("COMMISSIONER");

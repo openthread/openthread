@@ -150,7 +150,7 @@ void Test1_4_Trel_Tc_1(void)
      *   - The TREL frames sent by DUT MUST use the correct TREL format.
      */
     Log("Step 3: Router_1 pings the DUT using link-local address");
-    nexus.SendAndVerifyEchoRequest(router1, br.Get<Mle::Mle>().GetLinkLocalAddress(), kPingPayloadSize,
+    nexus.SendAndVerifyEchoRequest(router1, br.Get<ThreadNetif>().GetLinkLocalAddress(), kPingPayloadSize,
                                    Ip6::kDefaultHopLimit, kPingResponseTimeout);
 
     /**
@@ -162,7 +162,7 @@ void Test1_4_Trel_Tc_1(void)
      *   - The DUT MUST send a ping response that is successfully received by Router_2.
      */
     Log("Step 4: Router_2 pings the DUT using link-local address");
-    nexus.SendAndVerifyEchoRequest(router2, br.Get<Mle::Mle>().GetLinkLocalAddress(), kPingPayloadSize,
+    nexus.SendAndVerifyEchoRequest(router2, br.Get<ThreadNetif>().GetLinkLocalAddress(), kPingPayloadSize,
                                    Ip6::kDefaultHopLimit, kPingResponseTimeout);
 
     /**

@@ -270,7 +270,7 @@ void RunTest6_1_2(Topology aTopology, const char *aJsonFile)
     Log("---------------------------------------------------------------------------------------");
     Log("Step 11: REED_1");
 
-    reed.SendEchoRequest(dut.Get<Mle::Mle>().GetLinkLocalAddress(), kEchoIdentifier);
+    reed.SendEchoRequest(dut.Get<ThreadNetif>().GetLinkLocalAddress(), kEchoIdentifier);
     nexus.AdvanceTime(kStabilizationTime);
 
     nexus.SaveTestInfo(aJsonFile);

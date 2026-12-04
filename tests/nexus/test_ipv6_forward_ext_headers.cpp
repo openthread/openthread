@@ -379,10 +379,10 @@ void TestIp6ForwardExtHeaders(void)
     sNode = &node;
     node.Get<Ip6::Ip6>().SetReceiveCallback(HandleHostIp6Receive, &node);
     sNumHostRx = 0;
-    sSource    = node.Get<Mle::Mle>().GetLinkLocalAddress();
+    sSource    = node.Get<ThreadNetif>().GetLinkLocalAddress();
 
     // A link-local destination that is not on this node.
-    sDestination = node.Get<Mle::Mle>().GetLinkLocalAddress();
+    sDestination = node.Get<ThreadNetif>().GetLinkLocalAddress();
     sDestination.mFields.m8[15] ^= 0x01;
 
     Log("--- Case 1 (control): UDP to TMF port, no extension header -> dropped");

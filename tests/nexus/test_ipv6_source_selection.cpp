@@ -68,13 +68,13 @@ void TestIPv6SourceSelection(void)
 
     Ip6::Address leaderRloc      = leader.Get<Mle::Mle>().GetMeshLocalRloc();
     Ip6::Address leaderMleid     = leader.Get<Mle::Mle>().GetMeshLocalEid();
-    Ip6::Address leaderLinkLocal = leader.Get<Mle::Mle>().GetLinkLocalAddress();
+    Ip6::Address leaderLinkLocal = leader.Get<ThreadNetif>().GetLinkLocalAddress();
     Ip6::Address leaderAloc;
     leader.Get<Mle::Mle>().ComposeLeaderAloc(leaderAloc);
 
     Ip6::Address routerRloc      = router.Get<Mle::Mle>().GetMeshLocalRloc();
     Ip6::Address routerMleid     = router.Get<Mle::Mle>().GetMeshLocalEid();
-    Ip6::Address routerLinkLocal = router.Get<Mle::Mle>().GetLinkLocalAddress();
+    Ip6::Address routerLinkLocal = router.Get<ThreadNetif>().GetLinkLocalAddress();
 
     Log("---------------------------------------------------------------------------------------");
     Log("Step 1: RLOC source for RLOC destination");

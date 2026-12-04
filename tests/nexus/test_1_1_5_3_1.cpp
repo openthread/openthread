@@ -101,7 +101,7 @@ void Test5_3_1(void)
     nexus.AdvanceTime(kAttachToRouterTime);
     VerifyOrQuit(dut.Get<Mle::Mle>().IsRouter());
 
-    const Ip6::Address &dutAddr = dut.Get<Mle::Mle>().GetLinkLocalAddress();
+    const Ip6::Address &dutAddr = dut.Get<ThreadNetif>().GetLinkLocalAddress();
 
     Log("---------------------------------------------------------------------------------------");
     Log("Step 2: Leader sends Echo Request to DUT LL64 address");

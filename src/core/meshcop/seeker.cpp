@@ -61,8 +61,7 @@ Error Seeker::Start(ScanEvaluator aScanEvaluator, void *aContext)
     VerifyOrExit(Get<ThreadNetif>().IsUp() && Get<Mle::Mle>().IsDisabled(), error = kErrorInvalidState);
 
     randomAddress.GenerateRandom();
-    Get<Mac::Mac>().SetExtAddress(randomAddress);
-    Get<Mle::Mle>().UpdateLinkLocalAddress();
+    Get<ThreadNetif>().SetExtAddress(randomAddress);
 
     mScanEvaluator.Set(aScanEvaluator, aContext);
 

@@ -161,7 +161,7 @@ void RunTest6_2_1(Topology aTopology, const char *aJsonFile)
      *   - The DUT MUST respond with ICMPv6 Echo Reply.
      */
     Log("Step 5: Router_1");
-    nexus.SendAndVerifyEchoRequest(router1, dut.Get<Mle::Mle>().GetLinkLocalAddress(), kEchoIdentifier,
+    nexus.SendAndVerifyEchoRequest(router1, dut.Get<ThreadNetif>().GetLinkLocalAddress(), kEchoIdentifier,
                                    kEchoPayloadSize, kEchoTimeout);
 
     nexus.SaveTestInfo(aJsonFile);

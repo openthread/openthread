@@ -308,8 +308,10 @@ public:
 
         const Mac::ExtAddress    savedExtAddr  = ExtAddressFromSeed(0x61);
         const Mac::ExtAddress    parentExtAddr = ExtAddressFromSeed(0x71);
+        Ip6::Address             expectedLinkLocal;
         Ip6::InterfaceIdentifier savedMeshIid;
 
+        expectedLinkLocal.InitAsLinkLocalAddress(savedExtAddr);
         savedMeshIid.InitFromExtAddress(ExtAddressFromSeed(0x81));
 
         for (const InvalidCase &testCase : kInvalidCases)
@@ -342,6 +344,7 @@ public:
             VerifyOrQuit(mle.GetRloc16() == Mle::kInvalidRloc16);
             VerifyOrQuit(instance->Get<Mac::Mac>().GetShortAddress() == Mac::kShortAddrInvalid);
             VerifyOrQuit(instance->Get<Mac::Mac>().GetExtAddress() == savedExtAddr);
+            VerifyOrQuit(instance->Get<ThreadNetif>().GetLinkLocalAddress() == expectedLinkLocal);
             VerifyOrQuit(mle.GetMeshLocalEid().GetIid() == savedMeshIid);
             VerifyOrQuit(!mle.GetParent().IsStateValidOrRestoring());
 #if OPENTHREAD_FTD
@@ -379,6 +382,7 @@ public:
             VerifyOrQuit(mle.HasRestored());
             VerifyOrQuit(mle.GetRloc16() == kNewChildRloc16);
             VerifyOrQuit(instance->Get<Mac::Mac>().GetShortAddress() == kNewChildRloc16);
+            VerifyOrQuit(instance->Get<ThreadNetif>().GetLinkLocalAddress() == expectedLinkLocal);
             VerifyOrQuit(mle.GetParent().IsStateRestored());
             VerifyOrQuit(mle.GetParent().GetRloc16() == kNewParentRloc16);
 
@@ -409,6 +413,7 @@ public:
             VerifyOrQuit(mle.HasRestored());
             VerifyOrQuit(mle.GetRloc16() == kNewParentRloc16);
             VerifyOrQuit(instance->Get<Mac::Mac>().GetShortAddress() == kNewParentRloc16);
+            VerifyOrQuit(instance->Get<ThreadNetif>().GetLinkLocalAddress() == expectedLinkLocal);
             VerifyOrQuit(mle.mRouterId == Mle::RouterIdFromRloc16(kNewParentRloc16));
 
             testFreeInstance(instance);
@@ -813,7 +818,7 @@ private:
 
         peerAddress.InitAsLinkLocalAddress(aParentExtAddress);
         messageInfo.SetPeerAddr(peerAddress);
-        messageInfo.SetSockAddr(aMle.GetLinkLocalAddress());
+        messageInfo.SetSockAddr(aMle.Get<ThreadNetif>().GetLinkLocalAddress());
 
         aMessage.SetOffset(0);
         rxInfo.mNeighbor = &aMle.mAttacher.mParentCandidate;
@@ -1008,7 +1013,7 @@ private:
 
         peerAddress.InitAsLinkLocalAddress(aChildExtAddress);
         messageInfo.SetPeerAddr(peerAddress);
-        messageInfo.SetSockAddr(aMle.GetLinkLocalAddress());
+        messageInfo.SetSockAddr(aMle.Get<ThreadNetif>().GetLinkLocalAddress());
 
         aMessage.SetOffset(0);
 

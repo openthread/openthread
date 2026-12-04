@@ -215,7 +215,7 @@ void Test1_2_LP_7_1_2(void)
     sed1.Get<LinkMetrics::Initiator>().SetReportCallback(HandleReport, nullptr);
     sReportReceived = false;
 
-    SuccessOrQuit(sed1.Get<LinkMetrics::Initiator>().Query(leader.Get<Mle::Mle>().GetLinkLocalAddress(),
+    SuccessOrQuit(sed1.Get<LinkMetrics::Initiator>().Query(leader.Get<ThreadNetif>().GetLinkLocalAddress(),
                                                            kSingleProbeQueryId, &metrics));
 
     Log("---------------------------------------------------------------------------------------");
@@ -261,7 +261,7 @@ void Test1_2_LP_7_1_2(void)
     SuccessOrQuit(leader.Get<Mac::Filter>().AddRssIn(sed1.Get<Mac::Mac>().GetExtAddress(), kRssiLow));
 
     sReportReceived = false;
-    SuccessOrQuit(sed1.Get<LinkMetrics::Initiator>().Query(leader.Get<Mle::Mle>().GetLinkLocalAddress(),
+    SuccessOrQuit(sed1.Get<LinkMetrics::Initiator>().Query(leader.Get<ThreadNetif>().GetLinkLocalAddress(),
                                                            kSingleProbeQueryId, &metrics));
 
     Log("---------------------------------------------------------------------------------------");
@@ -324,7 +324,7 @@ void Test1_2_LP_7_1_2(void)
 
     ssed1.Get<LinkMetrics::Initiator>().SetReportCallback(HandleReport, nullptr);
     sReportReceived = false;
-    SuccessOrQuit(ssed1.Get<LinkMetrics::Initiator>().Query(leader.Get<Mle::Mle>().GetLinkLocalAddress(),
+    SuccessOrQuit(ssed1.Get<LinkMetrics::Initiator>().Query(leader.Get<ThreadNetif>().GetLinkLocalAddress(),
                                                             kSingleProbeQueryId, &metrics));
 
     Log("---------------------------------------------------------------------------------------");
@@ -371,7 +371,7 @@ void Test1_2_LP_7_1_2(void)
     metrics.mLinkMargin = true;
 
     sReportReceived = false;
-    SuccessOrQuit(ssed1.Get<LinkMetrics::Initiator>().Query(leader.Get<Mle::Mle>().GetLinkLocalAddress(),
+    SuccessOrQuit(ssed1.Get<LinkMetrics::Initiator>().Query(leader.Get<ThreadNetif>().GetLinkLocalAddress(),
                                                             kSingleProbeQueryId, &metrics));
 
     Log("---------------------------------------------------------------------------------------");
@@ -426,7 +426,7 @@ void Test1_2_LP_7_1_2(void)
     metrics.mRssi       = true;
 
     sReportReceived = false;
-    SuccessOrQuit(ssed1.Get<LinkMetrics::Initiator>().Query(leader.Get<Mle::Mle>().GetLinkLocalAddress(),
+    SuccessOrQuit(ssed1.Get<LinkMetrics::Initiator>().Query(leader.Get<ThreadNetif>().GetLinkLocalAddress(),
                                                             kSingleProbeQueryId, &metrics));
 
     Log("---------------------------------------------------------------------------------------");

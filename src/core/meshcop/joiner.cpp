@@ -248,8 +248,7 @@ void Joiner::HandleScanCompleted(void)
 {
     VerifyOrExit(mState == kStateDiscover);
 
-    Get<Mac::Mac>().SetExtAddress(mId);
-    Get<Mle::Mle>().UpdateLinkLocalAddress();
+    Get<ThreadNetif>().SetExtAddress(mId);
 
     TryNextCandidate(kErrorNone);
 
@@ -525,8 +524,7 @@ void Joiner::HandleTimer(void)
         Mac::ExtAddress extAddress;
 
         extAddress.GenerateRandom();
-        Get<Mac::Mac>().SetExtAddress(extAddress);
-        Get<Mle::Mle>().UpdateLinkLocalAddress();
+        Get<ThreadNetif>().SetExtAddress(extAddress);
 
         error = kErrorNone;
         break;

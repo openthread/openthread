@@ -107,7 +107,7 @@ void TestBorderAgent(void)
     // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
     Log("Establish a DTLS connection to Border Agent");
 
-    sockAddr.SetAddress(node0.Get<Mle::Mle>().GetLinkLocalAddress());
+    sockAddr.SetAddress(node0.Get<ThreadNetif>().GetLinkLocalAddress());
     sockAddr.SetPort(node0.Get<Manager>().GetUdpPort());
 
     node0.Get<KeyManager>().GetPskc(pskc);
@@ -475,7 +475,7 @@ void TestBorderAgentEphemeralKey(void)
     Log("Establish a secure connection with BA using the ephemeral key");
 
     sEphemeralKeyCallbackCalled = false;
-    sockAddr.SetAddress(node0.Get<Mle::Mle>().GetLinkLocalAddress());
+    sockAddr.SetAddress(node0.Get<ThreadNetif>().GetLinkLocalAddress());
     sockAddr.SetPort(kUdpPort);
 
     SuccessOrQuit(
@@ -666,7 +666,7 @@ void TestBorderAgentEphemeralKey(void)
 
     Log("  Establish a secure session using PSKc (from node2)");
 
-    baSockAddr.SetAddress(node0.Get<Mle::Mle>().GetLinkLocalAddress());
+    baSockAddr.SetAddress(node0.Get<ThreadNetif>().GetLinkLocalAddress());
     baSockAddr.SetPort(node0.Get<Manager>().GetUdpPort());
 
     node0.Get<KeyManager>().GetPskc(pskc);
@@ -866,7 +866,7 @@ void TestHistoryTrackerBorderAgentEpskcEvent(void)
     node0.Form();
     nexus.AdvanceTime(50 * Time::kOneSecondInMsec);
     VerifyOrQuit(node0.Get<Mle::Mle>().IsLeader());
-    sockAddr.SetAddress(node0.Get<Mle::Mle>().GetLinkLocalAddress());
+    sockAddr.SetAddress(node0.Get<ThreadNetif>().GetLinkLocalAddress());
     sockAddr.SetPort(kUdpPort);
 
     SuccessOrQuit(node1.Get<Mac::Mac>().SetPanChannel(node0.Get<Mac::Mac>().GetPanChannel()));
@@ -2471,8 +2471,8 @@ void TestBorderAgentServiceRegistrationRename(void)
     extAddress.m8[6] = 0xbe;
     extAddress.m8[7] = 0xef;
 
-    node0.Get<Mac::Mac>().SetExtAddress(extAddress);
-    node1.Get<Mac::Mac>().SetExtAddress(extAddress);
+    node0.Get<ThreadNetif>().SetExtAddress(extAddress);
+    node1.Get<ThreadNetif>().SetExtAddress(extAddress);
     VerifyOrQuit(node1.Get<Mac::Mac>().GetExtAddress() == node0.Get<Mac::Mac>().GetExtAddress());
 
     // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -2692,7 +2692,7 @@ void TestBorderAgentSessionsLimit(void)
 
     SuccessOrQuit(node0.Get<Ip6::Filter>().AddUnsecurePort(node0.Get<Manager>().GetUdpPort()));
 
-    sockAddr.SetAddress(node0.Get<Mle::Mle>().GetLinkLocalAddress());
+    sockAddr.SetAddress(node0.Get<ThreadNetif>().GetLinkLocalAddress());
     sockAddr.SetPort(node0.Get<Manager>().GetUdpPort());
     node0.Get<KeyManager>().GetPskc(pskc);
 

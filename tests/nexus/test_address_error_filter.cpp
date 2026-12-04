@@ -82,7 +82,7 @@ void TestAddressErrorFilter(void)
     const Ip6::Address routerRloc      = router.Get<Mle::Mle>().GetMeshLocalRloc();
     const Ip6::Address leaderRloc      = leader.Get<Mle::Mle>().GetMeshLocalRloc();
     const Ip6::Address routerMlEid     = router.Get<Mle::Mle>().GetMeshLocalEid();
-    const Ip6::Address routerLinkLocal = router.Get<Mle::Mle>().GetLinkLocalAddress();
+    const Ip6::Address routerLinkLocal = router.Get<ThreadNetif>().GetLinkLocalAddress();
     const Ip6::Address childMlEid      = med.Get<Mle::Mle>().GetMeshLocalEid();
     Ip6::Address       leaderAloc;
 

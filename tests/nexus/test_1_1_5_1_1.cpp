@@ -145,12 +145,12 @@ void Test5_1_1(void)
     // 1. Verify Leader as DUT: Router (Reference) sends Echo Request to Leader (DUT) Link-Local address
 
     Log("Step 11.1: Sending Echo Request from Router to Leader Link-Local");
-    nexus.SendAndVerifyEchoRequest(router, leader.Get<Mle::Mle>().GetLinkLocalAddress());
+    nexus.SendAndVerifyEchoRequest(router, leader.Get<ThreadNetif>().GetLinkLocalAddress());
 
     // 2. Verify Router as DUT: Leader (Reference) sends Echo Request to Router (DUT) Link-Local address
 
     Log("Step 11.2: Sending Echo Request from Leader to Router Link-Local");
-    nexus.SendAndVerifyEchoRequest(leader, router.Get<Mle::Mle>().GetLinkLocalAddress());
+    nexus.SendAndVerifyEchoRequest(leader, router.Get<ThreadNetif>().GetLinkLocalAddress());
 
     nexus.SaveTestInfo("test_1_1_5_1_1.json");
 }

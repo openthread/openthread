@@ -249,7 +249,7 @@ void Test1_2_LP_7_2_2(void)
     Node *nodes[] = {&sed1, &sed2, &sed3, &ssed1, &ssed2, &ssed3};
     for (Node *node : nodes)
     {
-        nexus.SendAndVerifyEchoRequest(*node, leader.Get<Mle::Mle>().GetLinkLocalAddress(), 0, Ip6::kDefaultHopLimit,
+        nexus.SendAndVerifyEchoRequest(*node, leader.Get<ThreadNetif>().GetLinkLocalAddress(), 0, Ip6::kDefaultHopLimit,
                                        kEchoTimeout);
     }
 
@@ -283,7 +283,7 @@ void Test1_2_LP_7_2_2(void)
         context.Reset();
 
         SuccessOrQuit(sed1.Get<LinkMetrics::Initiator>().SendMgmtRequestForwardTrackingSeries(
-            leader.Get<Mle::Mle>().GetLinkLocalAddress(), kSeriesId4, flags, &metrics));
+            leader.Get<ThreadNetif>().GetLinkLocalAddress(), kSeriesId4, flags, &metrics));
     }
 
     /**
@@ -328,7 +328,7 @@ void Test1_2_LP_7_2_2(void)
         context.Reset();
 
         SuccessOrQuit(sed2.Get<LinkMetrics::Initiator>().SendMgmtRequestForwardTrackingSeries(
-            leader.Get<Mle::Mle>().GetLinkLocalAddress(), kSeriesId6, flags, &metrics));
+            leader.Get<ThreadNetif>().GetLinkLocalAddress(), kSeriesId6, flags, &metrics));
     }
 
     /**
@@ -373,7 +373,7 @@ void Test1_2_LP_7_2_2(void)
         context.Reset();
 
         SuccessOrQuit(ssed1.Get<LinkMetrics::Initiator>().SendMgmtRequestForwardTrackingSeries(
-            leader.Get<Mle::Mle>().GetLinkLocalAddress(), kSeriesId8, flags, &metrics));
+            leader.Get<ThreadNetif>().GetLinkLocalAddress(), kSeriesId8, flags, &metrics));
     }
 
     /**
@@ -418,7 +418,7 @@ void Test1_2_LP_7_2_2(void)
         context.Reset();
 
         SuccessOrQuit(ssed2.Get<LinkMetrics::Initiator>().SendMgmtRequestForwardTrackingSeries(
-            leader.Get<Mle::Mle>().GetLinkLocalAddress(), kSeriesId10, flags, &metrics));
+            leader.Get<ThreadNetif>().GetLinkLocalAddress(), kSeriesId10, flags, &metrics));
     }
 
     /**
@@ -457,7 +457,7 @@ void Test1_2_LP_7_2_2(void)
         context.Reset();
 
         SuccessOrQuit(sed3.Get<LinkMetrics::Initiator>().SendMgmtRequestEnhAckProbing(
-            leader.Get<Mle::Mle>().GetLinkLocalAddress(), LinkMetrics::kEnhAckRegister, &metrics));
+            leader.Get<ThreadNetif>().GetLinkLocalAddress(), LinkMetrics::kEnhAckRegister, &metrics));
     }
 
     /**
@@ -498,7 +498,7 @@ void Test1_2_LP_7_2_2(void)
         context.Reset();
 
         SuccessOrQuit(ssed3.Get<LinkMetrics::Initiator>().SendMgmtRequestEnhAckProbing(
-            leader.Get<Mle::Mle>().GetLinkLocalAddress(), LinkMetrics::kEnhAckRegister, &metrics));
+            leader.Get<ThreadNetif>().GetLinkLocalAddress(), LinkMetrics::kEnhAckRegister, &metrics));
     }
 
     /**
@@ -528,8 +528,8 @@ void Test1_2_LP_7_2_2(void)
     Log("Step 17: Devices send data packets.");
     for (uint32_t i = 0; i < kWaitTime / kPollRate1s; i++)
     {
-        sed2.SendEchoRequest(leader.Get<Mle::Mle>().GetLinkLocalAddress(), 0);
-        ssed1.SendEchoRequest(leader.Get<Mle::Mle>().GetLinkLocalAddress(), 0);
+        sed2.SendEchoRequest(leader.Get<ThreadNetif>().GetLinkLocalAddress(), 0);
+        ssed1.SendEchoRequest(leader.Get<ThreadNetif>().GetLinkLocalAddress(), 0);
         nexus.AdvanceTime(kPollRate1s);
     }
 
@@ -548,8 +548,8 @@ void Test1_2_LP_7_2_2(void)
         sed1.Get<LinkMetrics::Initiator>().SetReportCallback(HandleReport, &context);
         context.Reset();
 
-        SuccessOrQuit(sed1.Get<LinkMetrics::Initiator>().Query(leader.Get<Mle::Mle>().GetLinkLocalAddress(), kSeriesId4,
-                                                               nullptr));
+        SuccessOrQuit(sed1.Get<LinkMetrics::Initiator>().Query(leader.Get<ThreadNetif>().GetLinkLocalAddress(),
+                                                               kSeriesId4, nullptr));
     }
 
     /**
@@ -585,8 +585,8 @@ void Test1_2_LP_7_2_2(void)
         sed2.Get<LinkMetrics::Initiator>().SetReportCallback(HandleReport, &context);
         context.Reset();
 
-        SuccessOrQuit(sed2.Get<LinkMetrics::Initiator>().Query(leader.Get<Mle::Mle>().GetLinkLocalAddress(), kSeriesId6,
-                                                               nullptr));
+        SuccessOrQuit(sed2.Get<LinkMetrics::Initiator>().Query(leader.Get<ThreadNetif>().GetLinkLocalAddress(),
+                                                               kSeriesId6, nullptr));
     }
 
     /**
@@ -614,7 +614,7 @@ void Test1_2_LP_7_2_2(void)
      * - Pass Criteria: N/A.
      */
     Log("Step 22: SED_3 makes a Single Probe Link Metric query.");
-    sed3.SendEchoRequest(leader.Get<Mle::Mle>().GetLinkLocalAddress(), 0);
+    sed3.SendEchoRequest(leader.Get<ThreadNetif>().GetLinkLocalAddress(), 0);
 
     /**
      * Step 23: Leader (DUT)
@@ -646,7 +646,7 @@ void Test1_2_LP_7_2_2(void)
         ssed1.Get<LinkMetrics::Initiator>().SetReportCallback(HandleReport, &context);
         context.Reset();
 
-        SuccessOrQuit(ssed1.Get<LinkMetrics::Initiator>().Query(leader.Get<Mle::Mle>().GetLinkLocalAddress(),
+        SuccessOrQuit(ssed1.Get<LinkMetrics::Initiator>().Query(leader.Get<ThreadNetif>().GetLinkLocalAddress(),
                                                                 kSeriesId8, nullptr));
     }
 
@@ -683,7 +683,7 @@ void Test1_2_LP_7_2_2(void)
         ssed2.Get<LinkMetrics::Initiator>().SetReportCallback(HandleReport, &context);
         context.Reset();
 
-        SuccessOrQuit(ssed2.Get<LinkMetrics::Initiator>().Query(leader.Get<Mle::Mle>().GetLinkLocalAddress(),
+        SuccessOrQuit(ssed2.Get<LinkMetrics::Initiator>().Query(leader.Get<ThreadNetif>().GetLinkLocalAddress(),
                                                                 kSeriesId10, nullptr));
     }
 
@@ -712,7 +712,7 @@ void Test1_2_LP_7_2_2(void)
      * - Pass Criteria: N/A.
      */
     Log("Step 28: SSED_3 makes a Single Probe Link Metric query.");
-    ssed3.SendEchoRequest(leader.Get<Mle::Mle>().GetLinkLocalAddress(), 0);
+    ssed3.SendEchoRequest(leader.Get<ThreadNetif>().GetLinkLocalAddress(), 0);
 
     /**
      * Step 29: Leader (DUT)

@@ -219,7 +219,7 @@ void Test1_2_LP_7_1_1(void)
     sMgmtResponseReceived = false;
 
     SuccessOrQuit(sed1.Get<LinkMetrics::Initiator>().SendMgmtRequestEnhAckProbing(
-        leader.Get<Mle::Mle>().GetLinkLocalAddress(), LinkMetrics::kEnhAckRegister, &metrics));
+        leader.Get<ThreadNetif>().GetLinkLocalAddress(), LinkMetrics::kEnhAckRegister, &metrics));
 
     Log("Step 5: Leader (DUT) automatically responds to SED_1 with a Link Metrics Management Response.");
 
@@ -269,7 +269,7 @@ void Test1_2_LP_7_1_1(void)
     sMgmtResponseReceived = false;
 
     SuccessOrQuit(ssed1.Get<LinkMetrics::Initiator>().SendMgmtRequestEnhAckProbing(
-        leader.Get<Mle::Mle>().GetLinkLocalAddress(), LinkMetrics::kEnhAckRegister, &metrics));
+        leader.Get<ThreadNetif>().GetLinkLocalAddress(), LinkMetrics::kEnhAckRegister, &metrics));
 
     Log("Step 7: Leader (DUT) automatically responds to SSED_1 with a Link Metrics Management Response.");
 
@@ -370,7 +370,7 @@ void Test1_2_LP_7_1_1(void)
 
     sMgmtResponseReceived = false;
     SuccessOrQuit(ssed1.Get<LinkMetrics::Initiator>().SendMgmtRequestEnhAckProbing(
-        leader.Get<Mle::Mle>().GetLinkLocalAddress(), LinkMetrics::kEnhAckClear, nullptr));
+        leader.Get<ThreadNetif>().GetLinkLocalAddress(), LinkMetrics::kEnhAckClear, nullptr));
 
     Log("Step 13: Leader (DUT) automatically responds to SSED_1 with a Link Metrics Management Response.");
 
@@ -442,7 +442,7 @@ void Test1_2_LP_7_1_1(void)
 
     sMgmtResponseReceived = false;
     SuccessOrQuit(ssed1.Get<LinkMetrics::Initiator>().SendMgmtRequestEnhAckProbing(
-        leader.Get<Mle::Mle>().GetLinkLocalAddress(), LinkMetrics::kEnhAckRegister, &metrics));
+        leader.Get<ThreadNetif>().GetLinkLocalAddress(), LinkMetrics::kEnhAckRegister, &metrics));
 
     Log("Step 17: Leader (DUT) automatically responds to SSED_1 with a failure.");
 
@@ -486,7 +486,7 @@ void Test1_2_LP_7_1_1(void)
 
         sMgmtResponseReceived = false;
         SuccessOrQuit(ssed1.Get<LinkMetrics::Initiator>().SendMgmtRequestEnhAckProbing(
-            leader.Get<Mle::Mle>().GetLinkLocalAddress(), LinkMetrics::kEnhAckRegister, &metricsReserved));
+            leader.Get<ThreadNetif>().GetLinkLocalAddress(), LinkMetrics::kEnhAckRegister, &metricsReserved));
     }
 
     Log("Step 19: Leader (DUT) automatically responds to the invalid SSED_1 query with a failure.");

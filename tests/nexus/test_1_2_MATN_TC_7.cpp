@@ -435,7 +435,7 @@ void TestMatnTc7(void)
      *   - N/A
      */
     router.SendEchoRequest(globalMcast, kEchoIdentifier, kEchoPayloadSize, 64,
-                           &router.Get<Mle::Mle>().GetLinkLocalAddress());
+                           &router.Get<ThreadNetif>().GetLinkLocalAddress());
     nexus.AdvanceTime(kStabilizationTime);
 
     Log("---------------------------------------------------------------------------------------");

@@ -223,7 +223,7 @@ void Test6_1_5(void)
      *   - The DUT MUST respond with ICMPv6 Echo Reply.
      */
 
-    router1.SendEchoRequest(sed1.Get<Mle::Mle>().GetLinkLocalAddress(), kEchoIdentifier);
+    router1.SendEchoRequest(sed1.Get<ThreadNetif>().GetLinkLocalAddress(), kEchoIdentifier);
     nexus.AdvanceTime(kStabilizationTime);
 
     nexus.SaveTestInfo("test_1_1_6_1_5.json");

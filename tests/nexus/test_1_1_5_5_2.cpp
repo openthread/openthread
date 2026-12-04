@@ -376,8 +376,8 @@ void Test5_5_2(void)
      */
     Log("Step 17: All");
 
-    med1.SendEchoRequest(router1.Get<Mle::Mle>().GetLinkLocalAddress(), 0);
-    leader.SendEchoRequest(med1.Get<Mle::Mle>().GetLinkLocalAddress(), 0);
+    med1.SendEchoRequest(router1.Get<ThreadNetif>().GetLinkLocalAddress(), 0);
+    leader.SendEchoRequest(med1.Get<ThreadNetif>().GetLinkLocalAddress(), 0);
     nexus.AdvanceTime(kStabilizationTime);
 
     nexus.SaveTestInfo("test_1_1_5_5_2.json");

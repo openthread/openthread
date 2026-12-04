@@ -109,9 +109,6 @@ Mle::Mle(Instance &aInstance)
 #endif
     ResetCounters();
 
-    mLinkLocalAddress.InitAsThreadOrigin();
-    mLinkLocalAddress.GetAddress().InitAsLinkLocalAddress(Get<Mac::Mac>().GetExtAddress());
-
     mMeshLocalEid.InitAsThreadOriginMeshLocal();
     mMeshLocalEid.GetAddress().GetIid().GenerateRandom();
 
@@ -155,7 +152,6 @@ Error Mle::Enable(void)
 {
     Error error = kErrorNone;
 
-    UpdateLinkLocalAddress();
     SuccessOrExit(error = mSocket.Open(Ip6::kNetifThreadInternal));
     SuccessOrExit(error = mSocket.Bind(kUdpPort));
 
@@ -177,7 +173,6 @@ Error Mle::Disable(void)
 
     Stop(kKeepNetworkDatasets);
     SuccessOrExit(error = mSocket.Close());
-    Get<ThreadNetif>().RemoveUnicastAddress(mLinkLocalAddress);
 
 exit:
     return error;
@@ -377,7 +372,7 @@ void Mle::Restore(void)
 
     mLastSavedRole = static_cast<DeviceRole>(networkInfo.GetRole());
 
-    Get<Mac::Mac>().SetExtAddress(networkInfo.GetExtAddress());
+    Get<ThreadNetif>().SetExtAddress(networkInfo.GetExtAddress());
     mMeshLocalEid.GetAddress().SetIid(networkInfo.GetMeshLocalIid());
 
     rloc16 = networkInfo.GetRloc16();
@@ -772,15 +767,6 @@ Error Mle::SetDeviceMode(DeviceMode aDeviceMode)
 
 exit:
     return error;
-}
-
-void Mle::UpdateLinkLocalAddress(void)
-{
-    Get<ThreadNetif>().RemoveUnicastAddress(mLinkLocalAddress);
-    mLinkLocalAddress.GetAddress().GetIid().InitFromExtAddress(Get<Mac::Mac>().GetExtAddress());
-    Get<ThreadNetif>().AddUnicastAddress(mLinkLocalAddress);
-
-    Get<Notifier>().Signal(kEventThreadLinkLocalAddrChanged);
 }
 
 void Mle::SetMeshLocalPrefix(const Ip6::NetworkPrefix &aMeshLocalPrefix)
@@ -3962,7 +3948,7 @@ Error Mle::TxMessage::SendTo(const Ip6::Address &aDestination)
     Ip6::MessageInfo messageInfo;
 
     messageInfo.SetPeerAddr(aDestination);
-    messageInfo.SetSockAddr(Get<Mle>().mLinkLocalAddress.GetAddress());
+    messageInfo.SetSockAddr(Get<ThreadNetif>().GetLinkLocalAddress());
     messageInfo.SetPeerPort(kUdpPort);
     messageInfo.SetHopLimit(kMleHopLimit);
 

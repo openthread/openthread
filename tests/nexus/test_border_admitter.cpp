@@ -441,7 +441,7 @@ void TestBorderAdmitterEnrollerInteraction(void)
     // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
     Log("Establish a DTLS connection from `enroller` to `admitter`");
 
-    sockAddr.SetAddress(admitter.Get<Mle::Mle>().GetLinkLocalAddress());
+    sockAddr.SetAddress(admitter.Get<ThreadNetif>().GetLinkLocalAddress());
     sockAddr.SetPort(admitter.Get<Manager>().GetUdpPort());
 
     admitter.Get<KeyManager>().GetPskc(pskc);
@@ -1125,7 +1125,7 @@ void TestBorderAdmitterCommissionerConflictAndPetitionerRetry(void)
     // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
     Log("Establish a DTLS connection from `enroller` to `admitter`");
 
-    sockAddr.SetAddress(admitter.Get<Mle::Mle>().GetLinkLocalAddress());
+    sockAddr.SetAddress(admitter.Get<ThreadNetif>().GetLinkLocalAddress());
     sockAddr.SetPort(admitter.Get<Manager>().GetUdpPort());
 
     admitter.Get<KeyManager>().GetPskc(pskc);
@@ -1407,7 +1407,7 @@ void TestBorderAdmitterMultipleEnrollers(void)
     // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
     Log("Establish a DTLS connection from all `enrollers` to `admitter`");
 
-    sockAddr.SetAddress(admitter.Get<Mle::Mle>().GetLinkLocalAddress());
+    sockAddr.SetAddress(admitter.Get<ThreadNetif>().GetLinkLocalAddress());
     sockAddr.SetPort(admitter.Get<Manager>().GetUdpPort());
 
     admitter.Get<KeyManager>().GetPskc(pskc);
@@ -1744,7 +1744,7 @@ void TestBorderAdmitterJoinerEnrollerInteraction(void)
     // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
     Log("Establish a DTLS connection from all `enrollers` to `admitter`");
 
-    sockAddr.SetAddress(admitter.Get<Mle::Mle>().GetLinkLocalAddress());
+    sockAddr.SetAddress(admitter.Get<ThreadNetif>().GetLinkLocalAddress());
     sockAddr.SetPort(admitter.Get<Manager>().GetUdpPort());
 
     admitter.Get<KeyManager>().GetPskc(pskc);
@@ -3240,7 +3240,7 @@ void TestBorderAdmitterForwardingUdpProxy(void)
     // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
     Log("Establish a DTLS connection from all `enrollers` to `admitter`");
 
-    sockAddr.SetAddress(admitter.Get<Mle::Mle>().GetLinkLocalAddress());
+    sockAddr.SetAddress(admitter.Get<ThreadNetif>().GetLinkLocalAddress());
     sockAddr.SetPort(admitter.Get<Manager>().GetUdpPort());
 
     admitter.Get<KeyManager>().GetPskc(pskc);

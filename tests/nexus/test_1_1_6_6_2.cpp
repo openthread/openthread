@@ -176,7 +176,7 @@ void RunTest6_6_2(Topology aTopology, const char *aJsonFile)
      *   - Key ID Mode = 1
      * - Pass Criteria: N/A
      */
-    leader.SendEchoRequest(dut.Get<Mle::Mle>().GetLinkLocalAddress(), 0, 0, 64);
+    leader.SendEchoRequest(dut.Get<ThreadNetif>().GetLinkLocalAddress(), 0, 0, 64);
 
     Log("---------------------------------------------------------------------------------------");
     Log("Step 4: ED_1 / SED_1 (DUT)");
@@ -216,7 +216,7 @@ void RunTest6_6_2(Topology aTopology, const char *aJsonFile)
      *   - Key ID Mode = 1
      * - Pass Criteria: N/A
      */
-    leader.SendEchoRequest(dut.Get<Mle::Mle>().GetLinkLocalAddress(), 1, 0, 64);
+    leader.SendEchoRequest(dut.Get<ThreadNetif>().GetLinkLocalAddress(), 1, 0, 64);
 
     Log("---------------------------------------------------------------------------------------");
     Log("Step 7: ED_1 / SED_1 (DUT)");
