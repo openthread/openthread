@@ -1085,26 +1085,28 @@ exit:
 
 Error Client::AllocateQuery(const QueryInfo &aInfo, const char *aLabel, const char *aName, Query *&aQuery)
 {
-    Error error = kErrorNone;
+    Error           error = kErrorNone;
+    OwnedPtr<Query> query;
 
     aQuery = nullptr;
 
     VerifyOrExit(aInfo.mConfig.GetResponseTimeout() <= TimerMilli::kMaxDelay, error = kErrorInvalidArgs);
 
-    aQuery = Get<MessagePool>().Allocate(Message::kTypeOther);
-    VerifyOrExit(aQuery != nullptr, error = kErrorNoBufs);
+    query.Reset(Get<MessagePool>().Allocate(Message::kTypeOther));
+    VerifyOrExit(query != nullptr, error = kErrorNoBufs);
 
-    SuccessOrExit(error = aQuery->Append(aInfo));
+    SuccessOrExit(error = query->Append(aInfo));
 
     if (aLabel != nullptr)
     {
-        SuccessOrExit(error = Name::AppendLabel(aLabel, *aQuery));
+        SuccessOrExit(error = Name::AppendLabel(aLabel, *query));
     }
 
-    SuccessOrExit(error = Name::AppendName(aName, *aQuery));
+    SuccessOrExit(error = Name::AppendName(aName, *query));
+
+    aQuery = query.Release();
 
 exit:
-    FreeAndNullMessageOnError(aQuery, error);
     return error;
 }
 
@@ -1127,7 +1129,12 @@ void Client::FreeQuery(Query &aQuery)
     for (Query *query = &mainQuery; query != nullptr; query = info.mNextQuery)
     {
         info.ReadFrom(*query);
-        FreeMessage(info.mSavedResponse);
+
+        if (info.mSavedResponse != nullptr)
+        {
+            info.mSavedResponse->Free();
+        }
+
         query->Free();
     }
 }
@@ -1141,11 +1148,11 @@ Error Client::SendQuery(Query &aQuery, QueryInfo &aInfo, bool aUpdateTimer)
     // updated when query is sent or not (used in the case where timer
     // is handled by caller).
 
-    Error            error   = kErrorNone;
-    Message         *message = nullptr;
-    Header           header;
-    Ip6::MessageInfo messageInfo;
-    uint16_t         length = 0;
+    Error             error = kErrorNone;
+    OwnedPtr<Message> message;
+    Header            header;
+    Ip6::MessageInfo  messageInfo;
+    uint16_t          length = 0;
 
     aInfo.mTransmissionCount++;
     aInfo.mRetransmissionTime = TimerMilli::GetNow() + aInfo.mConfig.GetResponseTimeout();
@@ -1181,7 +1188,7 @@ Error Client::SendQuery(Query &aQuery, QueryInfo &aInfo, bool aUpdateTimer)
     }
 #endif
 
-    message = mSocket.NewMessage();
+    message.Reset(mSocket.NewMessage());
     VerifyOrExit(message != nullptr, error = kErrorNoBufs);
 
     SuccessOrExit(error = message->Append(header));
@@ -1240,8 +1247,6 @@ Error Client::SendQuery(Query &aQuery, QueryInfo &aInfo, bool aUpdateTimer)
             IgnoreError(mEndpoint.SendByExtension(length + sizeof(uint16_t), /* aFlags */ 0));
             break;
         }
-        message->Free();
-        message = nullptr;
     }
 #else
     {
@@ -1256,11 +1261,10 @@ Error Client::SendQuery(Query &aQuery, QueryInfo &aInfo, bool aUpdateTimer)
         messageInfo.SetPeerAddr(aInfo.mConfig.GetServerSockAddr().GetAddress());
         messageInfo.SetPeerPort(aInfo.mConfig.GetServerSockAddr().GetPort());
         SuccessOrExit(error = mSocket.SendTo(*message, messageInfo));
+        message.Release();
     }
 
 exit:
-
-    FreeMessageOnError(message, error);
     if (aUpdateTimer)
     {
         mTimer.FireAtIfEarlier(aInfo.mRetransmissionTime);
@@ -1984,7 +1988,7 @@ void Client::HandleTcpReceiveAvailable(otTcpEndpoint *aEndpoint,
     OT_UNUSED_VARIABLE(aEndpoint);
     OT_UNUSED_VARIABLE(aBytesRemaining);
 
-    Message              *message   = nullptr;
+    OwnedPtr<Message>     message;
     size_t                totalRead = 0;
     size_t                offset    = 0;
     const otLinkedBuffer *data;
@@ -1998,7 +2002,7 @@ void Client::HandleTcpReceiveAvailable(otTcpEndpoint *aEndpoint,
     SuccessOrExit(mEndpoint.ReceiveByReference(data));
     VerifyOrExit(data != nullptr);
 
-    message = mSocket.NewMessage();
+    message.Reset(mSocket.NewMessage());
     VerifyOrExit(message != nullptr);
 
     while (aBytesAvailable > totalRead)
@@ -2028,7 +2032,6 @@ void Client::HandleTcpReceiveAvailable(otTcpEndpoint *aEndpoint,
 exit:
     // Inform `mEndPoint` about the total read and processed bytes
     IgnoreError(mEndpoint.CommitReceive(totalRead, /* aFlags */ 0));
-    FreeMessage(message);
 }
 
 void Client::HandleTcpReceiveAvailableCallback(otTcpEndpoint *aEndpoint,
