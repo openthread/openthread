@@ -195,6 +195,7 @@ void HandleRecordQueryResponse(otError aError, const otDnsRecordResponse *aRespo
     context->mError = static_cast<Error>(aError);
     SuccessOrExit(context->mError);
 
+    ClearAllBytes(recordInfo);
     recordInfo.mNameBuffer     = context->mName;
     recordInfo.mNameBufferSize = sizeof(context->mName);
 
