@@ -510,6 +510,22 @@ exit:
     return error;
 }
 
+#if OPENTHREAD_CONFIG_MAC_CSL_RECEIVER_ENABLE
+bool Mac::IsCslSampleSoon(uint32_t aDurationMs) const
+{
+    bool     isSoon = false;
+    uint32_t timeToNextSampleUs;
+
+    VerifyOrExit(aDurationMs > 0);
+    SuccessOrExit(mLinks.GetSubMac().GetTimeToNextCslSample(timeToNextSampleUs));
+
+    isSoon = (static_cast<uint64_t>(timeToNextSampleUs) <= static_cast<uint64_t>(aDurationMs) * Time::kOneMsecInUsec);
+
+exit:
+    return isSoon;
+}
+#endif
+
 void Mac::UpdateIdleMode(void)
 {
     bool shouldSleep = !mRxOnWhenIdle && !mPromiscuous;
