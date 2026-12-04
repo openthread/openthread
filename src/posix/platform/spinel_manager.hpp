@@ -34,6 +34,7 @@
 #include "common/code_utils.hpp"
 #include "lib/spinel/spinel_driver.hpp"
 #include "posix/platform/hdlc_interface.hpp"
+#include "posix/platform/net_rcp_interface.hpp"
 #include "posix/platform/radio_url.hpp"
 #include "posix/platform/spi_interface.hpp"
 #include "posix/platform/vendor_interface.hpp"
@@ -106,19 +107,35 @@ private:
 
     Spinel::SpinelInterface *CreateSpinelInterface(const char *aInterfaceName);
 
-#if OPENTHREAD_POSIX_CONFIG_SPINEL_HDLC_INTERFACE_ENABLE && OPENTHREAD_POSIX_CONFIG_SPINEL_SPI_INTERFACE_ENABLE
-    static constexpr size_t kSpinelInterfaceRawSize = sizeof(Posix::SpiInterface) > sizeof(Posix::HdlcInterface)
-                                                          ? sizeof(Posix::SpiInterface)
-                                                          : sizeof(Posix::HdlcInterface);
-#elif OPENTHREAD_POSIX_CONFIG_SPINEL_HDLC_INTERFACE_ENABLE
-    static constexpr size_t kSpinelInterfaceRawSize = sizeof(Posix::HdlcInterface);
-#elif OPENTHREAD_POSIX_CONFIG_SPINEL_SPI_INTERFACE_ENABLE
-    static constexpr size_t kSpinelInterfaceRawSize = sizeof(Posix::SpiInterface);
-#elif OPENTHREAD_POSIX_CONFIG_SPINEL_VENDOR_INTERFACE_ENABLE
-    static constexpr size_t kSpinelInterfaceRawSize = sizeof(Posix::VendorInterface);
+#if OPENTHREAD_POSIX_CONFIG_SPINEL_HDLC_INTERFACE_ENABLE
+    static constexpr size_t kHdlcInterfaceSize = sizeof(Posix::HdlcInterface);
 #else
-#error "No Spinel interface is specified!"
+    static constexpr size_t kHdlcInterfaceSize = 0;
 #endif
+#if OPENTHREAD_POSIX_CONFIG_SPINEL_SPI_INTERFACE_ENABLE
+    static constexpr size_t kSpiInterfaceSize = sizeof(Posix::SpiInterface);
+#else
+    static constexpr size_t kSpiInterfaceSize = 0;
+#endif
+#if OPENTHREAD_POSIX_CONFIG_SPINEL_VENDOR_INTERFACE_ENABLE
+    static constexpr size_t kVendorInterfaceSize = sizeof(Posix::VendorInterface);
+#else
+    static constexpr size_t kVendorInterfaceSize = 0;
+#endif
+#if OPENTHREAD_POSIX_CONFIG_SPINEL_SHIM_INTERFACE_ENABLE || OPENTHREAD_POSIX_CONFIG_SPINEL_QUIC_INTERFACE_ENABLE
+    static constexpr size_t kNetRcpInterfaceSize = sizeof(Posix::NetRcpInterface);
+#else
+    static constexpr size_t kNetRcpInterfaceSize = 0;
+#endif
+
+    static constexpr size_t kBusInterfaceSize =
+        (kHdlcInterfaceSize > kSpiInterfaceSize) ? kHdlcInterfaceSize : kSpiInterfaceSize;
+    static constexpr size_t kOtherInterfaceSize =
+        (kVendorInterfaceSize > kNetRcpInterfaceSize) ? kVendorInterfaceSize : kNetRcpInterfaceSize;
+    static constexpr size_t kSpinelInterfaceRawSize =
+        (kBusInterfaceSize > kOtherInterfaceSize) ? kBusInterfaceSize : kOtherInterfaceSize;
+
+    static_assert(kSpinelInterfaceRawSize > 0, "No Spinel interface is specified!");
 
     RadioUrl                 mUrl;
     Spinel::SpinelDriver     mSpinelDriver;

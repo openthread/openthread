@@ -34,6 +34,7 @@
 #include "common/new.hpp"
 #include "lib/spinel/spinel_driver.hpp"
 #include "posix/platform/hdlc_interface.hpp"
+#include "posix/platform/net_rcp_interface.hpp"
 #include "posix/platform/radio_url.hpp"
 #include "posix/platform/spi_interface.hpp"
 #include "posix/platform/spinel_driver_getter.hpp"
@@ -114,6 +115,12 @@ Spinel::SpinelInterface *SpinelManager::CreateSpinelInterface(const char *aInter
     else if (Posix::SpiInterface::IsInterfaceNameMatch(aInterfaceName))
     {
         interface = new (&mSpinelInterfaceRaw) SpiInterface(mUrl);
+    }
+#endif
+#if OPENTHREAD_POSIX_CONFIG_SPINEL_SHIM_INTERFACE_ENABLE || OPENTHREAD_POSIX_CONFIG_SPINEL_QUIC_INTERFACE_ENABLE
+    else if (NetRcpInterface::IsInterfaceNameMatch(aInterfaceName))
+    {
+        interface = new (&mSpinelInterfaceRaw) NetRcpInterface(mUrl);
     }
 #endif
 #if OPENTHREAD_POSIX_CONFIG_SPINEL_VENDOR_INTERFACE_ENABLE
