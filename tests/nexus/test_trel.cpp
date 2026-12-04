@@ -854,6 +854,74 @@ void TestMultiServiceSameHost(void)
     }
 }
 
+void TestDuplicateBrowseResult(void)
+{
+    static constexpr uint32_t kNewPtrTtl = 1234; // Distinct from default PTR TTL (4500)
+
+    Core                  nexus;
+    Node                 &node1 = nexus.CreateNode();
+    Node                 &node2 = nexus.CreateNode();
+    const ot::Trel::Peer *peer;
+    OwnedPtr<Message>     message;
+    Dns::Header           header;
+    Dns::PtrRecord        ptrRecord;
+    uint16_t              recordOffset;
+    Mdns::AddressInfo     senderAddr;
+
+    Log("---------------------------------------------------------------------------------------");
+    Log("TestDuplicateBrowseResult()");
+
+    nexus.AdvanceTime(0);
+
+    SuccessOrQuit(Instance::SetGlobalLogLevel(kLogLevelWarn));
+
+    SuccessOrQuit(node1.Get<Dns::Multicast::Core>().SetEnabled(true, kInfraIfIndex));
+    SuccessOrQuit(node2.Get<Dns::Multicast::Core>().SetEnabled(true, kInfraIfIndex));
+
+    node1.Form();
+    node2.Form();
+    nexus.AdvanceTime(45 * 1000);
+
+    VerifyOrQuit(node1.Get<ot::Trel::PeerTable>().GetNumberOfPeers() == 1);
+    VerifyOrQuit(node2.Get<ot::Trel::PeerTable>().GetNumberOfPeers() == 1);
+
+    peer = node1.Get<ot::Trel::PeerTable>().GetHead();
+    VerifyOrQuit(peer != nullptr);
+    VerifyOrQuit(peer->GetDnssdState() == kDnssdResolved);
+
+    // Inject a PTR-only mDNS response for `node2` with a different non-zero TTL
+    // into `node1`. Native mDNS updates the PTR cache entry and invokes
+    // `PeerDiscoverer::HandleBrowseResult()` with `mTtl == kNewPtrTtl` without
+    // triggering SRV/TXT/AAAA callbacks.
+    message.Reset(node1.Get<MessagePool>().Allocate(Message::kTypeOther));
+    VerifyOrQuit(!message.IsNull());
+
+    header.SetType(Dns::Header::kTypeResponse);
+    header.SetAuthoritativeAnswerFlag();
+    header.SetAnswerCount(1);
+    SuccessOrQuit(message->Append(header));
+
+    SuccessOrQuit(Dns::Name::AppendName("_trel._udp.local.", *message));
+
+    ptrRecord.Init();
+    ptrRecord.SetTtl(kNewPtrTtl);
+    recordOffset = message->GetLength();
+    SuccessOrQuit(message->Append(ptrRecord));
+
+    SuccessOrQuit(Dns::Name::AppendLabel(node2.Get<ot::Trel::PeerDiscoverer>().GetServiceName(), *message));
+    SuccessOrQuit(Dns::Name::AppendName("_trel._udp.local.", *message));
+    Dns::ResourceRecord::UpdateRecordLengthInMessage(*message, recordOffset);
+
+    node2.mMdns.GetAddress(senderAddr);
+    node1.mMdns.Receive(node1.GetInstance(), *message, /* aIsUnicast */ false, senderAddr);
+    nexus.AdvanceTime(1000);
+
+    peer = node1.Get<ot::Trel::PeerTable>().GetHead();
+    VerifyOrQuit(peer != nullptr);
+    VerifyOrQuit(peer->GetDnssdState() == kDnssdResolved);
+    VerifyOrQuit(node1.Get<ot::Trel::PeerTable>().GetNumberOfPeers() == 1);
+}
+
 #if OPENTHREAD_CONFIG_MULTI_RADIO
 void TestMultiRadioRxFragmentTag(void)
 {
@@ -1482,6 +1550,7 @@ int main(void)
     ot::Nexus::TestServiceNameConflict();
     ot::Nexus::TestHostAddressChange();
     ot::Nexus::TestMultiServiceSameHost();
+    ot::Nexus::TestDuplicateBrowseResult();
 #if OPENTHREAD_CONFIG_MULTI_RADIO
     ot::Nexus::TestMultiRadioRxFragmentTag();
 #if OPENTHREAD_CONFIG_TIME_SYNC_ENABLE
