@@ -866,6 +866,16 @@ public:
     Error ReadOperationalDataset(MeshCoP::Dataset::Type aType, MeshCoP::Dataset &aDataset) const;
 
     /**
+     * Checks whether the Operational Dataset is present in settings without reading its value.
+     *
+     * @param[in]  aType  The Dataset type (active or pending) to check.
+     *
+     * @retval kErrorNone      The Dataset record exists.
+     * @retval kErrorNotFound  The Dataset record does not exist.
+     */
+    Error CheckOperationalDataset(MeshCoP::Dataset::Type aType) const;
+
+    /**
      * Deletes the Operational Dataset (active/pending) from settings.
      *
      * @param[in]   aType            The Dataset type (active or pending) to delete.
