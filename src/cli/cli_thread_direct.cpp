@@ -164,6 +164,36 @@ template <> otError ThreadDirect::Process<Cmd("key")>(Arg aArgs[])
         VerifyOrExit(aArgs[1].IsEmpty(), error = OT_ERROR_INVALID_ARGS);
         otThreadDirectUnregisterAllKeys(GetInstancePtr());
     }
+    /**
+     * @cli td key peers
+     * @code
+     * td key peers 0
+     * | Extended MAC     | FrameCntr  | Age      |
+     * +------------------+------------+----------+
+     * | 1eb9ba8a6522636b | 0x00000005 |       12 |
+     * | 9a91556102c39ddb | 0x0000002a |      145 |
+     * Done
+     * @endcode
+     * @cparam td key peers @ca{index}
+     * * `index`: The index of the key in `td key table` whose tracked peers to print.
+     * @par
+     * Prints the tracked peers associated with the Thread Direct key at the given table index.
+     * @sa otThreadDirectKeyInitPeerIterator
+     * @sa otThreadDirectKeyGetNextPeerInfo
+     */
+    else if (aArgs[0] == "peers")
+    {
+        uint16_t           index;
+        otThreadDirectKey *key;
+
+        SuccessOrExit(error = aArgs[1].ParseAsUint16(index));
+        VerifyOrExit(aArgs[2].IsEmpty(), error = OT_ERROR_INVALID_ARGS);
+
+        key = FindKeyAtIndex(index);
+        VerifyOrExit(key != nullptr, error = OT_ERROR_NOT_FOUND);
+
+        OutputKeyPeerTable(key);
+    }
     else
     {
         error = OT_ERROR_INVALID_COMMAND;
@@ -201,6 +231,26 @@ void ThreadDirect::OutputKeyTable(void)
         OutputFormat(" | ");
         OutputBytes(otThreadDirectKeyGetId(key)->m8);
         OutputLine(" | 0x%08lx |", ToUlong(otThreadDirectKeyGetFrameCounter(key)));
+    }
+}
+
+void ThreadDirect::OutputKeyPeerTable(otThreadDirectKey *aKey)
+{
+    static const char *const kTableTitles[]       = {"Extended MAC", "FrameCntr", "Age"};
+    static const uint8_t     kTableColumnWidths[] = {18, 12, 10};
+
+    otThreadDirectKeyPeerIterator iterator;
+    otThreadDirectKeyPeerInfo     peerInfo;
+
+    OutputTableHeader(kTableTitles, kTableColumnWidths);
+
+    otThreadDirectKeyInitPeerIterator(aKey, &iterator);
+
+    while (otThreadDirectKeyGetNextPeerInfo(&iterator, &peerInfo) == OT_ERROR_NONE)
+    {
+        OutputFormat("| ");
+        OutputExtAddress(peerInfo.mExtAddress);
+        OutputLine(" | 0x%08lx | %8lu |", ToUlong(peerInfo.mFrameCounter), ToUlong(peerInfo.mAge));
     }
 }
 
