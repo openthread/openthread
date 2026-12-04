@@ -36,6 +36,7 @@
 #include <openthread/ble_secure.h>
 
 #include "common/notifier.hpp"
+#include "common/owned_ptr.hpp"
 #include "meshcop/meshcop.hpp"
 #include "meshcop/secure_transport.hpp"
 #include "meshcop/tcat_agent.hpp"
@@ -56,6 +57,7 @@ namespace Ble {
 class BleSecure : public InstanceLocator, public MeshCoP::Tls::Extension, private NonCopyable
 {
     friend class ot::Notifier;
+    friend class MeshCoP::UnitTester;
 
 public:
     /**
@@ -85,6 +87,11 @@ public:
      * @param[in]  aInstance    A reference to the OpenThread instance.
      */
     explicit BleSecure(Instance &aInstance);
+
+    /**
+     * Destroys the object and closes the underlying TLS transport.
+     */
+    ~BleSecure(void);
 
     /**
      * Starts the secure BLE agent.
@@ -363,8 +370,8 @@ private:
     Callback<ConnectCallback> mConnectCallback;
     Callback<ReceiveCallback> mReceiveCallback;
     bool                      mTlvMode;
-    ot::Message              *mReceivedMessage;
-    ot::Message              *mSendMessage;
+    OwnedPtr<ot::Message>     mReceivedMessage;
+    OwnedPtr<ot::Message>     mSendMessage;
     ot::MessageQueue          mTransmitQueue;
     TxTask                    mTransmitTask;
     uint8_t                   mPacketBuffer[kPacketBufferSize];
