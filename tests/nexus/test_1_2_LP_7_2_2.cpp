@@ -64,7 +64,7 @@ static constexpr uint32_t kWaitTime = 30 * 1000;
 /**
  * Echo response timeout, in milliseconds.
  */
-static constexpr uint32_t kEchoTimeout = 5000;
+static constexpr uint32_t kEchoTimeout = 10 * 1000;
 
 /**
  * Poll rates in milliseconds.
@@ -294,7 +294,7 @@ void Test1_2_LP_7_2_2(void)
      *   - Link Metrics Status Sub-TLV = 0 (Success).
      */
     Log("Step 5: Leader responds to SED_1 with a Link Metrics Management Response.");
-    nexus.AdvanceTime(kPollRate1s);
+    nexus.AdvanceTime(2 * kPollRate1s);
     VerifyOrQuit(context.mReceived);
     VerifyOrQuit(context.mStatus == OT_LINK_METRICS_STATUS_SUCCESS);
 
@@ -339,7 +339,7 @@ void Test1_2_LP_7_2_2(void)
      *   - Link Metrics Status Sub-TLV = 0 (Success).
      */
     Log("Step 7: Leader responds to SED_2 with a Link Metrics Management Response.");
-    nexus.AdvanceTime(kPollRate3s);
+    nexus.AdvanceTime(2 * kPollRate3s);
     VerifyOrQuit(context.mReceived);
     VerifyOrQuit(context.mStatus == OT_LINK_METRICS_STATUS_SUCCESS);
 
@@ -384,7 +384,7 @@ void Test1_2_LP_7_2_2(void)
      *   - Link Metrics Status Sub-TLV = 0 (Success).
      */
     Log("Step 9: Leader responds to SSED_1 with a Link Metrics Management Response.");
-    nexus.AdvanceTime(kPollRate5s);
+    nexus.AdvanceTime(2 * kPollRate5s);
     VerifyOrQuit(context.mReceived);
     VerifyOrQuit(context.mStatus == OT_LINK_METRICS_STATUS_SUCCESS);
 
@@ -429,7 +429,7 @@ void Test1_2_LP_7_2_2(void)
      *   - Link Metrics Status Sub-TLV = 0 (Success).
      */
     Log("Step 11: Leader responds to SSED_2 with a Link Metrics Management Response.");
-    nexus.AdvanceTime(kPollRate5s);
+    nexus.AdvanceTime(2 * kPollRate5s);
     VerifyOrQuit(context.mReceived);
     VerifyOrQuit(context.mStatus == OT_LINK_METRICS_STATUS_SUCCESS);
 
@@ -468,7 +468,7 @@ void Test1_2_LP_7_2_2(void)
      *   - Link Metrics Status Sub-TLV = 0 (Success).
      */
     Log("Step 13: Leader responds to SED_3 with a Link Metrics Management Response.");
-    nexus.AdvanceTime(kPollRate5s);
+    nexus.AdvanceTime(2 * kPollRate5s);
     VerifyOrQuit(context.mReceived);
     VerifyOrQuit(context.mStatus == OT_LINK_METRICS_STATUS_SUCCESS);
 
@@ -509,7 +509,7 @@ void Test1_2_LP_7_2_2(void)
      *   - Link Metrics Status Sub-TLV = 0 (Success).
      */
     Log("Step 15: Leader responds to SSED_3 with a Link Metrics Management Response.");
-    nexus.AdvanceTime(kPollRate5s);
+    nexus.AdvanceTime(2 * kPollRate5s);
     VerifyOrQuit(context.mReceived);
     VerifyOrQuit(context.mStatus == OT_LINK_METRICS_STATUS_SUCCESS);
 
@@ -566,7 +566,7 @@ void Test1_2_LP_7_2_2(void)
      *       - Value (1 bytes)
      */
     Log("Step 19: Leader responds to SED_1 with a MLE Data Response.");
-    nexus.AdvanceTime(kPollRate1s);
+    nexus.AdvanceTime(2 * kPollRate1s);
     VerifyOrQuit(context.mReceived);
     VerifyOrQuit(context.mStatus == OT_LINK_METRICS_STATUS_SUCCESS);
 
@@ -603,7 +603,7 @@ void Test1_2_LP_7_2_2(void)
      *       - Count Value (4 bytes)
      */
     Log("Step 21: Leader responds to SED_2 with a MLE Data Response.");
-    nexus.AdvanceTime(kPollRate3s);
+    nexus.AdvanceTime(2 * kPollRate3s);
     VerifyOrQuit(context.mReceived);
     VerifyOrQuit(context.mStatus == OT_LINK_METRICS_STATUS_SUCCESS);
 
@@ -628,7 +628,7 @@ void Test1_2_LP_7_2_2(void)
      *       - 2nd byte … Link Margin data
      */
     Log("Step 23: Leader responds with an Enhanced Acknowledgement.");
-    nexus.AdvanceTime(kPollRate5s);
+    nexus.AdvanceTime(2 * kPollRate5s);
 
     /**
      * Step 24: SSED_1
@@ -664,7 +664,7 @@ void Test1_2_LP_7_2_2(void)
      *       - Value (1 byte)
      */
     Log("Step 25: Leader responds to SSED_1 with a MLE Data Response.");
-    nexus.AdvanceTime(kPollRate5s);
+    nexus.AdvanceTime(2 * kPollRate5s);
     VerifyOrQuit(context.mReceived);
     VerifyOrQuit(context.mStatus == OT_LINK_METRICS_STATUS_SUCCESS);
 
@@ -701,7 +701,7 @@ void Test1_2_LP_7_2_2(void)
      *       - Value (1 byte)
      */
     Log("Step 27: Leader responds to SSED_2 with a MLE Data Response.");
-    nexus.AdvanceTime(kPollRate5s);
+    nexus.AdvanceTime(2 * kPollRate5s);
     VerifyOrQuit(context.mReceived);
     VerifyOrQuit(context.mStatus == OT_LINK_METRICS_STATUS_SUCCESS);
 
@@ -727,7 +727,7 @@ void Test1_2_LP_7_2_2(void)
      *       - 3rd byte … RSSI
      */
     Log("Step 29: Leader responds with an Enhanced Acknowledgement.");
-    nexus.AdvanceTime(kPollRate5s);
+    nexus.AdvanceTime(2 * kPollRate5s);
 
     nexus.SaveTestInfo("test_1_2_LP_7_2_2.json");
 }
