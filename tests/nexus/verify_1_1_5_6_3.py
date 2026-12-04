@@ -69,10 +69,6 @@ def verify(pv):
     # - Pass Criteria: N/A
     print("Step 1: All")
 
-    # We create a copy here to search for the Step 6 notification later,
-    # as it may occur earlier than MED_1 update steps.
-    pkts_from_step1 = pkts.copy()
-
     # Step 2: Leader
     # - Description: Harness configures the device as a Border Router with the following On-Mesh Prefix Set:
     #   - Prefix 1: P_Prefix=2001::/64 P_stable=1 P_on_mesh=1 P_preferred=1 P_slaac=1 P_default=1
@@ -98,12 +94,18 @@ def verify(pv):
       } <= set(p.thread_nwd.tlv.prefix)).\
       must_next()
 
+    # Keep `pkts` anchored after Step 2 so Step 3 (DUT's delayed multicast Data Response),
+    # Steps 4-5 (MED_1's update, which may occur earlier if MED_1 sees DUT's MLE Advertisement
+    # before the delayed multicast Data Response), and Steps 6-8 (SED_1's update) can each be
+    # verified independently without advancing past out-of-order packets.
+
     # Step 3: Router_1 (DUT)
     # - Description: Automatically multicasts the new network data to neighbors and rx-on-when-idle Children
     # - Pass Criteria: The DUT MUST multicast a MLE Data Response for each prefix sent by the Leader (Prefix 1 and
     #   Prefix 2)
     print("Step 3: Router_1 (DUT)")
-    pkts.filter_wpan_src64(DUT).\
+    pkts.copy().\
+      filter_wpan_src64(DUT).\
       filter_LLANMA().\
       filter_mle_cmd(consts.MLE_DATA_RESPONSE).\
       filter(lambda p: {
@@ -122,7 +124,8 @@ def verify(pv):
     #   addresses in the Address Registration TLV
     # - Pass Criteria: N/A
     print("Step 4: MED_1")
-    pkts.filter_wpan_src64(MED_1).\
+    pkts_med = pkts.copy()
+    pkts_med.filter_wpan_src64(MED_1).\
       filter_wpan_dst64(DUT).\
       filter_mle_cmd(consts.MLE_CHILD_UPDATE_REQUEST).\
       filter(lambda p: consts.ADDRESS_REGISTRATION_TLV in p.mle.tlv.type).\
@@ -138,7 +141,7 @@ def verify(pv):
     #       - Echoes back the addresses the child has configured
     #     - Mode TLV
     print("Step 5: Router_1 (DUT)")
-    pkts.filter_wpan_src64(DUT).\
+    pkts_med.filter_wpan_src64(DUT).\
       filter_wpan_dst64(MED_1).\
       filter_mle_cmd(consts.MLE_CHILD_UPDATE_RESPONSE).\
       filter(lambda p: {
@@ -163,9 +166,8 @@ def verify(pv):
     #         - P_border_router_16 <value = 0xFFFE>
     #     - Active Timestamp TLV
     print("Step 6: Router_1 (DUT)")
-    # We search from the copy made after Step 1 for this notification
-    pkts_notification = pkts_from_step1
-    pkts_notification.filter_wpan_src64(DUT).\
+    pkts_sed = pkts.copy()
+    pkts_sed.filter_wpan_src64(DUT).\
       filter_wpan_dst64(SED_1).\
       filter(lambda p: p.mle.cmd in (consts.MLE_CHILD_UPDATE_REQUEST, consts.MLE_DATA_RESPONSE)).\
       filter(lambda p: {
@@ -184,7 +186,7 @@ def verify(pv):
     #   Update Request command
     # - Pass Criteria: N/A
     print("Step 7: SED_1")
-    pkts_notification.filter_wpan_src64(SED_1).\
+    pkts_sed.filter_wpan_src64(SED_1).\
       filter_wpan_dst64(DUT).\
       filter_mle_cmd(consts.MLE_CHILD_UPDATE_REQUEST).\
       filter(lambda p: consts.ADDRESS_REGISTRATION_TLV in p.mle.tlv.type).\
@@ -200,7 +202,7 @@ def verify(pv):
     #       - Echoes back the addresses the child has configured
     #     - Mode TLV
     print("Step 8: Router_1 (DUT)")
-    pkts_notification.filter_wpan_src64(DUT).\
+    pkts_sed.filter_wpan_src64(DUT).\
       filter_wpan_dst64(SED_1).\
       filter_mle_cmd(consts.MLE_CHILD_UPDATE_RESPONSE).\
       filter(lambda p: {
