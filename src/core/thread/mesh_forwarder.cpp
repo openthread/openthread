@@ -1402,32 +1402,33 @@ void MeshForwarder::HandleFragment(RxInfo &aRxInfo)
 
     if (fragmentHeader.GetDatagramOffset() == 0)
     {
-        uint16_t datagramSize = fragmentHeader.GetDatagramSize();
+        uint16_t          datagramSize = fragmentHeader.GetDatagramSize();
+        OwnedPtr<Message> newMessage;
 
 #if OPENTHREAD_FTD
         UpdateEidRlocCacheAndStaleChild(aRxInfo);
 #endif
 
-        SuccessOrExit(error = FrameToMessage(aRxInfo, datagramSize, message));
+        SuccessOrExit(error = FrameToMessage(aRxInfo, datagramSize, newMessage));
 
-        VerifyOrExit(datagramSize >= message->GetLength(), error = kErrorParse);
-        SuccessOrExit(error = message->SetLength(datagramSize));
+        VerifyOrExit(datagramSize >= newMessage->GetLength(), error = kErrorParse);
+        SuccessOrExit(error = newMessage->SetLength(datagramSize));
 
-        message->SetDatagramTag(fragmentHeader.GetDatagramTag());
-        message->SetTimestampToNow();
-        message->UpdateLinkInfoFrom(aRxInfo.mLinkInfo);
+        newMessage->SetDatagramTag(fragmentHeader.GetDatagramTag());
+        newMessage->SetTimestampToNow();
+        newMessage->UpdateLinkInfoFrom(aRxInfo.mLinkInfo);
 
-        SuccessOrExit(error = Get<Ip6::Filter>().Apply(*message));
+        SuccessOrExit(error = Get<Ip6::Filter>().Apply(*newMessage));
 
 #if OPENTHREAD_FTD
-        CheckReachabilityToSendIcmpError(*message, aRxInfo.mMacAddrs);
+        CheckReachabilityToSendIcmpError(*newMessage, aRxInfo.mMacAddrs);
 #endif
 
         // Allow re-assembly of only one message at a time on a SED by clearing
         // any remaining fragments in reassembly list upon receiving of a new
         // (secure) first fragment.
 
-        if (!GetRxOnWhenIdle() && message->IsLinkSecurityEnabled())
+        if (!GetRxOnWhenIdle() && newMessage->IsLinkSecurityEnabled())
         {
             ClearReassemblyList();
         }
@@ -1435,8 +1436,9 @@ void MeshForwarder::HandleFragment(RxInfo &aRxInfo)
         metadata.mDatagramSize = datagramSize;
         metadata.mSource       = aRxInfo.GetSrcAddr();
 
-        SuccessOrExit(error = metadata.AppendTo(*message));
+        SuccessOrExit(error = metadata.AppendTo(*newMessage));
 
+        message = newMessage.Release();
         mReassemblyList.Enqueue(*message);
 
         Get<TimeTicker>().RegisterReceiver(TimeTicker::kMeshForwarder);
@@ -1488,13 +1490,12 @@ exit:
         {
             RemoveReassemblyMetadata(*message);
             mReassemblyList.Dequeue(*message);
-            IgnoreError(HandleDatagram(*message, aRxInfo.GetSrcAddr()));
+            IgnoreError(HandleDatagram(OwnedPtr<Message>(message), aRxInfo.GetSrcAddr()));
         }
     }
     else
     {
         LogFragmentFrameDrop(error, aRxInfo, fragmentHeader);
-        FreeMessage(message);
     }
 }
 
@@ -1563,21 +1564,24 @@ bool MeshForwarder::UpdateReassemblyList(void)
     return mReassemblyList.GetHead() != nullptr;
 }
 
-Error MeshForwarder::FrameToMessage(RxInfo &aRxInfo, uint16_t aDatagramSize, Message *&aMessage)
+Error MeshForwarder::FrameToMessage(RxInfo &aRxInfo, uint16_t aDatagramSize, OwnedPtr<Message> &aMessage)
 {
     Error             error     = kErrorNone;
     FrameData         frameData = aRxInfo.mFrameData;
     Message::Priority priority;
+    OwnedPtr<Message> message;
 
     SuccessOrExit(error = GetFramePriority(aRxInfo, priority));
 
-    aMessage = Get<MessagePool>().Allocate(Message::kTypeIp6, /* aReserveHeader */ 0, Message::Settings(priority));
-    VerifyOrExit(aMessage, error = kErrorNoBufs);
+    message.Reset(Get<MessagePool>().Allocate(Message::kTypeIp6, /* aReserveHeader */ 0, Message::Settings(priority)));
+    VerifyOrExit(message != nullptr, error = kErrorNoBufs);
 
-    SuccessOrExit(error = Get<Lowpan::Lowpan>().Decompress(*aMessage, aRxInfo.mMacAddrs, frameData, aDatagramSize));
+    SuccessOrExit(error = Get<Lowpan::Lowpan>().Decompress(*message, aRxInfo.mMacAddrs, frameData, aDatagramSize));
 
-    SuccessOrExit(error = aMessage->AppendData(frameData));
-    aMessage->MoveOffset(frameData.GetLength());
+    SuccessOrExit(error = message->AppendData(frameData));
+    message->MoveOffset(frameData.GetLength());
+
+    aMessage = message.PassOwnership();
 
 exit:
     return error;
@@ -1585,8 +1589,8 @@ exit:
 
 void MeshForwarder::HandleLowpanHc(RxInfo &aRxInfo)
 {
-    Error    error   = kErrorNone;
-    Message *message = nullptr;
+    Error             error = kErrorNone;
+    OwnedPtr<Message> message;
 
 #if OPENTHREAD_FTD
     UpdateEidRlocCacheAndStaleChild(aRxInfo);
@@ -1606,28 +1610,27 @@ exit:
 
     if (error == kErrorNone)
     {
-        IgnoreError(HandleDatagram(*message, aRxInfo.GetSrcAddr()));
+        IgnoreError(HandleDatagram(message.PassOwnership(), aRxInfo.GetSrcAddr()));
     }
     else
     {
         LogLowpanHcFrameDrop(error, aRxInfo);
-        FreeMessage(message);
     }
 }
 
-Error MeshForwarder::HandleDatagram(Message &aMessage, const Mac::Address &aMacSource)
+Error MeshForwarder::HandleDatagram(OwnedPtr<Message> aMessage, const Mac::Address &aMacSource)
 {
 #if OPENTHREAD_CONFIG_HISTORY_TRACKER_ENABLE
-    Get<HistoryTracker::Local>().RecordRxMessage(aMessage, aMacSource);
+    Get<HistoryTracker::Local>().RecordRxMessage(*aMessage, aMacSource);
 #endif
 
-    LogMessage(kMessageReceive, aMessage, kErrorNone, &aMacSource);
+    LogMessage(kMessageReceive, *aMessage, kErrorNone, &aMacSource);
 
-    mCounters.UpdateOnRx(aMessage);
+    mCounters.UpdateOnRx(*aMessage);
 
-    aMessage.SetOrigin(Message::kOriginThreadNetif);
+    aMessage->SetOrigin(Message::kOriginThreadNetif);
 
-    return Get<Ip6::Ip6>().HandleDatagram(OwnedPtr<Message>(&aMessage));
+    return Get<Ip6::Ip6>().HandleDatagram(aMessage.PassOwnership());
 }
 
 Error MeshForwarder::GetFramePriority(RxInfo &aRxInfo, Message::Priority &aPriority)

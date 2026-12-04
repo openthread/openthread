@@ -497,7 +497,7 @@ private:
     Error CheckReachabilityToSendIcmpError(RxInfo &aRxInfo);
 #endif
     void     UpdateEidRlocCacheAndStaleChild(RxInfo &aRxInfo);
-    Error    FrameToMessage(RxInfo &aRxInfo, uint16_t aDatagramSize, Message *&aMessage);
+    Error    FrameToMessage(RxInfo &aRxInfo, uint16_t aDatagramSize, OwnedPtr<Message> &aMessage);
     Message *PrepareNextDirectTransmission(void);
     void     HandleMesh(RxInfo &aRxInfo);
     void     ResolveRoutingLoops(uint16_t aSourceRloc16, uint16_t aDestRloc16);
@@ -521,7 +521,7 @@ private:
                                  uint16_t                aFragmentLength,
                                  uint16_t                aSrcRloc16,
                                  Message::Priority       aPriority);
-    Error HandleDatagram(Message &aMessage, const Mac::Address &aMacSource);
+    Error HandleDatagram(OwnedPtr<Message> aMessage, const Mac::Address &aMacSource);
     void  ClearReassemblyList(void);
     Error RemoveUnsecureReassemblyMessage(void);
     void  HandleDiscoverComplete(void);
