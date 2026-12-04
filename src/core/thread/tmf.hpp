@@ -282,6 +282,11 @@ public:
      */
     explicit SecureAgent(Instance &aInstance);
 
+    /**
+     * Destroys the object and closes the underlying DTLS transport.
+     */
+    ~SecureAgent(void);
+
 #if OPENTHREAD_PLATFORM_NEXUS
     /**
      * Represents a resource handler callback function.
