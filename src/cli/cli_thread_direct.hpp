@@ -77,6 +77,7 @@ private:
 
     otThreadDirectKey *FindKeyAtIndex(uint16_t aIndex);
     void               OutputKeyTable(void);
+    void               OutputKeyPeerTable(otThreadDirectKey *aKey);
 
     template <CommandId kCommandId> otError Process(Arg aArgs[]);
 };

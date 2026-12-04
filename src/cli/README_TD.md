@@ -13,6 +13,7 @@ Usage: `td [command] ...`
 - [key register](#key-register-keykeyref-key-id)
 - [key unregister](#key-unregister-index)
 - [key unregisterall](#key-unregisterall)
+- [key peers](#key-peers-index)
 
 ## Command Details
 
@@ -99,5 +100,22 @@ Done
 > td key table
 | Index | Key                              | Key ID     | FrameCntr  |
 +-------+----------------------------------+------------+------------+
+Done
+```
+
+### key peers \<index\>
+
+Usage: `td key peers <index>`
+
+Print the tracked peers associated with the Thread Direct key at the given table index.
+
+- `index`: The index of the key in `td key table` whose tracked peers to print.
+
+```bash
+> td key peers 0
+| Extended MAC     | FrameCntr  | Age      |
++------------------+------------+----------+
+| 1eb9ba8a6522636b | 0x00000005 |       12 |
+| 9a91556102c39ddb | 0x0000002a |      145 |
 Done
 ```
