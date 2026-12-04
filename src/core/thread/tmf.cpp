@@ -351,6 +351,13 @@ SecureAgent::SecureAgent(Instance &aInstance)
 #endif
 }
 
+SecureAgent::~SecureAgent(void)
+{
+    Coap::Dtls::Session::SetConnectCallback(nullptr, nullptr);
+    Coap::Dtls::Session::SetReceiveCallback(nullptr, nullptr);
+    Close();
+}
+
 MeshCoP::SecureSession *SecureAgent::HandleDtlsAccept(void *aContext, const Ip6::MessageInfo &aMessageInfo)
 {
     OT_UNUSED_VARIABLE(aMessageInfo);

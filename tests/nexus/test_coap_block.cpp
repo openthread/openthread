@@ -551,6 +551,158 @@ void TestCoapBlock2Etag(void)
     IgnoreError(router.Get<Coap::ApplicationCoap>().Stop());
 }
 
+void TestCoapBlockTeardown(void)
+{
+    Core                    nexus;
+    Node                   &leader = nexus.CreateNode();
+    Node                   &router = nexus.CreateNode();
+    Coap::ResourceBlockWise resource("test", &HandleRequest, &leader.GetInstance(), &ReceiveHook, &TransmitHook);
+    Coap::Message          *message;
+    Coap::BlockInfo         blockInfo;
+    Ip6::MessageInfo        messageInfo;
+    uint8_t                 payload[16];
+
+    nexus.AdvanceTime(0);
+
+    SuccessOrQuit(Instance::SetGlobalLogLevel(kLogLevelInfo));
+
+    Log("TestCoapBlockTeardown: Form network");
+    leader.Form();
+    nexus.AdvanceTime(13 * 1000);
+    VerifyOrQuit(leader.Get<Mle::Mle>().IsLeader());
+
+    router.Join(leader);
+    nexus.AdvanceTime(10 * 1000);
+    VerifyOrQuit(router.Get<Mle::Mle>().IsChild() || router.Get<Mle::Mle>().IsRouter());
+
+    SuccessOrQuit(leader.Get<Coap::ApplicationCoap>().Start(OT_DEFAULT_COAP_PORT));
+    SuccessOrQuit(router.Get<Coap::ApplicationCoap>().Start(OT_DEFAULT_COAP_PORT));
+
+    leader.Get<Coap::ApplicationCoap>().AddBlockWiseResource(resource);
+
+    // Send only Block1 #0 (M=1) so leader caches mLastResponse in ProcessBlock1Request()
+    // and then tear down the nodes without finishing the transfer or calling Stop().
+    message = router.Get<Coap::ApplicationCoap>().NewMessage();
+    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(message->Init(Coap::kTypeConfirmable, Coap::kCodePut));
+    SuccessOrQuit(message->AppendUriPathOptions("test"));
+
+    blockInfo.mBlockNumber = 0;
+    blockInfo.mBlockSzx    = Coap::kBlockSzx16;
+    blockInfo.mMoreBlocks  = true;
+    SuccessOrQuit(message->AppendBlockOption(Coap::kOptionBlock1, blockInfo));
+
+    memset(payload, 0xaa, sizeof(payload));
+    SuccessOrQuit(message->AppendPayloadMarker());
+    SuccessOrQuit(message->AppendBytes(payload, sizeof(payload)));
+
+    messageInfo.SetPeerAddr(leader.Get<Mle::Mle>().GetMeshLocalEid());
+    messageInfo.SetPeerPort(OT_DEFAULT_COAP_PORT);
+
+    sRequestHandlerCalled = false;
+    sReceiveHookCalled    = false;
+
+    SuccessOrQuit(router.Get<Coap::ApplicationCoap>().SendMessage(*message, messageInfo));
+
+    nexus.AdvanceTime(5 * 1000);
+
+    VerifyOrQuit(sReceiveHookCalled);
+    VerifyOrQuit(!sRequestHandlerCalled);
+
+    leader.Get<Coap::ApplicationCoap>().RemoveBlockWiseResource(resource);
+}
+
+static void HandleCoapSecureConnect(MeshCoP::SecureSession::ConnectEvent aEvent, void *aContext)
+{
+    uint32_t *disconnectCount = static_cast<uint32_t *>(aContext);
+
+    if (aEvent != MeshCoP::SecureSession::kConnected)
+    {
+        (*disconnectCount)++;
+    }
+}
+
+void TestCoapSecureBlockTeardown(void)
+{
+    static const uint8_t kPsk[]         = {'p', 's', 'k'};
+    static const char    kPskIdentity[] = "pskIdentity";
+
+    uint32_t disconnectCount = 0;
+
+    {
+        Core                    nexus;
+        Node                   &leader = nexus.CreateNode();
+        Node                   &router = nexus.CreateNode();
+        Coap::ResourceBlockWise resource("test", &HandleRequest, &leader.GetInstance(), &ReceiveHook, &TransmitHook);
+        Ip6::SockAddr           sockaddr;
+        Coap::Message          *message;
+        Coap::BlockInfo         blockInfo;
+        uint8_t                 payload[16];
+
+        nexus.AdvanceTime(0);
+
+        SuccessOrQuit(Instance::SetGlobalLogLevel(kLogLevelInfo));
+
+        Log("TestCoapSecureBlockTeardown: Form network");
+        leader.Form();
+        nexus.AdvanceTime(13 * 1000);
+        VerifyOrQuit(leader.Get<Mle::Mle>().IsLeader());
+
+        router.Join(leader);
+        nexus.AdvanceTime(10 * 1000);
+        VerifyOrQuit(router.Get<Mle::Mle>().IsChild() || router.Get<Mle::Mle>().IsRouter());
+
+        sockaddr.SetAddress(leader.Get<Mle::Mle>().GetMeshLocalEid());
+        sockaddr.SetPort(OT_DEFAULT_COAP_SECURE_PORT);
+
+        leader.Get<Coap::ApplicationCoapSecure>().SetPreSharedKey(
+            kPsk, sizeof(kPsk), reinterpret_cast<const uint8_t *>(kPskIdentity), strlen(kPskIdentity));
+        leader.Get<Coap::ApplicationCoapSecure>().SetConnectCallback(HandleCoapSecureConnect, &disconnectCount);
+        SuccessOrQuit(leader.Get<Coap::ApplicationCoapSecure>().Open(OT_DEFAULT_COAP_SECURE_PORT));
+        leader.Get<Coap::ApplicationCoapSecure>().AddBlockWiseResource(resource);
+
+        router.Get<Coap::ApplicationCoapSecure>().SetPreSharedKey(
+            kPsk, sizeof(kPsk), reinterpret_cast<const uint8_t *>(kPskIdentity), strlen(kPskIdentity));
+        router.Get<Coap::ApplicationCoapSecure>().SetConnectCallback(HandleCoapSecureConnect, &disconnectCount);
+        SuccessOrQuit(router.Get<Coap::ApplicationCoapSecure>().Open(0));
+        SuccessOrQuit(router.Get<Coap::ApplicationCoapSecure>().Connect(sockaddr));
+
+        nexus.AdvanceTime(5 * 1000);
+        VerifyOrQuit(leader.Get<Coap::ApplicationCoapSecure>().IsConnected());
+        VerifyOrQuit(router.Get<Coap::ApplicationCoapSecure>().IsConnected());
+
+        // Send only Block1 #0 (M=1) over CoAPS so leader caches mLastResponse in ProcessBlock1Request()
+        // while the DTLS session is active, then tear down without calling Close().
+        message = router.Get<Coap::ApplicationCoapSecure>().NewMessage();
+        VerifyOrQuit(message != nullptr);
+        SuccessOrQuit(message->Init(Coap::kTypeConfirmable, Coap::kCodePut));
+        SuccessOrQuit(message->AppendUriPathOptions("test"));
+
+        blockInfo.mBlockNumber = 0;
+        blockInfo.mBlockSzx    = Coap::kBlockSzx16;
+        blockInfo.mMoreBlocks  = true;
+        SuccessOrQuit(message->AppendBlockOption(Coap::kOptionBlock1, blockInfo));
+
+        memset(payload, 0xaa, sizeof(payload));
+        SuccessOrQuit(message->AppendPayloadMarker());
+        SuccessOrQuit(message->AppendBytes(payload, sizeof(payload)));
+
+        sRequestHandlerCalled = false;
+        sReceiveHookCalled    = false;
+
+        SuccessOrQuit(router.Get<Coap::ApplicationCoapSecure>().SendMessage(*message));
+
+        nexus.AdvanceTime(5 * 1000);
+
+        VerifyOrQuit(sReceiveHookCalled);
+        VerifyOrQuit(!sRequestHandlerCalled);
+
+        leader.Get<Coap::ApplicationCoapSecure>().RemoveBlockWiseResource(resource);
+    }
+
+    VerifyOrQuit(disconnectCount == 0);
+}
+
 } // namespace Nexus
 } // namespace ot
 
@@ -558,6 +710,8 @@ int main(void)
 {
     ot::Nexus::TestCoapBlock();
     ot::Nexus::TestCoapBlock2Etag();
+    ot::Nexus::TestCoapBlockTeardown();
+    ot::Nexus::TestCoapSecureBlockTeardown();
     printf("All tests passed\n");
     return 0;
 }

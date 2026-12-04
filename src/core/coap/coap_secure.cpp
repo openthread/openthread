@@ -51,6 +51,14 @@ SecureSession::SecureSession(Instance &aInstance, Dtls::Transport &aDtlsTranspor
     Dtls::Session::SetReceiveCallback(HandleDtlsReceive, this);
 }
 
+SecureSession::~SecureSession(void)
+{
+    Dtls::Session::SetConnectCallback(nullptr, nullptr);
+    Dtls::Session::SetReceiveCallback(nullptr, nullptr);
+    mTransmitQueue.DequeueAndFreeAll();
+    mTransmitTask.Unpost();
+}
+
 void SecureSession::Cleanup(void)
 {
     ClearAllRequestsAndResponses();

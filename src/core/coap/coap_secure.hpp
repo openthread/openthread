@@ -129,6 +129,7 @@ public:
 
 protected:
     SecureSession(Instance &aInstance, Dtls::Transport &aDtlsTransport);
+    ~SecureSession(void);
 
 private:
     static Error Transmit(CoapBase &aCoapBase, ot::Message &aMessage, const Ip6::MessageInfo &aMessageInfo);
@@ -166,6 +167,16 @@ public:
     {
         Dtls::Transport::SetAcceptCallback(HandleDtlsAccept, this);
         Dtls::Transport::SetExtension(static_cast<Dtls::Transport::Extension &>(*this));
+    }
+
+    /**
+     * Destroys the object and closes the underlying DTLS transport.
+     */
+    ~ApplicationCoapSecure(void)
+    {
+        Dtls::Session::SetConnectCallback(nullptr, nullptr);
+        Dtls::Session::SetReceiveCallback(nullptr, nullptr);
+        Close();
     }
 
 private:
