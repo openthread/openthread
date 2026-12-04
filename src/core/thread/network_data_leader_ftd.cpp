@@ -321,21 +321,20 @@ exit:
 
 template <> void Leader::HandleTmf<kUriCommissionerGet>(Coap::Msg &aMsg)
 {
-    Error          error    = kErrorNone;
-    Coap::Message *response = nullptr;
+    Error                   error = kErrorNone;
+    OwnedPtr<Coap::Message> response;
 
     VerifyOrExit(Get<Mle::Mle>().IsLeader() && !mWaitingForNetDataSync, error = kErrorInvalidState);
 
-    response = ProcessCommissionerGetRequest(aMsg.mMessage);
+    response.Reset(ProcessCommissionerGetRequest(aMsg.mMessage));
     VerifyOrExit(response != nullptr, error = kErrorParse);
-    SuccessOrExit(error = Get<Tmf::Agent>().SendMessage(*response, aMsg.mMessageInfo));
+    SuccessOrExit(error = Get<Tmf::Agent>().SendMessage(response.PassOwnership(), aMsg.mMessageInfo));
 
     LogInfo("Sent %s response to %s", UriToString<kUriCommissionerGet>(),
             aMsg.mMessageInfo.GetPeerAddr().ToString().AsCString());
 
 exit:
     LogWarnOnError(error, "send CommissionerGet response");
-    FreeMessageOnError(response, error);
 }
 
 void Leader::SendCommissioningSetResponse(const Coap::Msg &aMsg, MeshCoP::StateTlv::State aState)
