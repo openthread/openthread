@@ -1657,6 +1657,78 @@ public:
         testFreeInstance(instance);
     }
 
+    static void HandleMessageFreed(const otMessage *aMessage, otError aError, void *aContext)
+    {
+        OT_UNUSED_VARIABLE(aMessage);
+        VerifyOrQuit(aError == kErrorDrop);
+        (*static_cast<uint32_t *>(aContext))++;
+    }
+
+    static void TestBleSecureTeardownFreesMessages(void)
+    {
+        static const uint8_t kSampleData[] = {0x01, 0x02, 0x03, 0x04};
+
+        TestBleSecure   ble;
+        Instance       *instance  = TestInitInstanceTcat();
+        Ble::BleSecure &bleSecure = instance->Get<Ble::BleSecure>();
+        Message        *queuedMsg;
+        uint16_t        freeBuffers;
+        uint32_t        freedCount = 0;
+
+        freeBuffers = instance->Get<MessagePool>().GetFreeBufferCount();
+
+        // Verify HandleBleReceive() frees its temporary message when TLS is closed.
+        bleSecure.HandleBleReceive(const_cast<uint8_t *>(kSampleData), sizeof(kSampleData));
+        VerifyOrQuit(instance->Get<MessagePool>().GetFreeBufferCount() == freeBuffers);
+
+        SuccessOrQuit(otBleSecureStart(instance, HandleBleSecureConnect, nullptr, true, &ble));
+        otPlatBleGapOnConnected(instance, kConnectionId);
+        VerifyOrQuit(ble.Verify(/* aConnected */ false, /* aBleConnectionOpen */ true, /* aExpectedCallbackCount */ 1));
+
+        // Verify Flush() frees mSendMessage on error (when TLS is not connected).
+        bleSecure.mSendMessage.Reset(instance->Get<MessagePool>().Allocate(Message::kTypeBle));
+        VerifyOrQuit(bleSecure.mSendMessage != nullptr);
+        SuccessOrQuit(bleSecure.mSendMessage->AppendBytes(kSampleData, sizeof(kSampleData)));
+        VerifyOrQuit(bleSecure.Flush() == kErrorInvalidState);
+        VerifyOrQuit(bleSecure.mSendMessage == nullptr);
+        VerifyOrQuit(instance->Get<MessagePool>().GetFreeBufferCount() == freeBuffers);
+
+        // Verify HandleTransmit() frees the dequeued message when mTls.Send() fails.
+        queuedMsg = instance->Get<MessagePool>().Allocate(Message::kTypeBle);
+        VerifyOrQuit(queuedMsg != nullptr);
+        SuccessOrQuit(queuedMsg->AppendBytes(kSampleData, sizeof(kSampleData)));
+        queuedMsg->RegisterTxCallback(HandleMessageFreed, &freedCount);
+        bleSecure.mTransmitQueue.Enqueue(*queuedMsg);
+        bleSecure.HandleTransmit();
+        VerifyOrQuit(bleSecure.mTransmitQueue.GetHead() == nullptr);
+        VerifyOrQuit(freedCount == 1);
+        VerifyOrQuit(instance->Get<MessagePool>().GetFreeBufferCount() == freeBuffers);
+
+        // Start a live TLS handshake (kStateConnecting) and populate RX, TX, and queued TX messages.
+        SuccessOrQuit(otBleSecureConnect(instance));
+        VerifyOrQuit(otBleSecureIsConnectionActive(instance));
+
+        freedCount = 0;
+        bleSecure.mReceivedMessage.Reset(instance->Get<MessagePool>().Allocate(Message::kTypeBle));
+        bleSecure.mSendMessage.Reset(instance->Get<MessagePool>().Allocate(Message::kTypeBle));
+        queuedMsg = instance->Get<MessagePool>().Allocate(Message::kTypeBle);
+        VerifyOrQuit(bleSecure.mReceivedMessage != nullptr);
+        VerifyOrQuit(bleSecure.mSendMessage != nullptr);
+        VerifyOrQuit(queuedMsg != nullptr);
+        SuccessOrQuit(bleSecure.mReceivedMessage->AppendBytes(kSampleData, sizeof(kSampleData)));
+        SuccessOrQuit(bleSecure.mSendMessage->AppendBytes(kSampleData, sizeof(kSampleData)));
+        SuccessOrQuit(queuedMsg->AppendBytes(kSampleData, sizeof(kSampleData)));
+        bleSecure.mReceivedMessage->RegisterTxCallback(HandleMessageFreed, &freedCount);
+        bleSecure.mSendMessage->RegisterTxCallback(HandleMessageFreed, &freedCount);
+        queuedMsg->RegisterTxCallback(HandleMessageFreed, &freedCount);
+        bleSecure.mTransmitQueue.Enqueue(*queuedMsg);
+
+        // Verify instance teardown without Stop() frees all buffered/queued messages and suppresses callbacks.
+        testFreeInstance(instance);
+        VerifyOrQuit(freedCount == 3);
+        VerifyOrQuit(ble.Verify(/* aConnected */ false, /* aBleConnectionOpen */ true, /* aExpectedCallbackCount */ 1));
+    }
+
 }; // class UnitTester
 
 } // namespace MeshCoP
@@ -1683,6 +1755,7 @@ int main(void)
     ot::MeshCoP::UnitTester::TestTcatRepeatedCommandActivation();
     ot::MeshCoP::UnitTester::TestTcatDecommissionRestoresDatasetWrite();
     ot::MeshCoP::UnitTester::TestTcatNotifierCoalescesEvents();
+    ot::MeshCoP::UnitTester::TestBleSecureTeardownFreesMessages();
     printf("All tests passed\n");
 #else
     printf("TCAT feature is not enabled\n");
