@@ -66,7 +66,8 @@ Ip6::Ip6(Instance &aInstance)
 
 Message *Ip6::NewMessageFromData(const uint8_t *aData, uint16_t aDataLength, const Message::Settings &aSettings)
 {
-    Message          *message  = nullptr;
+    OwnedPtr<Message> message;
+    Message          *result   = nullptr;
     Message::Settings settings = aSettings;
     const Header     *header;
 
@@ -78,18 +79,14 @@ Message *Ip6::NewMessageFromData(const uint8_t *aData, uint16_t aDataLength, con
     VerifyOrExit(sizeof(Header) + header->GetPayloadLength() == aDataLength);
     settings.mPriority = DscpToPriority(header->GetDscp());
 
-    message = Get<MessagePool>().Allocate(Message::kTypeIp6, /* aReserveHeader */ 0, settings);
-
+    message.Reset(Get<MessagePool>().Allocate(Message::kTypeIp6, /* aReserveHeader */ 0, settings));
     VerifyOrExit(message != nullptr);
 
-    if (message->AppendBytes(aData, aDataLength) != kErrorNone)
-    {
-        message->Free();
-        message = nullptr;
-    }
+    SuccessOrExit(message->AppendBytes(aData, aDataLength));
+    result = message.Release();
 
 exit:
-    return message;
+    return result;
 }
 
 Message::Priority Ip6::DscpToPriority(uint8_t aDscp)
@@ -567,13 +564,13 @@ exit:
 #if OPENTHREAD_CONFIG_IP6_FRAGMENTATION_ENABLE
 Error Ip6::FragmentDatagram(Message &aMessage, uint8_t aIpProto)
 {
-    Error          error = kErrorNone;
-    Header         header;
-    FragmentHeader fragmentHeader;
-    Message       *fragment        = nullptr;
-    uint16_t       fragmentCnt     = 0;
-    uint16_t       payloadFragment = 0;
-    uint16_t       offset          = 0;
+    Error             error = kErrorNone;
+    Header            header;
+    FragmentHeader    fragmentHeader;
+    OwnedPtr<Message> fragment;
+    uint16_t          fragmentCnt     = 0;
+    uint16_t          payloadFragment = 0;
+    uint16_t          offset          = 0;
 
     uint16_t maxPayloadFragment =
         FragmentHeader::MakeDivisibleByEight(kMinimalMtu - aMessage.GetOffset() - sizeof(fragmentHeader));
@@ -607,7 +604,8 @@ Error Ip6::FragmentDatagram(Message &aMessage, uint8_t aIpProto)
         offset = fragmentCnt * FragmentHeader::BytesToFragmentOffset(maxPayloadFragment);
         fragmentHeader.SetOffset(offset);
 
-        VerifyOrExit((fragment = NewMessage()) != nullptr, error = kErrorNoBufs);
+        fragment.Reset(NewMessage());
+        VerifyOrExit(fragment != nullptr, error = kErrorNoBufs);
         IgnoreError(fragment->SetPriority(aMessage.GetPriority()));
         fragment->SetLoopbackToHostAllowed(aMessage.IsLoopbackToHostAllowed());
         fragment->SetOrigin(aMessage.GetOrigin());
@@ -627,10 +625,9 @@ Error Ip6::FragmentDatagram(Message &aMessage, uint8_t aIpProto)
 
         SuccessOrExit(error = InsertMplOption(*fragment, header));
         fragment->SetMulticastLoop(aMessage.GetMulticastLoop());
-        EnqueueDatagram(*fragment);
+        EnqueueDatagram(*fragment.Release());
 
         fragmentCnt++;
-        fragment = nullptr;
 
         LogInfo("Fragment %d with %d bytes sent", fragmentCnt, payloadFragment);
     }
@@ -644,7 +641,6 @@ exit:
         LogWarn("No buffer for Ip6 fragmentation");
     }
 
-    FreeMessageOnError(fragment, error);
     return error;
 }
 

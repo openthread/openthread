@@ -291,11 +291,12 @@ Error Server::SendReply(const Ip6::Address    &aDst,
                         const Mac::ExtAddress &aClientAddress,
                         uint32_t               aIaid)
 {
-    Error            error = kErrorNone;
-    Ip6::MessageInfo messageInfo;
-    Message         *message;
+    Error             error = kErrorNone;
+    Ip6::MessageInfo  messageInfo;
+    OwnedPtr<Message> message;
 
-    VerifyOrExit((message = mSocket.NewMessage()) != nullptr, error = kErrorNoBufs);
+    message.Reset(mSocket.NewMessage());
+    VerifyOrExit(message != nullptr, error = kErrorNoBufs);
     SuccessOrExit(error = AppendHeader(*message, aTransactionId));
     SuccessOrExit(error = AppendServerIdOption(*message));
     SuccessOrExit(error = AppendClientIdOption(*message, aClientAddress));
@@ -305,9 +306,9 @@ Error Server::SendReply(const Ip6::Address    &aDst,
     messageInfo.SetPeerAddr(aDst);
     messageInfo.SetPeerPort(kDhcpClientPort);
     SuccessOrExit(error = mSocket.SendTo(*message, messageInfo));
+    message.Release();
 
 exit:
-    FreeMessageOnError(message, error);
     return error;
 }
 

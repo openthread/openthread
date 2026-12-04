@@ -253,11 +253,12 @@ exit:
 
 void Client::Solicit(uint16_t aRloc16)
 {
-    Error            error = kErrorNone;
-    Message         *message;
-    Ip6::MessageInfo messageInfo;
+    Error             error = kErrorNone;
+    OwnedPtr<Message> message;
+    Ip6::MessageInfo  messageInfo;
 
-    VerifyOrExit((message = mSocket.NewMessage()) != nullptr, error = kErrorNoBufs);
+    message.Reset(mSocket.NewMessage());
+    VerifyOrExit(message != nullptr, error = kErrorNoBufs);
 
     SuccessOrExit(error = AppendHeader(*message));
     SuccessOrExit(error = AppendElapsedTimeOption(*message));
@@ -274,14 +275,11 @@ void Client::Solicit(uint16_t aRloc16)
     messageInfo.mPeerPort = kDhcpServerPort;
 
     SuccessOrExit(error = mSocket.SendTo(*message, messageInfo));
+    message.Release();
     LogInfo("solicit");
 
 exit:
-    if (error != kErrorNone)
-    {
-        FreeMessage(message);
-        LogWarnOnError(error, "send DHCPv6 Solicit");
-    }
+    LogWarnOnError(error, "send DHCPv6 Solicit");
 }
 
 Error Client::AppendHeader(Message &aMessage)
