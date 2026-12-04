@@ -452,24 +452,24 @@ exit:
 
 Error DatasetManager::SendSetRequest(const Dataset &aDataset)
 {
-    Error          error   = kErrorNone;
-    Coap::Message *message = nullptr;
+    Error                   error = kErrorNone;
+    OwnedPtr<Coap::Message> message;
 
     VerifyOrExit(!mMgmtPending, error = kErrorAlready);
 
-    message = Get<Tmf::Agent>().AllocateAndInitPriorityConfirmablePostMessage(IsActiveDataset() ? kUriActiveSet
-                                                                                                : kUriPendingSet);
+    message.Reset(Get<Tmf::Agent>().AllocateAndInitPriorityConfirmablePostMessage(IsActiveDataset() ? kUriActiveSet
+                                                                                                    : kUriPendingSet));
     VerifyOrExit(message != nullptr, error = kErrorNoBufs);
 
     SuccessOrExit(error = message->AppendBytes(aDataset.GetBytes(), aDataset.GetLength()));
 
     SuccessOrExit(error = Get<Tmf::Agent>().SendMessageToLeaderAloc(*message, HandleMgmtSetResponse, this));
+    message.Release();
     mMgmtPending = true;
 
     LogInfo("Sent dataset set request to leader");
 
 exit:
-    FreeMessageOnError(message, error);
     return error;
 }
 
@@ -499,17 +499,16 @@ exit:
 
 void DatasetManager::HandleGet(const Coap::Msg &aMsg) const
 {
-    Error          error    = kErrorNone;
-    Coap::Message *response = ProcessGetRequest(aMsg.mMessage, kCheckSecurityPolicyFlags);
+    OwnedPtr<Coap::Message> response(ProcessGetRequest(aMsg.mMessage, kCheckSecurityPolicyFlags));
 
     VerifyOrExit(response != nullptr);
-    SuccessOrExit(error = Get<Tmf::Agent>().SendMessage(*response, aMsg.mMessageInfo));
+    SuccessOrExit(Get<Tmf::Agent>().SendMessage(response.PassOwnership(), aMsg.mMessageInfo));
 
     LogInfo("sent %s dataset get response to %s", IsActiveDataset() ? "active" : "pending",
             aMsg.mMessageInfo.GetPeerAddr().ToString().AsCString());
 
 exit:
-    FreeMessageOnError(response, error);
+    return;
 }
 
 Coap::Message *DatasetManager::ProcessGetRequest(const Coap::Message    &aRequest,
@@ -518,11 +517,11 @@ Coap::Message *DatasetManager::ProcessGetRequest(const Coap::Message    &aReques
     // Processes a MGMT_ACTIVE_GET or MGMT_PENDING_GET request
     // and prepares the response.
 
-    Error          error    = kErrorNone;
-    Coap::Message *response = nullptr;
-    Dataset        dataset;
-    TlvList        tlvList;
-    OffsetRange    offsetRange;
+    OwnedPtr<Coap::Message> response;
+    Coap::Message          *result = nullptr;
+    Dataset                 dataset;
+    TlvList                 tlvList;
+    OffsetRange             offsetRange;
 
     if (Tlv::FindTlvValueOffsetRange(aRequest, Tlv::kGet, offsetRange) == kErrorNone)
     {
@@ -548,8 +547,8 @@ Coap::Message *DatasetManager::ProcessGetRequest(const Coap::Message    &aReques
 
     IgnoreError(Read(dataset));
 
-    response = Get<Tmf::Agent>().AllocateAndInitPriorityResponseFor(aRequest);
-    VerifyOrExit(response != nullptr, error = kErrorNoBufs);
+    response.Reset(Get<Tmf::Agent>().AllocateAndInitPriorityResponseFor(aRequest));
+    VerifyOrExit(response != nullptr);
 
     for (const Tlv *tlv = dataset.GetTlvsStart(); tlv < dataset.GetTlvsEnd(); tlv = tlv->GetNext())
     {
@@ -568,13 +567,14 @@ Coap::Message *DatasetManager::ProcessGetRequest(const Coap::Message    &aReques
 
         if (shouldAppend)
         {
-            SuccessOrExit(error = tlv->AppendTo(*response));
+            SuccessOrExit(tlv->AppendTo(*response));
         }
     }
 
+    result = response.Release();
+
 exit:
-    FreeAndNullMessageOnError(response, error);
-    return response;
+    return result;
 }
 
 Error DatasetManager::SendSetRequest(const Dataset::Info &aDatasetInfo,
@@ -608,9 +608,9 @@ Error DatasetManager::SendGetRequest(const Dataset::Components &aDatasetComponen
                                      uint8_t                    aLength,
                                      const Ip6::Address        *aAddress) const
 {
-    Error          error = kErrorNone;
-    Coap::Message *message;
-    TlvList        tlvList;
+    Error                   error = kErrorNone;
+    OwnedPtr<Coap::Message> message;
+    TlvList                 tlvList;
 
     if (aDatasetComponents.IsPresent<Dataset::kActiveTimestamp>())
     {
@@ -677,8 +677,8 @@ Error DatasetManager::SendGetRequest(const Dataset::Components &aDatasetComponen
         tlvList.Add(aTlvTypes[index]);
     }
 
-    message = Get<Tmf::Agent>().AllocateAndInitPriorityConfirmablePostMessage(IsActiveDataset() ? kUriActiveGet
-                                                                                                : kUriPendingGet);
+    message.Reset(Get<Tmf::Agent>().AllocateAndInitPriorityConfirmablePostMessage(IsActiveDataset() ? kUriActiveGet
+                                                                                                    : kUriPendingGet));
     VerifyOrExit(message != nullptr, error = kErrorNoBufs);
 
     if (!tlvList.IsEmpty())
@@ -696,11 +696,11 @@ Error DatasetManager::SendGetRequest(const Dataset::Components &aDatasetComponen
     }
 
     SuccessOrExit(error);
+    message.Release();
 
     LogInfo("sent dataset get request");
 
 exit:
-    FreeMessageOnError(message, error);
     return error;
 }
 

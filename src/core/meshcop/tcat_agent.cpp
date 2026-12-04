@@ -1170,16 +1170,16 @@ exit:
 
 template <> void TcatAgent::HandleTmf<kUriTcatEnable>(Coap::Msg &aMsg)
 {
-    Error          error        = kErrorNone;
-    Coap::Message *message      = nullptr;
-    uint32_t       delayTimerMs = 0;
-    uint16_t       durationSec  = 0;
-    uint32_t       durationMs;
+    Error                   error = kErrorNone;
+    OwnedPtr<Coap::Message> message;
+    uint32_t                delayTimerMs = 0;
+    uint16_t                durationSec  = 0;
+    uint32_t                durationMs;
 
     VerifyOrExit(aMsg.IsConfirmable());
     LogInfo("Received %s from %s", UriToString<kUriTcatEnable>(),
             aMsg.mMessageInfo.GetPeerAddr().ToString().AsCString());
-    message = Get<Tmf::Agent>().AllocateAndInitResponseFor(aMsg.mMessage);
+    message.Reset(Get<Tmf::Agent>().AllocateAndInitResponseFor(aMsg.mMessage));
     VerifyOrExit(message != nullptr, error = kErrorNoBufs);
 
     SuccessOrExit(error = Tlv::Find<DelayTimerTlv>(aMsg.mMessage, delayTimerMs));
@@ -1207,9 +1207,8 @@ exit:
             Tlv::Append<StateTlv>(*message, error == kErrorNone ? StateTlv::State::kAccept : StateTlv::State::kReject);
         if (error == kErrorNone)
         {
-            error = Get<Tmf::Agent>().SendMessage(*message, aMsg.mMessageInfo);
+            error = Get<Tmf::Agent>().SendMessage(message.PassOwnership(), aMsg.mMessageInfo);
         }
-        FreeMessageOnError(message, error);
     }
     LogWarnOnError(error, "send TCAT_ENABLE.rsp");
 }
