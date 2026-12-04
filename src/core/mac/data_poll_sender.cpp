@@ -51,6 +51,7 @@ DataPollSender::DataPollSender(Instance &aInstance)
     , mPollPeriod(0)
     , mExternalPollPeriod(0)
     , mTimerStartTime(0)
+    , mLastPollTime(0)
     , mTimer(aInstance)
 {
 }
@@ -104,6 +105,7 @@ exit:
     {
     case kErrorNone:
         LogDebg("Sending data poll");
+        mLastPollTime = TimerMilli::GetNow();
         ScheduleNextPoll(kUsePreviousPollPeriod);
         break;
 
@@ -119,6 +121,35 @@ exit:
     }
 
     return error;
+}
+
+void DataPollSender::HandlePollTimer(void)
+{
+#if OPENTHREAD_CONFIG_MAC_CSL_RECEIVER_ENABLE && (OPENTHREAD_CONFIG_MAC_DATA_POLL_SKIP_CSL_THRESHOLD > 0)
+    if (!mAttachMode && !mRetxMode && (mRemainingFastPolls > 0) &&
+        Get<Mac::Mac>().IsCslSampleSoon(OPENTHREAD_CONFIG_MAC_DATA_POLL_SKIP_CSL_THRESHOLD))
+    {
+        uint32_t maxPollPeriod = DetermineMaxPollPeriod();
+
+        if ((TimerMilli::GetNow() - mLastPollTime) < maxPollPeriod)
+        {
+            LogDebg("Skipping data poll: CSL sample scheduled within %u ms",
+                    OPENTHREAD_CONFIG_MAC_DATA_POLL_SKIP_CSL_THRESHOLD);
+
+            mRemainingFastPolls--;
+
+            if (mRemainingFastPolls == 0)
+            {
+                ClearFastPollRequesters();
+            }
+
+            ScheduleNextPoll(kRecalculatePollPeriod);
+            return;
+        }
+    }
+#endif
+
+    IgnoreError(SendDataPoll());
 }
 
 #if OPENTHREAD_CONFIG_MULTI_RADIO
@@ -403,6 +434,7 @@ void DataPollSender::ResetKeepAliveTimer(void)
     if (mTimer.IsRunning() && mPollPeriod == DetermineMaxPollPeriod())
     {
         mTimerStartTime = TimerMilli::GetNow();
+        mLastPollTime   = mTimerStartTime;
         mTimer.StartAt(mTimerStartTime, mPollPeriod);
     }
 }

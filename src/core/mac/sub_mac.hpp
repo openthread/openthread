@@ -476,7 +476,18 @@ public:
      * @retval FALSE  If CSL receiver is not enabled.
      */
     bool IsCslEnabled(void) const { return mCslReceiver.IsEnabled(); }
-
+    /**
+     * Returns the remaining time (in microseconds) until the next scheduled CSL sample.
+     *
+     * @param[out] aTimeToNextSample  A reference to output the time in microseconds.
+     *
+     * @retval kErrorNone          Successfully retrieved the time to the next CSL sample.
+     * @retval kErrorInvalidState  CSL receiver is not currently enabled or radio time is unavailable.
+     */
+    Error GetTimeToNextCslSample(uint32_t &aTimeToNextSample) const
+    {
+        return mCslReceiver.GetTimeToNextCslSample(aTimeToNextSample);
+    }
     /**
      * Sets CSL parameters in 'SubMac'.
      *
@@ -776,6 +787,7 @@ private:
 
         void Init(void);
         bool IsEnabled(void) const { return mPeriod > 0; }
+        Error GetTimeToNextCslSample(uint32_t &aTimeToNextSample) const;
         void SetParams(uint16_t aPeriod, uint8_t aChannel, ShortAddress aShortAddr, const ExtAddress &aExtAddr);
         void SetChannel(uint8_t aChannel);
         void ProcessTxDone(const TxFrame::ParseInfo &aFrameInfo, RxFrame *aAckFrame);

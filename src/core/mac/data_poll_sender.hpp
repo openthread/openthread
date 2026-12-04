@@ -275,7 +275,7 @@ private:
     void            ScheduleNextPoll(PollPeriodSelector aPollPeriodSelector);
     uint32_t        CalculatePollPeriod(void) const;
     const Neighbor &GetParent(void) const;
-    void            HandlePollTimer(void) { IgnoreError(SendDataPoll()); }
+    void            HandlePollTimer(void);
 #if OPENTHREAD_CONFIG_MULTI_RADIO
     Error GetPollDestinationAddress(Mac::Address &aDest, Radio::Type &aRadioType) const;
 #else
@@ -294,6 +294,7 @@ private:
     uint32_t  mPollPeriod;
     uint32_t  mExternalPollPeriod;
     TimeMilli mTimerStartTime;
+    TimeMilli mLastPollTime;
     PollTimer mTimer;
 };
 

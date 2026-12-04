@@ -522,7 +522,15 @@ public:
      * @retval FALSE  If CSL is not enabled.
      */
     bool IsCslEnabled(void) const { return mLinks.GetSubMac().IsCslEnabled(); }
-
+    /**
+     * Indicates whether a CSL sample is scheduled to occur within a given duration.
+     *
+     * @param[in] aDurationMs  The threshold duration in milliseconds.
+     *
+     * @retval TRUE   CSL is active and the next sample occurs within @p aDurationMs.
+     * @retval FALSE  CSL is inactive or the next sample is further away than @p aDurationMs.
+     */
+    bool IsCslSampleSoon(uint32_t aDurationMs) const;
     /**
      * Returns parent CSL accuracy (clock accuracy and uncertainty).
      *
