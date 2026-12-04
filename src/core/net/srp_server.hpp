@@ -68,6 +68,7 @@
 #include "common/notifier.hpp"
 #include "common/num_utils.hpp"
 #include "common/numeric_limits.hpp"
+#include "common/owned_ptr.hpp"
 #include "common/retain_ptr.hpp"
 #include "common/timer.hpp"
 #include "crypto/ecdsa.hpp"

@@ -308,10 +308,10 @@ exit:
 
 Error Dso::Connection::SendRetryDelayMessage(uint32_t aDelay, Dns::Header::Response aResponseCode)
 {
-    Error         error   = kErrorNone;
-    Message      *message = nullptr;
-    RetryDelayTlv retryDelayTlv;
-    MessageId     messageId;
+    Error             error = kErrorNone;
+    OwnedPtr<Message> message;
+    RetryDelayTlv     retryDelayTlv;
+    MessageId         messageId;
 
     switch (mState)
     {
@@ -326,16 +326,16 @@ Error Dso::Connection::SendRetryDelayMessage(uint32_t aDelay, Dns::Header::Respo
         OT_ASSERT(false);
     }
 
-    message = NewMessage();
+    message.Reset(NewMessage());
     VerifyOrExit(message != nullptr, error = kErrorNoBufs);
 
     retryDelayTlv.Init();
     retryDelayTlv.SetRetryDelay(aDelay);
     SuccessOrExit(error = message->Append(retryDelayTlv));
-    error = SendMessage(*message, kUnidirectionalMessage, messageId, aResponseCode);
+    SuccessOrExit(error = SendMessage(*message, kUnidirectionalMessage, messageId, aResponseCode));
+    message.Release();
 
 exit:
-    FreeMessageOnError(message, error);
     return error;
 }
 
@@ -398,9 +398,9 @@ Error Dso::Connection::SendKeepAliveMessage(MessageType aMessageType, MessageId 
     // applicable and used only when the message type is
     // `kResponseMessage`.
 
-    Error        error   = kErrorNone;
-    Message     *message = nullptr;
-    KeepAliveTlv keepAliveTlv;
+    Error             error = kErrorNone;
+    OwnedPtr<Message> message;
+    KeepAliveTlv      keepAliveTlv;
 
     switch (mState)
     {
@@ -442,7 +442,7 @@ Error Dso::Connection::SendKeepAliveMessage(MessageType aMessageType, MessageId 
         OT_ASSERT(aMessageType == kRequestMessage);
     }
 
-    message = NewMessage();
+    message.Reset(NewMessage());
     VerifyOrExit(message != nullptr, error = kErrorNoBufs);
 
     keepAliveTlv.Init();
@@ -460,10 +460,10 @@ Error Dso::Connection::SendKeepAliveMessage(MessageType aMessageType, MessageId 
 
     SuccessOrExit(error = message->Append(keepAliveTlv));
 
-    error = SendMessage(*message, aMessageType, aResponseId);
+    SuccessOrExit(error = SendMessage(*message, aMessageType, aResponseId));
+    message.Release();
 
 exit:
-    FreeMessageOnError(message, error);
     return error;
 }
 
@@ -1021,8 +1021,8 @@ exit:
 
 void Dso::Connection::SendErrorResponse(const Dns::Header &aHeader, Dns::Header::Response aResponseCode)
 {
-    Message    *response = NewMessage();
-    Dns::Header header;
+    OwnedPtr<Message> response(NewMessage());
+    Dns::Header       header;
 
     VerifyOrExit(response != nullptr);
 
@@ -1033,11 +1033,10 @@ void Dso::Connection::SendErrorResponse(const Dns::Header &aHeader, Dns::Header:
 
     SuccessOrExit(response->Prepend(header));
 
-    otPlatDsoSend(this, response);
-    response = nullptr;
+    otPlatDsoSend(this, response.Release());
 
 exit:
-    FreeMessage(response);
+    return;
 }
 
 void Dso::Connection::AdjustInactivityTimeout(uint32_t aNewTimeout)

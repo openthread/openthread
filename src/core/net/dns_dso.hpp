@@ -44,6 +44,7 @@
 #include "common/message.hpp"
 #include "common/non_copyable.hpp"
 #include "common/num_utils.hpp"
+#include "common/owned_ptr.hpp"
 #include "common/timer.hpp"
 #include "net/dns_types.hpp"
 #include "net/socket.hpp"

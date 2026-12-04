@@ -38,6 +38,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "common/owned_ptr.hpp"
 #include "platform/nexus_core.hpp"
 #include "platform/nexus_node.hpp"
 
@@ -50,7 +51,6 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
     const uint16_t kMaxMessageSize = 2048;
     unsigned int   seed;
-    Message       *message = nullptr;
 
     if (size < sizeof(seed))
     {
@@ -66,12 +66,13 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     data += sizeof(seed);
     size -= sizeof(seed);
 
-    Core             nexus;
-    Node            &node = nexus.CreateNode();
-    Ip6::Udp::Socket socket(node.GetInstance(), &FuzzUdpNoop, nullptr);
-    Ip6::MessageInfo info;
-    uint16_t         port;
-    Ip6::Address     dest;
+    Core              nexus;
+    Node             &node = nexus.CreateNode();
+    Ip6::Udp::Socket  socket(node.GetInstance(), &FuzzUdpNoop, nullptr);
+    OwnedPtr<Message> message;
+    Ip6::MessageInfo  info;
+    uint16_t          port;
+    Ip6::Address      dest;
 
     SuccessOrQuit(node.GetInstance().SetLogLevel(kLogLevelNone));
     node.Get<BorderRouter::InfraIf>().Init(/* aInfraIfIndex */ 1, /* aIsRunning */ true);
@@ -89,7 +90,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 
     SuccessOrExit(socket.Open(Ip6::kNetifThreadInternal));
 
-    message = socket.NewMessage();
+    message.Reset(socket.NewMessage());
     VerifyOrExit(message != nullptr);
 
     SuccessOrExit(message->AppendBytes(data, static_cast<uint16_t>(size)));
@@ -99,14 +100,13 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 
     if (socket.SendTo(*message, info) == kErrorNone)
     {
-        message = nullptr;
+        message.Release();
     }
 
     nexus.AdvanceTime(10 * 1000);
 
 exit:
     IgnoreError(socket.Close());
-    FreeMessage(message);
 
     return 0;
 }
