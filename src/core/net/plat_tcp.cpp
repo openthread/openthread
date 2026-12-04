@@ -220,7 +220,6 @@ PlatTcp::Connection::Connection(Instance &aInstance, EventHandler aEventHandler,
     , mNext(nullptr)
     , mState(kStateUnused)
     , mDisconnectReason(kDisconnectReasonClosed)
-    , mRxMessage(nullptr)
     , mEventHandler(aEventHandler)
     , mDeleteHandler(aDeleteHandler)
 {
@@ -415,7 +414,7 @@ void PlatTcp::Connection::HandleReceive(const uint8_t *aBuffer, uint16_t aLength
 
     if (mRxMessage == nullptr)
     {
-        mRxMessage = Get<MessagePool>().Allocate(Message::kTypeOther);
+        mRxMessage.Reset(Get<MessagePool>().Allocate(Message::kTypeOther));
         VerifyOrExit(mRxMessage != nullptr, error = kErrorNoBufs);
     }
 
@@ -452,17 +451,6 @@ void PlatTcp::Connection::RemoveParsedLengthFromRxMessage(uint16_t aRemoveLength
 
     IgnoreError(mRxMessage->SetLength(newLength));
     mRxMessage->SetOffset(newOffset);
-
-exit:
-    return;
-}
-
-void PlatTcp::Connection::FreeRxMessage(void)
-{
-    VerifyOrExit(mRxMessage != nullptr);
-
-    mRxMessage->Free();
-    mRxMessage = nullptr;
 
 exit:
     return;
