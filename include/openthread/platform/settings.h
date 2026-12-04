@@ -78,6 +78,8 @@ enum
     OT_SETTINGS_KEY_TCAT_COMMR_CERT        = 0x0012, ///< TCAT Commissioner certificate.
     OT_SETTINGS_KEY_THREAD_DIRECT_KEYS     = 0x0013, ///< Thread Direct Keys using literal key format.
     OT_SETTINGS_KEY_THREAD_DIRECT_KEY_REFS = 0x0014, ///< Thread Direct Keys using key references.
+    OT_SETTINGS_KEY_ACTIVE_DATASET_SECURE  = 0x0015, ///< Active Dataset with secure key slots.
+    OT_SETTINGS_KEY_PENDING_DATASET_SECURE = 0x0016, ///< Pending Dataset with secure key slots.
 
     // Deprecated and reserved key values:
     //

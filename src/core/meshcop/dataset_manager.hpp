@@ -36,10 +36,14 @@
 
 #include "openthread-core-config.h"
 
+#include <string.h>
+
 #include "common/callback.hpp"
+#include "common/code_utils.hpp"
 #include "common/locator.hpp"
 #include "common/non_copyable.hpp"
 #include "common/timer.hpp"
+#include "crypto/storage.hpp"
 #include "mac/channel_mask.hpp"
 #include "meshcop/dataset.hpp"
 #include "net/udp6.hpp"
@@ -242,18 +246,45 @@ private:
     using KeyRefManager = Crypto::Storage::KeyRefManager;
     using KeyRefType    = Crypto::Storage::KeyRefManager::Type;
 
-    struct SecurelyStoredTlv
+    enum KeySlot : uint8_t
     {
-        KeyRefType GetKeyRefType(Dataset::Type aType) const
-        {
-            return (aType == Dataset::kActive) ? mActiveKeyRefType : mPendingKeyRefType;
-        }
-
-        Tlv::Type  mTlvType;
-        KeyRefType mActiveKeyRefType;
-        KeyRefType mPendingKeyRefType;
+        kNoSlot,
+        kSlotA,
+        kSlotB,
     };
 
+    struct SecurelyStoredTlv
+    {
+        static constexpr uint8_t kSlotMask = 3;
+
+        template <typename KeyTlv>
+        static constexpr SecurelyStoredTlv DefineKeyStorage(uint8_t    aShift,
+                                                            KeyRefType aActiveA,
+                                                            KeyRefType aActiveB,
+                                                            KeyRefType aPendingA,
+                                                            KeyRefType aPendingB);
+
+        KeySlot GetSlot(uint8_t aSlots) const { return static_cast<KeySlot>((aSlots >> mShift) & kSlotMask); }
+        uint8_t EncodeSlot(KeySlot aSlot) const { return static_cast<uint8_t>(aSlot << mShift); }
+        KeyRef  GetKeyRef(KeyRefManager &aManager, Type aType, KeySlot aSlot) const;
+
+        Tlv::Type  mType;
+        uint8_t    mShift;
+        uint8_t    mKeySize;
+        KeyRefType mActiveRefs[2];
+        KeyRefType mPendingRefs[2];
+        bool (*mMatchesStoredKey)(KeyRef aRef, const Tlv &aTlv);
+        Error (*mRestoreKeyTlv)(KeyRef aRef, Dataset &aDataset);
+
+    private:
+        template <typename Key> static Error    ReadStoredKey(KeyRef aRef, Key &aKey);
+        template <typename KeyTlv> static bool  MatchesStoredKey(KeyRef aRef, const Tlv &aTlv);
+        template <typename KeyTlv> static Error RestoreKeyTlv(KeyRef aRef, Dataset &aDataset);
+    };
+
+    static constexpr uint8_t       kNetworkKeySlotShift = 0;
+    static constexpr uint8_t       kPskcSlotShift       = 2;
+    static constexpr uint8_t       kLegacySlots         = (kSlotA << kNetworkKeySlotShift) | (kSlotA << kPskcSlotShift);
     static const SecurelyStoredTlv kSecurelyStoredTlvs[];
 #endif
 
@@ -290,11 +321,14 @@ private:
     DeclareTmfResponseHandlerIn(DatasetManager, HandleMgmtSetResponse);
 
 #if OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE
-    void  MoveKeysToSecureStorage(Dataset &aDataset) const;
-    void  DestroySecurelyStoredKeys(void) const;
-    void  EmplaceSecurelyStoredKeys(Dataset &aDataset) const;
-    void  SaveTlvInSecureStorageAndClearValue(Dataset &aDataset, Tlv::Type aTlvType, KeyRef aKeyRef) const;
-    Error ReadTlvFromSecureStorage(Dataset &aDataset, Tlv::Type aTlvType, KeyRef aKeyRef) const;
+    Error StoreDataset(const Dataset &aDataset) const;
+    Error ReadStoredDataset(Dataset &aDataset) const;
+    Error RestoreLegacyDatasetKeys(Dataset &aDataset) const;
+    Error RestoreDatasetKeys(Dataset &aDataset, uint8_t aSlots) const;
+    Error StageDatasetKeys(Dataset &aDataset, uint8_t aOldSlots, uint8_t &aSlots) const;
+    Error StageDatasetKey(const SecurelyStoredTlv &aEntry, const Tlv &aTlv, KeySlot &aSlot) const;
+    Error CommitSecureDataset(const Dataset &aDataset, uint8_t aSlots) const;
+    void  CleanupStaleDatasetStorage(uint8_t aSlotsToKeep) const;
 #endif
 
 #if OPENTHREAD_FTD
@@ -312,6 +346,63 @@ private:
     TimerMilli                mTimer;
     Callback<MgmtSetCallback> mMgmtSetCallback;
 };
+
+#if OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE
+
+template <typename Key> Error DatasetManager::SecurelyStoredTlv::ReadStoredKey(KeyRef aRef, Key &aKey)
+{
+    size_t length;
+    Error  error = Crypto::Storage::ReadKey(aRef, aKey.m8, sizeof(aKey.m8), length);
+
+    SuccessOrExit(error);
+    VerifyOrExit(length == sizeof(aKey.m8), error = kErrorFailed);
+
+exit:
+    return error;
+}
+
+template <typename KeyTlv> bool DatasetManager::SecurelyStoredTlv::MatchesStoredKey(KeyRef aRef, const Tlv &aTlv)
+{
+    typename KeyTlv::ValueType currentKey;
+
+    // Treat a failed read as a mismatch so the replacement can be staged.
+    return ReadStoredKey(aRef, currentKey) == kErrorNone &&
+           memcmp(currentKey.m8, aTlv.GetValue(), sizeof(currentKey.m8)) == 0;
+}
+
+template <typename KeyTlv> Error DatasetManager::SecurelyStoredTlv::RestoreKeyTlv(KeyRef aRef, Dataset &aDataset)
+{
+    typename KeyTlv::ValueType key;
+    Error                      error;
+
+    SuccessOrExit(error = ReadStoredKey(aRef, key));
+    error = aDataset.Write<KeyTlv>(key);
+
+exit:
+    return error;
+}
+
+template <typename KeyTlv>
+constexpr DatasetManager::SecurelyStoredTlv DatasetManager::SecurelyStoredTlv::DefineKeyStorage(uint8_t    aShift,
+                                                                                                KeyRefType aActiveA,
+                                                                                                KeyRefType aActiveB,
+                                                                                                KeyRefType aPendingA,
+                                                                                                KeyRefType aPendingB)
+{
+    using Key = typename KeyTlv::ValueType;
+
+    static_assert(sizeof(Key) == sizeof(Key::m8), "A stored Dataset key must contain only key bytes");
+
+    return {static_cast<Tlv::Type>(KeyTlv::kType),
+            aShift,
+            sizeof(Key),
+            {aActiveA, aActiveB},
+            {aPendingA, aPendingB},
+            MatchesStoredKey<KeyTlv>,
+            RestoreKeyTlv<KeyTlv>};
+}
+
+#endif // OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE
 
 //----------------------------------------------------------------------------------------------------------------------
 

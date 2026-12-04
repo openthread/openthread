@@ -45,6 +45,7 @@
 #include "common/log.hpp"
 #include "common/non_copyable.hpp"
 #include "common/settings_driver.hpp"
+#include "common/tlvs.hpp"
 #include "crypto/ecdsa.hpp"
 #include "mac/mac_types.hpp"
 #include "meshcop/border_agent.hpp"
@@ -107,27 +108,113 @@ public:
      */
     enum Key : uint16_t
     {
-        kKeyActiveDataset       = OT_SETTINGS_KEY_ACTIVE_DATASET,
-        kKeyPendingDataset      = OT_SETTINGS_KEY_PENDING_DATASET,
-        kKeyNetworkInfo         = OT_SETTINGS_KEY_NETWORK_INFO,
-        kKeyParentInfo          = OT_SETTINGS_KEY_PARENT_INFO,
-        kKeyChildInfo           = OT_SETTINGS_KEY_CHILD_INFO,
-        kKeySlaacIidSecretKey   = OT_SETTINGS_KEY_SLAAC_IID_SECRET_KEY,
-        kKeySrpEcdsaKey         = OT_SETTINGS_KEY_SRP_ECDSA_KEY,
-        kKeySrpClientInfo       = OT_SETTINGS_KEY_SRP_CLIENT_INFO,
-        kKeySrpServerInfo       = OT_SETTINGS_KEY_SRP_SERVER_INFO,
-        kKeyBrUlaPrefix         = OT_SETTINGS_KEY_BR_ULA_PREFIX,
-        kKeyBrOnLinkPrefixes    = OT_SETTINGS_KEY_BR_ON_LINK_PREFIXES,
-        kKeyBorderAgentId       = OT_SETTINGS_KEY_BORDER_AGENT_ID,
-        kKeyTcatCommrCert       = OT_SETTINGS_KEY_TCAT_COMMR_CERT,
-        kKeyThreadDirectKeys    = OT_SETTINGS_KEY_THREAD_DIRECT_KEYS,
-        kKeyThreadDirectKeyRefs = OT_SETTINGS_KEY_THREAD_DIRECT_KEY_REFS,
+        kKeyActiveDataset        = OT_SETTINGS_KEY_ACTIVE_DATASET,
+        kKeyPendingDataset       = OT_SETTINGS_KEY_PENDING_DATASET,
+        kKeyNetworkInfo          = OT_SETTINGS_KEY_NETWORK_INFO,
+        kKeyParentInfo           = OT_SETTINGS_KEY_PARENT_INFO,
+        kKeyChildInfo            = OT_SETTINGS_KEY_CHILD_INFO,
+        kKeySlaacIidSecretKey    = OT_SETTINGS_KEY_SLAAC_IID_SECRET_KEY,
+        kKeySrpEcdsaKey          = OT_SETTINGS_KEY_SRP_ECDSA_KEY,
+        kKeySrpClientInfo        = OT_SETTINGS_KEY_SRP_CLIENT_INFO,
+        kKeySrpServerInfo        = OT_SETTINGS_KEY_SRP_SERVER_INFO,
+        kKeyBrUlaPrefix          = OT_SETTINGS_KEY_BR_ULA_PREFIX,
+        kKeyBrOnLinkPrefixes     = OT_SETTINGS_KEY_BR_ON_LINK_PREFIXES,
+        kKeyBorderAgentId        = OT_SETTINGS_KEY_BORDER_AGENT_ID,
+        kKeyTcatCommrCert        = OT_SETTINGS_KEY_TCAT_COMMR_CERT,
+        kKeyThreadDirectKeys     = OT_SETTINGS_KEY_THREAD_DIRECT_KEYS,
+        kKeyThreadDirectKeyRefs  = OT_SETTINGS_KEY_THREAD_DIRECT_KEY_REFS,
+        kKeyActiveDatasetSecure  = OT_SETTINGS_KEY_ACTIVE_DATASET_SECURE,
+        kKeyPendingDatasetSecure = OT_SETTINGS_KEY_PENDING_DATASET_SECURE,
     };
 
-    static constexpr Key kLastKey = kKeyThreadDirectKeyRefs; ///< The last (numerically) enumerator value in `Key`.
+    static constexpr Key kLastKey = kKeyPendingDatasetSecure; ///< The last (numerically) enumerator value in `Key`.
 
     static_assert(static_cast<uint16_t>(kLastKey) < static_cast<uint16_t>(OT_SETTINGS_KEY_VENDOR_RESERVED_MIN),
                   "Core settings keys overlap with vendor reserved keys");
+
+#if OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE
+    /**
+     * Represents an Operational Dataset settings entry with a Key Slots TLV followed by a Dataset TLV.
+     * The Dataset TLV omits the Network Key and PSKc, whose values are held in PSA storage.
+     */
+    OT_TOOL_PACKED_BEGIN
+    class DatasetWithKeySlots
+    {
+    public:
+        /**
+         * Returns the Settings key for a Dataset record with key slots.
+         *
+         * @param[in] aType  The Dataset type (Active or Pending).
+         *
+         * @returns The Settings key for the given Dataset type.
+         */
+        static constexpr Key KeyForType(MeshCoP::Dataset::Type aType)
+        {
+            return (aType == MeshCoP::Dataset::kActive) ? kKeyActiveDatasetSecure : kKeyPendingDatasetSecure;
+        }
+
+        /**
+         * Initializes the record with a Dataset payload and its key slots.
+         *
+         * @param[in] aDataset  A validated Dataset with the Network Key and PSKc TLVs removed.
+         * @param[in] aSlots    The slot byte for the Network Key and PSKc.
+         */
+        void SetFrom(const MeshCoP::Dataset &aDataset, uint8_t aSlots);
+
+        /**
+         * Checks the record size and the types and lengths of its two TLVs.
+         *
+         * @param[in] aSize  The actual record size in bytes returned by the Settings driver.
+         *
+         * @retval TRUE   The record size and TLV headers are valid.
+         * @retval FALSE  The record size or a TLV header is invalid.
+         */
+        bool HasValidHeader(uint16_t aSize) const;
+
+        /**
+         * Returns the encoded size of the record.
+         *
+         * @returns The total size in bytes of both TLVs, including their headers and values.
+         */
+        uint16_t GetSize(void) const { return kHeaderSize + mDatasetTlv.GetLength(); }
+
+        /**
+         * Returns the slot byte from the Key Slots TLV.
+         *
+         * @note The record must have been initialized or its header must have passed validation.
+         *
+         * @returns The slot byte for the Network Key and PSKc.
+         */
+        uint8_t GetSlots(void) const { return mSlots; }
+
+        /**
+         * Copies the Dataset TLV payload into a Dataset.
+         *
+         * @note The record must have been initialized or its header must have passed validation.
+         *
+         * @param[out] aDataset  A reference to the Dataset that receives the payload.
+         *
+         * @retval kErrorNone         Successfully copied the Dataset payload.
+         * @retval kErrorInvalidArgs  The payload length exceeds the maximum Dataset length.
+         */
+        Error CopyDatasetTo(MeshCoP::Dataset &aDataset) const;
+
+    private:
+        static constexpr uint8_t  kKeySlotsTlvType = 0;
+        static constexpr uint8_t  kDatasetTlvType  = 1;
+        static constexpr uint16_t kHeaderSize      = 2 * sizeof(Tlv) + sizeof(uint8_t);
+
+        static_assert(kHeaderSize == 5, "Unexpected DatasetWithKeySlots header size");
+
+        Tlv     mKeySlotsTlv;
+        uint8_t mSlots;
+        Tlv     mDatasetTlv;
+        uint8_t mDatasetBytes[MeshCoP::Dataset::kMaxLength];
+    } OT_TOOL_PACKED_END;
+
+    static_assert(sizeof(DatasetWithKeySlots) == 5 + MeshCoP::Dataset::kMaxLength,
+                  "Unexpected DatasetWithKeySlots record size");
+#endif
 
     /**
      * Represents the device's own network information for settings storage.
@@ -872,6 +959,58 @@ public:
      */
     void DeleteOperationalDataset(MeshCoP::Dataset::Type aType);
 
+#if OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE
+    /**
+     * Saves a Dataset payload and its key slot selections together in one settings record.
+     *
+     * @param[in] aType     The Dataset type (active or pending) to save.
+     * @param[in] aDataset  A validated Dataset with the Network Key and PSKc TLVs removed.
+     * @param[in] aSlots    The slot byte selecting the Network Key and PSKc slots in PSA storage.
+     *
+     * @retval kErrorNone    Successfully saved the Dataset record.
+     * @retval kErrorNoBufs  Not enough space in settings to save the record.
+     */
+    Error SaveDatasetWithKeySlots(MeshCoP::Dataset::Type aType, const MeshCoP::Dataset &aDataset, uint8_t aSlots);
+
+    /**
+     * Reads a Dataset payload and its key slot selections from settings.
+     *
+     * A clear record is read successfully with an empty Dataset and a zero slot byte.
+     * The output Dataset contains the stored payload with its Network Key and PSKc TLVs removed.
+     *
+     * @param[in]  aType     The Dataset type (active or pending) to read.
+     * @param[out] aDataset  A reference to the Dataset that receives the stored payload.
+     * @param[out] aSlots    A reference to the slot byte selecting the Network Key and PSKc slots in PSA storage.
+     *
+     * @retval kErrorNone      Successfully read the Dataset payload and key slots.
+     * @retval kErrorNotFound  No corresponding Dataset record exists in settings.
+     * @retval kErrorParse     The record header or Dataset TLVs are invalid.
+     */
+    Error ReadDatasetWithKeySlots(MeshCoP::Dataset::Type aType, MeshCoP::Dataset &aDataset, uint8_t &aSlots) const;
+
+    /**
+     * Reads the key slot selections from a Dataset settings record.
+     *
+     * @param[in]  aType   The Dataset type (active or pending) to read.
+     * @param[out] aSlots  A reference to the slot byte selecting the Network Key and PSKc slots in PSA storage.
+     *
+     * @retval kErrorNone      Successfully read the key slots.
+     * @retval kErrorNotFound  No corresponding Dataset record exists in settings.
+     * @retval kErrorParse     The record header is invalid.
+     */
+    Error ReadKeySlots(MeshCoP::Dataset::Type aType, uint8_t &aSlots) const;
+
+    /**
+     * Checks whether a legacy Operational Dataset record exists in settings.
+     *
+     * @param[in] aType  The Dataset type (active or pending) to check.
+     *
+     * @retval kErrorNone      A legacy Dataset record exists in settings.
+     * @retval kErrorNotFound  No legacy Dataset record exists in settings.
+     */
+    Error CheckLegacyOperationalDataset(MeshCoP::Dataset::Type aType) const;
+#endif
+
 #if OPENTHREAD_CONFIG_BLE_TCAT_ENABLE
     /**
      * Stores the Tcat Commissioner certificate.
@@ -1220,6 +1359,10 @@ private:
 #endif
 
     static Key KeyForDatasetType(MeshCoP::Dataset::Type aType);
+
+#if OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE
+    Error ReadDatasetRecord(MeshCoP::Dataset::Type aType, DatasetWithKeySlots &aRecord) const;
+#endif
 
     Error ReadEntry(Key aKey, void *aValue, uint16_t aMaxLength) const;
     void  SaveEntry(Key aKey, const void *aValue, void *aPrev, uint16_t aLength);

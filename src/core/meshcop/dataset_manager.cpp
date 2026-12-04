@@ -103,10 +103,10 @@ Error DatasetManager::Read(Dataset &aDataset) const
 
     aDataset.Clear();
 
-    SuccessOrExit(error = Get<Settings>().ReadOperationalDataset(mType, aDataset));
-
 #if OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE
-    EmplaceSecurelyStoredKeys(aDataset);
+    SuccessOrExit(error = ReadStoredDataset(aDataset));
+#else
+    SuccessOrExit(error = Get<Settings>().ReadOperationalDataset(mType, aDataset));
 #endif
 
     if (mType == Dataset::kActive)
@@ -125,6 +125,12 @@ Error DatasetManager::Read(Dataset &aDataset) const
     aDataset.mUpdateTime = TimerMilli::GetNow();
 
 exit:
+#if OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE
+    if (error != kErrorNone)
+    {
+        aDataset.Clear();
+    }
+#endif
     return error;
 }
 
@@ -228,16 +234,21 @@ exit:
 
 void DatasetManager::Clear(void)
 {
+#if OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE
+    Dataset empty;
+    Error   error = CommitSecureDataset(empty, 0);
+
+    SuccessOrAssert(error);
+#endif
+
     mNetworkTimestamp.SetToInvalid();
     mLocalTimestamp.SetToInvalid();
 
     mLocalSaved = false;
 
-#if OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE
-    DestroySecurelyStoredKeys();
-#endif
+#if !OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE
     Get<Settings>().DeleteOperationalDataset(mType);
-
+#endif
     mTimer.Stop();
 
     if (IsPendingDataset())
@@ -331,31 +342,22 @@ void DatasetManager::SaveLocal(const Dataset &aDataset)
 void DatasetManager::LocalSave(const Dataset &aDataset)
 {
 #if OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE
-    DestroySecurelyStoredKeys();
-#endif
+    Error error = StoreDataset(aDataset);
 
+    SuccessOrAssert(error);
+#else
     if (aDataset.GetLength() == 0)
     {
         Get<Settings>().DeleteOperationalDataset(mType);
-        mLocalSaved = false;
-        LogInfo("%s dataset deleted", Dataset::TypeToString(mType));
     }
     else
     {
-#if OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE
-        // Store the network key and PSKC in the secure storage instead of settings.
-        Dataset dataset;
-
-        dataset.SetFrom(aDataset);
-        MoveKeysToSecureStorage(dataset);
-        Get<Settings>().SaveOperationalDataset(mType, dataset);
-#else
         Get<Settings>().SaveOperationalDataset(mType, aDataset);
-#endif
-
-        mLocalSaved = true;
-        LogInfo("%s dataset set", Dataset::TypeToString(mType));
     }
+
+#endif
+    mLocalSaved = (aDataset.GetLength() != 0);
+    LogInfo("%s dataset %s", Dataset::TypeToString(mType), mLocalSaved ? "set" : "deleted");
 
     if (aDataset.ReadTimestamp(mType, mLocalTimestamp) != kErrorNone)
     {
@@ -715,99 +717,236 @@ void DatasetManager::TlvList::Add(uint8_t aTlvType)
 #if OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE
 
 const DatasetManager::SecurelyStoredTlv DatasetManager::kSecurelyStoredTlvs[] = {
-    {
-        Tlv::kNetworkKey,
-        KeyRefManager::kActiveDatasetNetworkKey,
-        KeyRefManager::kPendingDatasetNetworkKey,
-    },
-    {
-        Tlv::kPskc,
-        KeyRefManager::kActiveDatasetPskc,
-        KeyRefManager::kPendingDatasetPskc,
-    },
+    SecurelyStoredTlv::DefineKeyStorage<NetworkKeyTlv>(kNetworkKeySlotShift,
+                                                       KeyRefManager::kActiveDatasetNetworkKey,
+                                                       KeyRefManager::kActiveDatasetNetworkKeyB,
+                                                       KeyRefManager::kPendingDatasetNetworkKey,
+                                                       KeyRefManager::kPendingDatasetNetworkKeyB),
+    SecurelyStoredTlv::DefineKeyStorage<PskcTlv>(kPskcSlotShift,
+                                                 KeyRefManager::kActiveDatasetPskc,
+                                                 KeyRefManager::kActiveDatasetPskcB,
+                                                 KeyRefManager::kPendingDatasetPskc,
+                                                 KeyRefManager::kPendingDatasetPskcB),
 };
 
-void DatasetManager::DestroySecurelyStoredKeys(void) const
+DatasetManager::KeyRef DatasetManager::SecurelyStoredTlv::GetKeyRef(KeyRefManager &aManager,
+                                                                    Type           aType,
+                                                                    KeySlot        aSlot) const
 {
-    for (const SecurelyStoredTlv &entry : kSecurelyStoredTlvs)
-    {
-        Crypto::Storage::DestroyKey(Get<KeyRefManager>().KeyRefFor(entry.GetKeyRefType(mType)));
-    }
+    const KeyRefType *refs = (aType == Dataset::kActive) ? mActiveRefs : mPendingRefs;
+
+    return aManager.KeyRefFor(refs[aSlot - kSlotA]);
 }
 
-void DatasetManager::MoveKeysToSecureStorage(Dataset &aDataset) const
+Error DatasetManager::StoreDataset(const Dataset &aDataset) const
 {
-    for (const SecurelyStoredTlv &entry : kSecurelyStoredTlvs)
+    Dataset datasetForStorage;
+    Error   error;
+    uint8_t oldSlots;
+    uint8_t newSlots;
+
+    if (aDataset.GetLength() == 0)
     {
-        KeyRef keyRef = Get<KeyRefManager>().KeyRefFor(entry.GetKeyRefType(mType));
-
-        SaveTlvInSecureStorageAndClearValue(aDataset, entry.mTlvType, keyRef);
-    }
-}
-
-void DatasetManager::EmplaceSecurelyStoredKeys(Dataset &aDataset) const
-{
-    bool moveKeys = false;
-
-    // If reading any of the TLVs fails, it indicates they are not yet
-    // stored in secure storage and are still contained in the `Dataset`
-    // read from `Settings`. In this case, we move the keys to secure
-    // storage and then clear them from 'Settings'.
-
-    for (const SecurelyStoredTlv &entry : kSecurelyStoredTlvs)
-    {
-        KeyRef keyRef = Get<KeyRefManager>().KeyRefFor(entry.GetKeyRefType(mType));
-
-        if (ReadTlvFromSecureStorage(aDataset, entry.mTlvType, keyRef) != kErrorNone)
-        {
-            moveKeys = true;
-        }
+        ExitNow(error = CommitSecureDataset(aDataset, 0));
     }
 
-    if (moveKeys)
+    error = Get<Settings>().ReadKeySlots(mType, oldSlots);
+
+    if (error == kErrorNotFound)
     {
-        Dataset dataset;
-
-        dataset.SetFrom(aDataset);
-        MoveKeysToSecureStorage(dataset);
-        Get<Settings>().SaveOperationalDataset(mType, dataset);
+        // A legacy Dataset can resolve its key through A, even if A is
+        // currently empty. Reserve A until the new record is committed.
+        error = Get<Settings>().CheckLegacyOperationalDataset(mType);
+        VerifyOrExit(error == kErrorNone || error == kErrorNotFound);
+        oldSlots = (error == kErrorNone) ? kLegacySlots : 0;
     }
-}
+    else
+    {
+        SuccessOrExit(error);
+    }
 
-void DatasetManager::SaveTlvInSecureStorageAndClearValue(Dataset &aDataset, Tlv::Type aTlvType, KeyRef aKeyRef) const
-{
-    using namespace ot::Crypto::Storage;
-
-    Tlv *tlv = aDataset.FindTlv(aTlvType);
-
-    VerifyOrExit(tlv != nullptr);
-    VerifyOrExit(tlv->GetLength() > 0);
-
-    SuccessOrAssert(SaveKey(aKeyRef, kKeyTypeRaw, kKeyAlgorithmVendor, kUsageExport, kTypePersistent, tlv->GetValue(),
-                            tlv->GetLength()));
-
-    memset(tlv->GetValue(), 0, tlv->GetLength());
-
-exit:
-    return;
-}
-
-Error DatasetManager::ReadTlvFromSecureStorage(Dataset &aDataset, Tlv::Type aTlvType, KeyRef aKeyRef) const
-{
-    using namespace ot::Crypto::Storage;
-
-    Error  error = kErrorNone;
-    Tlv   *tlv   = aDataset.FindTlv(aTlvType);
-    size_t readLength;
-
-    VerifyOrExit(tlv != nullptr);
-    VerifyOrExit(tlv->GetLength() > 0);
-
-    SuccessOrExit(error = ReadKey(aKeyRef, tlv->GetValue(), tlv->GetLength(), readLength));
-    VerifyOrExit(readLength == tlv->GetLength(), error = OT_ERROR_FAILED);
+    datasetForStorage.SetFrom(aDataset);
+    SuccessOrExit(error = StageDatasetKeys(datasetForStorage, oldSlots, newSlots));
+    error = CommitSecureDataset(datasetForStorage, newSlots);
 
 exit:
     return error;
+}
+
+Error DatasetManager::ReadStoredDataset(Dataset &aDataset) const
+{
+    Error   error;
+    uint8_t slots;
+
+    error = Get<Settings>().ReadDatasetWithKeySlots(mType, aDataset, slots);
+
+    if (error == kErrorNotFound)
+    {
+        Dataset datasetForStorage;
+
+        SuccessOrExit(error = Get<Settings>().ReadOperationalDataset(mType, aDataset));
+        VerifyOrExit(RestoreLegacyDatasetKeys(aDataset) == kErrorNone, error = kErrorNotFound);
+
+        datasetForStorage.SetFrom(aDataset);
+        VerifyOrExit(StageDatasetKeys(datasetForStorage, kLegacySlots, slots) == kErrorNone, error = kErrorNotFound);
+        error = CommitSecureDataset(datasetForStorage, slots);
+        SuccessOrAssert(error);
+        ExitNow(error = kErrorNone);
+    }
+
+    SuccessOrExit(error);
+    VerifyOrExit(RestoreDatasetKeys(aDataset, slots) == kErrorNone, error = kErrorNotFound);
+
+    // A reset can interrupt cleanup after the Settings commit.
+    CleanupStaleDatasetStorage(slots);
+
+    VerifyOrExit(aDataset.GetLength() != 0, error = kErrorNotFound);
+
+exit:
+    return error;
+}
+
+Error DatasetManager::RestoreLegacyDatasetKeys(Dataset &aDataset) const
+{
+    using namespace Crypto::Storage;
+
+    Error error = kErrorNone;
+
+    for (const SecurelyStoredTlv &entry : kSecurelyStoredTlvs)
+    {
+        Tlv   *tlv = aDataset.FindTlv(entry.mType);
+        KeyRef ref = entry.GetKeyRef(Get<KeyRefManager>(), mType, kSlotA);
+        size_t length;
+
+        if (tlv != nullptr && HasKey(ref))
+        {
+            SuccessOrExit(error = ReadKey(ref, tlv->GetValue(), tlv->GetLength(), length));
+            VerifyOrExit(length == tlv->GetLength(), error = kErrorFailed);
+        }
+    }
+
+    // Without a legacy PSA key, the TLV carries the original literal.
+    // An all-zero literal is indistinguishable from an old placeholder.
+exit:
+    return error;
+}
+
+Error DatasetManager::RestoreDatasetKeys(Dataset &aDataset, uint8_t aSlots) const
+{
+    Error error = kErrorNone;
+
+    for (const SecurelyStoredTlv &entry : kSecurelyStoredTlvs)
+    {
+        KeySlot slot = entry.GetSlot(aSlots);
+
+        if (slot == kNoSlot)
+        {
+            continue;
+        }
+
+        SuccessOrExit(error = entry.mRestoreKeyTlv(entry.GetKeyRef(Get<KeyRefManager>(), mType, slot), aDataset));
+    }
+
+exit:
+    return error;
+}
+
+Error DatasetManager::StageDatasetKeys(Dataset &aDataset, uint8_t aOldSlots, uint8_t &aSlots) const
+{
+    Error error = kErrorNone;
+
+    aSlots = 0;
+
+    for (const SecurelyStoredTlv &entry : kSecurelyStoredTlvs)
+    {
+        Tlv    *tlv  = aDataset.FindTlv(entry.mType);
+        KeySlot slot = entry.GetSlot(aOldSlots);
+
+        if (tlv != nullptr)
+        {
+            SuccessOrExit(error = StageDatasetKey(entry, *tlv, slot));
+            aSlots |= entry.EncodeSlot(slot);
+            aDataset.RemoveTlv(tlv);
+        }
+    }
+
+exit:
+    return error;
+}
+
+Error DatasetManager::StageDatasetKey(const SecurelyStoredTlv &aEntry, const Tlv &aTlv, KeySlot &aSlot) const
+{
+    using namespace Crypto::Storage;
+
+    Error  error = kErrorNone;
+    KeyRef ref;
+
+    if (aSlot != kNoSlot)
+    {
+        ref = aEntry.GetKeyRef(Get<KeyRefManager>(), mType, aSlot);
+
+        if (aEntry.mMatchesStoredKey(ref, aTlv))
+        {
+            ExitNow();
+        }
+    }
+
+    // A previous interrupted store may already have staged a key here.
+    aSlot = (aSlot == kSlotA) ? kSlotB : kSlotA;
+    ref   = aEntry.GetKeyRef(Get<KeyRefManager>(), mType, aSlot);
+
+    if (HasKey(ref))
+    {
+        SuccessOrExit(error = otPlatCryptoDestroyKey(ref));
+    }
+
+    error =
+        SaveKey(ref, kKeyTypeRaw, kKeyAlgorithmVendor, kUsageExport, kTypePersistent, aTlv.GetValue(), aEntry.mKeySize);
+
+exit:
+    return error;
+}
+
+Error DatasetManager::CommitSecureDataset(const Dataset &aDataset, uint8_t aSlots) const
+{
+    Error error;
+
+    // The Settings record selects the live slots. Leave those slots
+    // and the legacy record untouched until the replacement commits.
+    SuccessOrExit(error = Get<Settings>().SaveDatasetWithKeySlots(mType, aDataset, aSlots));
+    CleanupStaleDatasetStorage(aSlots);
+
+exit:
+    return error;
+}
+
+void DatasetManager::CleanupStaleDatasetStorage(uint8_t aSlotsToKeep) const
+{
+    using namespace Crypto::Storage;
+
+    static constexpr KeySlot kSlots[] = {kSlotA, kSlotB};
+
+    Get<Settings>().DeleteOperationalDataset(mType);
+
+    for (const SecurelyStoredTlv &entry : kSecurelyStoredTlvs)
+    {
+        KeySlot slotToKeep = entry.GetSlot(aSlotsToKeep);
+
+        for (KeySlot slot : kSlots)
+        {
+            if (slot == slotToKeep)
+            {
+                continue;
+            }
+
+            KeyRef ref = entry.GetKeyRef(Get<KeyRefManager>(), mType, slot);
+
+            if (HasKey(ref))
+            {
+                DestroyKey(ref);
+            }
+        }
+    }
 }
 
 #endif // OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE

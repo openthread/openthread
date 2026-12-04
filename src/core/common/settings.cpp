@@ -165,32 +165,34 @@ const char *SettingsBase::ActionToString(Action aAction)
 #if OT_SHOULD_LOG_AT(OT_LOG_LEVEL_WARN)
 const char *SettingsBase::KeyToString(Key aKey)
 {
-#define KeyMapList(_)                             \
-    _(0, "")                                      \
-    _(kKeyActiveDataset, "ActiveDataset")         \
-    _(kKeyPendingDataset, "PendingDataset")       \
-    _(kKeyNetworkInfo, "NetworkInfo")             \
-    _(kKeyParentInfo, "ParentInfo")               \
-    _(kKeyChildInfo, "ChildInfo")                 \
-    _(6, "")                                      \
-    _(kKeySlaacIidSecretKey, "SlaacIidSecretKey") \
-    _(8, "")                                      \
-    _(9, "")                                      \
-    _(10, "")                                     \
-    _(kKeySrpEcdsaKey, "SrpEcdsaKey")             \
-    _(kKeySrpClientInfo, "SrpClientInfo")         \
-    _(kKeySrpServerInfo, "SrpServerInfo")         \
-    _(14, "")                                     \
-    _(kKeyBrUlaPrefix, "BrUlaPrefix")             \
-    _(kKeyBrOnLinkPrefixes, "BrOnLinkPrefixes")   \
-    _(kKeyBorderAgentId, "BorderAgentId")         \
-    _(kKeyTcatCommrCert, "TcatCommrCert")         \
-    _(kKeyThreadDirectKeys, "ThreadDirectKeys")   \
-    _(kKeyThreadDirectKeyRefs, "ThreadDirectKeyRefs")
+#define KeyMapList(_)                                 \
+    _(0, "")                                          \
+    _(kKeyActiveDataset, "ActiveDataset")             \
+    _(kKeyPendingDataset, "PendingDataset")           \
+    _(kKeyNetworkInfo, "NetworkInfo")                 \
+    _(kKeyParentInfo, "ParentInfo")                   \
+    _(kKeyChildInfo, "ChildInfo")                     \
+    _(6, "")                                          \
+    _(kKeySlaacIidSecretKey, "SlaacIidSecretKey")     \
+    _(8, "")                                          \
+    _(9, "")                                          \
+    _(10, "")                                         \
+    _(kKeySrpEcdsaKey, "SrpEcdsaKey")                 \
+    _(kKeySrpClientInfo, "SrpClientInfo")             \
+    _(kKeySrpServerInfo, "SrpServerInfo")             \
+    _(14, "")                                         \
+    _(kKeyBrUlaPrefix, "BrUlaPrefix")                 \
+    _(kKeyBrOnLinkPrefixes, "BrOnLinkPrefixes")       \
+    _(kKeyBorderAgentId, "BorderAgentId")             \
+    _(kKeyTcatCommrCert, "TcatCommrCert")             \
+    _(kKeyThreadDirectKeys, "ThreadDirectKeys")       \
+    _(kKeyThreadDirectKeyRefs, "ThreadDirectKeyRefs") \
+    _(kKeyActiveDatasetSecure, "ActiveDatasetSecure") \
+    _(kKeyPendingDatasetSecure, "PendingDatasetSecure")
 
     DefineEnumStringArray(KeyMapList);
 
-    static_assert(kLastKey == kKeyThreadDirectKeyRefs, "kLastKey is not valid");
+    static_assert(kLastKey == kKeyPendingDatasetSecure, "kLastKey is not valid");
 
     OT_ASSERT(aKey <= kLastKey);
 
@@ -257,6 +259,91 @@ void Settings::DeleteOperationalDataset(MeshCoP::Dataset::Type aType)
 
     Log(kActionDelete, error, key);
 }
+
+#if OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE
+
+void SettingsBase::DatasetWithKeySlots::SetFrom(const MeshCoP::Dataset &aDataset, uint8_t aSlots)
+{
+    mKeySlotsTlv.SetType(kKeySlotsTlvType);
+    mKeySlotsTlv.SetLength(sizeof(mSlots));
+    mSlots = aSlots;
+
+    mDatasetTlv.SetType(kDatasetTlvType);
+    mDatasetTlv.SetLength(aDataset.GetLength());
+    memcpy(mDatasetBytes, aDataset.GetBytes(), mDatasetTlv.GetLength());
+}
+
+bool SettingsBase::DatasetWithKeySlots::HasValidHeader(uint16_t aSize) const
+{
+    return aSize >= kHeaderSize && aSize <= sizeof(*this) && mKeySlotsTlv.GetType() == kKeySlotsTlvType &&
+           mKeySlotsTlv.GetLength() == sizeof(mSlots) && mDatasetTlv.GetType() == kDatasetTlvType && aSize == GetSize();
+}
+
+Error SettingsBase::DatasetWithKeySlots::CopyDatasetTo(MeshCoP::Dataset &aDataset) const
+{
+    return aDataset.SetFrom(mDatasetBytes, mDatasetTlv.GetLength());
+}
+
+Error Settings::SaveDatasetWithKeySlots(MeshCoP::Dataset::Type aType, const MeshCoP::Dataset &aDataset, uint8_t aSlots)
+{
+    DatasetWithKeySlots record;
+    Key                 key = DatasetWithKeySlots::KeyForType(aType);
+    Error               error;
+
+    record.SetFrom(aDataset, aSlots);
+    error = Get<SettingsDriver>().Set(key, &record, record.GetSize());
+    Log(kActionSave, error, key);
+
+    return error;
+}
+
+Error Settings::ReadDatasetWithKeySlots(MeshCoP::Dataset::Type aType, MeshCoP::Dataset &aDataset, uint8_t &aSlots) const
+{
+    DatasetWithKeySlots record;
+    Error               error;
+
+    SuccessOrExit(error = ReadDatasetRecord(aType, record));
+    SuccessOrExit(error = record.CopyDatasetTo(aDataset));
+    SuccessOrExit(error = aDataset.ValidateTlvs());
+    VerifyOrExit(!aDataset.ContainsTlv(MeshCoP::Tlv::kNetworkKey) && !aDataset.ContainsTlv(MeshCoP::Tlv::kPskc),
+                 error = kErrorParse);
+
+    aSlots = record.GetSlots();
+
+exit:
+    return error;
+}
+
+Error Settings::ReadKeySlots(MeshCoP::Dataset::Type aType, uint8_t &aSlots) const
+{
+    DatasetWithKeySlots record;
+    Error               error;
+
+    SuccessOrExit(error = ReadDatasetRecord(aType, record));
+    aSlots = record.GetSlots();
+
+exit:
+    return error;
+}
+
+Error Settings::ReadDatasetRecord(MeshCoP::Dataset::Type aType, DatasetWithKeySlots &aRecord) const
+{
+    uint16_t length = sizeof(aRecord);
+    Error    error;
+
+    SuccessOrExit(error = Get<SettingsDriver>().Get(DatasetWithKeySlots::KeyForType(aType), &aRecord, &length));
+    VerifyOrExit(aRecord.HasValidHeader(length), error = kErrorParse);
+
+exit:
+    return error;
+}
+
+Error Settings::CheckLegacyOperationalDataset(MeshCoP::Dataset::Type aType) const
+{
+    return Get<SettingsDriver>().Get(KeyForDatasetType(aType), nullptr, nullptr);
+}
+
+#endif // OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE
 
 #if OPENTHREAD_CONFIG_BLE_TCAT_ENABLE
 void Settings::SaveTcatCommissionerCertificate(const uint8_t *aCert, uint16_t aCertLen)
