@@ -244,6 +244,12 @@ public:
 private:
     static constexpr uint16_t kCslRequestAhead = OPENTHREAD_CONFIG_MAC_CSL_REQUEST_AHEAD_US;
 
+    // Guard time added to `mCslFrameRequestAheadUs` when validating
+    // that the CSL window is imminent in `PrepareFrame()`. Covers the
+    // usec-to-msec truncation of the CSL timer (both the current time
+    // and the interval are truncated), plus margin.
+    static constexpr uint32_t kFramePreparationGuardInterval = 2500;
+
     typedef IndirectSenderBase::FrameContext FrameContext;
 
     void RescheduleCslTx(void);
