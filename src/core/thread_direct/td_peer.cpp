@@ -35,6 +35,7 @@
 
 #if OT_CONFIG_THREAD_DIRECT_ENABLE
 
+#include "common/clearable.hpp"
 #include "common/code_utils.hpp"
 #include "common/numeric_limits.hpp"
 #include "instance/instance.hpp"
@@ -125,6 +126,52 @@ void PeerList::RemoveExpired(UptimeSec aUptimeNow)
 }
 
 #endif
+
+//---------------------------------------------------------------------------------------------------------------------
+// PeerIterator
+
+void PeerIterator::Init(const PeerList &aPeerList)
+{
+    SetInitUptime(aPeerList.Get<UptimeTracker>().GetUptimeInSeconds());
+
+#if OPENTHREAD_CONFIG_TD_PEER_LIST_USE_HEAP_ENABLE
+    SetNextPeer(aPeerList.mPeers.GetHead());
+    mData2 = 0;
+#else
+    SetPeerList(&aPeerList);
+    SetIndex(0);
+#endif
+}
+
+Error PeerIterator::GetNextPeerInfo(PeerInfo &aPeerInfo)
+{
+    Error       error = kErrorNone;
+    const Peer *peer;
+
+#if OPENTHREAD_CONFIG_TD_PEER_LIST_USE_HEAP_ENABLE
+    peer = GetNextPeer();
+    VerifyOrExit(peer != nullptr, error = kErrorNotFound);
+    SetNextPeer(peer->GetNext());
+#else
+    {
+        const PeerList *peerList = GetPeerList();
+        uint16_t        index    = GetIndex();
+
+        VerifyOrExit(peerList != nullptr, error = kErrorNotFound);
+        peer = peerList->mPeers.At(index);
+        VerifyOrExit(peer != nullptr, error = kErrorNotFound);
+        SetIndex(index + 1);
+    }
+#endif
+
+    ClearAllBytes(aPeerInfo);
+    aPeerInfo.mExtAddress   = peer->GetExtAddress();
+    aPeerInfo.mFrameCounter = peer->GetFrameCounter();
+    aPeerInfo.mAge          = peer->GetAge(GetInitUptime());
+
+exit:
+    return error;
+}
 
 } // namespace ThreadDirect
 } // namespace ot

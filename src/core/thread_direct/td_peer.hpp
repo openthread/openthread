@@ -38,7 +38,10 @@
 
 #if OT_CONFIG_THREAD_DIRECT_ENABLE
 
+#include <openthread/thread_direct.h>
+
 #include "common/array.hpp"
+#include "common/as_core_type.hpp"
 #include "common/error.hpp"
 #include "common/heap_allocatable.hpp"
 #include "common/linked_list.hpp"
@@ -54,6 +57,7 @@ namespace ThreadDirect {
 
 class Key;
 class KeyManager;
+class PeerIterator;
 class PeerList;
 
 /**
@@ -155,6 +159,7 @@ class PeerList : public InstanceLocatorInit, private NonCopyable
 {
     friend class Key;
     friend class KeyManager;
+    friend class PeerIterator;
 
 public:
     /**
@@ -205,11 +210,54 @@ private:
 #if OPENTHREAD_CONFIG_TD_PEER_LIST_USE_HEAP_ENABLE
     OwningList<Peer> mPeers;
 #else
-    Array<Peer, kListSize> mPeers;
+    Array<Peer, kListSize, uint16_t> mPeers;
+#endif
+};
+
+/**
+ * Represents an iterator for iterating through tracked peers in a `PeerList`.
+ */
+class PeerIterator : public otThreadDirectKeyPeerIterator
+{
+public:
+    typedef otThreadDirectKeyPeerInfo PeerInfo; ///< Represents information about a tracked peer.
+
+    /**
+     * Initializes the `PeerIterator` to iterate over tracked peers in a given `PeerList`.
+     *
+     * @param[in] aPeerList  The `PeerList` to iterate over.
+     */
+    void Init(const PeerList &aPeerList);
+
+    /**
+     * Retrieves information about the next tracked peer and advances the iterator.
+     *
+     * @param[out] aPeerInfo  A reference to a `PeerInfo` to populate.
+     *
+     * @retval kErrorNone      Successfully retrieved the next peer info.
+     * @retval kErrorNotFound  No more peers are available. The end of the list has been reached.
+     */
+    Error GetNextPeerInfo(PeerInfo &aPeerInfo);
+
+private:
+    UptimeSec GetInitUptime(void) const { return mData1; }
+    void      SetInitUptime(UptimeSec aUptime) { mData1 = aUptime; }
+
+#if OPENTHREAD_CONFIG_TD_PEER_LIST_USE_HEAP_ENABLE
+    const Peer *GetNextPeer(void) const { return static_cast<const Peer *>(mPtr); }
+    void        SetNextPeer(const Peer *aPeer) { mPtr = aPeer; }
+#else
+    const PeerList *GetPeerList(void) const { return static_cast<const PeerList *>(mPtr); }
+    void            SetPeerList(const PeerList *aPeerList) { mPtr = aPeerList; }
+    uint16_t        GetIndex(void) const { return mData2; }
+    void            SetIndex(uint16_t aIndex) { mData2 = aIndex; }
 #endif
 };
 
 } // namespace ThreadDirect
+
+DefineCoreType(otThreadDirectKeyPeerIterator, ThreadDirect::PeerIterator);
+
 } // namespace ot
 
 #endif // OT_CONFIG_THREAD_DIRECT_ENABLE

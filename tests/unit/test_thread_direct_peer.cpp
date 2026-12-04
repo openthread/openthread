@@ -40,8 +40,8 @@
 #include "thread_direct/td_peer.hpp"
 
 /*
- * Unit tests for Thread Direct `Peer`, `PeerList`, fixed-array LRU eviction, and heap-mode 20-day
- * periodic peer aging in `KeyManager`.
+ * Unit tests for Thread Direct `Peer`, `PeerList`, fixed-array LRU eviction, heap-mode 20-day
+ * periodic peer aging in `KeyManager`, and public peer iterator APIs.
  */
 
 #if OT_CONFIG_THREAD_DIRECT_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE
@@ -552,6 +552,165 @@ void TestPeerArrayLruEviction(void)
 
 #endif // OPENTHREAD_CONFIG_TD_PEER_LIST_USE_HEAP_ENABLE
 
+//----------------------------------------------------------------------------------------------------------------------
+// Test 3: Public `otThreadDirectKeyInitPeerIterator()` and `otThreadDirectKeyGetNextPeerInfo()` APIs
+
+void TestPeerIteratorApi(void)
+{
+#if OPENTHREAD_CONFIG_TD_PEER_LIST_USE_HEAP_ENABLE
+    static constexpr uint16_t kPeerCount = 3;
+#else
+    static constexpr uint16_t kPeerCount =
+        (OPENTHREAD_CONFIG_TD_PEER_LIST_SIZE_PER_KEY < 3) ? OPENTHREAD_CONFIG_TD_PEER_LIST_SIZE_PER_KEY : 3;
+#endif
+
+    Instance                     *instance;
+    otThreadDirectKeyMaterial     keyMat1;
+    otThreadDirectKeyMaterial     keyMat2;
+    otThreadDirectKeyId           keyId1;
+    otThreadDirectKeyId           keyId2;
+    otThreadDirectKey            *otKey1;
+    otThreadDirectKey            *otKey2;
+    Key                          *key1;
+    Key                          *key2;
+    Mac::ExtAddress               addrs[kPeerCount];
+    Mac::ExtAddress               key2Addr;
+    uint32_t                      counters[kPeerCount];
+    UptimeSec                     addTimes[kPeerCount];
+    bool                          seen[kPeerCount];
+    otThreadDirectKeyPeerIterator iter;
+    otThreadDirectKeyPeerInfo     peerInfo;
+    uint16_t                      count;
+
+    ResetClock();
+
+    instance = testInitInstance();
+    VerifyOrQuit(instance != nullptr);
+
+    MakeKeyMaterial(keyMat1, 31);
+    MakeKeyId(keyId1, 31);
+    MakeKeyMaterial(keyMat2, 32);
+    MakeKeyId(keyId2, 32);
+
+    otKey1 = otThreadDirectRegisterKey(instance, &keyMat1, &keyId1);
+    otKey2 = otThreadDirectRegisterKey(instance, &keyMat2, &keyId2);
+    VerifyOrQuit(otKey1 != nullptr);
+    VerifyOrQuit(otKey2 != nullptr);
+
+    key1 = AsCoreTypePtr(otKey1);
+    key2 = AsCoreTypePtr(otKey2);
+
+    // Empty peer list returns `OT_ERROR_NOT_FOUND` (including on repeated calls).
+    otThreadDirectKeyInitPeerIterator(otKey1, &iter);
+    VerifyOrQuit(otThreadDirectKeyGetNextPeerInfo(&iter, &peerInfo) == OT_ERROR_NOT_FOUND);
+    VerifyOrQuit(otThreadDirectKeyGetNextPeerInfo(&iter, &peerInfo) == OT_ERROR_NOT_FOUND);
+
+    // Populate `key1` with `kPeerCount` peers at distinct uptimes and frame counters.
+    for (uint16_t i = 0; i < kPeerCount; i++)
+    {
+        AdvanceTime(*instance, 15 * Time::kOneSecondInMsec);
+
+        MakeExtAddress(addrs[i], static_cast<uint8_t>(0x70 + i));
+        counters[i] = 100U * (i + 1U);
+        addTimes[i] = instance->Get<UptimeTracker>().GetUptimeInSeconds();
+
+        VerifyOrQuit(key1->GetPeers().AddNew(addrs[i], counters[i]) != nullptr);
+    }
+
+    // Add a separate peer on `key2` to verify per-key isolation.
+    AdvanceTime(*instance, 10 * Time::kOneSecondInMsec);
+    MakeExtAddress(key2Addr, 0x99);
+    VerifyOrQuit(key2->GetPeers().AddNew(key2Addr, 777) != nullptr);
+
+    // Advance to uptime 100s and iterate `key1` peers.
+    {
+        UptimeSec nowSec = instance->Get<UptimeTracker>().GetUptimeInSeconds();
+
+        VerifyOrQuit(nowSec < 100);
+        AdvanceTime(*instance, static_cast<uint64_t>(100 - nowSec) * Time::kOneSecondInMsec);
+        VerifyOrQuit(instance->Get<UptimeTracker>().GetUptimeInSeconds() == 100);
+    }
+
+    otThreadDirectKeyInitPeerIterator(otKey1, &iter);
+
+    // Advance time after init to verify `mAge` is calculated relative to the iterator initialization time (100s).
+    AdvanceTime(*instance, 50 * Time::kOneSecondInMsec);
+    VerifyOrQuit(instance->Get<UptimeTracker>().GetUptimeInSeconds() == 150);
+
+    ClearAllBytes(seen);
+    count = 0;
+
+    while (otThreadDirectKeyGetNextPeerInfo(&iter, &peerInfo) == OT_ERROR_NONE)
+    {
+        bool matched = false;
+
+        for (uint16_t i = 0; i < kPeerCount; i++)
+        {
+            if (AsCoreType(&peerInfo.mExtAddress) == addrs[i])
+            {
+                VerifyOrQuit(!seen[i]);
+                VerifyOrQuit(peerInfo.mFrameCounter == counters[i]);
+                VerifyOrQuit(peerInfo.mAge == (100 - addTimes[i]));
+                seen[i] = true;
+                matched = true;
+                break;
+            }
+        }
+
+        VerifyOrQuit(matched);
+        count++;
+    }
+
+    VerifyOrQuit(count == kPeerCount);
+    VerifyOrQuit(otThreadDirectKeyGetNextPeerInfo(&iter, &peerInfo) == OT_ERROR_NOT_FOUND);
+
+    // Re-initialize the same iterator on `key1` at uptime 150s and verify restart and updated `mAge`.
+    otThreadDirectKeyInitPeerIterator(otKey1, &iter);
+
+    ClearAllBytes(seen);
+    count = 0;
+
+    while (otThreadDirectKeyGetNextPeerInfo(&iter, &peerInfo) == OT_ERROR_NONE)
+    {
+        bool matched = false;
+
+        for (uint16_t i = 0; i < kPeerCount; i++)
+        {
+            if (AsCoreType(&peerInfo.mExtAddress) == addrs[i])
+            {
+                VerifyOrQuit(!seen[i]);
+                VerifyOrQuit(peerInfo.mFrameCounter == counters[i]);
+                VerifyOrQuit(peerInfo.mAge == (150 - addTimes[i]));
+                seen[i] = true;
+                matched = true;
+                break;
+            }
+        }
+
+        VerifyOrQuit(matched);
+        count++;
+    }
+
+    VerifyOrQuit(count == kPeerCount);
+
+    // Re-initialize the same iterator on `key2` and verify only `key2`'s peer is returned.
+    otThreadDirectKeyInitPeerIterator(otKey2, &iter);
+    SuccessOrQuit(otThreadDirectKeyGetNextPeerInfo(&iter, &peerInfo));
+    VerifyOrQuit(AsCoreType(&peerInfo.mExtAddress) == key2Addr);
+    VerifyOrQuit(peerInfo.mFrameCounter == 777);
+    VerifyOrQuit(peerInfo.mAge == (150 - (addTimes[kPeerCount - 1] + 10)));
+    VerifyOrQuit(otThreadDirectKeyGetNextPeerInfo(&iter, &peerInfo) == OT_ERROR_NOT_FOUND);
+
+    // After clearing `key1`'s peer list, re-initializing the iterator yields no peers.
+    key1->GetPeers().Clear();
+    otThreadDirectKeyInitPeerIterator(otKey1, &iter);
+    VerifyOrQuit(otThreadDirectKeyGetNextPeerInfo(&iter, &peerInfo) == OT_ERROR_NOT_FOUND);
+
+    testFreeInstance(instance);
+
+    printf("TestPeerIteratorApi() passed\n");
+}
+
 } // namespace ThreadDirect
 } // namespace ot
 
@@ -566,6 +725,7 @@ int main(void)
 #else
     ot::ThreadDirect::TestPeerArrayLruEviction();
 #endif
+    ot::ThreadDirect::TestPeerIteratorApi();
 
     printf("All tests passed\n");
 #else

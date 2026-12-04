@@ -86,4 +86,16 @@ const otThreadDirectKeyId *otThreadDirectKeyGetId(otThreadDirectKey *aKey) { ret
 
 uint32_t otThreadDirectKeyGetFrameCounter(otThreadDirectKey *aKey) { return AsCoreType(aKey).GetFrameCounter(); }
 
+void otThreadDirectKeyInitPeerIterator(otThreadDirectKey *aKey, otThreadDirectKeyPeerIterator *aIterator)
+{
+    AsCoreType(aIterator).Init(AsCoreType(aKey).GetPeers());
+}
+
+otError otThreadDirectKeyGetNextPeerInfo(otThreadDirectKeyPeerIterator *aIterator, otThreadDirectKeyPeerInfo *aPeerInfo)
+{
+    AssertPointerIsNotNull(aPeerInfo);
+
+    return AsCoreType(aIterator).GetNextPeerInfo(*aPeerInfo);
+}
+
 #endif // OT_CONFIG_THREAD_DIRECT_ENABLE
