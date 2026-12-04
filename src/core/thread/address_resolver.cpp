@@ -610,22 +610,22 @@ exit:
 
 Error AddressResolver::SendAddressQuery(const Ip6::Address &aEid)
 {
-    Error          error;
-    Coap::Message *message;
+    Error                   error;
+    OwnedPtr<Coap::Message> message;
 
-    message = Get<Tmf::Agent>().AllocateAndInitPriorityNonConfirmablePostMessage(kUriAddressQuery);
+    message.Reset(Get<Tmf::Agent>().AllocateAndInitPriorityNonConfirmablePostMessage(kUriAddressQuery));
     VerifyOrExit(message != nullptr, error = kErrorNoBufs);
 
     SuccessOrExit(error = Tlv::Append<ThreadTargetTlv>(*message, aEid));
 
     SuccessOrExit(error = Get<Tmf::Agent>().SendMessageTo(*message, Ip6::Address::GetRealmLocalAllRoutersMulticast()));
+    message.Release();
 
     LogInfo("Sent %s for %s", UriToString<kUriAddressQuery>(), aEid.ToString().AsCString());
 
 exit:
 
     Get<TimeTicker>().RegisterReceiver(TimeTicker::kAddressResolver);
-    FreeMessageOnError(message, error);
 
     return error;
 }
@@ -705,21 +705,21 @@ void AddressResolver::SendAddressError(const Ip6::Address             &aTarget,
                                        const Ip6::InterfaceIdentifier &aMeshLocalIid,
                                        const Ip6::Address             &aDestination)
 {
-    Error          error;
-    Coap::Message *message;
+    Error                   error;
+    OwnedPtr<Coap::Message> message;
 
-    message = Get<Tmf::Agent>().AllocateAndInitPostMessageTo(kUriAddressError, aDestination);
+    message.Reset(Get<Tmf::Agent>().AllocateAndInitPostMessageTo(kUriAddressError, aDestination));
     VerifyOrExit(message != nullptr, error = kErrorNoBufs);
 
     SuccessOrExit(error = Tlv::Append<ThreadTargetTlv>(*message, aTarget));
     SuccessOrExit(error = Tlv::Append<ThreadMeshLocalEidTlv>(*message, aMeshLocalIid));
 
     SuccessOrExit(error = Get<Tmf::Agent>().SendMessageTo(*message, aDestination));
+    message.Release();
 
     LogInfo("Sent %s for target %s", UriToString<kUriAddressError>(), aTarget.ToString().AsCString());
 
 exit:
-    FreeMessageOnError(message, error);
     LogInfoOnError(error, "send %s", UriToString<kUriAddressError>());
 }
 
@@ -840,27 +840,27 @@ void AddressResolver::SendAddressQueryResponse(const Ip6::Address             &a
                                                const uint32_t                 *aLastTransactionTime,
                                                const Ip6::Address             &aDestination)
 {
-    Error          error;
-    Coap::Message *message;
+    OwnedPtr<Coap::Message> message;
 
-    message = Get<Tmf::Agent>().AllocateAndInitPriorityConfirmablePostMessage(kUriAddressNotify);
-    VerifyOrExit(message != nullptr, error = kErrorNoBufs);
+    message.Reset(Get<Tmf::Agent>().AllocateAndInitPriorityConfirmablePostMessage(kUriAddressNotify));
+    VerifyOrExit(message != nullptr);
 
-    SuccessOrExit(error = Tlv::Append<ThreadTargetTlv>(*message, aTarget));
-    SuccessOrExit(error = Tlv::Append<ThreadMeshLocalEidTlv>(*message, aMeshLocalIid));
-    SuccessOrExit(error = Tlv::Append<ThreadRloc16Tlv>(*message, Get<Mle::Mle>().GetRloc16()));
+    SuccessOrExit(Tlv::Append<ThreadTargetTlv>(*message, aTarget));
+    SuccessOrExit(Tlv::Append<ThreadMeshLocalEidTlv>(*message, aMeshLocalIid));
+    SuccessOrExit(Tlv::Append<ThreadRloc16Tlv>(*message, Get<Mle::Mle>().GetRloc16()));
 
     if (aLastTransactionTime != nullptr)
     {
-        SuccessOrExit(error = Tlv::Append<ThreadLastTransactionTimeTlv>(*message, *aLastTransactionTime));
+        SuccessOrExit(Tlv::Append<ThreadLastTransactionTimeTlv>(*message, *aLastTransactionTime));
     }
 
-    SuccessOrExit(error = Get<Tmf::Agent>().SendMessageTo(*message, aDestination));
+    SuccessOrExit(Get<Tmf::Agent>().SendMessageTo(*message, aDestination));
+    message.Release();
 
     LogInfo("Sent %s for target %s", UriToString<kUriAddressNotify>(), aTarget.ToString().AsCString());
 
 exit:
-    FreeMessageOnError(message, error);
+    return;
 }
 
 void AddressResolver::HandleTimeTick(void)

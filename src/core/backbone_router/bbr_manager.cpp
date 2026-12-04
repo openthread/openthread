@@ -256,38 +256,38 @@ void Manager::SendMulticastListenerRegistrationResponse(const Coap::Msg &aMsg,
                                                         Ip6::Address    *aFailedAddresses,
                                                         uint8_t          aFailedAddressNum)
 {
-    Error          error = kErrorNone;
-    Coap::Message *message;
+    Error                   error = kErrorNone;
+    OwnedPtr<Coap::Message> message;
 
-    message = Get<Tmf::Agent>().AllocateAndInitResponseFor(aMsg.mMessage);
+    message.Reset(Get<Tmf::Agent>().AllocateAndInitResponseFor(aMsg.mMessage));
     VerifyOrExit(message != nullptr, error = kErrorNoBufs);
 
-    SuccessOrExit(Tlv::Append<ThreadStatusTlv>(*message, aStatus));
+    SuccessOrExit(error = Tlv::Append<ThreadStatusTlv>(*message, aStatus));
 
     if (aFailedAddressNum > 0)
     {
         SuccessOrExit(error = Ip6AddressesTlv::AppendTo(*message, aFailedAddresses, aFailedAddressNum));
     }
 
-    SuccessOrExit(error = Get<Tmf::Agent>().SendMessage(*message, aMsg.mMessageInfo));
+    SuccessOrExit(error = Get<Tmf::Agent>().SendMessage(message.PassOwnership(), aMsg.mMessageInfo));
 
 exit:
-    FreeMessageOnError(message, error);
     LogInfo("Sent MLR.rsp (status=%d): %s", aStatus, ErrorToString(error));
+    OT_UNUSED_VARIABLE(error);
 }
 
 void Manager::SendBackboneMulticastListenerRegistration(const Ip6::Address *aAddresses,
                                                         uint8_t             aAddressNum,
                                                         uint32_t            aTimeout)
 {
-    Error             error   = kErrorNone;
-    Coap::Message    *message = nullptr;
-    Ip6::MessageInfo  messageInfo;
-    BackboneTmfAgent &backboneTmf = Get<BackboneRouter::BackboneTmfAgent>();
+    Error                   error = kErrorNone;
+    OwnedPtr<Coap::Message> message;
+    Ip6::MessageInfo        messageInfo;
+    BackboneTmfAgent       &backboneTmf = Get<BackboneRouter::BackboneTmfAgent>();
 
     OT_ASSERT(aAddressNum >= Mlr::kMinIp6Addresses && aAddressNum <= Mlr::kMaxIp6Addresses);
 
-    message = backboneTmf.AllocateAndInitNonConfirmablePostMessage(kUriBackboneMlr);
+    message.Reset(backboneTmf.AllocateAndInitNonConfirmablePostMessage(kUriBackboneMlr));
     VerifyOrExit(message != nullptr, error = kErrorNoBufs);
 
     SuccessOrExit(error = Ip6AddressesTlv::AppendTo(*message, aAddresses, aAddressNum));
@@ -300,11 +300,11 @@ void Manager::SendBackboneMulticastListenerRegistration(const Ip6::Address *aAdd
     messageInfo.SetHopLimit(kDefaultHoplimit);
     messageInfo.SetIsHostInterface(true);
 
-    SuccessOrExit(error = backboneTmf.SendMessage(*message, messageInfo));
+    SuccessOrExit(error = backboneTmf.SendMessage(message.PassOwnership(), messageInfo));
 
 exit:
-    FreeMessageOnError(message, error);
     LogInfo("Sent BMLR.ntf: %s", ErrorToString(error));
+    OT_UNUSED_VARIABLE(error);
 }
 #endif // OPENTHREAD_CONFIG_BACKBONE_ROUTER_MULTICAST_ROUTING_ENABLE
 

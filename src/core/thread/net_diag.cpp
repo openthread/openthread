@@ -535,30 +535,30 @@ template <> void Server::HandleTmf<kUriDiagnosticGetQuery>(Coap::Msg &aMsg)
 
 void Server::SendAnswer(const Ip6::Address &aDestination, const Message &aRequest)
 {
-    Error          error  = kErrorNone;
-    Coap::Message *answer = nullptr;
-    AnswerTlvValue answerTlvValue;
-    uint16_t       queryId;
+    OwnedPtr<Coap::Message> answer;
+    AnswerTlvValue          answerTlvValue;
+    uint16_t                queryId;
 
-    answer = Get<Tmf::Agent>().AllocateAndInitConfirmablePostMessage(kUriDiagnosticGetAnswer);
-    VerifyOrExit(answer != nullptr, error = kErrorNoBufs);
+    answer.Reset(Get<Tmf::Agent>().AllocateAndInitConfirmablePostMessage(kUriDiagnosticGetAnswer));
+    VerifyOrExit(answer != nullptr);
 
     IgnoreError(answer->SetPriority(aRequest.GetPriority()));
 
     if (Tlv::Find<QueryIdTlv>(aRequest, queryId) == kErrorNone)
     {
-        SuccessOrExit(error = Tlv::Append<QueryIdTlv>(*answer, queryId));
+        SuccessOrExit(Tlv::Append<QueryIdTlv>(*answer, queryId));
     }
 
-    SuccessOrExit(error = AppendRequestedTlvs(aRequest, *answer));
+    SuccessOrExit(AppendRequestedTlvs(aRequest, *answer));
 
     answerTlvValue.Init(0, AnswerTlvValue::kIsLast);
-    SuccessOrExit(error = Tlv::Append<AnswerTlv>(*answer, answerTlvValue));
+    SuccessOrExit(Tlv::Append<AnswerTlv>(*answer, answerTlvValue));
 
-    error = Get<Tmf::Agent>().SendMessageAllowMulticastLoop(*answer, aDestination);
+    SuccessOrExit(Get<Tmf::Agent>().SendMessageAllowMulticastLoop(*answer, aDestination));
+    answer.Release();
 
 exit:
-    FreeMessageOnError(answer, error);
+    return;
 }
 
 #endif // OPENTHREAD_MTD
@@ -712,23 +712,22 @@ exit:
 
 template <> void Server::HandleTmf<kUriDiagnosticGetRequest>(Coap::Msg &aMsg)
 {
-    Error          error    = kErrorNone;
-    Coap::Message *response = nullptr;
+    OwnedPtr<Coap::Message> response;
 
-    VerifyOrExit(aMsg.IsConfirmable(), error = kErrorDrop);
+    VerifyOrExit(aMsg.IsConfirmable());
 
     LogInfo("Received %s from %s", UriToString<kUriDiagnosticGetRequest>(),
             aMsg.mMessageInfo.GetPeerAddr().ToString().AsCString());
 
-    response = Get<Tmf::Agent>().AllocateAndInitResponseFor(aMsg.mMessage);
-    VerifyOrExit(response != nullptr, error = kErrorNoBufs);
+    response.Reset(Get<Tmf::Agent>().AllocateAndInitResponseFor(aMsg.mMessage));
+    VerifyOrExit(response != nullptr);
 
     IgnoreError(response->SetPriority(aMsg.mMessage.GetPriority()));
-    SuccessOrExit(error = AppendRequestedTlvs(aMsg.mMessage, *response));
-    SuccessOrExit(error = Get<Tmf::Agent>().SendMessage(*response, aMsg.mMessageInfo));
+    SuccessOrExit(AppendRequestedTlvs(aMsg.mMessage, *response));
+    IgnoreError(Get<Tmf::Agent>().SendMessage(response.PassOwnership(), aMsg.mMessageInfo));
 
 exit:
-    FreeMessageOnError(response, error);
+    return;
 }
 
 template <> void Server::HandleTmf<kUriDiagnosticReset>(Coap::Msg &aMsg)
@@ -868,18 +867,18 @@ Error Client::SendCommand(Uri                   aUri,
                           Coap::ResponseHandler aHandler,
                           void                 *aContext)
 {
-    Error          error;
-    Coap::Message *message = nullptr;
+    Error                   error;
+    OwnedPtr<Coap::Message> message;
 
     switch (aUri)
     {
     case kUriDiagnosticGetQuery:
-        message = Get<Tmf::Agent>().AllocateAndInitNonConfirmablePostMessage(aUri);
+        message.Reset(Get<Tmf::Agent>().AllocateAndInitNonConfirmablePostMessage(aUri));
         break;
 
     case kUriDiagnosticGetRequest:
     case kUriDiagnosticReset:
-        message = Get<Tmf::Agent>().AllocateAndInitConfirmablePostMessage(aUri);
+        message.Reset(Get<Tmf::Agent>().AllocateAndInitConfirmablePostMessage(aUri));
         break;
 
     default:
@@ -900,11 +899,11 @@ Error Client::SendCommand(Uri                   aUri,
     }
 
     SuccessOrExit(error = Get<Tmf::Agent>().SendMessageAllowMulticastLoop(*message, aDestination, aHandler, aContext));
+    message.Release();
 
     LogInfo("Sent %s to %s", UriToString(aUri), aDestination.ToString().AsCString());
 
 exit:
-    FreeMessageOnError(message, error);
     return error;
 }
 

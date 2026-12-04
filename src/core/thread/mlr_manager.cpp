@@ -495,13 +495,13 @@ Error Manager::SendMessage(const Ip6::Address         *aAddresses,
 {
     OT_UNUSED_VARIABLE(aTimeout);
 
-    Error          error   = kErrorNone;
-    Coap::Message *message = nullptr;
-    Ip6::Address   destAddr;
+    Error                   error = kErrorNone;
+    OwnedPtr<Coap::Message> message;
+    Ip6::Address            destAddr;
 
     VerifyOrExit(Get<BackboneRouter::Leader>().HasPrimary(), error = kErrorInvalidState);
 
-    message = Get<Tmf::Agent>().AllocateAndInitConfirmablePostMessage(kUriMlr);
+    message.Reset(Get<Tmf::Agent>().AllocateAndInitConfirmablePostMessage(kUriMlr));
     VerifyOrExit(message != nullptr, error = kErrorNoBufs);
 
     SuccessOrExit(error = Ip6AddressesTlv::AppendTo(*message, aAddresses, aAddressNum));
@@ -533,13 +533,13 @@ Error Manager::SendMessage(const Ip6::Address         *aAddresses,
         Get<Mle::Mle>().ComposeRloc(Get<BackboneRouter::Leader>().GetServer16(), destAddr);
     }
 
-    error = Get<Tmf::Agent>().SendMessageTo(*message, destAddr, aResponseHandler, this);
+    SuccessOrExit(error = Get<Tmf::Agent>().SendMessageTo(*message, destAddr, aResponseHandler, this));
+    message.Release();
 
     LogInfo("Sent MLR.req: addressNum=%d", aAddressNum);
 
 exit:
     LogInfoOnError(error, "SendMessage()");
-    FreeMessageOnError(message, error);
     return error;
 }
 
