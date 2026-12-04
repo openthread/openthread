@@ -465,6 +465,9 @@ void Instance::AfterInit(void)
 
     Get<KeyManager>().Init();
     Get<Mac::Mac>().Init();
+#if OPENTHREAD_FTD
+    Get<SourceMatchController>().Init();
+#endif
     Get<ThreadNetif>().AfterInit();
 
     // Restore datasets and network information
