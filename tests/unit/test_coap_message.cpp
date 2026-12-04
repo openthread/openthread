@@ -417,6 +417,54 @@ public:
         message->Free();
         testFreeInstance(instance);
     }
+
+    static void TestCoapMessageErrorCleanup(void)
+    {
+        Instance          *instance;
+        Coap::CoapBase    *coap;
+        Coap::Message     *message;
+        Ip6::MessageInfo   messageInfo;
+        MessageQueue::Info queueInfo;
+        uint16_t           freeBuffers;
+
+        printf("TestCoapMessageErrorCleanup()\n");
+
+        instance = static_cast<Instance *>(testInitInstance());
+        VerifyOrQuit(instance != nullptr);
+
+        coap = &instance->Get<Tmf::Agent>();
+
+        message = coap->NewMessage();
+        VerifyOrQuit(message != nullptr);
+        SuccessOrQuit(message->Init(Coap::kTypeConfirmable, Coap::kCodeGet));
+
+        freeBuffers = instance->Get<MessagePool>().GetFreeBufferCount();
+
+        {
+            Coap::Msg rxMsg(*message, messageInfo);
+
+            SuccessOrQuit(rxMsg.ParseHeaderAndOptions(Coap::Msg::kRemovePayloadMarkerIfNoPayload));
+            VerifyOrQuit(coap->SendEmptyMessage(Coap::kTypeReset, rxMsg) == kErrorInvalidState);
+            VerifyOrQuit(instance->Get<MessagePool>().GetFreeBufferCount() == freeBuffers);
+
+            // Confirmable request caches ACK response in ResponseCache before Transmit() fails.
+            VerifyOrQuit(coap->SendResponse(Coap::kCodeChanged, rxMsg) == kErrorInvalidState);
+            coap->GetRequestAndCachedResponsesQueueInfo(queueInfo);
+            VerifyOrQuit(queueInfo.mNumMessages == 1);
+            coap->ClearAllRequestsAndResponses();
+            coap->GetRequestAndCachedResponsesQueueInfo(queueInfo);
+            VerifyOrQuit(queueInfo.mNumMessages == 0);
+            VerifyOrQuit(instance->Get<MessagePool>().GetFreeBufferCount() == freeBuffers);
+
+            // Non-confirmable request does not cache response.
+            rxMsg.UpdateType(Coap::kTypeNonConfirmable);
+            VerifyOrQuit(coap->SendResponse(Coap::kCodeChanged, rxMsg) == kErrorInvalidState);
+            VerifyOrQuit(instance->Get<MessagePool>().GetFreeBufferCount() == freeBuffers);
+        }
+
+        message->Free();
+        testFreeInstance(instance);
+    }
 };
 
 } // namespace ot
@@ -424,6 +472,7 @@ public:
 int main(void)
 {
     ot::UnitTester::TestCoapMessage();
+    ot::UnitTester::TestCoapMessageErrorCleanup();
     printf("All tests passed\n");
     return 0;
 }

@@ -185,30 +185,34 @@ Message *CoapBase::AllocateAndInitResponseFor(const Message &aRequest) { return 
 
 Message *CoapBase::InitMessage(Message *aMessage, Type aType, Uri aUri)
 {
-    Error error = kErrorNone;
+    OwnedPtr<Message> message(aMessage);
+    Message          *result = nullptr;
 
-    VerifyOrExit(aMessage != nullptr);
+    VerifyOrExit(message != nullptr);
 
-    SuccessOrExit(error = aMessage->Init(aType, kCodePost, aUri));
-    SuccessOrExit(error = aMessage->AppendPayloadMarker());
+    SuccessOrExit(message->Init(aType, kCodePost, aUri));
+    SuccessOrExit(message->AppendPayloadMarker());
+
+    result = message.Release();
 
 exit:
-    FreeAndNullMessageOnError(aMessage, error);
-    return aMessage;
+    return result;
 }
 
 Message *CoapBase::InitResponse(Message *aMessage, const Message &aRequest)
 {
-    Error error = kErrorNone;
+    OwnedPtr<Message> message(aMessage);
+    Message          *result = nullptr;
 
-    VerifyOrExit(aMessage != nullptr);
+    VerifyOrExit(message != nullptr);
 
-    SuccessOrExit(error = aMessage->InitAsResponse(kTypeAck, kCodeChanged, aRequest));
-    SuccessOrExit(error = aMessage->AppendPayloadMarker());
+    SuccessOrExit(message->InitAsResponse(kTypeAck, kCodeChanged, aRequest));
+    SuccessOrExit(message->AppendPayloadMarker());
+
+    result = message.Release();
 
 exit:
-    FreeAndNullMessageOnError(aMessage, error);
-    return aMessage;
+    return result;
 }
 
 Error CoapBase::Transmit(Message &aMessage, const Ip6::MessageInfo &aMessageInfo)
@@ -418,8 +422,8 @@ exit:
 
 Error CoapBase::SendEmptyMessage(Type aType, const Msg &aRxMsg)
 {
-    Error    error   = kErrorNone;
-    Message *message = nullptr;
+    Error             error = kErrorNone;
+    OwnedPtr<Message> message;
 
     switch (aType)
     {
@@ -440,23 +444,26 @@ Error CoapBase::SendEmptyMessage(Type aType, const Msg &aRxMsg)
         ExitNow(error = kErrorInvalidArgs);
     }
 
-    VerifyOrExit((message = NewMessage()) != nullptr, error = kErrorNoBufs);
+    message.Reset(NewMessage());
+    VerifyOrExit(message != nullptr, error = kErrorNoBufs);
 
     SuccessOrExit(error = message->Init(aType, kCodeEmpty, aRxMsg.GetMessageId()));
     SuccessOrExit(error = Transmit(*message, aRxMsg.mMessageInfo));
+    message.Release();
 
 exit:
-    FreeMessageOnError(message, error);
     return error;
 }
 
 Error CoapBase::SendResponse(Message::Code aCode, const Msg &aRxMsg)
 {
-    Error    error   = kErrorNone;
-    Message *message = nullptr;
+    Error             error = kErrorNone;
+    OwnedPtr<Message> message;
 
     VerifyOrExit(aRxMsg.IsRequest(), error = kErrorInvalidArgs);
-    VerifyOrExit((message = NewMessage()) != nullptr, error = kErrorNoBufs);
+
+    message.Reset(NewMessage());
+    VerifyOrExit(message != nullptr, error = kErrorNoBufs);
 
     switch (aRxMsg.GetType())
     {
@@ -474,10 +481,9 @@ Error CoapBase::SendResponse(Message::Code aCode, const Msg &aRxMsg)
 
     SuccessOrExit(error = message->WriteTokenFromMessage(aRxMsg.mMessage));
 
-    SuccessOrExit(error = SendMessage(*message, aRxMsg.mMessageInfo));
+    SuccessOrExit(error = SendMessage(message.PassOwnership(), aRxMsg.mMessageInfo));
 
 exit:
-    FreeMessageOnError(message, error);
     return error;
 }
 
@@ -1094,12 +1100,12 @@ exit:
 
 Error CoapBase::SendNextBlock1Request(Request &aRequest, Msg &aRxMsg)
 {
-    Error     error              = kErrorNone;
-    Message  *request            = nullptr;
-    uint8_t   buf[kMaxBlockSize] = {0};
-    uint16_t  blockSize;
-    BlockInfo msgBlockInfo;
-    BlockInfo requestBlockInfo;
+    Error             error = kErrorNone;
+    OwnedPtr<Message> request;
+    uint8_t           buf[kMaxBlockSize] = {0};
+    uint16_t          blockSize;
+    BlockInfo         msgBlockInfo;
+    BlockInfo         requestBlockInfo;
 
     SuccessOrExit(error = aRequest.GetMessage().ReadBlockOptionValues(kOptionBlock1, requestBlockInfo));
     SuccessOrExit(error = aRxMsg.mMessage.ReadBlockOptionValues(kOptionBlock1, msgBlockInfo));
@@ -1124,7 +1130,8 @@ Error CoapBase::SendNextBlock1Request(Request &aRequest, Msg &aRxMsg)
 
     VerifyOrExit(blockSize <= msgBlockInfo.GetBlockSize(), error = kErrorInvalidArgs);
 
-    VerifyOrExit((request = NewMessage()) != nullptr, error = kErrorNoBufs);
+    request.Reset(NewMessage());
+    VerifyOrExit(request != nullptr, error = kErrorNoBufs);
 
     SuccessOrExit(error = PrepareNextBlockRequest(kOptionBlock1, aRequest, *request, requestBlockInfo));
 
@@ -1138,23 +1145,22 @@ Error CoapBase::SendNextBlock1Request(Request &aRequest, Msg &aRxMsg)
             requestBlockInfo.GetBlockSize(), requestBlockInfo.mMoreBlocks);
 
     SuccessOrExit(error =
-                      SendMessage(*request, aRxMsg.mMessageInfo, /* aTxParamters */ nullptr, aRequest.GetCallbacks()));
+                      SendMessage(*request, aRxMsg.mMessageInfo, /* aTxParameters */ nullptr, aRequest.GetCallbacks()));
+    request.Release();
 
 exit:
-    FreeMessageOnError(request, error);
-
     return error;
 }
 
 Error CoapBase::SendNextBlock2Request(Request &aRequest, Msg &aRxMsg, uint32_t aTotalLength, bool aBeginBlock1Transfer)
 {
-    Error         error   = kErrorNone;
-    Message      *request = nullptr;
-    uint8_t       buf[kMaxBlockSize];
-    OffsetRange   offsetRange;
-    BlockInfo     msgBlockInfo;
-    BlockInfo     requestBlockInfo;
-    SendCallbacks callbacks;
+    Error             error = kErrorNone;
+    OwnedPtr<Message> request;
+    uint8_t           buf[kMaxBlockSize];
+    OffsetRange       offsetRange;
+    BlockInfo         msgBlockInfo;
+    BlockInfo         requestBlockInfo;
+    SendCallbacks     callbacks;
 
     SuccessOrExit(error = aRxMsg.mMessage.ReadBlockOptionValues(kOptionBlock2, msgBlockInfo));
 
@@ -1180,7 +1186,8 @@ Error CoapBase::SendNextBlock2Request(Request &aRequest, Msg &aRxMsg, uint32_t a
         ExitNow();
     }
 
-    VerifyOrExit((request = NewMessage()) != nullptr, error = kErrorNoBufs);
+    request.Reset(NewMessage());
+    VerifyOrExit(request != nullptr, error = kErrorNoBufs);
 
     requestBlockInfo = msgBlockInfo;
     requestBlockInfo.mBlockNumber++;
@@ -1198,10 +1205,9 @@ Error CoapBase::SendNextBlock2Request(Request &aRequest, Msg &aRxMsg, uint32_t a
     callbacks.mBlockwiseTransmitHook = nullptr;
 
     SuccessOrExit(error = SendMessage(*request, aRxMsg.mMessageInfo, /* aTxParameters */ nullptr, callbacks));
+    request.Release();
 
 exit:
-    FreeMessageOnError(request, error);
-
     return error;
 }
 
@@ -1249,11 +1255,11 @@ exit:
 
 Error CoapBase::ProcessBlock1Request(Msg &aRxMsg, const ResourceBlockWise &aResource, uint32_t aTotalLength)
 {
-    Error       error    = kErrorNone;
-    Message    *response = nullptr;
-    uint8_t     buf[kMaxBlockSize];
-    OffsetRange offsetRange;
-    BlockInfo   msgBlockInfo;
+    Error             error = kErrorNone;
+    OwnedPtr<Message> response;
+    uint8_t           buf[kMaxBlockSize];
+    OffsetRange       offsetRange;
+    BlockInfo         msgBlockInfo;
 
     SuccessOrExit(error = aRxMsg.mMessage.ReadBlockOptionValues(kOptionBlock1, msgBlockInfo));
 
@@ -1268,17 +1274,18 @@ Error CoapBase::ProcessBlock1Request(Msg &aRxMsg, const ResourceBlockWise &aReso
     if (msgBlockInfo.mMoreBlocks)
     {
         // Set up next response
-        VerifyOrExit((response = NewMessage()) != nullptr, error = kErrorFailed);
+        response.Reset(NewMessage());
+        VerifyOrExit(response != nullptr, error = kErrorFailed);
         SuccessOrExit(error = response->Init(kTypeAck, kCodeContinue, aRxMsg.GetMessageId()));
         SuccessOrExit(error = response->WriteTokenFromMessage(aRxMsg.mMessage));
 
         SuccessOrExit(error = response->AppendBlockOption(kOptionBlock1, msgBlockInfo));
 
-        SuccessOrExit(error = CacheLastBlockResponse(response));
+        SuccessOrExit(error = CacheLastBlockResponse(response.Get()));
 
         LogInfo("Acknowledge Block1 Nr. %d, Size: %d bytes", msgBlockInfo.mBlockNumber, msgBlockInfo.GetBlockSize());
 
-        SuccessOrExit(error = SendMessage(*response, aRxMsg.mMessageInfo));
+        SuccessOrExit(error = SendMessage(response.PassOwnership(), aRxMsg.mMessageInfo));
 
         error = kErrorBusy;
     }
@@ -1290,24 +1297,19 @@ Error CoapBase::ProcessBlock1Request(Msg &aRxMsg, const ResourceBlockWise &aReso
     }
 
 exit:
-    if (error != kErrorNone && error != kErrorBusy && response != nullptr)
-    {
-        response->Free();
-    }
-
     return error;
 }
 
 Error CoapBase::ProcessBlock2Request(Msg &aRxMsg, const ResourceBlockWise &aResource)
 {
-    Error            error              = kErrorNone;
-    Message         *response           = nullptr;
-    uint64_t         optionBuf          = 0;
-    uint8_t          buf[kMaxBlockSize] = {0};
-    uint16_t         blockSize;
-    Option::Iterator iterator;
-    BlockInfo        msgBlockInfo;
-    BlockInfo        responseBlockInfo;
+    Error             error = kErrorNone;
+    OwnedPtr<Message> response;
+    uint64_t          optionBuf          = 0;
+    uint8_t           buf[kMaxBlockSize] = {0};
+    uint16_t          blockSize;
+    Option::Iterator  iterator;
+    BlockInfo         msgBlockInfo;
+    BlockInfo         responseBlockInfo;
 
     SuccessOrExit(error = aRxMsg.mMessage.ReadBlockOptionValues(kOptionBlock2, msgBlockInfo));
 
@@ -1322,7 +1324,8 @@ Error CoapBase::ProcessBlock2Request(Msg &aRxMsg, const ResourceBlockWise &aReso
 
     VerifyOrExit(mLastResponse != nullptr, error = kErrorNoFrameReceived);
 
-    VerifyOrExit((response = NewMessage()) != nullptr, error = kErrorNoBufs);
+    response.Reset(NewMessage());
+    VerifyOrExit(response != nullptr, error = kErrorNoBufs);
 
     SuccessOrExit(error = response->Init(kTypeAck, kCodeContent, aRxMsg.GetMessageId()));
     SuccessOrExit(error = response->WriteTokenFromMessage(aRxMsg.mMessage));
@@ -1370,7 +1373,7 @@ Error CoapBase::ProcessBlock2Request(Msg &aRxMsg, const ResourceBlockWise &aReso
 
     if (responseBlockInfo.mMoreBlocks)
     {
-        SuccessOrExit(error = CacheLastBlockResponse(response));
+        SuccessOrExit(error = CacheLastBlockResponse(response.Get()));
     }
     else
     {
@@ -1381,11 +1384,9 @@ Error CoapBase::ProcessBlock2Request(Msg &aRxMsg, const ResourceBlockWise &aReso
     LogInfo("Send Block2 Nr. %d, Size: %d bytes, More Blocks Flag %d", responseBlockInfo.mBlockNumber,
             responseBlockInfo.GetBlockSize(), responseBlockInfo.mMoreBlocks);
 
-    SuccessOrExit(error = SendMessage(*response, aRxMsg.mMessageInfo));
+    SuccessOrExit(error = SendMessage(response.PassOwnership(), aRxMsg.mMessageInfo));
 
 exit:
-    FreeMessageOnError(response, error);
-
     return error;
 }
 
@@ -1592,8 +1593,9 @@ Error CoapBase::PendingRequests::Add(const Msg           &aTxMsg,
                                      const SendCallbacks &aCallbacks,
                                      Request             &aRequest)
 {
-    Error    error = kErrorNone;
-    uint16_t cloneLength;
+    Error             error = kErrorNone;
+    OwnedPtr<Message> message;
+    uint16_t          cloneLength;
 
     aRequest.mMetadata.Init(aTxMsg, aTxParams, aCallbacks);
 
@@ -1607,17 +1609,17 @@ Error CoapBase::PendingRequests::Add(const Msg           &aTxMsg,
 
     cloneLength = aTxMsg.IsConfirmable() ? aTxMsg.mMessage.GetLength() : aTxMsg.GetHeaderSize();
 
-    aRequest.mMessage = AsCoapMessagePtr(aTxMsg.mMessage.Clone<kNoReservedHeader>(cloneLength));
-    VerifyOrExit(aRequest.HasMessage(), error = kErrorNoBufs);
+    message.Reset(AsCoapMessagePtr(aTxMsg.mMessage.Clone<kNoReservedHeader>(cloneLength)));
+    VerifyOrExit(message != nullptr, error = kErrorNoBufs);
 
-    SuccessOrExit(error = aRequest.AppendMetadataToMessage());
+    SuccessOrExit(error = aRequest.mMetadata.AppendTo(*message));
 
+    aRequest.mMessage = message.Release();
     mRequestMessages.Enqueue(*aRequest.mMessage);
 
     mTimer.FireAtIfEarlier(aRequest.GetTimerFireTime());
 
 exit:
-    FreeAndNullMessageOnError(aRequest.mMessage, error);
     return error;
 }
 
@@ -1777,19 +1779,19 @@ void CoapBase::PendingRequests::FinalizeRemovedRequestsIn(MessageQueue &aQueue, 
 
 void CoapBase::PendingRequests::RetransmitRequest(const Request &aRequest)
 {
-    Error            error;
-    Message         *clone;
-    Ip6::MessageInfo messageInfo;
+    OwnedPtr<Message> clone;
+    Ip6::MessageInfo  messageInfo;
 
-    clone = mCoapBase.CloneMessageWithout<Request::Metadata>(aRequest.GetMessage());
-    VerifyOrExit(clone != nullptr, error = kErrorNoBufs);
+    clone.Reset(mCoapBase.CloneMessageWithout<Request::Metadata>(aRequest.GetMessage()));
+    VerifyOrExit(clone != nullptr);
 
     aRequest.mMetadata.CopyInfoTo(messageInfo);
 
-    SuccessOrExit(error = mCoapBase.Transmit(*clone, messageInfo));
+    SuccessOrExit(mCoapBase.Transmit(*clone, messageInfo));
+    clone.Release();
 
 exit:
-    FreeMessageOnError(clone, error);
+    return;
 }
 
 void CoapBase::PendingRequests::HandleTimer(Timer &aTimer)
@@ -1889,19 +1891,19 @@ Error CoapBase::ResponseCache::SendCachedResponse(const Msg &aRxMsg, CoapBase &a
     // `kErrorNotFound` if no match is found, `kErrorNone` on success,
     // or other errors if send fails.
 
-    Error          error    = kErrorNone;
-    const Message *match    = FindMatching(aRxMsg);
-    Message       *response = nullptr;
+    Error             error = kErrorNone;
+    const Message    *match = FindMatching(aRxMsg);
+    OwnedPtr<Message> response;
 
     VerifyOrExit(match != nullptr, error = kErrorNotFound);
 
-    response = aCoapBase.CloneMessageWithout<ResponseMetadata>(*match);
+    response.Reset(aCoapBase.CloneMessageWithout<ResponseMetadata>(*match));
     VerifyOrExit(response != nullptr, error = kErrorNoBufs);
 
-    error = aCoapBase.Transmit(*response, aRxMsg.mMessageInfo);
+    SuccessOrExit(error = aCoapBase.Transmit(*response, aRxMsg.mMessageInfo));
+    response.Release();
 
 exit:
-    FreeMessageOnError(response, error);
     return error;
 }
 
@@ -1934,14 +1936,14 @@ void CoapBase::ResponseCache::Add(const Msg &aTxMsg, uint32_t aExchangeLifetime)
     // Adds a clone of the `aTxMsg` to the cache if a matching
     // entry does not already exist.
 
-    Message         *responseClone = nullptr;
-    ResponseMetadata metadata;
+    OwnedPtr<Message> responseClone;
+    ResponseMetadata  metadata;
 
     VerifyOrExit(FindMatching(aTxMsg) == nullptr);
 
     MaintainCacheSize();
 
-    responseClone = AsCoapMessagePtr(aTxMsg.mMessage.Clone<kNoReservedHeader>());
+    responseClone.Reset(AsCoapMessagePtr(aTxMsg.mMessage.Clone<kNoReservedHeader>()));
     VerifyOrExit(responseClone != nullptr);
 
     metadata.mExpireTime  = TimerMilli::GetNow() + aExchangeLifetime;
@@ -1949,13 +1951,12 @@ void CoapBase::ResponseCache::Add(const Msg &aTxMsg, uint32_t aExchangeLifetime)
 
     SuccessOrExit(metadata.AppendTo(*responseClone));
 
-    mResponses.Enqueue(*responseClone);
-    responseClone = nullptr;
+    mResponses.Enqueue(*responseClone.Release());
 
     mTimer.FireAtIfEarlier(metadata.mExpireTime);
 
 exit:
-    FreeMessage(responseClone);
+    return;
 }
 
 void CoapBase::ResponseCache::MaintainCacheSize(void)
