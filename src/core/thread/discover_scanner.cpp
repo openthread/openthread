@@ -61,8 +61,8 @@ Error DiscoverScanner::Discover(const Mac::ChannelMask &aScanChannels,
                                 ScanResult::Handler     aHandler,
                                 void                   *aContext)
 {
-    Error                             error   = kErrorNone;
-    Mle::TxMessage                   *message = nullptr;
+    Error                             error = kErrorNone;
+    OwnedPtr<Mle::TxMessage>          message;
     Tlv::Bookmark                     tlvBookmark;
     MeshCoP::DiscoveryRequestTlvValue discoveryRequestTlvValue;
 
@@ -97,7 +97,8 @@ Error DiscoverScanner::Discover(const Mac::ChannelMask &aScanChannels,
         mScanChannels.Intersect(aScanChannels);
     }
 
-    VerifyOrExit((message = Get<Mle>().NewMleMessage(kCommandDiscoveryRequest)) != nullptr, error = kErrorNoBufs);
+    message.Reset(Get<Mle>().NewMleMessage(kCommandDiscoveryRequest));
+    VerifyOrExit(message != nullptr, error = kErrorNoBufs);
     message->SetPanId(aPanId);
 
     // Append Discovery TLV with one or two sub-TLVs.
@@ -131,6 +132,7 @@ Error DiscoverScanner::Discover(const Mac::ChannelMask &aScanChannels,
     message->RegisterTxCallback(HandleDiscoveryRequestFrameTxDone, this);
 
     SuccessOrExit(error = message->SendTo(Ip6::Address::GetLinkLocalAllRoutersMulticast()));
+    message.Release();
 
     if ((aPanId == Mac::kPanIdBroadcast) && (Get<Mac::Mac>().GetPanId() == Mac::kPanIdBroadcast))
     {
@@ -153,7 +155,6 @@ Error DiscoverScanner::Discover(const Mac::ChannelMask &aScanChannels,
     Mle::Log(Mle::kMessageSend, Mle::kTypeDiscoveryRequest, Ip6::Address::GetLinkLocalAllRoutersMulticast());
 
 exit:
-    FreeMessageOnError(message, error);
     return error;
 }
 
