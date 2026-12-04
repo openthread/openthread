@@ -598,6 +598,20 @@
 #endif
 
 /**
+ * @def OPENTHREAD_CONFIG_MAC_DATA_POLL_SKIP_CSL_THRESHOLD
+ *
+ * Specifies the maximum time interval (in milliseconds) before a scheduled CSL sample
+ * during which a pending speculative MAC data poll will be skipped.
+ *
+ * If a CSL sample is scheduled to occur within this threshold, the device avoids sending
+ * a redundant fast data poll and waits for the CSL sample window to receive pending frames.
+ * Set to 0 to disable skipping data polls before CSL samples.
+ */
+#ifndef OPENTHREAD_CONFIG_MAC_DATA_POLL_SKIP_CSL_THRESHOLD
+#define OPENTHREAD_CONFIG_MAC_DATA_POLL_SKIP_CSL_THRESHOLD 100
+#endif
+
+/**
  * @}
  */
 
