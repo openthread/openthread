@@ -294,6 +294,8 @@ class CoapBase
       public MessageAllocator<CoapBase, ReservedHeaderSize::kCoapMessage, Message::kTypeIp6, ot::Coap::Message>,
       private NonCopyable
 {
+    friend class ot::UnitTester;
+
 public:
     /**
      * Function pointer callback invoked before CoAP processing a received CoAP message.
@@ -1006,8 +1008,7 @@ private:
     Error ProcessBlockwiseSend(Msg &aMsg, const SendCallbacks &aCallbacks);
     Error ProcessBlockwiseResponse(Msg &aRxMsg, Request &aRequest);
     Error ProcessBlockwiseRequest(Msg &aRxMsg, const Message::UriPathStringBuffer &aUriPath, bool &aDidHandle);
-    void  FreeLastBlockResponse(void);
-    Error CacheLastBlockResponse(Message *aResponse);
+    Error CacheLastBlockResponse(const Message &aResponse);
     Error PrepareNextBlockRequest(uint16_t         aBlockOptionNumber,
                                   Request         &aRequestOld,
                                   Message         &aRequest,
@@ -1033,7 +1034,7 @@ private:
     uint16_t                   mMessageId;
 #if OPENTHREAD_CONFIG_COAP_BLOCKWISE_TRANSFER_ENABLE
     LinkedList<ResourceBlockWise> mBlockWiseResources;
-    Message                      *mLastResponse;
+    OwnedPtr<Message>             mLastResponse;
 #endif
 };
 

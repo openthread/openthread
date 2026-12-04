@@ -125,9 +125,6 @@ CoapBase::CoapBase(Instance &aInstance, Transmitter aTransmitter)
     , mResourceHandler(nullptr)
     , mTransmitter(aTransmitter)
     , mMessageId(Random::NonCrypto::Generate<uint16_t>())
-#if OPENTHREAD_CONFIG_COAP_BLOCKWISE_TRANSFER_ENABLE
-    , mLastResponse(nullptr)
-#endif
 {
 }
 
@@ -135,6 +132,9 @@ void CoapBase::ClearAllRequestsAndResponses(void)
 {
     mPendingRequests.AbortAllRequests();
     mResponseCache.RemoveAll();
+#if OPENTHREAD_CONFIG_COAP_BLOCKWISE_TRANSFER_ENABLE
+    mLastResponse.Free();
+#endif
 }
 
 void CoapBase::AddResource(Resource &aResource) { IgnoreError(mResources.Add(aResource)); }
@@ -811,7 +811,7 @@ Error CoapBase::ProcessBlockwiseSend(Msg &aMsg, const SendCallbacks &aCallbacks)
     switch (type)
     {
     case kTypeAck:
-        SuccessOrExit(error = CacheLastBlockResponse(&aMsg.mMessage));
+        SuccessOrExit(error = CacheLastBlockResponse(aMsg.mMessage));
         break;
 
     case kTypeNonConfirmable:
@@ -1017,22 +1017,13 @@ exit:
     return error;
 }
 
-void CoapBase::FreeLastBlockResponse(void)
-{
-    if (mLastResponse != nullptr)
-    {
-        mLastResponse->Free();
-        mLastResponse = nullptr;
-    }
-}
-
-Error CoapBase::CacheLastBlockResponse(Message *aResponse)
+Error CoapBase::CacheLastBlockResponse(const Message &aResponse)
 {
     Error error = kErrorNone;
 
-    FreeLastBlockResponse();
+    mLastResponse.Free();
 
-    mLastResponse = AsCoapMessagePtr(aResponse->Clone<kNoReservedHeader>());
+    mLastResponse.Reset(AsCoapMessagePtr(aResponse.Clone<kNoReservedHeader>()));
     VerifyOrExit(mLastResponse != nullptr, error = kErrorNoBufs);
 
 exit:
@@ -1281,7 +1272,7 @@ Error CoapBase::ProcessBlock1Request(Msg &aRxMsg, const ResourceBlockWise &aReso
 
         SuccessOrExit(error = response->AppendBlockOption(kOptionBlock1, msgBlockInfo));
 
-        SuccessOrExit(error = CacheLastBlockResponse(response.Get()));
+        SuccessOrExit(error = CacheLastBlockResponse(*response));
 
         LogInfo("Acknowledge Block1 Nr. %d, Size: %d bytes", msgBlockInfo.mBlockNumber, msgBlockInfo.GetBlockSize());
 
@@ -1292,7 +1283,7 @@ Error CoapBase::ProcessBlock1Request(Msg &aRxMsg, const ResourceBlockWise &aReso
     else
     {
         // Conclude block-wise transfer if last block has been received
-        FreeLastBlockResponse();
+        mLastResponse.Free();
         error = kErrorNone;
     }
 
@@ -1373,12 +1364,12 @@ Error CoapBase::ProcessBlock2Request(Msg &aRxMsg, const ResourceBlockWise &aReso
 
     if (responseBlockInfo.mMoreBlocks)
     {
-        SuccessOrExit(error = CacheLastBlockResponse(response.Get()));
+        SuccessOrExit(error = CacheLastBlockResponse(*response));
     }
     else
     {
         // Conclude block-wise transfer if last block has been received
-        FreeLastBlockResponse();
+        mLastResponse.Free();
     }
 
     LogInfo("Send Block2 Nr. %d, Size: %d bytes, More Blocks Flag %d", responseBlockInfo.mBlockNumber,

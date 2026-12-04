@@ -551,6 +551,112 @@ void TestCoapBlock2Etag(void)
     IgnoreError(router.Get<Coap::ApplicationCoap>().Stop());
 }
 
+static void SendBlock1FirstBlock(Node &aSender, const Ip6::MessageInfo &aMessageInfo)
+{
+    Coap::Message  *message;
+    Coap::BlockInfo blockInfo;
+    uint8_t         payload[16];
+
+    message = aSender.Get<Coap::ApplicationCoap>().NewMessage();
+    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(message->Init(Coap::kTypeConfirmable, Coap::kCodePut));
+    SuccessOrQuit(message->AppendUriPathOptions("test"));
+
+    blockInfo.mBlockNumber = 0;
+    blockInfo.mBlockSzx    = Coap::kBlockSzx16;
+    blockInfo.mMoreBlocks  = true;
+    SuccessOrQuit(message->AppendBlockOption(Coap::kOptionBlock1, blockInfo));
+
+    memset(payload, 0xaa, sizeof(payload));
+    SuccessOrQuit(message->AppendPayloadMarker());
+    SuccessOrQuit(message->AppendBytes(payload, sizeof(payload)));
+
+    sRequestHandlerCalled         = false;
+    sReceiveHookCalled            = false;
+    sReproductionResponseReceived = false;
+    sReproductionResponseCode     = OT_COAP_CODE_EMPTY;
+
+    SuccessOrQuit(aSender.Get<Coap::ApplicationCoap>().SendMessageWithResponseHandlerSeparateParams(
+        *message, aMessageInfo, nullptr, &HandleReproductionResponse, nullptr, nullptr, nullptr));
+}
+
+void TestCoapBlockTeardown(void)
+{
+    Core                    nexus;
+    Node                   &leader = nexus.CreateNode();
+    Node                   &router = nexus.CreateNode();
+    Coap::ResourceBlockWise resource("test", &HandleRequest, &leader.GetInstance(), &ReceiveHook, &TransmitHook);
+    Coap::Message          *message;
+    Coap::BlockInfo         blockInfo;
+    Ip6::MessageInfo        messageInfo;
+
+    nexus.AdvanceTime(0);
+
+    SuccessOrQuit(Instance::SetGlobalLogLevel(kLogLevelInfo));
+
+    Log("TestCoapBlockTeardown: Form network");
+    leader.Form();
+    nexus.AdvanceTime(13 * 1000);
+    VerifyOrQuit(leader.Get<Mle::Mle>().IsLeader());
+
+    router.Join(leader);
+    nexus.AdvanceTime(10 * 1000);
+    VerifyOrQuit(router.Get<Mle::Mle>().IsChild() || router.Get<Mle::Mle>().IsRouter());
+
+    SuccessOrQuit(leader.Get<Coap::ApplicationCoap>().Start(OT_DEFAULT_COAP_PORT));
+    SuccessOrQuit(router.Get<Coap::ApplicationCoap>().Start(OT_DEFAULT_COAP_PORT));
+
+    leader.Get<Coap::ApplicationCoap>().AddBlockWiseResource(resource);
+
+    messageInfo.SetPeerAddr(leader.Get<Mle::Mle>().GetMeshLocalEid());
+    messageInfo.SetPeerPort(OT_DEFAULT_COAP_PORT);
+
+    // Send only Block1 #0 (M=1) so leader caches mLastResponse in ProcessBlock1Request().
+    SendBlock1FirstBlock(router, messageInfo);
+    nexus.AdvanceTime(5 * 1000);
+
+    VerifyOrQuit(sReceiveHookCalled);
+    VerifyOrQuit(!sRequestHandlerCalled);
+    VerifyOrQuit(sReproductionResponseReceived);
+    VerifyOrQuit(sReproductionResponseCode == OT_COAP_CODE_CONTINUE);
+
+    // Stop() and Start() must clear cached mLastResponse so a stale Block2 #1 request is rejected.
+    SuccessOrQuit(leader.Get<Coap::ApplicationCoap>().Stop());
+    SuccessOrQuit(leader.Get<Coap::ApplicationCoap>().Start(OT_DEFAULT_COAP_PORT));
+
+    message = router.Get<Coap::ApplicationCoap>().NewMessage();
+    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(message->Init(Coap::kTypeConfirmable, Coap::kCodeGet));
+    SuccessOrQuit(message->AppendUriPathOptions("test"));
+
+    blockInfo.mBlockNumber = 1;
+    blockInfo.mBlockSzx    = Coap::kBlockSzx16;
+    blockInfo.mMoreBlocks  = false;
+    SuccessOrQuit(message->AppendBlockOption(Coap::kOptionBlock2, blockInfo));
+
+    sReproductionResponseReceived = false;
+    sReproductionResponseCode     = OT_COAP_CODE_EMPTY;
+
+    SuccessOrQuit(router.Get<Coap::ApplicationCoap>().SendMessageWithResponseHandlerSeparateParams(
+        *message, messageInfo, nullptr, &HandleReproductionResponse, nullptr, nullptr, nullptr));
+
+    nexus.AdvanceTime(5 * 1000);
+
+    VerifyOrQuit(sReproductionResponseReceived);
+    VerifyOrQuit(sReproductionResponseCode == OT_COAP_CODE_REQUEST_INCOMPLETE);
+
+    // Re-cache mLastResponse and tear down the nodes without finishing the transfer or calling Stop().
+    SendBlock1FirstBlock(router, messageInfo);
+    nexus.AdvanceTime(5 * 1000);
+
+    VerifyOrQuit(sReceiveHookCalled);
+    VerifyOrQuit(!sRequestHandlerCalled);
+    VerifyOrQuit(sReproductionResponseReceived);
+    VerifyOrQuit(sReproductionResponseCode == OT_COAP_CODE_CONTINUE);
+
+    leader.Get<Coap::ApplicationCoap>().RemoveBlockWiseResource(resource);
+}
+
 } // namespace Nexus
 } // namespace ot
 
@@ -558,6 +664,7 @@ int main(void)
 {
     ot::Nexus::TestCoapBlock();
     ot::Nexus::TestCoapBlock2Etag();
+    ot::Nexus::TestCoapBlockTeardown();
     printf("All tests passed\n");
     return 0;
 }
