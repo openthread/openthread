@@ -328,11 +328,10 @@ uint8_t Mpl::DetermineMaxRetransmissions(void) const
 
 void Mpl::AddBufferedMessage(Message &aMessage, uint16_t aSeedId, uint8_t aSequence)
 {
-    Error    error       = kErrorNone;
-    Message *messageCopy = nullptr;
-    Metadata metadata;
-    uint8_t  hopLimit = 0;
-    uint8_t  interval;
+    OwnedPtr<Message> messageCopy;
+    Metadata          metadata;
+    uint8_t           hopLimit = 0;
+    uint8_t           interval;
 
 #if OPENTHREAD_CONFIG_MPL_DYNAMIC_INTERVAL_ENABLE
     // adjust the first MPL forward interval dynamically according to the network scale
@@ -342,12 +341,13 @@ void Mpl::AddBufferedMessage(Message &aMessage, uint16_t aSeedId, uint8_t aSeque
 #endif
 
     VerifyOrExit(DetermineMaxRetransmissions() > 0);
-    VerifyOrExit((messageCopy = aMessage.Clone<kSameReservedHeader>()) != nullptr, error = kErrorNoBufs);
+    messageCopy.Reset(aMessage.Clone<kSameReservedHeader>());
+    VerifyOrExit(messageCopy != nullptr);
 
     if (aMessage.IsOriginThreadNetif())
     {
         IgnoreError(aMessage.Read(Header::kHopLimitFieldOffset, hopLimit));
-        VerifyOrExit(hopLimit-- > 1, error = kErrorDrop);
+        VerifyOrExit(hopLimit-- > 1);
         messageCopy->Write(Header::kHopLimitFieldOffset, hopLimit);
     }
 
@@ -364,13 +364,13 @@ void Mpl::AddBufferedMessage(Message &aMessage, uint16_t aSeedId, uint8_t aSeque
     metadata.mIntervalOffset    = 0;
     metadata.GenerateNextTransmissionTime(TimerMilli::GetNow(), interval);
 
-    SuccessOrExit(error = metadata.AppendTo(*messageCopy));
-    mBufferedMessageSet.Enqueue(*messageCopy);
+    SuccessOrExit(metadata.AppendTo(*messageCopy));
+    mBufferedMessageSet.Enqueue(*messageCopy.Release());
 
     mRetransmissionTimer.FireAtIfEarlier(metadata.mTransmissionTime);
 
 exit:
-    FreeMessageOnError(messageCopy, error);
+    return;
 }
 
 void Mpl::HandleRetransmissionTimer(void)

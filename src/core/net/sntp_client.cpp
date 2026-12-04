@@ -76,11 +76,11 @@ Error Client::Stop(void)
 
 Error Client::Query(const QueryInfo &aQuery, ResponseHandler aHandler, void *aContext)
 {
-    Error         error;
-    QueryMetadata metadata;
-    Message      *message     = nullptr;
-    Message      *messageCopy = nullptr;
-    Header        header;
+    Error             error;
+    QueryMetadata     metadata;
+    OwnedPtr<Message> message;
+    Message          *messageCopy = nullptr;
+    Header            header;
 
     VerifyOrExit(aQuery.IsValid(), error = kErrorInvalidArgs);
 
@@ -89,7 +89,7 @@ Error Client::Query(const QueryInfo &aQuery, ResponseHandler aHandler, void *aCo
     // Originate timestamp is used only as a unique token.
     header.GetTxTimestamp().SetSeconds(TimerMilli::GetNow().GetValue() / 1000 + kTimeAt1970);
 
-    message = mSocket.NewMessage();
+    message.Reset(mSocket.NewMessage());
     VerifyOrExit(message != nullptr, error = kErrorNoBufs);
     SuccessOrExit(error = message->Append(header));
 
@@ -105,15 +105,12 @@ Error Client::Query(const QueryInfo &aQuery, ResponseHandler aHandler, void *aCo
     VerifyOrExit(messageCopy != nullptr, error = kErrorNoBufs);
 
     SuccessOrExit(error = mSocket.SendTo(*message, aQuery.GetMessageInfo()));
+    message.Release();
 
     mTimer.FireAtIfEarlier(metadata.mRetxTime);
-
-    message     = nullptr;
     messageCopy = nullptr;
 
 exit:
-    FreeMessage(message);
-
     if (messageCopy != nullptr)
     {
         mPendingQueries.DequeueAndFree(*messageCopy);
@@ -124,33 +121,30 @@ exit:
 
 Message *Client::CopyAndEnqueueMessage(const Message &aMessage, const QueryMetadata &aMetadata)
 {
-    Error    error;
-    Message *messageCopy;
+    OwnedPtr<Message> messageCopy(aMessage.Clone<kNoReservedHeader>());
+    Message          *result = nullptr;
 
-    messageCopy = aMessage.Clone<kNoReservedHeader>();
-    VerifyOrExit(messageCopy != nullptr, error = kErrorNoBufs);
+    VerifyOrExit(messageCopy != nullptr);
+    SuccessOrExit(aMetadata.AppendTo(*messageCopy));
 
-    SuccessOrExit(error = aMetadata.AppendTo(*messageCopy));
-
-    mPendingQueries.Enqueue(*messageCopy);
+    result = messageCopy.Release();
+    mPendingQueries.Enqueue(*result);
 
 exit:
-    FreeAndNullMessageOnError(messageCopy, error);
-    return messageCopy;
+    return result;
 }
 
 void Client::SendCopy(const Message &aMessage, const Ip6::MessageInfo &aMessageInfo)
 {
-    Error    error;
-    Message *messageCopy;
+    OwnedPtr<Message> messageCopy(mSocket.CloneMessageWithout<QueryMetadata>(aMessage));
 
-    messageCopy = mSocket.CloneMessageWithout<QueryMetadata>(aMessage);
-    VerifyOrExit(messageCopy != nullptr, error = kErrorNoBufs);
+    VerifyOrExit(messageCopy != nullptr);
 
-    error = mSocket.SendTo(*messageCopy, aMessageInfo);
+    SuccessOrExit(mSocket.SendTo(*messageCopy, aMessageInfo));
+    messageCopy.Release();
 
 exit:
-    FreeMessageOnError(messageCopy, error);
+    return;
 }
 
 Message *Client::FindRelatedQuery(const Header &aResponseHeader, QueryMetadata &aMetadata)

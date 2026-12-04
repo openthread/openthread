@@ -96,7 +96,7 @@ Error Icmp::SendError(Icmp6Header::Type  aType,
 {
     Error             error = kErrorNone;
     MessageInfo       messageInfoLocal;
-    Message          *message = nullptr;
+    OwnedPtr<Message> message;
     Header            icmp6Header;
     Message::Settings settings(kWithLinkSecurity, Message::kPriorityNet);
 
@@ -107,7 +107,8 @@ Error Icmp::SendError(Icmp6Header::Type  aType,
 
     messageInfoLocal = aMessageInfo;
 
-    VerifyOrExit((message = Get<Ip6>().NewMessage(settings)) != nullptr, error = kErrorNoBufs);
+    message.Reset(Get<Ip6>().NewMessage(settings));
+    VerifyOrExit(message != nullptr, error = kErrorNoBufs);
 
     message->SetLoopbackToHostAllowed(true);
 
@@ -121,11 +122,11 @@ Error Icmp::SendError(Icmp6Header::Type  aType,
     SuccessOrExit(error = message->Append(aHeaders.GetIp6Header()));
 
     SuccessOrExit(error = Get<Ip6>().SendDatagram(*message, messageInfoLocal, kProtoIcmp6));
+    message.Release();
 
     LogInfo("Sent ICMPv6 Error");
 
 exit:
-    FreeMessageOnError(message, error);
     return error;
 }
 
@@ -184,11 +185,11 @@ Error Icmp::HandleEchoRequest(Message &aRequestMessage, const MessageInfo &aMess
 {
     OT_UNUSED_VARIABLE(aRequestHeader);
 
-    Error       error = kErrorNone;
-    Header      replyHeader;
-    Message    *replyMessage = nullptr;
-    MessageInfo replyMessageInfo;
-    uint16_t    dataOffset;
+    Error             error = kErrorNone;
+    Header            replyHeader;
+    OwnedPtr<Message> replyMessage;
+    MessageInfo       replyMessageInfo;
+    uint16_t          dataOffset;
 
     VerifyOrExit(ShouldHandleEchoRequest(aMessageInfo.GetSockAddr()));
 
@@ -197,7 +198,9 @@ Error Icmp::HandleEchoRequest(Message &aRequestMessage, const MessageInfo &aMess
     replyHeader.Clear();
     replyHeader.SetType(Header::kTypeEchoReply);
 
-    if ((replyMessage = Get<Ip6>().NewMessage()) == nullptr)
+    replyMessage.Reset(Get<Ip6>().NewMessage());
+
+    if (replyMessage == nullptr)
     {
         LogDebg("Failed to allocate a new message");
         ExitNow();
@@ -219,11 +222,11 @@ Error Icmp::HandleEchoRequest(Message &aRequestMessage, const MessageInfo &aMess
     }
 
     SuccessOrExit(error = Get<Ip6>().SendDatagram(*replyMessage, replyMessageInfo, kProtoIcmp6));
+    replyMessage.Release();
 
     LogInfo("Sent Echo Reply (seq = %d)", aRequestHeader.GetSequence());
 
 exit:
-    FreeMessageOnError(replyMessage, error);
     return error;
 }
 
