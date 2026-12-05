@@ -42,6 +42,9 @@
 #include "common/error.hpp"
 #include "common/frame_builder.hpp"
 #include "common/frame_data.hpp"
+#include "mac/mac_types.hpp"
+#include "radio/radio.hpp"
+#include "thread_direct/td_types.hpp"
 
 namespace ot {
 namespace ThreadDirect {
@@ -52,10 +55,56 @@ namespace ThreadDirect {
 class CommandUtils
 {
 protected:
+    enum SubCmdId : uint8_t
+    {
+        kSubCmdWake         = 0x01,
+        kSubCmdLinkRequest  = 0x02,
+        kSubCmdLinkResponse = 0x03,
+        kSubCmdLinkAccept   = 0x04,
+        kSubCmdLinkUpdate   = 0x05,
+    };
+
+    static constexpr uint16_t kSlotDurationMask        = (0x3 << 14);
+    static constexpr uint16_t kSlotOffsetMask          = (0x3fff << 0);
+    static constexpr uint16_t kMaxSlotOffset           = 0x3fff;
+    static constexpr uint8_t  kSlwMinDurationMask      = (0xf << 4);
+    static constexpr uint8_t  kSlwExtendedDurationMask = (0xf << 0);
+
     CommandUtils(void) = delete;
 
-    static Error ParseCommandHeader(uint8_t aSubCmdId, FrameData &aPayloadData);
-    static Error AppendCommandHeader(uint8_t aSubCmdId, FrameBuilder &aBuilder);
+    static Error ParseCommandHeader(SubCmdId aSubCmdId, FrameData &aPayloadData);
+    static Error AppendCommandHeader(SubCmdId aSubCmdId, FrameBuilder &aBuilder);
+
+    static Error ParseRamAndSlw(FrameData         &aPayloadData,
+                                Radio::Time64      aFrameTimestamp,
+                                RadioAvailability *aRadioAvailability,
+                                ListenSchedule    *aListenSchedule);
+    static Error AppendRamAndSlw(FrameBuilder      &aBuilder,
+                                 Radio::Time64      aFrameTimestamp,
+                                 RadioAvailability *aRadioAvailability,
+                                 ListenSchedule    *aListenSchedule);
+
+    static Error ParseClockAccuracy(FrameData &aPayloadData, Mac::CslAccuracy &aClockAccuracy);
+    static Error AppendClockAccuracy(FrameBuilder &aBuilder, const Mac::CslAccuracy &aClockAccuracy);
+
+private:
+    static Error ParseSlotDefinition(FrameData     &aPayloadData,
+                                     Radio::Time64  aFrameTimestamp,
+                                     Radio::Time64 &aStartTime,
+                                     SlotDuration  &aSlotDuration);
+    static Error AppendSlotDefinition(FrameBuilder &aBuilder, Radio::Time64 aFrameTimestamp, const SlotGrid &aSlotGrid);
+
+    static Error ParseRam(FrameData         &aPayloadData,
+                          Radio::Time64      aStartTime,
+                          SlotDuration       aSlotDuration,
+                          RadioAvailability &aRadioAvailability);
+    static Error AppendRam(FrameBuilder &aBuilder, const RadioAvailability &aRadioAvailability);
+
+    static Error ParseSlw(FrameData      &aPayloadData,
+                          Radio::Time64   aStartTime,
+                          SlotDuration    aSlotDuration,
+                          ListenSchedule &aListenSchedule);
+    static Error AppendSlw(FrameBuilder &aBuilder, const ListenSchedule &aListenSchedule);
 };
 
 /**
@@ -64,8 +113,6 @@ protected:
 class WakeCommand : private CommandUtils
 {
 public:
-    static constexpr uint8_t kSubCmdId = 0x01; ///< Wake Command Sub-ID.
-
     static constexpr uint8_t kDefaultRetryInterval = 1; ///< Default Retry Interval.
     static constexpr uint8_t kDefaultRetryCount    = 8; ///< Default Retry Count.
 
@@ -133,6 +180,253 @@ private:
     static constexpr uint8_t kMinRetryInterval = 1;
     static constexpr uint8_t kMaxRetryInterval = 15;
     static constexpr uint8_t kMaxRetryCount    = 15;
+};
+
+/**
+ * Defines constants and payload structures for the Thread Direct Link Request Command.
+ */
+class LinkRequestCommand : private CommandUtils
+{
+public:
+    /**
+     * Represents the Link Request Command payload information.
+     */
+    struct Info : public Clearable<Info>
+    {
+        /**
+         * Validates the Link Request Command `Info`.
+         *
+         * Checks that `mChannel` is a valid radio channel when `mHasChannel` is set.
+         *
+         * @retval TRUE   The Link Request Command info is valid.
+         * @retval FALSE  One or more Link Request Command info fields are invalid.
+         */
+        bool IsValid(void) const;
+
+        /**
+         * Parses the Link Request Command payload from a given `FrameData`.
+         *
+         * Parses the fields from @p aPayloadData. Slot definition and RAM wire constraints are checked during parsing;
+         * callers can use `IsValid()` to check remaining field validity (such as `mChannel`).
+         *
+         * @param[in] aPayloadData     The frame payload data starting at the MAC Command ID.
+         * @param[in] aFrameTimestamp  The frame SFD-end timestamp in microseconds (used to compute slot start time).
+         *
+         * @retval kErrorNone   Successfully parsed the Link Request Command payload.
+         * @retval kErrorParse  Failed to parse the command header or a field was truncated or malformed.
+         */
+        Error ParseFrom(const FrameData &aPayloadData, Radio::Time64 aFrameTimestamp);
+
+        /**
+         * Encodes the Link Request Command payload into a `FrameBuilder`.
+         *
+         * Encodes the header, required fields, and any present optional fields without calling `IsValid()`. When
+         * `mHasRam` is set, `mRadioAvailability` is rebased to @p aFrameTimestamp.
+         *
+         * @param[in,out] aBuilder         The frame builder to append the Link Request Command to.
+         * @param[in]     aFrameTimestamp  The frame SFD-end timestamp in microseconds (used to compute slot offset).
+         *
+         * @retval kErrorNone    Successfully encoded the Link Request Command.
+         * @retval kErrorNoBufs  Insufficient space remaining in @p aBuilder.
+         */
+        Error PrepareIn(FrameBuilder &aBuilder, Radio::Time64 aFrameTimestamp);
+
+        bool              mHasRam : 1;           ///< Whether Radio Availability Mask is present.
+        bool              mHasClockAccuracy : 1; ///< Whether Clock Accuracy is present.
+        bool              mHasChannel : 1;       ///< Whether Channel is present.
+        uint8_t           mChannel;              ///< Channel when `mHasChannel`.
+        uint32_t          mEchoedFrameCounter;   ///< Echoed peer frame counter (always present).
+        RadioAvailability mRadioAvailability;    ///< Radio Availability Mask when `mHasRam`.
+        Mac::CslAccuracy  mClockAccuracy;        ///< Clock accuracy and uncertainty when `mHasClockAccuracy`.
+    };
+
+private:
+    static constexpr uint8_t kFlagRam           = (1 << 7);
+    static constexpr uint8_t kFlagClockAccuracy = (1 << 6);
+    static constexpr uint8_t kFlagChannel       = (1 << 5);
+};
+
+/**
+ * Defines constants and payload structures for the Thread Direct Link Response Command.
+ */
+class LinkResponseCommand : private CommandUtils
+{
+public:
+    /**
+     * Represents the Link Response Command payload information.
+     */
+    struct Info : public Clearable<Info>
+    {
+        /**
+         * Validates the Link Response Command `Info`.
+         *
+         * Checks that `mRadioAvailability` and `mListenSchedule` have aligned slot grids when both are present and
+         * specified.
+         *
+         * @retval TRUE   The Link Response Command info is valid.
+         * @retval FALSE  One or more Link Response Command info fields are invalid.
+         */
+        bool IsValid(void) const;
+
+        /**
+         * Parses the Link Response Command payload from a given `FrameData`.
+         *
+         * @param[in] aPayloadData     The frame payload data starting at the MAC Command ID.
+         * @param[in] aFrameTimestamp  The frame SFD-end timestamp in microseconds (used to compute slot start time).
+         *
+         * @retval kErrorNone   Successfully parsed the Link Response Command payload.
+         * @retval kErrorParse  Failed to parse the command header or a field was truncated or malformed.
+         */
+        Error ParseFrom(const FrameData &aPayloadData, Radio::Time64 aFrameTimestamp);
+
+        /**
+         * Encodes the Link Response Command payload into a `FrameBuilder`.
+         *
+         * Encodes the header, required fields, and any present optional fields without calling `IsValid()`. When
+         * `mHasRam` or `mHasSlw` is set, the corresponding schedule is rebased to @p aFrameTimestamp.
+         *
+         * @param[in,out] aBuilder         The frame builder to append the Link Response Command to.
+         * @param[in]     aFrameTimestamp  The frame SFD-end timestamp in microseconds (used to compute slot offset).
+         *
+         * @retval kErrorNone         Successfully encoded the Link Response Command.
+         * @retval kErrorInvalidArgs  `mRadioAvailability` and `mListenSchedule` do not have aligned slot grids.
+         * @retval kErrorNoBufs       Insufficient space remaining in @p aBuilder.
+         */
+        Error PrepareIn(FrameBuilder &aBuilder, Radio::Time64 aFrameTimestamp);
+
+        bool              mHasRam : 1;                 ///< Whether Radio Availability Mask is present.
+        bool              mHasSlw : 1;                 ///< Whether Scheduled Listen Window is present.
+        bool              mHasClockAccuracy : 1;       ///< Whether Clock Accuracy is present.
+        bool              mHasSupervisionInterval : 1; ///< Whether Supervision Interval is present.
+        uint8_t           mSupervisionInterval;        ///< Supervision interval when `mHasSupervisionInterval`.
+        uint32_t          mEchoedFrameCounter;         ///< Echoed peer frame counter (always present).
+        RadioAvailability mRadioAvailability;          ///< Radio Availability Mask when `mHasRam`.
+        ListenSchedule    mListenSchedule;             ///< Scheduled Listen Window when `mHasSlw`.
+        Mac::CslAccuracy  mClockAccuracy;              ///< Clock accuracy and uncertainty when `mHasClockAccuracy`.
+    };
+
+private:
+    static constexpr uint8_t kFlagRam                 = (1 << 7);
+    static constexpr uint8_t kFlagSlw                 = (1 << 6);
+    static constexpr uint8_t kFlagClockAccuracy       = (1 << 5);
+    static constexpr uint8_t kFlagSupervisionInterval = (1 << 4);
+};
+
+/**
+ * Defines constants and payload structures for the Thread Direct Link Accept Command.
+ */
+class LinkAcceptCommand : private CommandUtils
+{
+public:
+    /**
+     * Represents the Link Accept Command payload information.
+     */
+    struct Info : public Clearable<Info>
+    {
+        /**
+         * Parses the Link Accept Command payload from a given `FrameData`.
+         *
+         * @param[in] aPayloadData     The frame payload data starting at the MAC Command ID.
+         * @param[in] aFrameTimestamp  The frame SFD-end timestamp in microseconds (used to compute slot start time).
+         *
+         * @retval kErrorNone   Successfully parsed the Link Accept Command payload.
+         * @retval kErrorParse  Failed to parse the command header or a field was truncated or malformed.
+         */
+        Error ParseFrom(const FrameData &aPayloadData, Radio::Time64 aFrameTimestamp);
+
+        /**
+         * Encodes the Link Accept Command payload into a `FrameBuilder`.
+         *
+         * When `mHasSlw` is set, `mListenSchedule` is rebased to @p aFrameTimestamp.
+         *
+         * @param[in,out] aBuilder         The frame builder to append the Link Accept Command to.
+         * @param[in]     aFrameTimestamp  The frame SFD-end timestamp in microseconds (used to compute slot offset).
+         *
+         * @retval kErrorNone    Successfully encoded the Link Accept Command.
+         * @retval kErrorNoBufs  Insufficient space remaining in @p aBuilder.
+         */
+        Error PrepareIn(FrameBuilder &aBuilder, Radio::Time64 aFrameTimestamp);
+
+        bool           mHasSlw : 1;                 ///< Whether Scheduled Listen Window is present.
+        bool           mHasSupervisionInterval : 1; ///< Whether Supervision Interval is present.
+        uint8_t        mSupervisionInterval;        ///< Supervision interval when `mHasSupervisionInterval`.
+        ListenSchedule mListenSchedule;             ///< Scheduled Listen Window when `mHasSlw`.
+    };
+
+private:
+    static constexpr uint8_t kFlagSlw                 = (1 << 7);
+    static constexpr uint8_t kFlagSupervisionInterval = (1 << 6);
+};
+
+/**
+ * Defines constants and payload structures for the Thread Direct Link Update Command.
+ */
+class LinkUpdateCommand : private CommandUtils
+{
+public:
+    /**
+     * Represents the Link Update Command payload information.
+     */
+    struct Info : public Clearable<Info>
+    {
+        /**
+         * Validates the Link Update Command `Info`.
+         *
+         * Checks that `mRadioAvailability` and `mListenSchedule` have aligned slot grids when both are present and
+         * specified, and that `mChannel` is a valid radio channel when `mHasChannel` is set.
+         *
+         * @retval TRUE   The Link Update Command info is valid.
+         * @retval FALSE  One or more Link Update Command info fields are invalid.
+         */
+        bool IsValid(void) const;
+
+        /**
+         * Parses the Link Update Command payload from a given `FrameData`.
+         *
+         * Parses the fields from @p aPayloadData. Slot definition, RAM, and SLW wire constraints are checked during
+         * parsing; callers can use `IsValid()` to check remaining field validity (such as `mChannel`).
+         *
+         * @param[in] aPayloadData     The frame payload data starting at the MAC Command ID.
+         * @param[in] aFrameTimestamp  The frame SFD-end timestamp in microseconds (used to compute slot start time).
+         *
+         * @retval kErrorNone   Successfully parsed the Link Update Command payload.
+         * @retval kErrorParse  Failed to parse the command header or a field was truncated or malformed.
+         */
+        Error ParseFrom(const FrameData &aPayloadData, Radio::Time64 aFrameTimestamp);
+
+        /**
+         * Encodes the Link Update Command payload into a `FrameBuilder`.
+         *
+         * Encodes the header and any present optional fields without calling `IsValid()`. When `mHasRam` or `mHasSlw`
+         * is set, the corresponding schedule is rebased to @p aFrameTimestamp.
+         *
+         * @param[in,out] aBuilder         The frame builder to append the Link Update Command to.
+         * @param[in]     aFrameTimestamp  The frame SFD-end timestamp in microseconds (used to compute slot offset).
+         *
+         * @retval kErrorNone         Successfully encoded the Link Update Command.
+         * @retval kErrorInvalidArgs  `mRadioAvailability` and `mListenSchedule` do not have aligned slot grids.
+         * @retval kErrorNoBufs       Insufficient space remaining in @p aBuilder.
+         */
+        Error PrepareIn(FrameBuilder &aBuilder, Radio::Time64 aFrameTimestamp);
+
+        bool              mHasRam : 1;                 ///< Whether Radio Availability Mask is present.
+        bool              mHasSlw : 1;                 ///< Whether Scheduled Listen Window is present.
+        bool              mHasClockAccuracy : 1;       ///< Whether Clock Accuracy is present.
+        bool              mHasSupervisionInterval : 1; ///< Whether Supervision Interval is present.
+        bool              mHasChannel : 1;             ///< Whether Channel is present.
+        uint8_t           mSupervisionInterval;        ///< Supervision interval when `mHasSupervisionInterval`.
+        uint8_t           mChannel;                    ///< Channel when `mHasChannel`.
+        RadioAvailability mRadioAvailability;          ///< Radio Availability Mask when `mHasRam`.
+        ListenSchedule    mListenSchedule;             ///< Scheduled Listen Window when `mHasSlw`.
+        Mac::CslAccuracy  mClockAccuracy;              ///< Clock accuracy and uncertainty when `mHasClockAccuracy`.
+    };
+
+private:
+    static constexpr uint8_t kFlagRam                 = (1 << 7);
+    static constexpr uint8_t kFlagSlw                 = (1 << 6);
+    static constexpr uint8_t kFlagClockAccuracy       = (1 << 5);
+    static constexpr uint8_t kFlagSupervisionInterval = (1 << 4);
+    static constexpr uint8_t kFlagChannel             = (1 << 3);
 };
 
 } // namespace ThreadDirect
