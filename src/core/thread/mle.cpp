@@ -1219,10 +1219,10 @@ Error Mle::SendDataRequest(const Ip6::Address                      &aDestination
 Error Mle::SendDataRequest(const Ip6::Address &aDestination, const uint8_t *aTlvs, uint8_t aTlvsLength)
 #endif
 {
-    Error      error = kErrorNone;
-    TxMessage *message;
+    Error             error = kErrorNone;
+    OwnedTxMessagePtr message;
 
-    VerifyOrExit((message = NewMleMessage(kCommandDataRequest)) != nullptr, error = kErrorNoBufs);
+    SuccessOrExit(error = AllocateMessage(kCommandDataRequest, message));
     SuccessOrExit(error = message->AppendTlvRequestTlv(aTlvs, aTlvsLength));
 
 #if OPENTHREAD_CONFIG_MLE_LINK_METRICS_INITIATOR_ENABLE
@@ -1234,7 +1234,7 @@ Error Mle::SendDataRequest(const Ip6::Address &aDestination, const uint8_t *aTlv
 
     SuccessOrExit(error = message->AppendActiveAndPendingTimestampTlvs());
 
-    SuccessOrExit(error = message->SendTo(aDestination));
+    SuccessOrExit(error = message.SendTo(aDestination));
     Log(kMessageSend, kTypeDataRequest, aDestination);
 
     if (!IsRxOnWhenIdle())
@@ -1243,7 +1243,6 @@ Error Mle::SendDataRequest(const Ip6::Address &aDestination, const uint8_t *aTlv
     }
 
 exit:
-    FreeMessageOnError(message, error);
     return error;
 }
 
@@ -1253,7 +1252,7 @@ Error Mle::SendChildUpdateRequestToParent(ChildUpdateRequestMode aMode)
 {
     Error                   error = kErrorNone;
     Ip6::Address            destination;
-    TxMessage              *message     = nullptr;
+    OwnedTxMessagePtr       message;
     AddressRegistrationMode addrRegMode = kAppendAllAddresses;
 
     if (!mParent.IsStateValidOrRestoring())
@@ -1281,7 +1280,7 @@ Error Mle::SendChildUpdateRequestToParent(ChildUpdateRequestMode aMode)
         break;
     }
 
-    VerifyOrExit((message = NewMleMessage(kCommandChildUpdateRequest)) != nullptr, error = kErrorNoBufs);
+    SuccessOrExit(error = AllocateMessage(kCommandChildUpdateRequest, message));
     SuccessOrExit(error = message->AppendModeTlv());
 
     switch (aMode)
@@ -1336,7 +1335,7 @@ Error Mle::SendChildUpdateRequestToParent(ChildUpdateRequestMode aMode)
     }
 
     destination.InitAsLinkLocalAddress(mParent.GetExtAddress());
-    SuccessOrExit(error = message->SendTo(destination));
+    SuccessOrExit(error = message.SendTo(destination));
 
     Log(kMessageSend, kTypeChildUpdateRequestAsChild, destination);
 
@@ -1355,7 +1354,6 @@ Error Mle::SendChildUpdateRequestToParent(ChildUpdateRequestMode aMode)
     }
 
 exit:
-    FreeMessageOnError(message, error);
     return error;
 }
 
@@ -1380,10 +1378,10 @@ Error Mle::SendChildUpdateRejectResponse(ChildUpdateResponseInfo &aInfo)
 
 Error Mle::SendChildUpdateResponse(const ChildUpdateResponseInfo &aInfo)
 {
-    Error      error = kErrorNone;
-    TxMessage *message;
+    Error             error = kErrorNone;
+    OwnedTxMessagePtr message;
 
-    VerifyOrExit((message = NewMleMessage(kCommandChildUpdateResponse)) != nullptr, error = kErrorNoBufs);
+    SuccessOrExit(error = AllocateMessage(kCommandChildUpdateResponse, message));
 
     for (uint8_t tlvType : aInfo.mTlvList)
     {
@@ -1466,12 +1464,11 @@ Error Mle::SendChildUpdateResponse(const ChildUpdateResponseInfo &aInfo)
         }
     }
 
-    SuccessOrExit(error = message->SendTo(aInfo.mDestination));
+    SuccessOrExit(error = message.SendTo(aInfo.mDestination));
 
     Log(kMessageSend, kTypeChildUpdateResponseAsChild, aInfo.mDestination);
 
 exit:
-    FreeMessageOnError(message, error);
     return error;
 }
 
@@ -1489,30 +1486,29 @@ void Mle::SendAnnounce(uint8_t aChannel, AnnounceMode aMode)
 
 void Mle::SendAnnounce(const AnnounceInfo &aInfo)
 {
-    Error              error = kErrorNone;
     MeshCoP::Timestamp activeTimestamp;
-    TxMessage         *message = nullptr;
+    OwnedTxMessagePtr  message;
 
-    VerifyOrExit(Get<Mac::Mac>().GetSupportedChannelMask().ContainsChannel(aInfo.mChannel), error = kErrorInvalidArgs);
-    VerifyOrExit((message = NewMleMessage(kCommandAnnounce)) != nullptr, error = kErrorNoBufs);
+    VerifyOrExit(Get<Mac::Mac>().GetSupportedChannelMask().ContainsChannel(aInfo.mChannel));
+    SuccessOrExit(AllocateMessage(kCommandAnnounce, message));
     message->SetLinkSecurityEnabled(true);
     message->SetChannel(aInfo.mChannel);
 
-    SuccessOrExit(error = Tlv::Append<ChannelTlv>(*message, ChannelTlvValue(Get<Mac::Mac>().GetPanChannel())));
+    SuccessOrExit(Tlv::Append<ChannelTlv>(*message, ChannelTlvValue(Get<Mac::Mac>().GetPanChannel())));
 
     switch (aInfo.mMode)
     {
     case kOrphanAnnounce:
         activeTimestamp.SetToOrphanAnnounce();
-        SuccessOrExit(error = Tlv::Append<ActiveTimestampTlv>(*message, activeTimestamp));
+        SuccessOrExit(Tlv::Append<ActiveTimestampTlv>(*message, activeTimestamp));
         break;
 
     case kNormalAnnounce:
-        SuccessOrExit(error = message->AppendActiveTimestampTlv());
+        SuccessOrExit(message->AppendActiveTimestampTlv());
         break;
     }
 
-    SuccessOrExit(error = Tlv::Append<PanIdTlv>(*message, Get<Mac::Mac>().GetPanId()));
+    SuccessOrExit(Tlv::Append<PanIdTlv>(*message, Get<Mac::Mac>().GetPanId()));
 
 #if OPENTHREAD_CONFIG_MULTI_RADIO
     if (!aInfo.mDestination.IsMulticast())
@@ -1521,31 +1517,30 @@ void Mle::SendAnnounce(const AnnounceInfo &aInfo)
     }
 #endif
 
-    SuccessOrExit(error = message->SendTo(aInfo.mDestination));
+    SuccessOrExit(message.SendTo(aInfo.mDestination));
 
     LogInfo("Send Announce on channel %d", aInfo.mChannel);
 
 exit:
-    FreeMessageOnError(message, error);
+    return;
 }
 
 #if OPENTHREAD_CONFIG_MLE_LINK_METRICS_SUBJECT_ENABLE
 Error Mle::SendLinkMetricsManagementResponse(const Ip6::Address &aDestination, LinkMetrics::Status aStatus)
 {
-    Error         error = kErrorNone;
-    TxMessage    *message;
-    Tlv::Bookmark tlvBookmark;
+    Error             error = kErrorNone;
+    OwnedTxMessagePtr message;
+    Tlv::Bookmark     tlvBookmark;
 
-    VerifyOrExit((message = NewMleMessage(kCommandLinkMetricsManagementResponse)) != nullptr, error = kErrorNoBufs);
+    SuccessOrExit(error = AllocateMessage(kCommandLinkMetricsManagementResponse, message));
 
     SuccessOrExit(error = Tlv::StartTlv(*message, Tlv::kLinkMetricsManagement, tlvBookmark));
     SuccessOrExit(error = Tlv::Append<LinkMetrics::StatusSubTlv>(*message, aStatus));
     SuccessOrExit(error = Tlv::EndTlv(*message, tlvBookmark));
 
-    SuccessOrExit(error = message->SendTo(aDestination));
+    SuccessOrExit(error = message.SendTo(aDestination));
 
 exit:
-    FreeMessageOnError(message, error);
     return error;
 }
 #endif
@@ -1553,21 +1548,20 @@ exit:
 #if OPENTHREAD_CONFIG_MLE_LINK_METRICS_INITIATOR_ENABLE
 Error Mle::SendLinkProbe(const Ip6::Address &aDestination, uint8_t aSeriesId, uint8_t *aBuf, uint8_t aLength)
 {
-    Error         error = kErrorNone;
-    TxMessage    *message;
-    Tlv::Bookmark tlvBookmark;
+    Error             error = kErrorNone;
+    OwnedTxMessagePtr message;
+    Tlv::Bookmark     tlvBookmark;
 
-    VerifyOrExit((message = NewMleMessage(kCommandLinkProbe)) != nullptr, error = kErrorNoBufs);
+    SuccessOrExit(error = AllocateMessage(kCommandLinkProbe, message));
 
     SuccessOrExit(error = Tlv::StartTlv(*message, Tlv::kLinkProbe, tlvBookmark));
     SuccessOrExit(error = message->Append(aSeriesId));
     SuccessOrExit(error = message->AppendBytes(aBuf, aLength));
     SuccessOrExit(error = Tlv::EndTlv(*message, tlvBookmark));
 
-    SuccessOrExit(error = message->SendTo(aDestination));
+    SuccessOrExit(error = message.SendTo(aDestination));
 
 exit:
-    FreeMessageOnError(message, error);
     return error;
 }
 #endif
@@ -2696,9 +2690,9 @@ bool Mle::IsMeshLocalAddress(const Ip6::Address &aAddress) const { return (aAddr
 #if OPENTHREAD_CONFIG_MLE_INFORM_PREVIOUS_PARENT_ON_REATTACH
 void Mle::InformPreviousParent(void)
 {
-    Error            error   = kErrorNone;
-    Message         *message = nullptr;
-    Ip6::MessageInfo messageInfo;
+    Error             error = kErrorNone;
+    OwnedPtr<Message> message;
+    Ip6::MessageInfo  messageInfo;
 
 #if OPENTHREAD_FTD
     if (IsFullThreadDevice())
@@ -2710,19 +2704,20 @@ void Mle::InformPreviousParent(void)
 
     VerifyOrExit(mPreviousParentRloc != mParent.GetRloc16());
 
-    VerifyOrExit((message = Get<Ip6::Ip6>().NewMessage()) != nullptr, error = kErrorNoBufs);
+    message.Reset(Get<Ip6::Ip6>().NewMessage());
+    VerifyOrExit(message != nullptr, error = kErrorNoBufs);
     SuccessOrExit(error = message->SetLength(0));
 
     messageInfo.SetSockAddr(GetMeshLocalEid());
     ComposeRloc(mPreviousParentRloc, messageInfo.GetPeerAddr());
 
     SuccessOrExit(error = Get<Ip6::Ip6>().SendDatagram(*message, messageInfo, Ip6::kProtoNone));
+    message.Release();
 
     LogNote("Sending message to inform previous parent 0x%04x", mPreviousParentRloc);
 
 exit:
     LogWarnOnError(error, "inform previous parent");
-    FreeMessageOnError(message, error);
 }
 #endif // OPENTHREAD_CONFIG_MLE_INFORM_PREVIOUS_PARENT_ON_REATTACH
 
@@ -3069,18 +3064,17 @@ const char *Mle::MessageTypeActionToSuffixString(MessageType aType, MessageActio
 #if OPENTHREAD_CONFIG_MLE_LINK_METRICS_INITIATOR_ENABLE
 Error Mle::SendLinkMetricsManagementRequest(const Ip6::Address &aDestination, const ot::Tlv &aSubTlv)
 {
-    Error      error   = kErrorNone;
-    TxMessage *message = NewMleMessage(kCommandLinkMetricsManagementRequest);
+    Error             error = kErrorNone;
+    OwnedTxMessagePtr message;
 
-    VerifyOrExit(message != nullptr, error = kErrorNoBufs);
+    SuccessOrExit(error = AllocateMessage(kCommandLinkMetricsManagementRequest, message));
 
     SuccessOrExit(error = Tlv::AppendTlv(*message, Tlv::kLinkMetricsManagement, &aSubTlv,
                                          static_cast<uint16_t>(aSubTlv.GetSize())));
 
-    error = message->SendTo(aDestination);
+    error = message.SendTo(aDestination);
 
 exit:
-    FreeMessageOnError(message, error);
     return error;
 }
 #endif
@@ -3346,8 +3340,8 @@ void Mle::DelayedSender::AddSchedule(MessageType         aMessageType,
                                      const void         *aInfo,
                                      uint16_t            aInfoSize)
 {
-    Schedule *schedule = Get<MessagePool>().Allocate(Message::kTypeOther);
-    Header    header;
+    OwnedPtr<Schedule> schedule(Get<MessagePool>().Allocate(Message::kTypeOther));
+    Header             header;
 
     VerifyOrExit(schedule != nullptr);
 
@@ -3363,14 +3357,13 @@ void Mle::DelayedSender::AddSchedule(MessageType         aMessageType,
 
     mTimer.FireAtIfEarlier(header.mSendTime);
 
-    mSchedules.Enqueue(*schedule);
-    schedule = nullptr;
+    mSchedules.Enqueue(*schedule.Release());
 
     Log(kMessageScheduleDelayedSend, aMessageType, aDestination);
     LogInfo("    Will send in %lu msec", ToUlong(aDelay));
 
 exit:
-    FreeMessage(schedule);
+    return;
 }
 
 void Mle::DelayedSender::HandleTimer(void)
@@ -3580,15 +3573,14 @@ void Mle::DelayedSender::LogRemove(const Schedule &) {}
 //---------------------------------------------------------------------------------------------------------------------
 // TxMessage
 
-Mle::TxMessage *Mle::NewMleMessage(Command aCommand)
+Error Mle::AllocateMessage(Command aCommand, OwnedTxMessagePtr &aMessage)
 {
     Error             error = kErrorNone;
-    TxMessage        *message;
     Message::Settings settings(kNoLinkSecurity, Message::kPriorityNet);
     uint8_t           securitySuite;
 
-    message = static_cast<TxMessage *>(mSocket.NewMessage(settings));
-    VerifyOrExit(message != nullptr, error = kErrorNoBufs);
+    aMessage.Reset(static_cast<TxMessage *>(mSocket.NewMessage(settings)));
+    VerifyOrExit(aMessage != nullptr, error = kErrorNoBufs);
 
     securitySuite = k154Security;
 
@@ -3597,10 +3589,10 @@ Mle::TxMessage *Mle::NewMleMessage(Command aCommand)
         securitySuite = kNoSecurity;
     }
 
-    message->SetSubType(Message::kSubTypeMle);
-    message->SetMleCommand(aCommand);
+    aMessage->SetSubType(Message::kSubTypeMle);
+    aMessage->SetMleCommand(aCommand);
 
-    SuccessOrExit(error = message->Append(securitySuite));
+    SuccessOrExit(error = aMessage->Append(securitySuite));
 
     if (securitySuite == k154Security)
     {
@@ -3610,14 +3602,18 @@ Mle::TxMessage *Mle::NewMleMessage(Command aCommand)
         // message in `TxMessage::SendTo()` before message is sent.
 
         securityHeader.InitSecurityControl();
-        SuccessOrExit(error = message->Append(securityHeader));
+        SuccessOrExit(error = aMessage->Append(securityHeader));
     }
 
-    error = message->Append<uint8_t>(aCommand);
+    error = aMessage->Append<uint8_t>(aCommand);
 
 exit:
-    FreeAndNullMessageOnError(message, error);
-    return message;
+    if (error != kErrorNone)
+    {
+        aMessage.Free();
+    }
+
+    return error;
 }
 
 //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -3978,6 +3974,18 @@ Error Mle::TxMessage::SendTo(const Ip6::Address &aDestination)
     SuccessOrExit(error = Get<Mle>().mSocket.SendTo(*this, messageInfo));
 
 exit:
+    return error;
+}
+
+Error Mle::OwnedTxMessagePtr::SendTo(const Ip6::Address &aDestination)
+{
+    Error error = Get()->SendTo(aDestination);
+
+    if (error == kErrorNone)
+    {
+        Release();
+    }
+
     return error;
 }
 
@@ -5069,10 +5077,9 @@ exit:
 
 void Mle::Attacher::SendParentRequest(ParentRequestType aType)
 {
-    Error        error = kErrorNone;
-    TxMessage   *message;
-    uint8_t      scanMask = 0;
-    Ip6::Address destination;
+    OwnedTxMessagePtr message;
+    uint8_t           scanMask = 0;
+    Ip6::Address      destination;
 
     mParentRequestChallenge.GenerateRandom();
 
@@ -5088,31 +5095,25 @@ void Mle::Attacher::SendParentRequest(ParentRequestType aType)
         break;
     }
 
-    VerifyOrExit((message = Get<Mle>().NewMleMessage(kCommandParentRequest)) != nullptr, error = kErrorNoBufs);
-    SuccessOrExit(error = message->AppendModeTlv());
-    SuccessOrExit(error = message->AppendChallengeTlv(mParentRequestChallenge));
-    SuccessOrExit(error = message->AppendScanMaskTlv(scanMask));
-    SuccessOrExit(error = message->AppendVersionTlv());
+    SuccessOrExit(Get<Mle>().AllocateMessage(kCommandParentRequest, message));
+    SuccessOrExit(message->AppendModeTlv());
+    SuccessOrExit(message->AppendChallengeTlv(mParentRequestChallenge));
+    SuccessOrExit(message->AppendScanMaskTlv(scanMask));
+    SuccessOrExit(message->AppendVersionTlv());
 #if OPENTHREAD_CONFIG_TIME_SYNC_ENABLE
-    SuccessOrExit(error = message->AppendTimeRequestTlv());
+    SuccessOrExit(message->AppendTimeRequestTlv());
 #endif
 
 #if OPENTHREAD_FTD && OPENTHREAD_CONFIG_PARENT_SEARCH_ENABLE
     if (aType == kToSelectedRouter)
     {
-        TxMessage *messageToCurParent;
+        OwnedTxMessagePtr messageToCurParent;
 
-        messageToCurParent = static_cast<TxMessage *>(Get<Mle>().mSocket.CloneMessage(*message));
-        VerifyOrExit(messageToCurParent != nullptr, error = kErrorNoBufs);
+        messageToCurParent.Reset(static_cast<TxMessage *>(Get<Mle>().mSocket.CloneMessage(*message)));
+        VerifyOrExit(messageToCurParent != nullptr);
 
         destination.InitAsLinkLocalAddress(Get<Mle>().mParent.GetExtAddress());
-        error = messageToCurParent->SendTo(destination);
-
-        if (error != kErrorNone)
-        {
-            messageToCurParent->Free();
-            ExitNow();
-        }
+        SuccessOrExit(messageToCurParent.SendTo(destination));
 
         Log(kMessageSend, kTypeParentRequestToRouters, destination);
 
@@ -5124,7 +5125,7 @@ void Mle::Attacher::SendParentRequest(ParentRequestType aType)
         destination = Ip6::Address::GetLinkLocalAllRoutersMulticast();
     }
 
-    SuccessOrExit(error = message->SendTo(destination));
+    SuccessOrExit(message.SendTo(destination));
 
     switch (aType)
     {
@@ -5139,7 +5140,7 @@ void Mle::Attacher::SendParentRequest(ParentRequestType aType)
     }
 
 exit:
-    FreeMessageOnError(message, error);
+    return;
 }
 
 void Mle::Attacher::HandleChildIdRequestTxDone(const otMessage *aMessage, otError aError, void *aContext)
@@ -5181,10 +5182,10 @@ Error Mle::Attacher::SendChildIdRequest(void)
 {
     static const uint8_t kTlvs[] = {Tlv::kAddress16, Tlv::kNetworkData, Tlv::kRoute};
 
-    Error        error   = kErrorNone;
-    uint8_t      tlvsLen = sizeof(kTlvs);
-    TxMessage   *message = nullptr;
-    Ip6::Address destination;
+    Error             error   = kErrorNone;
+    uint8_t           tlvsLen = sizeof(kTlvs);
+    OwnedTxMessagePtr message;
+    Ip6::Address      destination;
 
     if (Get<Mle>().mParent.GetExtAddress() == mParentCandidate.GetExtAddress())
     {
@@ -5208,7 +5209,7 @@ Error Mle::Attacher::SendChildIdRequest(void)
         }
     }
 
-    VerifyOrExit((message = Get<Mle>().NewMleMessage(kCommandChildIdRequest)) != nullptr, error = kErrorNoBufs);
+    SuccessOrExit(error = Get<Mle>().AllocateMessage(kCommandChildIdRequest, message));
     SuccessOrExit(error = message->AppendResponseTlv(mParentCandidate.mRxChallenge));
     SuccessOrExit(error = message->AppendLinkAndMleFrameCounterTlvs());
     SuccessOrExit(error = message->AppendModeTlv());
@@ -5232,13 +5233,12 @@ Error Mle::Attacher::SendChildIdRequest(void)
     message->RegisterTxCallback(HandleChildIdRequestTxDone, this);
 
     destination.InitAsLinkLocalAddress(mParentCandidate.GetExtAddress());
-    SuccessOrExit(error = message->SendTo(destination));
+    SuccessOrExit(error = message.SendTo(destination));
 
     Log(kMessageSend,
         (mAddressRegistrationMode == kAppendMeshLocalOnly) ? kTypeChildIdRequestShort : kTypeChildIdRequest,
         destination);
 exit:
-    FreeMessageOnError(message, error);
     return error;
 }
 

@@ -47,6 +47,7 @@
 #include "common/msg_backed_array.hpp"
 #include "common/non_copyable.hpp"
 #include "common/notifier.hpp"
+#include "common/owned_ptr.hpp"
 #include "common/time_ticker.hpp"
 #include "common/timer.hpp"
 #include "common/trickle_timer.hpp"
@@ -1543,8 +1544,12 @@ private:
 
     //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 
+    class OwnedTxMessagePtr;
+
     class TxMessage : public Message
     {
+        friend class OwnedTxMessagePtr;
+
     public:
         // Appending single TLV
         Error AppendSourceAddressTlv(void);
@@ -1599,12 +1604,17 @@ private:
         Error AppendSourceAddressAndLeaderDataTlvs(void);
         Error AppendActiveAndPendingTimestampTlvs(void);
 
-        Error SendTo(const Ip6::Address &aDestination);
-
     private:
+        Error SendTo(const Ip6::Address &aDestination);
         Error AppendAddressRegistrationEntry(const Ip6::Address &aAddress);
         Error AppendDatasetTlv(MeshCoP::Dataset::Type aDatasetType);
         Error AppendFullOrCompactRouteTlv(uint16_t aDestRloc16);
+    };
+
+    class OwnedTxMessagePtr : public OwnedPtr<TxMessage>
+    {
+    public:
+        Error SendTo(const Ip6::Address &aDestination);
     };
 
     //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -2336,49 +2346,49 @@ private:
     //------------------------------------------------------------------------------------------------------------------
     // Methods
 
-    Error      Start(StartMode aMode);
-    void       Stop(StopMode aMode);
-    Error      RestorePrevRole(void);
-    TxMessage *NewMleMessage(Command aCommand);
-    void       SetRole(DeviceRole aRole);
-    void       InitNeighbor(Neighbor &aNeighbor, const RxInfo &aRxInfo);
-    Error      SendDataRequestToParent(void);
-    Error      SendDataRequest(const Ip6::Address &aDestination);
-    void       HandleNotifierEvents(Events aEvents);
-    void       HandleUdpReceive(Message &aMessage, const Ip6::MessageInfo &aMessageInfo);
-    void       ReestablishLinkWithNeighbor(Neighbor &aNeighbor);
-    Error      SendChildUpdateRequestToParent(ChildUpdateRequestMode aMode);
-    Error      SendChildUpdateRejectResponse(ChildUpdateResponseInfo &aInfo);
-    Error      SendChildUpdateResponse(const ChildUpdateResponseInfo &aInfo);
-    void       SetRloc16(uint16_t aRloc16);
-    void       SetStateDetached(void);
-    void       SetStateChild(uint16_t aRloc16);
-    void       SetLeaderData(uint32_t aPartitionId, uint8_t aWeighting, uint8_t aLeaderRouterId);
-    void       SetLeaderData(const LeaderData &aLeaderData);
-    void       SetTimeout(uint32_t aTimeout, TimeoutAction aAction);
-    uint32_t   GenerateRandomDelay(uint32_t aMaxDelay) const;
-    void       InformPreviousChannel(void);
-    void       ScheduleMessageTransmissionTimer(void);
-    void       ProcessKeySequence(RxInfo &aRxInfo);
-    void       HandleAdvertisement(RxInfo &aRxInfo);
-    Error      BecomeDetached(AttachMode aMode);
-    void       HandleChildUpdateRequest(RxInfo &aRxInfo);
-    void       HandleChildUpdateRequestOnChild(RxInfo &aRxInfo);
-    void       HandleChildUpdateResponse(RxInfo &aRxInfo);
-    void       HandleChildUpdateResponseOnChild(RxInfo &aRxInfo);
-    void       HandleDataResponse(RxInfo &aRxInfo);
-    Error      HandleLeaderData(RxInfo &aRxInfo);
-    uint32_t   GetAttachStartDelay(void) const;
-    void       SendAnnounce(uint8_t aChannel, AnnounceMode aMode);
-    void       SendAnnounce(const AnnounceInfo &aInfo);
-    bool       IsNetworkDataNewer(const LeaderData &aLeaderData);
-    bool       HasUnregisteredAddress(void) const;
-    bool       ShouldRegisterUnicastAddrWithParent(const Ip6::Netif::UnicastAddress &aUnicastAddress) const;
-    bool       ShouldRegisterMulticastAddrsWithParent(void) const;
-    Error      ProcessMessageSecurity(Crypto::AesCcm::Operation aOperation,
-                                      Message                  &aMessage,
-                                      uint16_t                  aCmdOffset,
-                                      const AesCcmAuthData     &aAuthData);
+    Error    Start(StartMode aMode);
+    void     Stop(StopMode aMode);
+    Error    RestorePrevRole(void);
+    Error    AllocateMessage(Command aCommand, OwnedTxMessagePtr &aMessage);
+    void     SetRole(DeviceRole aRole);
+    void     InitNeighbor(Neighbor &aNeighbor, const RxInfo &aRxInfo);
+    Error    SendDataRequestToParent(void);
+    Error    SendDataRequest(const Ip6::Address &aDestination);
+    void     HandleNotifierEvents(Events aEvents);
+    void     HandleUdpReceive(Message &aMessage, const Ip6::MessageInfo &aMessageInfo);
+    void     ReestablishLinkWithNeighbor(Neighbor &aNeighbor);
+    Error    SendChildUpdateRequestToParent(ChildUpdateRequestMode aMode);
+    Error    SendChildUpdateRejectResponse(ChildUpdateResponseInfo &aInfo);
+    Error    SendChildUpdateResponse(const ChildUpdateResponseInfo &aInfo);
+    void     SetRloc16(uint16_t aRloc16);
+    void     SetStateDetached(void);
+    void     SetStateChild(uint16_t aRloc16);
+    void     SetLeaderData(uint32_t aPartitionId, uint8_t aWeighting, uint8_t aLeaderRouterId);
+    void     SetLeaderData(const LeaderData &aLeaderData);
+    void     SetTimeout(uint32_t aTimeout, TimeoutAction aAction);
+    uint32_t GenerateRandomDelay(uint32_t aMaxDelay) const;
+    void     InformPreviousChannel(void);
+    void     ScheduleMessageTransmissionTimer(void);
+    void     ProcessKeySequence(RxInfo &aRxInfo);
+    void     HandleAdvertisement(RxInfo &aRxInfo);
+    Error    BecomeDetached(AttachMode aMode);
+    void     HandleChildUpdateRequest(RxInfo &aRxInfo);
+    void     HandleChildUpdateRequestOnChild(RxInfo &aRxInfo);
+    void     HandleChildUpdateResponse(RxInfo &aRxInfo);
+    void     HandleChildUpdateResponseOnChild(RxInfo &aRxInfo);
+    void     HandleDataResponse(RxInfo &aRxInfo);
+    Error    HandleLeaderData(RxInfo &aRxInfo);
+    uint32_t GetAttachStartDelay(void) const;
+    void     SendAnnounce(uint8_t aChannel, AnnounceMode aMode);
+    void     SendAnnounce(const AnnounceInfo &aInfo);
+    bool     IsNetworkDataNewer(const LeaderData &aLeaderData);
+    bool     HasUnregisteredAddress(void) const;
+    bool     ShouldRegisterUnicastAddrWithParent(const Ip6::Netif::UnicastAddress &aUnicastAddress) const;
+    bool     ShouldRegisterMulticastAddrsWithParent(void) const;
+    Error    ProcessMessageSecurity(Crypto::AesCcm::Operation aOperation,
+                                    Message                  &aMessage,
+                                    uint16_t                  aCmdOffset,
+                                    const AesCcmAuthData     &aAuthData);
 
 #if OPENTHREAD_CONFIG_MLE_INFORM_PREVIOUS_PARENT_ON_REATTACH
     void InformPreviousParent(void);
