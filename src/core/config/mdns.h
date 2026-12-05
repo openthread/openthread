@@ -103,7 +103,8 @@
  * for the claimed name. The device essentially prioritizes the stability of the established advertisement. When
  * disabled the mDNS module will transition the entry to the "conflict" state and stop answering/advertising for the
  * name. Regardless of this configuration, the conflict callback is still invoked, informing other modules (such as the
- * module that requested the registration) so they can decide on a higher-level resolution action.
+ * module that requested the registration) so they can decide on a higher-level resolution action. The local host is the
+ * exception when `OPENTHREAD_CONFIG_MULTICAST_DNS_LOCAL_HOST_AUTO_RENAME_ENABLE` is enabled.
  *
  * This configuration is enabled by default, especially in Thread use cases like the SRP Advertising Proxy. This is
  * because post-probe conflicts are often transient or benign in these environments. Since the device (acting as
@@ -112,6 +113,25 @@
  */
 #ifndef OPENTHREAD_CONFIG_MULTICAST_DNS_PERSIST_STATE_ON_POST_PROBE_CONFLICT
 #define OPENTHREAD_CONFIG_MULTICAST_DNS_PERSIST_STATE_ON_POST_PROBE_CONFLICT 1
+#endif
+
+/**
+ * @def OPENTHREAD_CONFIG_MULTICAST_DNS_LOCAL_HOST_AUTO_RENAME_ENABLE
+ *
+ * Define as 1 for the mDNS module to resolve conflicts on the local host name itself (RFC 6762 sections 8 and 9).
+ *
+ * When another host defends the local host name against a probe, the mDNS module renames the local host by appending
+ * "-2" to the first label of the name, or by incrementing a number appended that way, and probes for the new name.
+ * Services on the local host, registered without a host name or with the local host name, move to the new name. A
+ * conflict detected after the name is claimed puts the local host back into probing, and simultaneous probes for the
+ * name are tiebroken. The conflict callback is not invoked for the local host.
+ *
+ * Only the local host is renamed. Hosts and services registered through `otMdnsRegisterHost()` and
+ * `otMdnsRegisterService()`, such as those of the SRP Advertising Proxy, keep their names, and conflicts on them are
+ * reported as before.
+ */
+#ifndef OPENTHREAD_CONFIG_MULTICAST_DNS_LOCAL_HOST_AUTO_RENAME_ENABLE
+#define OPENTHREAD_CONFIG_MULTICAST_DNS_LOCAL_HOST_AUTO_RENAME_ENABLE 1
 #endif
 
 /**

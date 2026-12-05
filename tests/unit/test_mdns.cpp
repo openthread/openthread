@@ -1074,7 +1074,7 @@ struct RegCallback
     Error mError;
 };
 
-static constexpr uint16_t kMaxCallbacks = 8;
+static constexpr uint16_t kMaxCallbacks = 16;
 
 static RegCallback sRegCallbacks[kMaxCallbacks];
 
@@ -5996,6 +5996,1219 @@ uint32_t DetermineQueryWaitTime(uint8_t aQueryCount)
 
 //---------------------------------------------------------------------------------------------------------------------
 
+#if OPENTHREAD_CONFIG_MULTICAST_DNS_LOCAL_HOST_AUTO_RENAME_ENABLE
+
+static void SendProbe(const char *aHostName, const RecordData *aRecords, uint16_t aNumRecords)
+{
+    // Sends a probe for `aHostName` from another host, proposing
+    // `aRecords` in the Authority section.
+
+    Message          *message;
+    Header            header;
+    ResourceRecord    rr;
+    DnsNameString     fullName;
+    Core::AddressInfo senderAddrInfo;
+
+    message = sInstance->Get<MessagePool>().Allocate(Message::kTypeOther);
+    VerifyOrQuit(message != nullptr);
+
+    fullName.Append("%s.local.", aHostName);
+
+    header.Clear();
+    header.SetType(Header::kTypeQuery);
+    header.SetQuestionCount(1);
+    header.SetAuthorityRecordCount(aNumRecords);
+
+    SuccessOrQuit(message->Append(header));
+    SuccessOrQuit(Name::AppendName(fullName.AsCString(), *message));
+    SuccessOrQuit(message->Append(Question(ResourceRecord::kTypeAny, ResourceRecord::kClassInternet)));
+
+    for (uint16_t index = 0; index < aNumRecords; index++)
+    {
+        SuccessOrQuit(Name::AppendName(fullName.AsCString(), *message));
+        rr.Init(aRecords[index].mType);
+        rr.SetTtl(aRecords[index].mTtl);
+        rr.SetLength(aRecords[index].mLength);
+        SuccessOrQuit(message->Append(rr));
+        SuccessOrQuit(message->AppendBytes(aRecords[index].mData, aRecords[index].mLength));
+    }
+
+    SuccessOrQuit(AsCoreType(&senderAddrInfo.mAddress).FromString(kDeviceIp6Address));
+    senderAddrInfo.mPort         = kMdnsPort;
+    senderAddrInfo.mInfraIfIndex = 0;
+
+    Log("Sending probe for %s with %u records", fullName.AsCString(), aNumRecords);
+
+    otPlatMdnsHandleReceive(sInstance, message, /* aIsUnicast */ false, &senderAddrInfo);
+}
+
+static void SendAddrResponse(const char *aHostName, const char *aAddress)
+{
+    // Sends a response from another host with an AAAA record for
+    // `aHostName`.
+
+    AddrAndTtl    addrAndTtl;
+    DnsNameString fullName;
+
+    fullName.Append("%s.local.", aHostName);
+    SuccessOrQuit(addrAndTtl.mAddress.FromString(aAddress));
+    addrAndTtl.mTtl = 120;
+
+    SendHostAddrResponse(fullName.AsCString(), &addrAndTtl, 1, /* aCacheFlush */ true, kInAnswerSection);
+}
+
+static uint16_t CountSentProbesFor(const char *aHostName)
+{
+    uint16_t      count = 0;
+    DnsNameString fullName;
+
+    fullName.Append("%s.local.", aHostName);
+
+    for (const DnsMessage &dnsMsg : sDnsMessages)
+    {
+        if ((dnsMsg.mType == kMulticastQuery) && (dnsMsg.mQuestions.FindMatching(fullName.AsCString()) != nullptr) &&
+            (dnsMsg.mAuthRecords.FindMatching(fullName.AsCString()) != nullptr))
+        {
+            count++;
+        }
+    }
+
+    return count;
+}
+
+static bool SentAnyResponseRecordFor(const char *aHostName)
+{
+    bool          sent = false;
+    DnsNameString fullName;
+
+    fullName.Append("%s.local.", aHostName);
+
+    for (const DnsMessage &dnsMsg : sDnsMessages)
+    {
+        if ((dnsMsg.mType != kMulticastQuery) &&
+            ((dnsMsg.mAnswerRecords.FindMatching(fullName.AsCString()) != nullptr) ||
+             (dnsMsg.mAdditionalRecords.FindMatching(fullName.AsCString()) != nullptr)))
+        {
+            sent = true;
+        }
+    }
+
+    return sent;
+}
+
+static bool SentAnnouncementOf(const LocalHost &aLocalHost)
+{
+    bool          sent = false;
+    DnsNameString fullName;
+
+    fullName.Append("%s.local.", aLocalHost.mName);
+
+    for (const DnsMessage &dnsMsg : sDnsMessages)
+    {
+        if ((dnsMsg.mType == kMulticastResponse) &&
+            dnsMsg.mAnswerRecords.ContainsAaaa(fullName, aLocalHost.mIp6Addrs[0], kCacheFlush, kNonZeroTtl,
+                                               LocalHost::kTtl))
+        {
+            sent = true;
+        }
+    }
+
+    return sent;
+}
+
+static bool SentSrvAnnouncementOf(const Core::Service &aService)
+{
+    bool          sent = false;
+    DnsNameString serviceName;
+
+    serviceName.Append("%s.%s.local.", aService.mServiceInstance, aService.mServiceType);
+
+    for (const DnsMessage &dnsMsg : sDnsMessages)
+    {
+        if ((dnsMsg.mType == kMulticastResponse) &&
+            dnsMsg.mAnswerRecords.ContainsSrv(serviceName, aService, kCacheFlush, kNonZeroTtl, aService.mTtl))
+        {
+            sent = true;
+        }
+    }
+
+    return sent;
+}
+
+static bool SentHostAndSrvTogether(const LocalHost &aLocalHost, const Core::Service &aService)
+{
+    // Whether one announcement carries both the local host's AAAA
+    // record and the service's SRV record.
+
+    bool          sent = false;
+    DnsNameString hostName;
+    DnsNameString serviceName;
+
+    hostName.Append("%s.local.", aLocalHost.mName);
+    serviceName.Append("%s.%s.local.", aService.mServiceInstance, aService.mServiceType);
+
+    for (const DnsMessage &dnsMsg : sDnsMessages)
+    {
+        if ((dnsMsg.mType == kMulticastResponse) &&
+            dnsMsg.mAnswerRecords.ContainsAaaa(hostName, aLocalHost.mIp6Addrs[0], kCacheFlush, kNonZeroTtl,
+                                               LocalHost::kTtl) &&
+            dnsMsg.mAnswerRecords.ContainsSrv(serviceName, aService, kCacheFlush, kNonZeroTtl, aService.mTtl))
+        {
+            sent = true;
+        }
+    }
+
+    return sent;
+}
+
+static void RestartWithLocalHost(Core &aMdns, LocalHost &aLocalHost, const char *aName, const char *aAddress)
+{
+    // Disables and enables mDNS with local host name `aName` and a
+    // single IPv6 address, then waits until the first probe is sent.
+
+    Ip6::Address address;
+
+    SuccessOrQuit(aMdns.SetEnabled(false, kInfraIfIndex));
+    SuccessOrQuit(aMdns.SetLocalHostName(aName));
+    SuccessOrQuit(aMdns.SetEnabled(true, kInfraIfIndex));
+
+    SuccessOrQuit(StringCopy(aLocalHost.mName, aName));
+    aLocalHost.mIp6Addrs.Clear();
+    aLocalHost.mIp4Addrs.Clear();
+
+    SuccessOrQuit(address.FromString(aAddress));
+    SuccessOrQuit(aLocalHost.mIp6Addrs.PushBack(address));
+    otPlatMdnsHandleHostAddressEvent(sInstance, &address, /* aAdded */ true, kInfraIfIndex);
+
+    sDnsMessages.Clear();
+    AdvanceTime(4 + 250);
+    VerifyOrQuit(CountSentProbesFor(aName) == 1);
+}
+
+static void ValidateRename(Core &aMdns, const char *aName, const char *aExpectedNewName)
+{
+    LocalHost localHost;
+
+    Log("- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -");
+    Log("Validate a conflict on \"%s\" renames the local host to \"%s\"", aName, aExpectedNewName);
+
+    RestartWithLocalHost(aMdns, localHost, aName, "fd00::1");
+    SendAddrResponse(aName, "fd00::99");
+    AdvanceTime(1);
+
+    VerifyOrQuit(StringMatch(aMdns.GetLocalHostName(), aExpectedNewName));
+    SuccessOrQuit(Name::ValidateName(aMdns.GetLocalHostName()));
+}
+
+void TestLocalHostConflict(void)
+{
+    static const char kLongName[] = "a123456789b123456789c123456789d123456789e123456789f123456789xyz";
+
+    Core             *mdns = InitTest();
+    LocalHost         localHost;
+    Core::Service     service;
+    Core::Key         key;
+    uint16_t          heapAllocations;
+    Ip6::Address      laterAddress;
+    Ip6::Address      earlierAddress;
+    Ip6::Address      ownAddress;
+    Ip4::Address      ip4Address;
+    RecordData        records[2];
+    String<64>        utf8Name;
+    DnsNameString     expectedName;
+    const DnsMessage *dnsMsg;
+
+    Log("-------------------------------------------------------------------------------------------");
+    Log("TestLocalHostConflict");
+
+    AdvanceTime(1);
+
+    heapAllocations = sHeapAllocatedPtrs.GetLength();
+
+    SuccessOrQuit(ownAddress.FromString("fd00::1"));
+    SuccessOrQuit(laterAddress.FromString("fd00::2"));
+    SuccessOrQuit(earlierAddress.FromString("fc00::1"));
+
+    sConflictCallback.Reset();
+    mdns->SetConflictCallback(HandleConflict);
+
+    Log("- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -");
+    Log("Claim the local host name and register a service which uses the local host");
+
+    SuccessOrQuit(mdns->SetLocalHostName("myhost"));
+    SuccessOrQuit(mdns->SetEnabled(true, kInfraIfIndex));
+
+    SuccessOrQuit(StringCopy(localHost.mName, "myhost"));
+    SuccessOrQuit(localHost.mIp6Addrs.PushBack(ownAddress));
+    otPlatMdnsHandleHostAddressEvent(sInstance, &ownAddress, /* aAdded */ true, kInfraIfIndex);
+
+    service.mHostName            = nullptr;
+    service.mServiceInstance     = "myservice";
+    service.mServiceType         = "_srv._udp";
+    service.mSubTypeLabels       = nullptr;
+    service.mSubTypeLabelsLength = 0;
+    service.mTxtData             = kTxtData1;
+    service.mTxtDataLength       = sizeof(kTxtData1);
+    service.mPort                = 1234;
+    service.mPriority            = 1;
+    service.mWeight              = 2;
+    service.mTtl                 = 1000;
+
+    sRegCallbacks[1].Reset();
+    sDnsMessages.Clear();
+    SuccessOrQuit(mdns->RegisterService(service, 1, HandleSuccessCallback));
+
+    AdvanceTime(5000);
+
+    VerifyOrQuit(sRegCallbacks[1].mWasCalled);
+    VerifyOrQuit(CountSentProbesFor("myhost") == 3);
+    VerifyOrQuit(SentAnnouncementOf(localHost));
+    VerifyOrQuit(SentSrvAnnouncementOf(service));
+
+    Log("- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -");
+    Log("Send a copy of our own address record, as a reflector would, and validate it is no conflict");
+
+    sDnsMessages.Clear();
+    SendAddrResponse("myhost", "fd00::1");
+    AdvanceTime(2000);
+
+    VerifyOrQuit(sDnsMessages.IsEmpty());
+    VerifyOrQuit(StringMatch(mdns->GetLocalHostName(), "myhost"));
+
+    Log("- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -");
+    Log("Send a conflicting address record and validate the local host probes for its name again");
+
+    SendAddrResponse("myhost", "fd00::99");
+    AdvanceTime(250);
+
+    VerifyOrQuit(CountSentProbesFor("myhost") == 1);
+    dnsMsg = sDnsMessages.GetHead();
+    dnsMsg->ValidateAsProbeFor(localHost, /* aUnicastResponse */ true);
+    VerifyOrQuit(StringMatch(mdns->GetLocalHostName(), "myhost"));
+    VerifyOrQuit(!sConflictCallback.mWasCalled);
+
+    Log("- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -");
+    Log("Defend the name against the probe and validate the local host is renamed");
+
+    SendAddrResponse("myhost", "fd00::99");
+    sDnsMessages.Clear();
+    AdvanceTime(1);
+
+    VerifyOrQuit(StringMatch(mdns->GetLocalHostName(), "myhost-2"));
+    SuccessOrQuit(StringCopy(localHost.mName, "myhost-2"));
+
+    Log("Validate the service keeps its host name until the new one is claimed");
+    AdvanceTime(700);
+    VerifyOrQuit(!SentSrvAnnouncementOf(service));
+
+    AdvanceTime(4300);
+
+    VerifyOrQuit(SentHostAndSrvTogether(localHost, service));
+    VerifyOrQuit(CountSentProbesFor("myhost-2") == 3);
+    VerifyOrQuit(CountSentProbesFor("myhost") == 0);
+    VerifyOrQuit(SentAnnouncementOf(localHost));
+    VerifyOrQuit(!SentAnyResponseRecordFor("myhost"));
+    VerifyOrQuit(!sConflictCallback.mWasCalled);
+
+    Log("Validate the service moved to the new name");
+    VerifyOrQuit(SentSrvAnnouncementOf(service));
+
+    Log("- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -");
+    Log("Validate the renamed local host answers queries for its new name only");
+
+    sDnsMessages.Clear();
+    {
+        DnsNameString fullName;
+
+        fullName.Append("%s.local.", "myhost-2");
+        SendQuery(fullName.AsCString(), ResourceRecord::kTypeAaaa);
+        fullName.Clear();
+        fullName.Append("%s.local.", "myhost");
+        SendQuery(fullName.AsCString(), ResourceRecord::kTypeAaaa);
+    }
+    AdvanceTime(1000);
+
+    VerifyOrQuit(SentAnnouncementOf(localHost));
+    VerifyOrQuit(!SentAnyResponseRecordFor("myhost"));
+
+    SuccessOrQuit(mdns->UnregisterService(service));
+    AdvanceTime(15000);
+
+    Log("- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -");
+    Log("Validate a response received before the first probe is ignored");
+
+    SuccessOrQuit(mdns->SetEnabled(false, kInfraIfIndex));
+    SuccessOrQuit(mdns->SetLocalHostName("early"));
+    SuccessOrQuit(mdns->SetEnabled(true, kInfraIfIndex));
+    SuccessOrQuit(StringCopy(localHost.mName, "early"));
+    otPlatMdnsHandleHostAddressEvent(sInstance, &ownAddress, /* aAdded */ true, kInfraIfIndex);
+
+    sDnsMessages.Clear();
+    AdvanceTime(4);
+    VerifyOrQuit(CountSentProbesFor("early") == 0);
+
+    SendAddrResponse("early", "fd00::99");
+    AdvanceTime(5000);
+
+    VerifyOrQuit(StringMatch(mdns->GetLocalHostName(), "early"));
+    VerifyOrQuit(CountSentProbesFor("early") == 3);
+    VerifyOrQuit(SentAnnouncementOf(localHost));
+
+    Log("- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -");
+    Log("Lose a simultaneous probe tiebreak and validate the local host probes again after one second");
+
+    RestartWithLocalHost(*mdns, localHost, "tie", "fd00::1");
+
+    records[0].mType   = ResourceRecord::kTypeAaaa;
+    records[0].mData   = laterAddress.GetBytes();
+    records[0].mLength = sizeof(Ip6::Address);
+    records[0].mTtl    = 120;
+
+    sDnsMessages.Clear();
+    SendProbe("tie", records, 1);
+    AdvanceTime(999);
+    VerifyOrQuit(CountSentProbesFor("tie") == 0);
+
+    AdvanceTime(1);
+    VerifyOrQuit(CountSentProbesFor("tie") == 1);
+    dnsMsg = sDnsMessages.GetHead();
+    dnsMsg->ValidateAsProbeFor(localHost, /* aUnicastResponse */ true);
+
+    Log("The winner has claimed the name and defends it, validate the local host is renamed");
+
+    SendAddrResponse("tie", "fd00::2");
+    AdvanceTime(1);
+    VerifyOrQuit(StringMatch(mdns->GetLocalHostName(), "tie-2"));
+
+    Log("- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -");
+    Log("Win a simultaneous probe tiebreak and validate probing continues");
+
+    RestartWithLocalHost(*mdns, localHost, "win", "fd00::1");
+
+    records[0].mData = earlierAddress.GetBytes();
+
+    sDnsMessages.Clear();
+    SendProbe("win", records, 1);
+    AdvanceTime(250);
+    VerifyOrQuit(CountSentProbesFor("win") == 1);
+
+    Log("An A record sorts before our AAAA record, validate we win again");
+
+    SuccessOrQuit(ip4Address.FromString("10.0.0.1"));
+    records[0].mType   = ResourceRecord::kTypeA;
+    records[0].mData   = ip4Address.GetBytes();
+    records[0].mLength = sizeof(Ip4::Address);
+
+    sDnsMessages.Clear();
+    SendProbe("win", records, 1);
+    AdvanceTime(5000);
+    VerifyOrQuit(CountSentProbesFor("win") == 1);
+    VerifyOrQuit(SentAnnouncementOf(localHost));
+    VerifyOrQuit(StringMatch(mdns->GetLocalHostName(), "win"));
+
+    Log("- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -");
+    Log("Validate an identical probe, such as our own echoed back, is no conflict");
+
+    RestartWithLocalHost(*mdns, localHost, "echo", "fd00::1");
+
+    records[0].mType   = ResourceRecord::kTypeAaaa;
+    records[0].mData   = ownAddress.GetBytes();
+    records[0].mLength = sizeof(Ip6::Address);
+
+    sDnsMessages.Clear();
+    SendProbe("echo", records, 1);
+    AdvanceTime(250);
+    VerifyOrQuit(CountSentProbesFor("echo") == 1);
+
+    Log("Validate the other host wins with the same record plus one more");
+
+    records[1]       = records[0];
+    records[1].mData = laterAddress.GetBytes();
+
+    sDnsMessages.Clear();
+    SendProbe("echo", records, 2);
+    AdvanceTime(999);
+    VerifyOrQuit(CountSentProbesFor("echo") == 0);
+    AdvanceTime(1);
+    VerifyOrQuit(CountSentProbesFor("echo") == 1);
+
+    Log("- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -");
+    Log("Validate a probe is delayed by five seconds after 15 conflicts within ten seconds");
+
+    RestartWithLocalHost(*mdns, localHost, "busy", "fd00::1");
+
+    for (uint8_t conflict = 1; conflict <= 15; conflict++)
+    {
+        expectedName.Clear();
+        expectedName.Append("busy-%u", conflict + 1);
+
+        SendAddrResponse(mdns->GetLocalHostName(), "fd00::99");
+        AdvanceTime(1);
+        VerifyOrQuit(StringMatch(mdns->GetLocalHostName(), expectedName.AsCString()));
+
+        sDnsMessages.Clear();
+
+        if (conflict < 15)
+        {
+            AdvanceTime(250);
+            VerifyOrQuit(CountSentProbesFor(expectedName.AsCString()) == 1);
+        }
+    }
+
+    AdvanceTime(4998);
+    VerifyOrQuit(CountSentProbesFor("busy-16") == 0);
+    AdvanceTime(1);
+    VerifyOrQuit(CountSentProbesFor("busy-16") == 1);
+
+    Log("- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -");
+    Log("Validate an entry carrying a KEY record (as with the SRP Advertising Proxy) is not renamed");
+
+    RestartWithLocalHost(*mdns, localHost, "keyhost", "fd00::1");
+
+    key.mName          = "keyhost";
+    key.mServiceType   = nullptr;
+    key.mKeyData       = kKey1;
+    key.mKeyDataLength = sizeof(kKey1);
+    key.mTtl           = 8000;
+
+    sRegCallbacks[2].Reset();
+    SuccessOrQuit(mdns->RegisterKey(key, 2, HandleSuccessCallback));
+    AdvanceTime(5000);
+    VerifyOrQuit(sRegCallbacks[2].mWasCalled);
+
+    sConflictCallback.Reset();
+    SendAddrResponse("keyhost", "fd00::99");
+    AdvanceTime(1);
+
+    VerifyOrQuit(StringMatch(mdns->GetLocalHostName(), "keyhost"));
+    VerifyOrQuit(sConflictCallback.mWasCalled);
+    VerifyOrQuit(StringMatch(sConflictCallback.mName.AsCString(), "keyhost"));
+    VerifyOrQuit(!sConflictCallback.mHasServiceType);
+
+    SuccessOrQuit(mdns->UnregisterKey(key));
+    AdvanceTime(15000);
+
+    Log("- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -");
+    Log("Validate how new names are chosen");
+
+    ValidateRename(*mdns, "host-9", "host-10");
+    ValidateRename(*mdns, "host-0", "host-0-2");
+    ValidateRename(*mdns, "host-", "host--2");
+    ValidateRename(*mdns, "-7", "-7-2");
+    ValidateRename(*mdns, "my.host", "my-2.host");
+    ValidateRename(*mdns, "host-999999999", "host-1000000000");
+
+    VerifyOrQuit(sizeof(kLongName) - 1 == Name::kMaxLabelLength);
+    expectedName.Clear();
+    expectedName.Append("%.61s-2", kLongName);
+    ValidateRename(*mdns, kLongName, expectedName.AsCString());
+
+    // A 62 byte label ending in a two byte UTF-8 character, which
+    // must not be cut apart to make room for the suffix.
+    utf8Name.Append("%.60s\xc3\xa9", kLongName);
+    expectedName.Clear();
+    expectedName.Append("%.60s-2", kLongName);
+    ValidateRename(*mdns, utf8Name.AsCString(), expectedName.AsCString());
+
+    SuccessOrQuit(mdns->SetEnabled(false, kInfraIfIndex));
+    VerifyOrQuit(sHeapAllocatedPtrs.GetLength() <= heapAllocations);
+
+    Log("End of test");
+
+    testFreeInstance(sInstance);
+}
+
+static void HandleLocalHostAddress(const char *aAddress, bool aAdded)
+{
+    // Reports an IPv6 or IPv4 address of the local host as added or
+    // removed.
+
+    Ip6::Address address;
+    Ip4::Address ip4Address;
+
+    if (ip4Address.FromString(aAddress) == kErrorNone)
+    {
+        address.InitAsIp4Mapped(ip4Address);
+    }
+    else
+    {
+        SuccessOrQuit(address.FromString(aAddress));
+    }
+
+    otPlatMdnsHandleHostAddressEvent(sInstance, &address, aAdded, kInfraIfIndex);
+}
+
+static void SendARecordResponse(const char *aHostName, const char *aAddress)
+{
+    // Sends a response from another host with an A record for
+    // `aHostName`.
+
+    Ip4::Address  address;
+    RecordData    record;
+    DnsNameString fullName;
+
+    fullName.Append("%s.local.", aHostName);
+    SuccessOrQuit(address.FromString(aAddress));
+
+    record.mType       = ResourceRecord::kTypeA;
+    record.mData       = address.GetBytes();
+    record.mLength     = sizeof(Ip4::Address);
+    record.mTtl        = 120;
+    record.mCacheFlush = true;
+
+    SendRecordResponse(fullName.AsCString(), 1, &record);
+}
+
+static bool SentAAnnouncementOf(const char *aHostName, const char *aAddress)
+{
+    bool          sent = false;
+    Ip4::Address  address;
+    DnsNameString fullName;
+
+    fullName.Append("%s.local.", aHostName);
+    SuccessOrQuit(address.FromString(aAddress));
+
+    for (const DnsMessage &dnsMsg : sDnsMessages)
+    {
+        if ((dnsMsg.mType == kMulticastResponse) &&
+            dnsMsg.mAnswerRecords.ContainsA(fullName, address, kCacheFlush, kNonZeroTtl, LocalHost::kTtl))
+        {
+            sent = true;
+        }
+    }
+
+    return sent;
+}
+
+static void StartLocalHost(Core &aMdns, const char *aName, const char *aAddress1, const char *aAddress2 = nullptr)
+{
+    // Disables and enables mDNS with local host name `aName` and up to
+    // two addresses, then waits until the local host entry is created
+    // (before its first probe).
+
+    SuccessOrQuit(aMdns.SetEnabled(false, kInfraIfIndex));
+    SuccessOrQuit(aMdns.SetLocalHostName(aName));
+    SuccessOrQuit(aMdns.SetEnabled(true, kInfraIfIndex));
+
+    HandleLocalHostAddress(aAddress1, /* aAdded */ true);
+
+    if (aAddress2 != nullptr)
+    {
+        HandleLocalHostAddress(aAddress2, /* aAdded */ true);
+    }
+
+    sDnsMessages.Clear();
+    AdvanceTime(4);
+}
+
+void TestLocalHostConflictCases(void)
+{
+    static const char kLabel63[] = "a123456789b123456789c123456789d123456789e123456789f123456789xyz";
+
+    Core         *mdns = InitTest();
+    LocalHost     localHost;
+    Core::Host    host;
+    Core::Key     key;
+    Core::Service service;
+    Ip6::Address  hostAddress;
+    Ip6::Address  ownAddress;
+    RecordData    record;
+    DnsNameString longName;
+    DnsNameString expectedName;
+    uint16_t      heapAllocations;
+
+    Log("-------------------------------------------------------------------------------------------");
+    Log("TestLocalHostConflictCases");
+
+    AdvanceTime(1);
+
+    heapAllocations = sHeapAllocatedPtrs.GetLength();
+
+    SuccessOrQuit(ownAddress.FromString("fd00::1"));
+
+    sConflictCallback.Reset();
+    mdns->SetConflictCallback(HandleConflict);
+
+    Log("- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -");
+    Log("Remove the only IPv6 address while probing, validate our own looped back probe is no tiebreak loss");
+
+    StartLocalHost(*mdns, "loop", "fd00::1", "10.0.0.1");
+    HandleLocalHostAddress("fd00::1", /* aAdded */ false);
+    AdvanceTime(5000);
+
+    VerifyOrQuit(CountSentProbesFor("loop") == 3);
+    VerifyOrQuit(SentAAnnouncementOf("loop", "10.0.0.1"));
+    VerifyOrQuit(StringMatch(mdns->GetLocalHostName(), "loop"));
+
+    Log("- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -");
+    Log("Validate our A record sorts before another host's AAAA record, so we lose the tiebreak");
+
+    StartLocalHost(*mdns, "four", "fd00::1", "10.0.0.1");
+    AdvanceTime(250);
+    VerifyOrQuit(CountSentProbesFor("four") == 1);
+
+    record.mType   = ResourceRecord::kTypeAaaa;
+    record.mData   = ownAddress.GetBytes();
+    record.mLength = sizeof(Ip6::Address);
+    record.mTtl    = 120;
+
+    sDnsMessages.Clear();
+    SendProbe("four", &record, 1);
+    AdvanceTime(999);
+    VerifyOrQuit(CountSentProbesFor("four") == 0);
+    AdvanceTime(1);
+    VerifyOrQuit(CountSentProbesFor("four") == 1);
+
+    Log("- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -");
+    Log("Validate A records: our own copy is no conflict, another address makes us probe again");
+
+    StartLocalHost(*mdns, "ipv4", "10.0.0.1");
+    AdvanceTime(5000);
+    VerifyOrQuit(SentAAnnouncementOf("ipv4", "10.0.0.1"));
+
+    sDnsMessages.Clear();
+    SendARecordResponse("ipv4", "10.0.0.1");
+    AdvanceTime(2000);
+    VerifyOrQuit(sDnsMessages.IsEmpty());
+
+    SendARecordResponse("ipv4", "10.0.0.9");
+    AdvanceTime(250);
+    VerifyOrQuit(CountSentProbesFor("ipv4") == 1);
+
+    Log("Nobody answers, validate the local host claims its name again");
+
+    sDnsMessages.Clear();
+    AdvanceTime(5000);
+    VerifyOrQuit(CountSentProbesFor("ipv4") == 2);
+    VerifyOrQuit(SentAAnnouncementOf("ipv4", "10.0.0.1"));
+    VerifyOrQuit(StringMatch(mdns->GetLocalHostName(), "ipv4"));
+
+    Log("- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -");
+    Log("Validate a copy of our own address record while probing again is no conflict");
+
+    StartLocalHost(*mdns, "echo", "fd00::1");
+    AdvanceTime(5000);
+
+    sDnsMessages.Clear();
+    SendAddrResponse("echo", "fd00::99");
+    AdvanceTime(250);
+    VerifyOrQuit(CountSentProbesFor("echo") == 1);
+
+    SendAddrResponse("echo", "fd00::1");
+    sDnsMessages.Clear();
+    AdvanceTime(5000);
+    VerifyOrQuit(StringMatch(mdns->GetLocalHostName(), "echo"));
+    VerifyOrQuit(CountSentProbesFor("echo") == 2);
+
+    SuccessOrQuit(StringCopy(localHost.mName, "echo"));
+    localHost.mIp6Addrs.Clear();
+    SuccessOrQuit(localHost.mIp6Addrs.PushBack(ownAddress));
+    VerifyOrQuit(SentAnnouncementOf(localHost));
+
+    Log("- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -");
+    Log("Validate a new name skips one another host entry uses");
+
+    StartLocalHost(*mdns, "uniq", "fd00::1");
+
+    SuccessOrQuit(hostAddress.FromString("fd00::5"));
+    host.mHostName        = "uniq-2";
+    host.mAddresses       = &hostAddress;
+    host.mAddressesLength = 1;
+    host.mTtl             = 1500;
+
+    sRegCallbacks[3].Reset();
+    SuccessOrQuit(mdns->RegisterHost(host, 3, HandleSuccessCallback));
+    AdvanceTime(250);
+    VerifyOrQuit(CountSentProbesFor("uniq") == 1);
+
+    SendAddrResponse("uniq", "fd00::99");
+    AdvanceTime(1);
+    VerifyOrQuit(StringMatch(mdns->GetLocalHostName(), "uniq-3"));
+
+    SuccessOrQuit(mdns->UnregisterHost(host));
+    AdvanceTime(15000);
+
+    Log("- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -");
+    Log("Validate the renamed name is kept when mDNS is disabled and enabled again");
+
+    SuccessOrQuit(mdns->SetEnabled(false, kInfraIfIndex));
+    SuccessOrQuit(mdns->SetEnabled(true, kInfraIfIndex));
+    VerifyOrQuit(StringMatch(mdns->GetLocalHostName(), "uniq-3"));
+
+    Log("- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -");
+    Log("Validate a host registered under the local host name is not renamed");
+
+    StartLocalHost(*mdns, "shared", "fd00::1");
+
+    host.mHostName = "shared";
+    sRegCallbacks[3].Reset();
+    SuccessOrQuit(mdns->RegisterHost(host, 3, HandleSuccessCallback));
+    AdvanceTime(5000);
+    VerifyOrQuit(sRegCallbacks[3].mWasCalled);
+
+    sConflictCallback.Reset();
+    SendAddrResponse("shared", "fd00::99");
+    AdvanceTime(1);
+
+    VerifyOrQuit(StringMatch(mdns->GetLocalHostName(), "shared"));
+    VerifyOrQuit(sConflictCallback.mWasCalled);
+    VerifyOrQuit(StringMatch(sConflictCallback.mName.AsCString(), "shared"));
+
+    sDnsMessages.Clear();
+    SuccessOrQuit(mdns->UnregisterHost(host));
+    AdvanceTime(15000);
+    VerifyOrQuit(SentAnyResponseRecordFor("shared"));
+
+    Log("- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -");
+    Log("Validate the local host probes again once a KEY record kept it in conflict is removed");
+
+    StartLocalHost(*mdns, "keyed", "fd00::1");
+
+    key.mName          = "keyed";
+    key.mServiceType   = nullptr;
+    key.mKeyData       = kKey1;
+    key.mKeyDataLength = sizeof(kKey1);
+    key.mTtl           = 8000;
+
+    sRegCallbacks[4].Reset();
+    SuccessOrQuit(mdns->RegisterKey(key, 4, HandleCallback));
+    AdvanceTime(250);
+
+    SendAddrResponse("keyed", "fd00::99");
+    AdvanceTime(1);
+    VerifyOrQuit(sRegCallbacks[4].mWasCalled);
+    VerifyOrQuit(sRegCallbacks[4].mError == kErrorDuplicated);
+
+    sDnsMessages.Clear();
+    SuccessOrQuit(mdns->UnregisterKey(key));
+    AdvanceTime(5000);
+
+    VerifyOrQuit(CountSentProbesFor("keyed") == 3);
+    SuccessOrQuit(StringCopy(localHost.mName, "keyed"));
+    VerifyOrQuit(SentAnnouncementOf(localHost));
+
+    Log("- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -");
+    Log("Validate a service naming the local host follows it to its new name");
+
+    StartLocalHost(*mdns, "named", "fd00::1");
+    AdvanceTime(5000);
+
+    service.mHostName            = "named";
+    service.mServiceInstance     = "myservice";
+    service.mServiceType         = "_srv._udp";
+    service.mSubTypeLabels       = nullptr;
+    service.mSubTypeLabelsLength = 0;
+    service.mTxtData             = kTxtData1;
+    service.mTxtDataLength       = sizeof(kTxtData1);
+    service.mPort                = 1234;
+    service.mPriority            = 1;
+    service.mWeight              = 2;
+    service.mTtl                 = 1000;
+
+    sRegCallbacks[5].Reset();
+    SuccessOrQuit(mdns->RegisterService(service, 5, HandleSuccessCallback));
+    AdvanceTime(5000);
+    VerifyOrQuit(sRegCallbacks[5].mWasCalled);
+
+    SendAddrResponse("named", "fd00::99");
+    AdvanceTime(250);
+    SendAddrResponse("named", "fd00::99");
+    sDnsMessages.Clear();
+    AdvanceTime(5000);
+
+    VerifyOrQuit(StringMatch(mdns->GetLocalHostName(), "named-2"));
+    service.mHostName = "named-2";
+    VerifyOrQuit(SentSrvAnnouncementOf(service));
+
+    SuccessOrQuit(mdns->UnregisterService(service));
+    AdvanceTime(15000);
+
+    Log("- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -");
+    Log("Validate a service follows only once the new name is claimed with an address");
+
+    StartLocalHost(*mdns, "unaddressed", "fd00::1");
+    AdvanceTime(5000);
+
+    service.mHostName        = "unaddressed";
+    service.mServiceInstance = "waiting";
+
+    sRegCallbacks[6].Reset();
+    SuccessOrQuit(mdns->RegisterService(service, 6, HandleSuccessCallback));
+    AdvanceTime(5000);
+    VerifyOrQuit(sRegCallbacks[6].mWasCalled);
+
+    SendAddrResponse("unaddressed", "fd00::99");
+    AdvanceTime(250);
+    SendAddrResponse("unaddressed", "fd00::99");
+    VerifyOrQuit(StringMatch(mdns->GetLocalHostName(), "unaddressed-2"));
+
+    // The only address goes while the new name is probed.
+    HandleLocalHostAddress("fd00::1", /* aAdded */ false);
+    sDnsMessages.Clear();
+    AdvanceTime(5000);
+
+    service.mHostName = "unaddressed-2";
+    VerifyOrQuit(!SentSrvAnnouncementOf(service));
+
+    HandleLocalHostAddress("fd00::1", /* aAdded */ true);
+    sDnsMessages.Clear();
+    AdvanceTime(5000);
+
+    VerifyOrQuit(SentSrvAnnouncementOf(service));
+
+    SuccessOrQuit(mdns->UnregisterService(service));
+    AdvanceTime(15000);
+
+    Log("- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -");
+    Log("Validate services registered again, or being removed, while the new name is probed stay put");
+
+    StartLocalHost(*mdns, "moving", "fd00::1");
+    AdvanceTime(5000);
+
+    {
+        static const char *const kInstances[] = {"followed", "elsewhere", "removed", "again"};
+
+        for (uint8_t index = 0; index < GetArrayLength(kInstances); index++)
+        {
+            service.mHostName        = "moving";
+            service.mServiceInstance = kInstances[index];
+            sRegCallbacks[7 + index].Reset();
+            SuccessOrQuit(mdns->RegisterService(service, 7 + index, HandleSuccessCallback));
+        }
+
+        AdvanceTime(5000);
+
+        // Being removed when the local host is renamed.
+        service.mServiceInstance = "removed";
+        SuccessOrQuit(mdns->UnregisterService(service));
+
+        SendAddrResponse("moving", "fd00::99");
+        AdvanceTime(250);
+        SendAddrResponse("moving", "fd00::99");
+        VerifyOrQuit(StringMatch(mdns->GetLocalHostName(), "moving-2"));
+
+        // While the new name is probed: one registered on another host,
+        // one unregistered and registered again, and the removed one
+        // registered again, both naming the old name.
+        service.mServiceInstance = "elsewhere";
+        service.mHostName        = "otherhost";
+        sRegCallbacks[11].Reset();
+        SuccessOrQuit(mdns->RegisterService(service, 11, HandleSuccessCallback));
+
+        service.mServiceInstance = "again";
+        service.mHostName        = "moving";
+        SuccessOrQuit(mdns->UnregisterService(service));
+        sRegCallbacks[12].Reset();
+        SuccessOrQuit(mdns->RegisterService(service, 12, HandleSuccessCallback));
+
+        service.mServiceInstance = "removed";
+        sRegCallbacks[13].Reset();
+        SuccessOrQuit(mdns->RegisterService(service, 13, HandleSuccessCallback));
+
+        sDnsMessages.Clear();
+        AdvanceTime(5000);
+
+        service.mHostName = "moving-2";
+
+        for (const char *instance : kInstances)
+        {
+            service.mServiceInstance = instance;
+            VerifyOrQuit(SentSrvAnnouncementOf(service) == StringMatch(instance, "followed"));
+        }
+
+        for (const char *instance : kInstances)
+        {
+            service.mServiceInstance = instance;
+            SuccessOrQuit(mdns->UnregisterService(service));
+        }
+    }
+
+    AdvanceTime(15000);
+
+    Log("- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -");
+    Log("Validate the conflict count restarts after ten seconds without a conflict");
+
+    StartLocalHost(*mdns, "calm", "fd00::1");
+    AdvanceTime(250);
+
+    for (uint8_t conflict = 1; conflict <= 14; conflict++)
+    {
+        SendAddrResponse(mdns->GetLocalHostName(), "fd00::99");
+        AdvanceTime(1);
+        sDnsMessages.Clear();
+        AdvanceTime(250);
+        VerifyOrQuit(CountSentProbesFor(mdns->GetLocalHostName()) == 1);
+    }
+
+    AdvanceTime(10000);
+    VerifyOrQuit(StringMatch(mdns->GetLocalHostName(), "calm-15"));
+
+    SendAddrResponse("calm-15", "fd00::99");
+    sDnsMessages.Clear();
+    AdvanceTime(250);
+    VerifyOrQuit(CountSentProbesFor("calm-15") == 1);
+
+    Log("- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -");
+    Log("Validate a new name stays within the length limit");
+
+    // A 247 character name, the longest one with ".local." on the wire,
+    // whose first label is too long to make room for "-2".
+    longName.Append("%s.%s.%s.%.55s", kLabel63, kLabel63, kLabel63, kLabel63);
+    VerifyOrQuit(StringLength(longName.AsCString(), Name::kMaxNameSize) == 247);
+    expectedName.Append("%.61s-2.%s.%s.%.55s", kLabel63, kLabel63, kLabel63, kLabel63);
+    ValidateRename(*mdns, longName.AsCString(), expectedName.AsCString());
+
+    // The same length, with a one character first label: only the
+    // first label fits with the suffix.
+    longName.Clear();
+    longName.Append("x.%s.%s.%s.%.53s", kLabel63, kLabel63, kLabel63, kLabel63);
+    VerifyOrQuit(StringLength(longName.AsCString(), Name::kMaxNameSize) == 247);
+    ValidateRename(*mdns, longName.AsCString(), "x-2");
+
+    SuccessOrQuit(mdns->SetEnabled(false, kInfraIfIndex));
+    VerifyOrQuit(sHeapAllocatedPtrs.GetLength() <= heapAllocations);
+
+    Log("End of test");
+
+    testFreeInstance(sInstance);
+}
+
+void TestLocalHostConflictEdges(void)
+{
+    static const char    kLabel63[]  = "a123456789b123456789c123456789d123456789e123456789f123456789xyz";
+    static const uint8_t kNsecData[] = {0xc0, 0x0c, 0x00, 0x04, 0x00, 0x00, 0x00, 0x08};
+
+    Core         *mdns = InitTest();
+    LocalHost     localHost;
+    Core::Key     key;
+    Ip6::Address  ownAddress;
+    Ip6::Address  laterAddress;
+    RecordData    record;
+    uint8_t       longAaaa[sizeof(Ip6::Address) + 4];
+    DnsNameString longName;
+    DnsNameString expectedName;
+    uint16_t      heapAllocations;
+
+    Log("-------------------------------------------------------------------------------------------");
+    Log("TestLocalHostConflictEdges");
+
+    AdvanceTime(1);
+
+    heapAllocations = sHeapAllocatedPtrs.GetLength();
+
+    SuccessOrQuit(ownAddress.FromString("fd00::1"));
+    SuccessOrQuit(laterAddress.FromString("fd00::2"));
+
+    sConflictCallback.Reset();
+    mdns->SetConflictCallback(HandleConflict);
+
+    Log("- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -");
+    Log("Validate a local host without an active address, sending goodbyes, ignores a conflict");
+
+    StartLocalHost(*mdns, "bye", "fd00::1");
+    AdvanceTime(5000);
+
+    HandleLocalHostAddress("fd00::1", /* aAdded */ false);
+    AdvanceTime(10);
+
+    sDnsMessages.Clear();
+    SendAddrResponse("bye", "fd00::99");
+    AdvanceTime(250);
+
+    VerifyOrQuit(CountSentProbesFor("bye") == 0);
+    VerifyOrQuit(StringMatch(mdns->GetLocalHostName(), "bye"));
+    VerifyOrQuit(!sConflictCallback.mWasCalled);
+
+    Log("- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -");
+    Log("Validate a KEY-only entry in conflict under the local host name does not probe once the key goes");
+
+    SuccessOrQuit(mdns->SetEnabled(false, kInfraIfIndex));
+    SuccessOrQuit(mdns->SetLocalHostName("konly"));
+    SuccessOrQuit(mdns->SetEnabled(true, kInfraIfIndex));
+
+    key.mName          = "konly";
+    key.mServiceType   = nullptr;
+    key.mKeyData       = kKey1;
+    key.mKeyDataLength = sizeof(kKey1);
+    key.mTtl           = 8000;
+
+    sRegCallbacks[4].Reset();
+    SuccessOrQuit(mdns->RegisterKey(key, 4, HandleCallback));
+    AdvanceTime(250);
+
+    SendAddrResponse("konly", "fd00::99");
+    AdvanceTime(1);
+    VerifyOrQuit(sRegCallbacks[4].mWasCalled);
+    VerifyOrQuit(sRegCallbacks[4].mError == kErrorDuplicated);
+
+    sDnsMessages.Clear();
+    SuccessOrQuit(mdns->UnregisterKey(key));
+    AdvanceTime(2000);
+    VerifyOrQuit(sDnsMessages.IsEmpty());
+
+    Log("- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -");
+    Log("Validate a KEY entry in conflict whose addresses are being removed does not probe once the key goes");
+
+    StartLocalHost(*mdns, "kbye", "fd00::1");
+
+    key.mName = "kbye";
+    sRegCallbacks[4].Reset();
+    SuccessOrQuit(mdns->RegisterKey(key, 4, HandleCallback));
+    AdvanceTime(250);
+    VerifyOrQuit(CountSentProbesFor("kbye") == 1);
+
+    HandleLocalHostAddress("fd00::1", /* aAdded */ false);
+    AdvanceTime(10);
+
+    SendAddrResponse("kbye", "fd00::99");
+    AdvanceTime(1);
+    VerifyOrQuit(sRegCallbacks[4].mWasCalled);
+
+    sDnsMessages.Clear();
+    SuccessOrQuit(mdns->UnregisterKey(key));
+    AdvanceTime(2000);
+    VerifyOrQuit(CountSentProbesFor("kbye") == 0);
+
+    Log("- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -");
+    Log("Validate a local host without an active address is not held back by a tiebreak");
+
+    StartLocalHost(*mdns, "tbye", "fd00::1");
+    AdvanceTime(250);
+    VerifyOrQuit(CountSentProbesFor("tbye") == 1);
+
+    HandleLocalHostAddress("fd00::1", /* aAdded */ false);
+    AdvanceTime(10);
+
+    record.mType       = ResourceRecord::kTypeAaaa;
+    record.mData       = laterAddress.GetBytes();
+    record.mLength     = sizeof(Ip6::Address);
+    record.mTtl        = 120;
+    record.mCacheFlush = false;
+
+    sDnsMessages.Clear();
+    SendProbe("tbye", &record, 1);
+    AdvanceTime(250);
+    VerifyOrQuit(CountSentProbesFor("tbye") == 1);
+
+    Log("- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -");
+    Log("Validate an NSEC record for the name while probing again is no conflict");
+
+    StartLocalHost(*mdns, "nsec", "fd00::1");
+    AdvanceTime(5000);
+
+    sDnsMessages.Clear();
+    SendAddrResponse("nsec", "fd00::99");
+    AdvanceTime(250);
+    VerifyOrQuit(CountSentProbesFor("nsec") == 1);
+
+    record.mType       = ResourceRecord::kTypeNsec;
+    record.mData       = kNsecData;
+    record.mLength     = sizeof(kNsecData);
+    record.mTtl        = 4500;
+    record.mCacheFlush = true;
+
+    SendRecordResponse("nsec.local.", 1, &record);
+    AdvanceTime(5000);
+    VerifyOrQuit(StringMatch(mdns->GetLocalHostName(), "nsec"));
+
+    Log("- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -");
+    Log("Validate an AAAA record of the wrong length is not taken for our own while probing");
+
+    StartLocalHost(*mdns, "odd", "fd00::1");
+    AdvanceTime(250);
+
+    memcpy(longAaaa, ownAddress.GetBytes(), sizeof(Ip6::Address));
+    memset(longAaaa + sizeof(Ip6::Address), 0, sizeof(longAaaa) - sizeof(Ip6::Address));
+
+    record.mType       = ResourceRecord::kTypeAaaa;
+    record.mData       = longAaaa;
+    record.mLength     = sizeof(longAaaa);
+    record.mTtl        = 120;
+    record.mCacheFlush = true;
+
+    SendRecordResponse("odd.local.", 1, &record);
+    AdvanceTime(1);
+    VerifyOrQuit(StringMatch(mdns->GetLocalHostName(), "odd-2"));
+
+    Log("- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -");
+    Log("Validate a removed address is no longer taken for our own");
+
+    StartLocalHost(*mdns, "gone", "fd00::1", "10.0.0.1");
+    AdvanceTime(5000);
+
+    HandleLocalHostAddress("fd00::1", /* aAdded */ false);
+    AdvanceTime(10);
+
+    sDnsMessages.Clear();
+    SendAddrResponse("gone", "fd00::1");
+    AdvanceTime(250);
+    VerifyOrQuit(CountSentProbesFor("gone") == 1);
+
+    Log("- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -");
+    Log("Validate a lost tiebreak keeps the rate limit's later probe time");
+
+    RestartWithLocalHost(*mdns, localHost, "slow", "fd00::1");
+
+    for (uint8_t conflict = 1; conflict <= 15; conflict++)
+    {
+        SendAddrResponse(mdns->GetLocalHostName(), "fd00::99");
+        AdvanceTime(1);
+        sDnsMessages.Clear();
+
+        if (conflict < 15)
+        {
+            AdvanceTime(250);
+        }
+    }
+
+    VerifyOrQuit(StringMatch(mdns->GetLocalHostName(), "slow-16"));
+
+    record.mType   = ResourceRecord::kTypeAaaa;
+    record.mData   = laterAddress.GetBytes();
+    record.mLength = sizeof(Ip6::Address);
+    record.mTtl    = 120;
+
+    SendProbe("slow-16", &record, 1);
+    AdvanceTime(4997);
+    VerifyOrQuit(CountSentProbesFor("slow-16") == 0);
+    AdvanceTime(2);
+    VerifyOrQuit(CountSentProbesFor("slow-16") == 1);
+
+    Log("- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -");
+    Log("Validate the first label keeps its first character when the rest of the name is long");
+
+    // "ab" and 245 more characters: the suffix fits only without the
+    // other labels, so they are dropped rather than the first label.
+    longName.Append("ab.%s.%s.%s.%.52s", kLabel63, kLabel63, kLabel63, kLabel63);
+    VerifyOrQuit(StringLength(longName.AsCString(), Name::kMaxNameSize) == 247);
+    ValidateRename(*mdns, longName.AsCString(), "ab-2");
+    ValidateRename(*mdns, "ab-2", "ab-3");
+
+    longName.Clear();
+    longName.Append("\xc3\xa9.%s.%s.%s.%.52s", kLabel63, kLabel63, kLabel63, kLabel63);
+    VerifyOrQuit(StringLength(longName.AsCString(), Name::kMaxNameSize) == 247);
+    ValidateRename(*mdns, longName.AsCString(), "\xc3\xa9-2");
+
+    // "abc" and 243 more characters: the other labels fit once the
+    // first label is shortened by one character.
+    longName.Clear();
+    longName.Append("abc.%s.%s.%s.%.50s", kLabel63, kLabel63, kLabel63, kLabel63);
+    VerifyOrQuit(StringLength(longName.AsCString(), Name::kMaxNameSize) == 246);
+    expectedName.Append("ab-2.%s.%s.%s.%.50s", kLabel63, kLabel63, kLabel63, kLabel63);
+    ValidateRename(*mdns, longName.AsCString(), expectedName.AsCString());
+
+    SuccessOrQuit(mdns->SetEnabled(false, kInfraIfIndex));
+    VerifyOrQuit(sHeapAllocatedPtrs.GetLength() <= heapAllocations);
+
+    Log("End of test");
+
+    testFreeInstance(sInstance);
+}
+
+#endif // OPENTHREAD_CONFIG_MULTICAST_DNS_LOCAL_HOST_AUTO_RENAME_ENABLE
+
+//---------------------------------------------------------------------------------------------------------------------
+
 void TestBrowser(void)
 {
     Core                 *mdns = InitTest();
@@ -9676,6 +10889,11 @@ int main(void)
     ot::Dns::Multicast::TestTxMessageSizeLimit();
     ot::Dns::Multicast::TestHostConflict();
     ot::Dns::Multicast::TestServiceConflict();
+#if OPENTHREAD_CONFIG_MULTICAST_DNS_LOCAL_HOST_AUTO_RENAME_ENABLE
+    ot::Dns::Multicast::TestLocalHostConflict();
+    ot::Dns::Multicast::TestLocalHostConflictCases();
+    ot::Dns::Multicast::TestLocalHostConflictEdges();
+#endif
 
     ot::Dns::Multicast::TestBrowser();
     ot::Dns::Multicast::TestBrowserMalformedPtrName();
