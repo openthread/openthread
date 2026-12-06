@@ -214,6 +214,23 @@ template <typename UintType> UintType AddSafely(UintType aFirstValue, UintType a
 }
 
 /**
+ * Calculates the absolute difference between two unsigned integers.
+ *
+ * @tparam UintType   The value type (MUST be `uint8_t`, `uint16_t`, `uint32_t`, or `uint64_t`).
+ *
+ * @param[in] aFirst   The first value.
+ * @param[in] aSecond  The second value.
+ *
+ * @returns The absolute difference `|aFirst - aSecond|`.
+ */
+template <typename UintType> inline constexpr UintType AbsDiff(UintType aFirst, UintType aSecond)
+{
+    static_assert(TypeTraits::IsUint<UintType>::kValue, "UintType must be an unsigned int (8, 16, 32, or 64 bit len)");
+
+    return (aFirst > aSecond) ? static_cast<UintType>(aFirst - aSecond) : static_cast<UintType>(aSecond - aFirst);
+}
+
+/**
  * This template function checks whether a given value is in a given closed range [min, max].
  *
  * Uses `operator<=` to compare the values. The behavior is undefined if the value of @p aMin is greater than @p aMax.
