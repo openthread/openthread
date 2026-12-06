@@ -198,6 +198,18 @@ exit:
     return error;
 }
 
+bool SlotGrid::IsSlotGridAlignedWith(const SlotGrid &aOther) const
+{
+    bool aligned = false;
+
+    VerifyOrExit(mSlotDuration == aOther.mSlotDuration);
+
+    aligned = ((AbsDiff(mStartTime, aOther.mStartTime) % GetSlotDurationInUsec()) == 0);
+
+exit:
+    return aligned;
+}
+
 void SlotGrid::DetermineSlot(SlotMode aMode, Radio::Time64 aTime, uint16_t aPeriod, SlotInfo &aSlotInfo) const
 {
     // Determines the slot within the time-slot grid relative to `aTime` for a
@@ -386,9 +398,9 @@ RadioAvailability::CompareResult RadioAvailability::Compare(const RadioAvailabil
 
     VerifyOrExit(mSlotDuration == aOther.mSlotDuration, result = kMismatchSlotDuration);
     VerifyOrExit(mBitLength == aOther.mBitLength, result = kMismatchPeriod);
+    VerifyOrExit(IsSlotGridAlignedWith(aOther), result = kMismatchAlignment);
 
     DetermineSlot(kSlotContaining, aOther.mStartTime, mBitLength, slotInfo);
-    VerifyOrExit(slotInfo.mWindow.GetDuration() == GetSlotDurationInUsec(), result = kMismatchAlignment);
 
     for (uint8_t i = 0; i < mBitLength; i++)
     {

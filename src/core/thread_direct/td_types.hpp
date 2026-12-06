@@ -372,6 +372,19 @@ public:
      */
     Error SyncToSlotBoundary(Radio::Time64 aSlotBoundary, uint32_t aMaxDrift);
 
+    /**
+     * Indicates whether this slot grid is aligned with another `SlotGrid`.
+     *
+     * Two slot grids are aligned if they have the same `SlotDuration` and the difference between their start times
+     * is an exact multiple of the slot duration.
+     *
+     * @param[in] aOther  The other `SlotGrid` to check alignment against.
+     *
+     * @retval TRUE   If the two slot grids have the same slot duration and aligned slot boundaries.
+     * @retval FALSE  If the two slot grids have different slot durations or unaligned slot boundaries.
+     */
+    bool IsSlotGridAlignedWith(const SlotGrid &aOther) const;
+
 protected:
     enum SlotMode : uint8_t // Used in `DetermineSlot()`.
     {

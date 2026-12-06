@@ -804,6 +804,91 @@ void TestSlotGridSyncToSlotBoundary(void)
     printf("TestSlotGridSyncToSlotBoundary() passed\n");
 }
 
+void TestSlotGridIsAlignedWith(void)
+{
+    static const SlotDuration kSlotDurs[]    = {kSlotDuration625Usec, kSlotDuration1250Usec};
+    static const uint8_t      kBitmapA[]     = {0xaa};
+    static const uint8_t      kBitmapB[]     = {0x0f, 0xf0};
+    static const uint64_t     kBaseStartTime = 500000;
+    static const uint64_t     kFwdShifts[]   = {1, 5, 1000};
+    static const uint64_t     kBwdShifts[]   = {1, 5, 100};
+
+    for (SlotDuration slotDuration : kSlotDurs)
+    {
+        uint64_t          slotDur      = SlotDurationToUsec(slotDuration);
+        const uint64_t    badOffsets[] = {1, slotDur / 2, slotDur - 1, 3 * slotDur + 1, 5 * slotDur - 1};
+        RadioAvailability ramA;
+        RadioAvailability ramB;
+        ListenSchedule    slw;
+
+        SuccessOrQuit(ramA.Init(kBaseStartTime, slotDuration, 8, kBitmapA));
+
+        // Same start time and slot duration (including across different subclasses and different bitmaps/periods).
+        SuccessOrQuit(ramB.Init(kBaseStartTime, slotDuration, 16, kBitmapB));
+        SuccessOrQuit(slw.Init(kBaseStartTime, slotDuration, 20, 3, 2, 1));
+        VerifyOrQuit(ramA.IsSlotGridAlignedWith(ramA));
+        VerifyOrQuit(ramA.IsSlotGridAlignedWith(ramB));
+        VerifyOrQuit(ramB.IsSlotGridAlignedWith(ramA));
+        VerifyOrQuit(ramA.IsSlotGridAlignedWith(slw));
+        VerifyOrQuit(slw.IsSlotGridAlignedWith(ramA));
+
+        // Aligned forward shifts.
+        for (uint64_t shift : kFwdShifts)
+        {
+            SuccessOrQuit(slw.Init(kBaseStartTime + shift * slotDur, slotDuration, 10, 0, 1, 0));
+            VerifyOrQuit(ramA.IsSlotGridAlignedWith(slw));
+            VerifyOrQuit(slw.IsSlotGridAlignedWith(ramA));
+        }
+
+        // Aligned backward shifts.
+        for (uint64_t shift : kBwdShifts)
+        {
+            SuccessOrQuit(slw.Init(kBaseStartTime - shift * slotDur, slotDuration, 10, 0, 1, 0));
+            VerifyOrQuit(ramA.IsSlotGridAlignedWith(slw));
+            VerifyOrQuit(slw.IsSlotGridAlignedWith(ramA));
+        }
+
+        // Unaligned forward and backward offsets.
+        for (uint64_t offset : badOffsets)
+        {
+            SuccessOrQuit(slw.Init(kBaseStartTime + offset, slotDuration, 10, 0, 1, 0));
+            VerifyOrQuit(!ramA.IsSlotGridAlignedWith(slw));
+            VerifyOrQuit(!slw.IsSlotGridAlignedWith(ramA));
+
+            SuccessOrQuit(slw.Init(kBaseStartTime - offset, slotDuration, 10, 0, 1, 0));
+            VerifyOrQuit(!ramA.IsSlotGridAlignedWith(slw));
+            VerifyOrQuit(!slw.IsSlotGridAlignedWith(ramA));
+        }
+
+        // Start time at 0 with a large aligned offset.
+        SuccessOrQuit(ramB.Init(0, slotDuration, 8, kBitmapA));
+        SuccessOrQuit(slw.Init(1000000 * slotDur, slotDuration, 10, 0, 1, 0));
+        VerifyOrQuit(ramB.IsSlotGridAlignedWith(slw));
+        VerifyOrQuit(slw.IsSlotGridAlignedWith(ramB));
+
+        SuccessOrQuit(slw.Init(1000000 * slotDur + 1, slotDuration, 10, 0, 1, 0));
+        VerifyOrQuit(!ramB.IsSlotGridAlignedWith(slw));
+        VerifyOrQuit(!slw.IsSlotGridAlignedWith(ramB));
+    }
+
+    // Different slot durations must never be considered aligned (even with identical start times or 1250 us shift).
+    {
+        RadioAvailability ram625;
+        ListenSchedule    slw1250;
+
+        SuccessOrQuit(ram625.Init(kBaseStartTime, kSlotDuration625Usec, 8, kBitmapA));
+        SuccessOrQuit(slw1250.Init(kBaseStartTime, kSlotDuration1250Usec, 10, 0, 1, 0));
+        VerifyOrQuit(!ram625.IsSlotGridAlignedWith(slw1250));
+        VerifyOrQuit(!slw1250.IsSlotGridAlignedWith(ram625));
+
+        SuccessOrQuit(slw1250.Init(kBaseStartTime + 1250, kSlotDuration1250Usec, 10, 0, 1, 0));
+        VerifyOrQuit(!ram625.IsSlotGridAlignedWith(slw1250));
+        VerifyOrQuit(!slw1250.IsSlotGridAlignedWith(ram625));
+    }
+
+    printf("TestSlotGridIsAlignedWith() passed\n");
+}
+
 static Error               sRadioAvailabilityError = kErrorNotImplemented;
 static Radio::Availability sRadioAvailability;
 
@@ -2416,6 +2501,7 @@ int main(void)
     ot::ThreadDirect::TestRadioAvailabilityCompare();
     ot::ThreadDirect::TestRadioAvailabilityRebaseStartTime();
     ot::ThreadDirect::TestSlotGridSyncToSlotBoundary();
+    ot::ThreadDirect::TestSlotGridIsAlignedWith();
     ot::ThreadDirect::TestLocalRadioAvailability();
     ot::ThreadDirect::TestListenScheduleInit();
     ot::ThreadDirect::TestListenScheduleFindNextListenWindow();
