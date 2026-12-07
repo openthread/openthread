@@ -31,6 +31,8 @@
 #include <errno.h>
 #include <string.h>
 
+#include <vector>
+
 #include "common/code_utils.hpp"
 #include "lib/pcapng/pcapng.hpp"
 
@@ -44,22 +46,26 @@ PcapngWriter::PcapngWriter(void)
 
 PcapngWriter::~PcapngWriter(void) { Close(); }
 
-otError PcapngWriter::Open(const char *aFilename)
+otError PcapngWriter::Open(const char *aFilename, const char *aInterfaceName)
 {
-    uint8_t         block[Pcapng::Encoder::kSectionHeaderBlockSize + Pcapng::Encoder::kInterfaceDescriptionBlockSize];
-    Pcapng::Encoder encoder(block, sizeof(block));
-    otError         error = OT_ERROR_NONE;
+    std::vector<uint8_t> block(Pcapng::Encoder::kSectionHeaderBlockSize +
+                               Pcapng::GetInterfaceDescriptionBlockSize(static_cast<uint32_t>(strlen(aInterfaceName))));
+    Pcapng::Encoder      encoder(block.data(), static_cast<uint32_t>(block.size()));
+    otError              error = OT_ERROR_NONE;
 
     Close();
 
     VerifyOrExit(aFilename != nullptr, error = OT_ERROR_INVALID_ARGS);
 
+    // Encode the headers first, so that an invalid interface name fails before the FIFO is opened (which blocks
+    // until a reader opens it).
+    SuccessOrExit(error = encoder.AppendSectionHeader());
+    SuccessOrExit(error = encoder.AppendInterfaceDescription(Pcapng::kLinkTypeIeee802154Tap, aInterfaceName));
+
     mFile = IsStdout(aFilename) ? stdout : fopen(aFilename, "wb");
     VerifyOrExit(mFile != nullptr, error = OT_ERROR_FAILED);
 
-    SuccessOrExit(error = encoder.AppendSectionHeader());
-    SuccessOrExit(error = encoder.AppendInterfaceDescription(Pcapng::kLinkTypeIeee802154Tap));
-    error = Write(block, encoder.GetLength());
+    error = Write(block.data(), encoder.GetLength());
 
 exit:
     if (error != OT_ERROR_NONE)

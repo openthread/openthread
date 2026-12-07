@@ -7,6 +7,7 @@
 Key features:
 
 - **Radio URL transports**: Captures from OpenThread Radio URLs (such as `spinel+hdlc+uart://`, `spinel+hdlc+forkpty://`, or `spinel+hdlc+unix://`).
+- **Multiple interfaces**: Lists USB serial devices and user-configured interfaces, so Wireshark and `tshark` can capture from several RCPs (e.g. on different channels) at the same time.
 - **PCAPNG `IEEE802_15_4_TAP` output**: Writes captured frames with channel, 16-bit FCS, microsecond timestamps, and optional RSSI/LQI metadata (`LINKTYPE_IEEE802_15_4_TAP`).
 - **Syslog diagnostics**: Logs warnings and errors to syslog by default, with optional debug logging (`--debug` / `OT_LOG_LEVEL_DEBG`).
 
@@ -65,19 +66,56 @@ Once installed, launch Wireshark (or restart it if it was already open).
 
 On the Wireshark welcome screen under the **Capture** section, you will see:
 
+- **OpenThread Sniffer (/dev/ttyACM0 - nRF52840 OpenThread Device)** (`spinel_uart_ttyACM0`): One interface per USB serial device (`/dev/ttyACM*` and `/dev/ttyUSB*` on Linux, `/dev/cu.usbmodem*` and `/dev/cu.usbserial*` on macOS). On Linux, the USB product name is shown when available. Devices are only listed, they are not opened until a capture starts.
+- **OpenThread Sniffer (sim_rcp_1)** (`sim_rcp_1`): One interface per entry of the [interfaces config file](#4-interfaces-config-file).
 - **OpenThread Sniffer over Radio URL...** (`spinel_radio_url`): Select this to connect to a custom Radio URL (such as a serial dongle or simulated RCP process).
+
+Select several interfaces to capture from several RCPs at the same time. Wireshark runs one `ot-extcap` process per interface and merges the captures. `ot-extcap` records the interface name in the capture, so Wireshark shows which interface captured each frame.
 
 ### 2. Configuring Capture Options
 
 Click the **gear icon** ⚙️ next to the OpenThread interface to open the configuration dialog:
 
 - **Channel**: Select the IEEE 802.15.4 wireless channel to sniff (range: `11` to `26`, default: `11`).
-- **Radio URL**: Enter the connection string (e.g., `spinel+hdlc+forkpty:///path/to/ot-rcp?forkpty-arg=1` or `spinel+hdlc+uart:///dev/ttyUSB0?uart-baudrate=460800`).
+- **Radio URL** (`spinel_radio_url` only): Enter the connection string (e.g., `spinel+hdlc+forkpty:///path/to/ot-rcp?forkpty-arg=1` or `spinel+hdlc+uart:///dev/ttyUSB0?uart-baudrate=460800`).
+- **Baudrate** and **Hardware Flow Control** (USB serial devices only): The UART baudrate (default: `460800`) and whether to use RTS/CTS flow control.
 - **Verbose Debugging**: Check this box to enable OpenThread debug-level logging (`OT_LOG_LEVEL_DEBG`) and driver diagnostics to syslog (viewable via `journalctl -t ot-extcap` or `/var/log/syslog` on Linux, or `log stream --debug --predicate 'process == "ot-extcap"'` on macOS).
 
 ### 3. Starting Capture
 
 Click **Start** or double-click the interface name in Wireshark. `ot-extcap` will initialize the RCP in promiscuous mode, set the specified channel, and begin streaming enriched IEEE 802.15.4 frames directly into your Wireshark live capture window.
+
+### 4. Interfaces Config File
+
+The interfaces config file defines named interfaces, each with its own Radio URL. Use it for RCPs that are not USB serial devices (such as simulated RCPs, `spinel+hdlc+unix://` or `spinel+spi://`), or to give a USB device a stable name (e.g. with a `/dev/serial/by-id/` path).
+
+`ot-extcap` reads the first of the following that is set:
+
+1. `$OT_EXTCAP_CONFIG`
+2. `$XDG_CONFIG_HOME/ot-extcap/interfaces.conf`
+3. `$HOME/.config/ot-extcap/interfaces.conf`
+
+Each line is `<name> <radio-url>`, separated by whitespace. The name may only contain letters, digits, `_` and `-`. Empty lines and lines starting with `#` are ignored. Malformed lines and names that are already used are skipped, with a warning in syslog. Wireshark preference names ignore case and treat `-` as `_`, so names that only differ in these are considered the same.
+
+```text
+# <name> <radio-url>
+nrf52840_a spinel+hdlc+uart:///dev/serial/by-id/usb-Nordic_Semiconductor_nRF52840_A-if00?uart-baudrate=460800
+sim_rcp_1 spinel+hdlc+forkpty:///path/to/ot-rcp?forkpty-arg=1
+```
+
+---
+
+## tshark Usage
+
+Wireshark preferences of the form `extcap.<interface>.<option>` configure each interface, where `<interface>` is the interface name in lowercase with `-` replaced by `_` (e.g. `extcap.spinel_uart_ttyacm0.channel` for `spinel_uart_ttyACM0`), and `<option>` is the option without `--` and `-` (e.g. `radiourl` for `--radio-url`). For example, to capture from two RCPs on channels 11 and 15 into a single file:
+
+```bash
+tshark -i sim_rcp_1 -o extcap.sim_rcp_1.channel:11 \
+    -i sim_rcp_2 -o extcap.sim_rcp_2.channel:15 \
+    -w capture.pcapng
+```
+
+Each frame records the interface it was captured on (`frame.interface_name`) and its channel (`wpan-tap.ch_num`).
 
 ---
 
@@ -117,6 +155,9 @@ You can also test the extcap tool directly from the terminal:
 
 # View configuration arguments for the custom Radio URL interface
 ./build/extcap/ot-extcap --extcap-config --extcap-interface spinel_radio_url
+
+# Capture from a USB serial device without Wireshark
+./build/extcap/ot-extcap --extcap-interface spinel_uart_ttyACM0 --baudrate 115200 --channel 15 --fifo capture.pcapng
 ```
 
 ---
@@ -135,3 +176,5 @@ You can also test the extcap tool directly from the terminal:
 >
 > - On Linux, add your user to the `dialout` (or `uucp`) group: `sudo usermod -aG dialout $USER` (requires logout/login to take effect).
 > - Do not attempt to run Wireshark as root or set `setuid` on the `ot-extcap` binary.
+>
+> Radio URLs in the [interfaces config file](#4-interfaces-config-file) are trusted in the same way, so keep the file writable only by you.

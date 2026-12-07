@@ -52,18 +52,34 @@ add_subdirectory(${OPENTHREAD_DIR} ${CMAKE_CURRENT_BINARY_DIR}/openthread EXCLUD
 
 add_executable(ot-extcap
     extcap.cpp
+    interfaces.cpp
     pcapng.cpp
 )
 
-# CMAKE_CXX_STANDARD and OT_CFLAGS are scoped to the OpenThread sub-project directory, so apply them explicitly.
-set_target_properties(ot-extcap PROPERTIES
-    CXX_STANDARD 11
-    CXX_STANDARD_REQUIRED ON
-    CXX_EXTENSIONS OFF
+# Unit tests of the interface discovery. They do not need an RCP.
+add_executable(ot-extcap-test-interfaces
+    interfaces.cpp
+    tests/test_interfaces.cpp
 )
 
+# CMAKE_CXX_STANDARD and OT_CFLAGS are scoped to the OpenThread sub-project directory, so apply them explicitly.
 get_directory_property(OT_CFLAGS DIRECTORY "${OPENTHREAD_DIR}" DEFINITION OT_CFLAGS)
-target_compile_options(ot-extcap PRIVATE ${OT_CFLAGS})
+
+foreach(target ot-extcap ot-extcap-test-interfaces)
+    set_target_properties(${target} PROPERTIES
+        CXX_STANDARD 11
+        CXX_STANDARD_REQUIRED ON
+        CXX_EXTENSIONS OFF
+    )
+    target_compile_options(${target} PRIVATE ${OT_CFLAGS})
+endforeach()
+
+target_include_directories(ot-extcap-test-interfaces PRIVATE
+    ${PROJECT_SOURCE_DIR}
+    ${OPENTHREAD_DIR}/include
+    ${OPENTHREAD_DIR}/src/include
+    ${OPENTHREAD_DIR}/tests/unit
+)
 
 target_include_directories(ot-extcap PRIVATE
     ${OPENTHREAD_DIR}/include

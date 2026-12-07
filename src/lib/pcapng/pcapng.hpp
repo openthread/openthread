@@ -94,6 +94,22 @@ constexpr uint32_t GetEnhancedPacketBlockSize(uint32_t aPacketLength)
 }
 
 /**
+ * Returns the size of an Interface Description Block with a name of a given length.
+ *
+ * @param[in] aNameLength  The interface name length in bytes, or 0 if the block has no name.
+ *
+ * @returns The size of the Interface Description Block in bytes.
+ */
+constexpr uint32_t GetInterfaceDescriptionBlockSize(uint32_t aNameLength)
+{
+    // Block type, block total length, link type and reserved, snap length, the `if_name` option (type and length,
+    // and the name padded to 32 bits) followed by the end of options, and the trailing block total length.
+    return 4 * sizeof(uint32_t) +
+           ((aNameLength == 0) ? 0 : sizeof(uint32_t) + ((aNameLength + 3) & ~3u) + sizeof(uint32_t)) +
+           sizeof(uint32_t);
+}
+
+/**
  * Encodes PCAPNG blocks into a caller-provided buffer.
  *
  * The encoder performs no I/O. Each `Append*()` method either appends a complete block to the buffer, or leaves the
@@ -106,8 +122,9 @@ class Encoder
 public:
     static constexpr uint32_t kSnapLength = 65535; ///< Maximum packet length (snap length) of every interface.
 
-    static constexpr uint32_t kSectionHeaderBlockSize        = 28; ///< Size of a Section Header Block.
-    static constexpr uint32_t kInterfaceDescriptionBlockSize = 20; ///< Size of an Interface Description Block.
+    static constexpr uint32_t kSectionHeaderBlockSize        = 28;     ///< Size of a Section Header Block.
+    static constexpr uint32_t kInterfaceDescriptionBlockSize = 20;     ///< Size of an Interface Description Block.
+    static constexpr uint16_t kMaxInterfaceNameLength        = 0xffff; ///< Maximum length of an interface name.
 
     static constexpr uint16_t kEthernetHeaderSize = 14; ///< Size of an Ethernet II header.
 
@@ -157,12 +174,18 @@ public:
      *
      * Interfaces are numbered in the order of their Interface Description Blocks within a section, starting at 0.
      *
-     * @param[in] aLinkType  The link type of the interface.
+     * The block is `kInterfaceDescriptionBlockSize` bytes without a name, or `GetInterfaceDescriptionBlockSize()`
+     * bytes with a name. Wireshark shows the name as the interface of each packet (`frame.interface_name`), e.g. to
+     * tell apart the interfaces of a capture merged from several sources.
      *
-     * @retval OT_ERROR_NONE     Successfully appended the block.
-     * @retval OT_ERROR_NO_BUFS  Insufficient buffer space.
+     * @param[in] aLinkType  The link type of the interface.
+     * @param[in] aName      The interface name (`if_name` option), or `nullptr` or an empty string for no name.
+     *
+     * @retval OT_ERROR_NONE          Successfully appended the block.
+     * @retval OT_ERROR_INVALID_ARGS  @p aName is longer than `kMaxInterfaceNameLength`.
+     * @retval OT_ERROR_NO_BUFS       Insufficient buffer space.
      */
-    otError AppendInterfaceDescription(LinkType aLinkType);
+    otError AppendInterfaceDescription(LinkType aLinkType, const char *aName = nullptr);
 
     /**
      * Appends an Enhanced Packet Block carrying an IEEE 802.15.4 frame for a `kLinkTypeIeee802154Tap` interface.
@@ -209,6 +232,7 @@ public:
 
 private:
     uint8_t *BeginEnhancedPacket(uint32_t aInterfaceId, uint64_t aTimeUs, uint32_t aPacketLength);
+    void     PutPadding(uint8_t *&aCursor) const;
     void     EndBlock(uint8_t *aCursor);
 
     uint8_t *mBuffer;

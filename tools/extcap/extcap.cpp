@@ -31,6 +31,7 @@
 #include <string>
 
 // C Standard Library headers
+#include <ctype.h>
 #include <errno.h>
 #include <getopt.h>
 #include <signal.h>
@@ -55,6 +56,7 @@
 #include <openthread/platform/toolchain.h>
 
 // Local headers
+#include "interfaces.hpp"
 #include "pcapng.hpp"
 #include "common/code_utils.hpp"
 
@@ -196,16 +198,29 @@ exit:
     return;
 }
 
-// The only interface, which is also the default when `--extcap-interface` is not given.
-constexpr char kRadioUrlInterface[] = "spinel_radio_url";
+// The default baudrate of `HdlcInterface`.
+constexpr uint32_t kDefaultBaudrate   = 460800;
+constexpr uint32_t kSerialBaudrates[] = {115200, 230400, kDefaultBaudrate, 921600, 1000000};
 
-void ListInterfaces(void)
+// Capture options that specify how to reach the RCP. Which ones are used depends on the interface type.
+struct RadioOptions
+{
+    const char *mRadioUrl    = nullptr;
+    uint32_t    mBaudrate    = kDefaultBaudrate;
+    bool        mFlowControl = false;
+};
+
+void ListInterfaces(const InterfaceList &aInterfaces)
 {
     printf("extcap {version=1.0.0}{display=OpenThread Sniffer}{help=https://openthread.io}\n");
-    printf("interface {value=%s}{display=OpenThread Sniffer over Radio URL...}\n", kRadioUrlInterface);
+
+    for (const Interface &interface : aInterfaces)
+    {
+        printf("interface {value=%s}{display=%s}\n", interface.mValue.c_str(), interface.mDisplay.c_str());
+    }
 }
 
-void ListConfig(const char *aInterface)
+void ListConfig(const Interface &aInterface)
 {
     printf("arg {number=0}{call=--channel}{display=Channel}{tooltip=IEEE 802.15.4 "
            "channel}{type=selector}{required=true}{default=11}\n");
@@ -220,37 +235,60 @@ void ListConfig(const char *aInterface)
     printf("arg {number=1}{call=--debug}{display=Verbose Debugging}{tooltip=Enable verbose debug "
            "logging}{type=boolflag}{default=false}\n");
 
-    // If the special custom generic interface is selected, dynamically expose the free-form text input
-    if (strcmp(aInterface, kRadioUrlInterface) == 0)
+    switch (aInterface.mType)
     {
+    case Interface::kTypeRadioUrl:
         printf("arg {number=2}{call=--radio-url}{display=Radio URL}{tooltip=Enter full Radio URL, e.g. "
                "spinel+hdlc+forkpty://[path_to_rcp] or spinel+hdlc+uart://[port]}{type=string}{required=true}\n");
+        break;
+
+    case Interface::kTypeSerial:
+        printf("arg {number=2}{call=--baudrate}{display=Baudrate}{tooltip=UART baudrate in bps}{type=selector}"
+               "{default=%lu}\n",
+               static_cast<unsigned long>(kDefaultBaudrate));
+        for (uint32_t baudrate : kSerialBaudrates)
+        {
+            printf("value {arg=2}{value=%lu}{display=%lu}{default=%s}\n", static_cast<unsigned long>(baudrate),
+                   static_cast<unsigned long>(baudrate), (baudrate == kDefaultBaudrate ? "true" : "false"));
+        }
+        printf("arg {number=3}{call=--flow-control}{display=Hardware Flow Control}{tooltip=Enable RTS/CTS hardware "
+               "flow control (uart-flow-control)}{type=boolflag}{default=false}\n");
+        break;
+
+    case Interface::kTypeConfigured:
+        // The transport and its parameters are part of the configured Radio URL.
+        break;
     }
 }
 
 void ListDlts(void) { printf("dlt {number=283}{name=IEEE802_15_4_TAP}{display=IEEE 802.15.4 TAP}\n"); }
 
-std::string ResolveInterfaceToRadioUrl(const char *aInterface, const char *aRadioUrl)
+std::string ResolveRadioUrl(const Interface &aInterface, const RadioOptions &aRadioOptions)
 {
-    std::string resolvedUrl;
+    std::string radioUrl;
 
-    if (strcmp(aInterface, kRadioUrlInterface) == 0)
+    switch (aInterface.mType)
     {
-        VerifyOrExit(aRadioUrl != nullptr && aRadioUrl[0] != '\0',
-                     { LogAndPrint("Error: Radio URL must be provided for custom interface"); });
+    case Interface::kTypeRadioUrl:
+        VerifyOrExit(aRadioOptions.mRadioUrl != nullptr && aRadioOptions.mRadioUrl[0] != '\0',
+                     LogAndPrint("Error: Radio URL must be provided for custom interface"));
+        radioUrl = aRadioOptions.mRadioUrl;
+        break;
 
-        resolvedUrl = aRadioUrl;
-    }
-    else
-    {
-        LogAndPrint("Error: Unknown interface '%s'", aInterface);
+    case Interface::kTypeSerial:
+        radioUrl = MakeSerialRadioUrl(aInterface.mTarget, aRadioOptions.mBaudrate, aRadioOptions.mFlowControl);
+        break;
+
+    case Interface::kTypeConfigured:
+        radioUrl = aInterface.mTarget;
+        break;
     }
 
 exit:
-    return resolvedUrl;
+    return radioUrl;
 }
 
-int RunCapture(const char *aInterface, const char *aFifo, uint8_t aChannel, const char *aRadioUrl)
+int RunCapture(const Interface &aInterface, const char *aFifo, uint8_t aChannel, const RadioOptions &aRadioOptions)
 {
     int              rval     = EXIT_FAILURE;
     otError          error    = OT_ERROR_NONE;
@@ -274,12 +312,12 @@ int RunCapture(const char *aInterface, const char *aFifo, uint8_t aChannel, cons
     signal(SIGPIPE, SIG_IGN);
 
     // 1. Resolve the interface value to a full Radio URL
-    radioUrl = ResolveInterfaceToRadioUrl(aInterface, aRadioUrl);
+    radioUrl = ResolveRadioUrl(aInterface, aRadioOptions);
     VerifyOrExit(!radioUrl.empty());
 
     // 2. Open PCAPNG Writer (blocks until a reader, e.g. Wireshark, opens the FIFO)
     Log("Opening output: %s", aFifo);
-    VerifyOrExit(sPcapngWriter.Open(aFifo) == OT_ERROR_NONE,
+    VerifyOrExit(sPcapngWriter.Open(aFifo, aInterface.mValue.c_str()) == OT_ERROR_NONE,
                  LogAndPrint("Failed to open output for writing: %s: %s", aFifo, strerror(errno)));
 
     // 3. Initialize OpenThread POSIX Platform
@@ -368,8 +406,11 @@ void PrintHelp(void)
     printf("  ot-extcap [options]\n\n");
     printf("Examples:\n");
     printf("  ot-extcap --radio-url <url> --channel 15 --fifo capture.pcapng\n");
-    printf("  ot-extcap --radio-url <url> --channel 15 --fifo - | tshark -i -\n\n");
+    printf("  ot-extcap --radio-url <url> --channel 15 --fifo - | tshark -i -\n");
+    printf("  ot-extcap --extcap-interface spinel_uart_ttyACM0 --channel 15 --fifo capture.pcapng\n\n");
     printf("Options:\n");
+    printf("  --baudrate <bps>                UART baudrate for serial interfaces (default: %lu)\n",
+           static_cast<unsigned long>(kDefaultBaudrate));
     printf("  --capture                       Start live packet capture (implied by --fifo)\n");
     printf("  --channel <ch>                  IEEE 802.15.4 channel to capture (range: 11-26, default: 11)\n");
     printf("  --debug                         Enable verbose debug logging to syslog (LOG_DEBUG)\n");
@@ -380,8 +421,16 @@ void PrintHelp(void)
     printf("  --extcap-interfaces             List available OpenThread sniffer interfaces\n");
     printf("  --extcap-version <version>      Specify the Wireshark version string\n");
     printf("  --fifo <path>                   Write captured PCAPNG packets to a FIFO or file, or - for stdout\n");
+    printf("  --flow-control                  Enable hardware flow control for serial interfaces\n");
     printf("  -h, --help                      Display this help message\n");
-    printf("  --radio-url <url>               Specify the Radio URL for generic custom interface\n");
+    printf("  --radio-url <url>               Specify the Radio URL for generic custom interface\n\n");
+    printf("Interfaces:\n");
+    printf("  %-31s Captures from the Radio URL given by --radio-url\n", kRadioUrlInterface);
+    printf("  %-31s Captures from a USB serial device (e.g. /dev/ttyACM0)\n", "spinel_uart_<device>");
+    printf("  %-31s Captures from the Radio URL configured for <name> in the interfaces config file\n", "<name>");
+    printf("\n");
+    printf("The interfaces config file is $OT_EXTCAP_CONFIG, $XDG_CONFIG_HOME/ot-extcap/interfaces.conf or\n");
+    printf("~/.config/ot-extcap/interfaces.conf. Each line is '<name> <radio-url>'.\n");
 }
 
 } // namespace
@@ -408,7 +457,8 @@ int main(int argc, char *argv[])
     {
         kOptHelp = 'h',
 
-        kOptCapture = 256,
+        kOptBaudrate = 256,
+        kOptCapture,
         kOptChannel,
         kOptDebug,
         kOptExtcapConfig,
@@ -417,10 +467,12 @@ int main(int argc, char *argv[])
         kOptExtcapInterfaces,
         kOptExtcapVersion,
         kOptFifo,
+        kOptFlowControl,
         kOptRadioUrl,
     };
 
     static const struct option sLongOptions[] = {
+        {"baudrate", required_argument, nullptr, kOptBaudrate},
         {"capture", no_argument, nullptr, kOptCapture},
         {"channel", required_argument, nullptr, kOptChannel},
         {"debug", no_argument, nullptr, kOptDebug},
@@ -430,25 +482,41 @@ int main(int argc, char *argv[])
         {"extcap-interfaces", no_argument, nullptr, kOptExtcapInterfaces},
         {"extcap-version", required_argument, nullptr, kOptExtcapVersion},
         {"fifo", required_argument, nullptr, kOptFifo},
+        {"flow-control", no_argument, nullptr, kOptFlowControl},
         {"help", no_argument, nullptr, kOptHelp},
         {"radio-url", required_argument, nullptr, kOptRadioUrl},
         {nullptr, 0, nullptr, 0},
     };
 
-    bool        optInterfaces = false;
-    bool        optConfig     = false;
-    bool        optDlts       = false;
-    bool        optCapture    = false;
-    bool        optHelp       = false;
-    const char *optInterface  = kRadioUrlInterface;
-    const char *optFifo       = nullptr;
-    const char *optRadioUrl   = nullptr;
-    uint8_t     optChannel    = OT_RADIO_2P4GHZ_OQPSK_CHANNEL_MIN;
+    bool             optInterfaces = false;
+    bool             optConfig     = false;
+    bool             optDlts       = false;
+    bool             optCapture    = false;
+    bool             optHelp       = false;
+    const char      *optInterface  = kRadioUrlInterface;
+    const char      *optFifo       = nullptr;
+    uint8_t          optChannel    = OT_RADIO_2P4GHZ_OQPSK_CHANNEL_MIN;
+    RadioOptions     radioOptions;
+    InterfaceList    interfaces;
+    const Interface *interface = nullptr;
 
     for (int c; (c = getopt_long(argc, argv, "h", sLongOptions, nullptr)) != -1;)
     {
         switch (c)
         {
+        case kOptBaudrate:
+        {
+            char              *endPtr = nullptr;
+            unsigned long long val    = strtoull(optarg, &endPtr, 10);
+
+            if (!isdigit(static_cast<unsigned char>(optarg[0])) || *endPtr != '\0' || val == 0 || val > UINT32_MAX)
+            {
+                fprintf(stderr, "Invalid baudrate %s. Baudrate must be a positive integer.\n", optarg);
+                exit(EXIT_FAILURE);
+            }
+            radioOptions.mBaudrate = static_cast<uint32_t>(val);
+            break;
+        }
         case kOptCapture:
             optCapture = true;
             break;
@@ -500,11 +568,14 @@ int main(int argc, char *argv[])
         case kOptFifo:
             optFifo = optarg;
             break;
+        case kOptFlowControl:
+            radioOptions.mFlowControl = true;
+            break;
         case kOptHelp:
             optHelp = true;
             break;
         case kOptRadioUrl:
-            optRadioUrl = optarg;
+            radioOptions.mRadioUrl = optarg;
             break;
         default:
             fprintf(stderr, "Invalid option\n");
@@ -515,9 +586,10 @@ int main(int argc, char *argv[])
     InitLogging();
 
     Log("Command line options parsed. Interfaces=%d, Config=%d, Dlts=%d, Capture=%d, Interface='%s', "
-        "Fifo='%s', Channel=%d, RadioUrl='%s', Debug=%d",
+        "Fifo='%s', Channel=%d, RadioUrl='%s', Baudrate=%lu, FlowControl=%d, Debug=%d",
         optInterfaces, optConfig, optDlts, optCapture, optInterface, optFifo ? optFifo : "", optChannel,
-        optRadioUrl ? optRadioUrl : "", sDebugEnabled);
+        radioOptions.mRadioUrl ? radioOptions.mRadioUrl : "", static_cast<unsigned long>(radioOptions.mBaudrate),
+        radioOptions.mFlowControl, sDebugEnabled);
 
     if (optHelp || argc == 1)
     {
@@ -525,19 +597,30 @@ int main(int argc, char *argv[])
     }
     else if (optInterfaces)
     {
-        ListInterfaces();
+        ListInterfaces(DiscoverInterfaces());
     }
-    else if (optConfig)
+    else if (optConfig || optDlts || optCapture || optFifo != nullptr)
     {
-        ListConfig(optInterface);
-    }
-    else if (optDlts)
-    {
-        ListDlts();
-    }
-    else if (optCapture || optFifo != nullptr)
-    {
-        rval = RunCapture(optInterface, optFifo, optChannel, optRadioUrl);
+        interfaces = DiscoverInterfaces();
+        interface  = FindInterface(interfaces, optInterface);
+
+        if (interface == nullptr)
+        {
+            LogAndPrint("Error: Unknown interface '%s'", optInterface);
+            rval = EXIT_FAILURE;
+        }
+        else if (optConfig)
+        {
+            ListConfig(*interface);
+        }
+        else if (optDlts)
+        {
+            ListDlts();
+        }
+        else
+        {
+            rval = RunCapture(*interface, optFifo, optChannel, radioOptions);
+        }
     }
     else
     {
