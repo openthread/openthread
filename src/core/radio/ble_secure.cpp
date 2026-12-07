@@ -52,14 +52,21 @@ BleSecure::BleSecure(Instance &aInstance)
     , MeshCoP::Tls::Extension(mTls)
     , mTls(aInstance, kNoLinkSecurity, *this)
     , mTlvMode(false)
-    , mReceivedMessage(nullptr)
-    , mSendMessage(nullptr)
     , mTransmitTask(aInstance)
     , mBleState(kStopped)
     , mIsBleAdvRequested(false)
     , mTlsConnected(false)
     , mMtuSize(kInitialMtuSize)
 {
+}
+
+BleSecure::~BleSecure(void)
+{
+    mTls.SetConnectCallback(nullptr, nullptr);
+    mTls.SetReceiveCallback(nullptr, nullptr);
+    mTls.Close();
+    mTransmitQueue.DequeueAndFreeAll();
+    mTransmitTask.Unpost();
 }
 
 Error BleSecure::Start(ConnectCallback aConnectHandler, ReceiveCallback aReceiveHandler, bool aTlvMode, void *aContext)
@@ -144,10 +151,8 @@ void BleSecure::Stop(void)
     mConnectCallback.Clear();
     mReceiveCallback.Clear();
 
-    FreeMessage(mReceivedMessage);
-    mReceivedMessage = nullptr;
-    FreeMessage(mSendMessage);
-    mSendMessage = nullptr;
+    mReceivedMessage.Free();
+    mSendMessage.Free();
 
 exit:
     return;
@@ -299,7 +304,7 @@ Error BleSecure::Send(uint8_t *aBuf, uint16_t aLength)
     VerifyOrExit(IsConnected(), error = kErrorInvalidState);
     if (mSendMessage == nullptr)
     {
-        mSendMessage = Get<MessagePool>().Allocate(Message::kTypeBle);
+        mSendMessage.Reset(Get<MessagePool>().Allocate(Message::kTypeBle));
         VerifyOrExit(mSendMessage != nullptr, error = kErrorNoBufs);
     }
     SuccessOrExit(error = mSendMessage->AppendBytes(aBuf, aLength));
@@ -351,9 +356,9 @@ exit:
 
 Error BleSecure::Flush(void)
 {
-    Error        error   = kErrorNone;
-    ot::Message *message = nullptr;
-    uint16_t     length;
+    Error                 error = kErrorNone;
+    OwnedPtr<ot::Message> message;
+    uint16_t              length;
 
     VerifyOrExit(mSendMessage != nullptr);
     VerifyOrExit(IsConnected(), error = kErrorInvalidState);
@@ -362,7 +367,8 @@ Error BleSecure::Flush(void)
     // Split send buffer in chunks which can later be processed by mTls.Send(..)
     while (length > kTlsDataMaxSize)
     {
-        VerifyOrExit((message = Get<MessagePool>().Allocate(Message::kTypeBle, 0)) != nullptr, error = kErrorNoBufs);
+        message.Reset(Get<MessagePool>().Allocate(Message::kTypeBle, 0));
+        VerifyOrExit(message != nullptr, error = kErrorNoBufs);
         SuccessOrExit(error = message->AppendBytesFromMessage(*mSendMessage, 0, kTlsDataMaxSize));
 
         // We accept an expensive copy operation in favor of optimal buffer usage for long messages
@@ -371,38 +377,27 @@ Error BleSecure::Flush(void)
 
         // Should never fail since we are decreasing the length of the message
         IgnoreError(mSendMessage->SetLength(length));
-        mTransmitQueue.Enqueue(*message);
+        mTransmitQueue.Enqueue(*message.Release());
         mTransmitTask.Post();
-        message = nullptr;
     }
 
     VerifyOrExit(length != 0, error = kErrorNone);
-    mTransmitQueue.Enqueue(*mSendMessage);
+    mTransmitQueue.Enqueue(*mSendMessage.Release());
     mTransmitTask.Post();
-    mSendMessage = nullptr;
 
 exit:
-    FreeMessage(message);
-
-    if (mSendMessage != nullptr)
-    {
-        mSendMessage->Free();
-        mSendMessage = nullptr;
-    }
-
+    mSendMessage.Free();
     return error;
 }
 
 void BleSecure::HandleBleReceive(uint8_t *aBuf, uint16_t aLength)
 {
-    ot::Message     *message = nullptr;
-    Ip6::MessageInfo messageInfo;
-    Error            error = kErrorNone;
+    OwnedPtr<ot::Message> message;
+    Ip6::MessageInfo      messageInfo;
+    Error                 error = kErrorNone;
 
-    if ((message = Get<MessagePool>().Allocate(Message::kTypeBle, 0)) == nullptr)
-    {
-        ExitNow(error = kErrorNoBufs);
-    }
+    message.Reset(Get<MessagePool>().Allocate(Message::kTypeBle, 0));
+    VerifyOrExit(message != nullptr, error = kErrorNoBufs);
     SuccessOrExit(error = message->AppendBytes(aBuf, aLength));
 
     // Cannot call Receive(..) directly because Setup(..) and mState are private
@@ -411,7 +406,6 @@ void BleSecure::HandleBleReceive(uint8_t *aBuf, uint16_t aLength)
 exit:
     // if BLE packets go missing, the TLS layer will catch the damaged records - so we just warn here.
     LogWarnOnError(error, "HandleBleReceive");
-    FreeMessage(message);
 }
 
 void BleSecure::HandleBleConnected(uint16_t aConnectionId)
@@ -469,7 +463,7 @@ void BleSecure::HandleTlsConnectEvent(MeshCoP::Tls::ConnectEvent aEvent)
 
         if (mReceivedMessage == nullptr)
         {
-            mReceivedMessage = Get<MessagePool>().Allocate(Message::kTypeBle);
+            mReceivedMessage.Reset(Get<MessagePool>().Allocate(Message::kTypeBle));
         }
 
         if (mReceivedMessage == nullptr)
@@ -493,10 +487,8 @@ void BleSecure::HandleTlsConnectEvent(MeshCoP::Tls::ConnectEvent aEvent)
     }
     else /* any kDisconnected... event */
     {
-        FreeMessage(mReceivedMessage);
-        mReceivedMessage = nullptr;
-        FreeMessage(mSendMessage);
-        mSendMessage = nullptr;
+        mReceivedMessage.Free();
+        mSendMessage.Free();
         Get<MeshCoP::TcatAgent>().Disconnected();
 
         Disconnect(); // invoke callback and close BLE link (if not already closed).
@@ -524,7 +516,7 @@ void BleSecure::HandleTlsReceive(uint8_t *aBuf, uint16_t aLength)
     if (!mTlvMode)
     {
         SuccessOrExit(error = mReceivedMessage->AppendBytes(aBuf, aLength));
-        mReceiveCallback.InvokeIfSet(&GetInstance(), mReceivedMessage, 0, OT_TCAT_APPLICATION_PROTOCOL_NONE);
+        mReceiveCallback.InvokeIfSet(&GetInstance(), mReceivedMessage.Get(), 0, OT_TCAT_APPLICATION_PROTOCOL_NONE);
         IgnoreError(mReceivedMessage->SetLength(0));
         ExitNow();
     }
@@ -586,7 +578,7 @@ void BleSecure::HandleTlsReceive(uint8_t *aBuf, uint16_t aLength)
 
             if (mSendMessage == nullptr)
             {
-                mSendMessage = Get<MessagePool>().Allocate(Message::kTypeBle);
+                mSendMessage.Reset(Get<MessagePool>().Allocate(Message::kTypeBle));
                 VerifyOrExit(mSendMessage != nullptr, error = kErrorNoBufs);
             }
 
@@ -621,7 +613,7 @@ void BleSecure::HandleTlsReceive(uint8_t *aBuf, uint16_t aLength)
             // If the TCAT agent is not connected - do callback using
             // the TLV's value as the message
             mReceivedMessage->SetOffset(static_cast<uint16_t>(offset));
-            mReceiveCallback.InvokeIfSet(&GetInstance(), mReceivedMessage, static_cast<int32_t>(offset),
+            mReceiveCallback.InvokeIfSet(&GetInstance(), mReceivedMessage.Get(), static_cast<int32_t>(offset),
                                          OT_TCAT_APPLICATION_PROTOCOL_NONE);
         }
 
@@ -648,31 +640,36 @@ exit:
 
 void BleSecure::HandleTransmit(void)
 {
-    Error        error   = kErrorNone;
-    ot::Message *message = mTransmitQueue.GetHead();
+    Error                 error = kErrorNone;
+    ot::Message          *head  = mTransmitQueue.GetHead();
+    OwnedPtr<ot::Message> message;
 
-#if OT_SHOULD_LOG_AT(OT_LOG_LEVEL_DEBG)
+#if OT_SHOULD_LOG_AT(OT_LOG_LEVEL_DEBG) && OPENTHREAD_CONFIG_LOG_PKT_DUMP
     uint16_t len;
     uint8_t  buf[kTlsDataMaxSize];
 #endif
 
-    VerifyOrExit(message != nullptr);
-    mTransmitQueue.Dequeue(*message);
+    VerifyOrExit(head != nullptr);
+    mTransmitQueue.Dequeue(*head);
+    message.Reset(head);
 
     if (mTransmitQueue.GetHead() != nullptr)
     {
         mTransmitTask.Post();
     }
 
-    SuccessOrExit(error = mTls.Send(*message));
-
-#if OT_SHOULD_LOG_AT(OT_LOG_LEVEL_DEBG)
+#if OT_SHOULD_LOG_AT(OT_LOG_LEVEL_DEBG) && OPENTHREAD_CONFIG_LOG_PKT_DUMP
     len = message->ReadBytes(message->GetOffset(), buf, sizeof(buf));
+#endif
+
+    SuccessOrExit(error = mTls.Send(*message));
+    message.Release();
+
+#if OT_SHOULD_LOG_AT(OT_LOG_LEVEL_DEBG) && OPENTHREAD_CONFIG_LOG_PKT_DUMP
     DumpDebg("Tx", buf, len);
 #endif
 
 exit:
-    FreeMessageOnError(message, error);
     LogWarnOnError(error, "transmit");
 }
 
