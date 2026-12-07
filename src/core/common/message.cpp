@@ -231,7 +231,7 @@ Error Message::ResizeMessage(uint16_t aLength)
     Error    error     = kErrorNone;
     Buffer  *curBuffer = this;
     Buffer  *lastBuffer;
-    uint16_t curLength = kHeadBufferDataSize;
+    uint32_t curLength = kHeadBufferDataSize;
 
     while (curLength < aLength)
     {
@@ -296,9 +296,9 @@ exit:
     return error;
 }
 
-uint8_t Message::GetBufferCount(void) const
+uint16_t Message::GetBufferCount(void) const
 {
-    uint8_t rval = 1;
+    uint16_t rval = 1;
 
     for (const Buffer *curBuffer = GetNextBuffer(); curBuffer; curBuffer = curBuffer->GetNextBuffer())
     {
@@ -426,6 +426,14 @@ Error Message::PrependBytes(const void *aBuf, uint16_t aLength)
 {
     Error   error     = kErrorNone;
     Buffer *newBuffer = nullptr;
+
+    if (aLength > GetReserved())
+    {
+        uint32_t numBuffers = DivideAndRoundUp<uint32_t>(aLength - GetReserved(), kBufferDataSize);
+        uint32_t newSize    = static_cast<uint32_t>(GetReserved()) + GetLength() + numBuffers * kBufferDataSize;
+
+        VerifyOrExit(newSize <= NumericLimits<uint16_t>::kMax, error = kErrorNoBufs);
+    }
 
     while (aLength > GetReserved())
     {
