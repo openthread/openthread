@@ -120,9 +120,9 @@ void PingSender::Stop(void)
 
 void PingSender::SendPing(void)
 {
-    TimeMilli        now     = TimerMilli::GetNow();
-    Message         *message = nullptr;
-    Ip6::MessageInfo messageInfo;
+    TimeMilli         now = TimerMilli::GetNow();
+    OwnedPtr<Message> message;
+    Ip6::MessageInfo  messageInfo;
 
     messageInfo.SetSockAddr(mConfig.GetSource());
     messageInfo.SetPeerAddr(mConfig.GetDestination());
@@ -130,7 +130,7 @@ void PingSender::SendPing(void)
     messageInfo.mAllowZeroHopLimit = mConfig.mAllowZeroHopLimit;
     messageInfo.mMulticastLoop     = mConfig.mMulticastLoop;
 
-    message = Get<Ip6::Icmp>().NewMessage();
+    message.Reset(Get<Ip6::Icmp>().NewMessage());
     VerifyOrExit(message != nullptr);
 
     message->SetLoopbackToHostAllowed(true);
@@ -144,16 +144,14 @@ void PingSender::SendPing(void)
 
     mTargetEchoSequence = Get<Ip6::Icmp>().GetEchoSequence();
     SuccessOrExit(Get<Ip6::Icmp>().SendEchoRequest(*message, messageInfo, mIdentifier));
+    message.Release();
     mStatistics.mSentCount++;
 
 #if OPENTHREAD_CONFIG_OTNS_ENABLE
     Get<Utils::Otns>().EmitPingRequest(mConfig.GetDestination(), mConfig.mSize, now.GetValue(), mConfig.mHopLimit);
 #endif
 
-    message = nullptr;
-
 exit:
-    FreeMessage(message);
     mConfig.mCount--;
 
     if (mConfig.mCount > 0)
