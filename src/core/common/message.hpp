@@ -1735,8 +1735,7 @@ private:
     class OT_GSL_POINTER Chunk : public Data<kWithUint16Length>
     {
     public:
-        // Note: `GetBytes() const OT_LIFETIME_BOUND` is inherited from `Data<kWithUint16Length>`.
-        const Buffer *GetBuffer(void) const OT_LIFETIME_BOUND { return mBuffer; }
+        const Buffer *GetBuffer(void) const { return mBuffer; }
         void          SetBuffer(const Buffer *aBuffer) { mBuffer = aBuffer; }
 
     private:
@@ -1746,7 +1745,7 @@ private:
     class OT_GSL_POINTER MutableChunk : public Chunk
     {
     public:
-        uint8_t *GetBytes(void) OT_LIFETIME_BOUND { return AsNonConst(Chunk::GetBytes()); }
+        uint8_t *GetBytes(void) { return AsNonConst(Chunk::GetBytes()); }
     };
 
     void GetFirstChunk(uint16_t aOffset, uint16_t &aLength, Chunk &aChunk) const;

@@ -158,7 +158,7 @@ public:
      *
      * @returns A pointer to the data bytes buffer (can be `nullptr` if `Data` is cleared).
      */
-    const uint8_t *GetBytes(void) const OT_LIFETIME_BOUND { return mBuffer; }
+    const uint8_t *GetBytes(void) const { return mBuffer; }
 
     /**
      * Returns the data length.
@@ -313,14 +313,14 @@ public:
      *
      * @returns A pointer to the data bytes buffer (can be `nullptr` if `Data` is empty or uninitialized).
      */
-    uint8_t *GetBytes(void) OT_LIFETIME_BOUND { return AsNonConst(Base::GetBytes()); }
+    uint8_t *GetBytes(void) { return AsNonConst(Base::GetBytes()); }
 
     /**
      * Returns a pointer to the data bytes buffer.
      *
      * @returns A pointer to the data bytes buffer (can be `nullptr` if `Data` is empty or uninitialized).
      */
-    const uint8_t *GetBytes(void) const OT_LIFETIME_BOUND { return Base::GetBytes(); }
+    const uint8_t *GetBytes(void) const { return Base::GetBytes(); }
 
     /**
      * Clears all the bytes (sets them to zero) in the buffer pointed by the `MutableData`.

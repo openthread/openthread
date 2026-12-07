@@ -48,7 +48,7 @@ namespace ot {
  *
  * @tparam Type  The pointer type.
  */
-template <class Type> class OT_GSL_POINTER Ptr
+template <class Type> class Ptr
 {
 public:
     /**

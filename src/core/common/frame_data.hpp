@@ -130,7 +130,7 @@ public:
      * @returns A pointer to the object in the `FrameData` buffer and skips over it, or `nullptr` if not enough bytes
      *          remain to read the entire object.
      */
-    template <typename ObjectType> const ObjectType *Read(void) OT_LIFETIME_BOUND
+    template <typename ObjectType> const ObjectType *Read(void)
     {
         static_assert(!TypeTraits::IsPointer<ObjectType>::kValue, "ObjectType must not be a pointer");
 
@@ -158,7 +158,7 @@ public:
     Error RemoveFooter(uint16_t aLength);
 
 private:
-    const void *ReadLength(uint16_t aLength) OT_LIFETIME_BOUND;
+    const void *ReadLength(uint16_t aLength);
 };
 
 } // namespace ot
