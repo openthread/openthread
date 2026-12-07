@@ -56,6 +56,9 @@ SubMac::SubMac(Instance &aInstance)
 #if OT_CONFIG_MAC_TARGET_TIME_RX_ENABLE
     , mListenScheduler(aInstance)
 #endif
+#if OT_CONFIG_MAC_SCHEDULED_TX_ENABLE
+    , mScheduledTransmitter(aInstance)
+#endif
     , mTimer(aInstance)
 #if OPENTHREAD_CONFIG_MAC_CSL_RECEIVER_ENABLE
     , mCslReceiver(aInstance)
@@ -97,6 +100,10 @@ void SubMac::Init(void)
     mActiveTimedRx.Clear();
     mPendingTimedRx.Clear();
     mListenScheduler.Stop();
+#endif
+
+#if OT_CONFIG_MAC_SCHEDULED_TX_ENABLE
+    mScheduledTransmitter.Reset();
 #endif
 
 #if OPENTHREAD_CONFIG_MAC_CSL_RECEIVER_ENABLE
@@ -269,6 +276,10 @@ Error SubMac::Disable(void)
     mActiveTimedRx.Clear();
     mPendingTimedRx.Clear();
     mListenScheduler.Stop();
+#endif
+
+#if OT_CONFIG_MAC_SCHEDULED_TX_ENABLE
+    mScheduledTransmitter.Reset();
 #endif
 
     ResumePanIdFiltering();
@@ -761,8 +772,12 @@ exit:
 
 void SubMac::HandleScheduledTxDone(RxFrame *aAckFrame, Error aError)
 {
+#if OT_CONFIG_MAC_SCHEDULED_TX_ENABLE
+    mScheduledTransmitter.HandleTxDone(aAckFrame, aError);
+#else
     OT_UNUSED_VARIABLE(aAckFrame);
     OT_UNUSED_VARIABLE(aError);
+#endif
 }
 
 #if OPENTHREAD_CONFIG_MAC_HEADER_IE_SUPPORT && OPENTHREAD_CONFIG_MAC_SOFTWARE_RETX_SECURITY_ENABLE
@@ -1562,6 +1577,189 @@ exit:
 }
 
 #endif // OT_CONFIG_MAC_TARGET_TIME_RX_ENABLE
+
+#if OT_CONFIG_MAC_SCHEDULED_TX_ENABLE
+
+//---------------------------------------------------------------------------------------------------------------------
+// ScheduledTransmitter
+
+bool SubMac::ScheduledTransmitter::Request::operator==(const Request &aOther) const
+{
+    return (mTxTime == aOther.mTxTime) && (mPrepareCallback == aOther.mPrepareCallback) &&
+           (mTxDoneCallback == aOther.mTxDoneCallback) && (mContext == aOther.mContext);
+}
+
+SubMac::ScheduledTransmitter::ScheduledTransmitter(Instance &aInstance)
+    : InstanceLocator(aInstance)
+    , mState(kIdle)
+{
+}
+
+void SubMac::ScheduledTransmitter::Reset(void)
+{
+    mState = kIdle;
+    mRequest.Clear();
+}
+
+void SubMac::ScheduledTransmitter::Schedule(const Request &aRequest)
+{
+    VerifyOrExit(Get<SubMac>().IsEnabled());
+    VerifyOrExit(Get<SubMac>().RadioSupports(kCapScheduledTx));
+
+    if (!aRequest.IsSpecified())
+    {
+        Cancel();
+        ExitNow();
+    }
+
+    if (IsActive())
+    {
+        VerifyOrExit(aRequest != mRequest);
+    }
+
+    switch (mState)
+    {
+    case kIdle:
+        break;
+
+    case kScheduled:
+        if (Get<Radio::Radio>().CancelScheduledTx() == kErrorNone)
+        {
+            break;
+        }
+
+        OT_FALL_THROUGH;
+
+    case kCanceling:
+    case kCancelingAndPending:
+        mState   = kCancelingAndPending;
+        mRequest = aRequest;
+        ExitNow();
+    }
+
+    mState = kIdle;
+    mRequest.Clear();
+    PrepareAndSchedule(aRequest);
+
+exit:
+    return;
+}
+
+void SubMac::ScheduledTransmitter::Cancel(void)
+{
+    switch (mState)
+    {
+    case kIdle:
+    case kCanceling:
+        break;
+
+    case kScheduled:
+        mState = (Get<Radio::Radio>().CancelScheduledTx() == kErrorNone) ? kIdle : kCanceling;
+        mRequest.Clear();
+        break;
+
+    case kCancelingAndPending:
+        mState = kCanceling;
+        mRequest.Clear();
+        break;
+    }
+}
+
+void SubMac::ScheduledTransmitter::PrepareAndSchedule(const Request &aRequest)
+{
+    Error    error;
+    TxFrame *txFrame;
+
+    VerifyOrExit(Get<SubMac>().IsEnabled());
+    VerifyOrExit(Get<SubMac>().RadioSupports(kCapScheduledTx));
+#if OPENTHREAD_CONFIG_MAC_FILTER_ENABLE
+    VerifyOrExit(!Get<SubMac>().IsRadioFilterEnabled());
+#endif
+
+    VerifyOrExit(aRequest.IsSpecified());
+
+    txFrame = &Get<Radio::Radio>().GetScheduledTxFrame();
+
+    txFrame->SetLength(0);
+    txFrame->SetChannel(0);
+    txFrame->ClearAesKey();
+    txFrame->SetTimestamp(aRequest.mTxTime);
+    txFrame->SetIsARetransmission(false);
+    txFrame->SetIsSecurityProcessed(false);
+    txFrame->SetIsHeaderUpdated(false);
+    txFrame->SetCsmaCaEnabled(true);
+    txFrame->SetMaxCsmaBackoffs(0);
+    txFrame->SetMaxFrameRetries(0);
+    txFrame->ClearTargetTxTime();
+    txFrame->SetTxPower(Radio::kInvalidPower);
+    txFrame->SetCslIePresent(false);
+#if OPENTHREAD_CONFIG_TIME_SYNC_ENABLE
+    txFrame->SetTimeIeOffset(0);
+#endif
+#if OPENTHREAD_CONFIG_MULTI_RADIO
+    txFrame->SetRadioType(Radio::kTypeIeee802154);
+#endif
+
+    SuccessOrExit(aRequest.mPrepareCallback(aRequest.mTxTime, *txFrame, aRequest.mContext));
+
+    mState   = kScheduled;
+    mRequest = aRequest;
+
+    error = Get<Radio::Radio>().ScheduleTx(aRequest.mTxTime);
+    LogWarnOnError(error, "Radio::ScheduleTx()");
+
+    if (error != kErrorNone)
+    {
+        Reset();
+    }
+
+exit:
+    return;
+}
+
+void SubMac::ScheduledTransmitter::HandleTxDone(RxFrame *aAckFrame, Error aError)
+{
+    State    prevState;
+    Request  request;
+    TxFrame *txFrame;
+
+    VerifyOrExit(mState != kIdle);
+
+    txFrame = &Get<Radio::Radio>().GetScheduledTxFrame();
+
+    if ((aError == kErrorNone) || (aError == kErrorNoAck))
+    {
+        Get<SubMac>().mPcapCallback.InvokeIfSet(txFrame, /* aIsTx */ true);
+    }
+
+    prevState = mState;
+    request   = mRequest;
+    mState    = kIdle;
+    mRequest.Clear();
+
+    switch (prevState)
+    {
+    case kIdle:
+    case kCanceling:
+        break;
+
+    case kScheduled:
+        if (request.mTxDoneCallback != nullptr)
+        {
+            request.mTxDoneCallback(*txFrame, aAckFrame, aError, request.mContext);
+        }
+        break;
+
+    case kCancelingAndPending:
+        PrepareAndSchedule(request);
+        break;
+    }
+
+exit:
+    return;
+}
+
+#endif // OT_CONFIG_MAC_SCHEDULED_TX_ENABLE
 
 } // namespace Mac
 } // namespace ot
