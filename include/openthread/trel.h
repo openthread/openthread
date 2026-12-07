@@ -186,7 +186,7 @@ void otTrelResetCounters(otInstance *aInstance);
  *
  * @param[in]  aInstance  A pointer to an OpenThread instance.
  *
- * @returns UDP port of the TREL interface.
+ * @returns UDP port of the TREL interface, zero if the interface is disabled.
  */
 uint16_t otTrelGetUdpPort(otInstance *aInstance);
 
