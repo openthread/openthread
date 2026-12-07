@@ -335,7 +335,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        clang_ver: ["17", "18", "19"]
+        clang_ver: ["17", "18", "19", "23"]
         target: [simulation-1.1, simulation-1.4, posix, posix-daemon]
     env:
       CC: clang-${{ matrix.clang_ver }}
@@ -356,8 +356,17 @@ jobs:
         env:
           CLANG_VER: ${{ matrix.clang_ver }}
         run: |
+          if (( CLANG_VER >= 20 )); then
+            sudo install -d -m 0755 /etc/apt/keyrings
+            curl --proto '=https' --tlsv1.2 -fsSL --retry 3 --connect-timeout 10 --max-time 30 https://apt.llvm.org/llvm-snapshot.gpg.key \
+              | sudo gpg --batch --yes --dearmor -o /etc/apt/keyrings/apt-llvm-org.gpg
+            codename="$(. /etc/os-release && echo "${VERSION_CODENAME}")"
+            echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/apt-llvm-org.gpg] https://apt.llvm.org/${codename}/ llvm-toolchain-${codename}-${CLANG_VER} main" \
+              | sudo tee "/etc/apt/sources.list.d/llvm-${CLANG_VER}.list" >/dev/null
+          fi
           sudo apt-get update
-          sudo apt-get --no-install-recommends install -y "clang-${CLANG_VER}" "libclang-rt-${CLANG_VER}-dev" ninja-build libreadline-dev libncurses-dev
+          sudo DEBIAN_FRONTEND=noninteractive apt-get --no-install-recommends install -y \
+            "clang-${CLANG_VER}" "libclang-rt-${CLANG_VER}-dev" ninja-build libreadline-dev libncurses-dev
       - name: Build
         run: |
           case ${{ matrix.target }} in
