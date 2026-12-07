@@ -183,10 +183,10 @@ exit:
 
 Error Notifier::SendServerDataNotification(uint16_t aOldRloc16, const NetworkData *aNetworkData)
 {
-    Error          error = kErrorNone;
-    Coap::Message *message;
+    Error                   error = kErrorNone;
+    OwnedPtr<Coap::Message> message;
 
-    message = Get<Tmf::Agent>().AllocateAndInitPriorityConfirmablePostMessage(kUriServerData);
+    message.Reset(Get<Tmf::Agent>().AllocateAndInitPriorityConfirmablePostMessage(kUriServerData));
     VerifyOrExit(message != nullptr, error = kErrorNoBufs);
 
     if (aNetworkData != nullptr)
@@ -205,11 +205,11 @@ Error Notifier::SendServerDataNotification(uint16_t aOldRloc16, const NetworkDat
     }
 
     SuccessOrExit(error = Get<Tmf::Agent>().SendMessageToLeaderAloc(*message, HandleCoapResponse, this));
+    message.Release();
 
     LogInfo("Sent %s", UriToString<kUriServerData>());
 
 exit:
-    FreeMessageOnError(message, error);
     return error;
 }
 

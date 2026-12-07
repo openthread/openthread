@@ -94,10 +94,10 @@ void PanIdQueryServer::HandleScanResult(const ScanResult *aScanResult)
 
 void PanIdQueryServer::SendConflict(void)
 {
-    Error          error = kErrorNone;
-    Coap::Message *message;
+    Error                   error = kErrorNone;
+    OwnedPtr<Coap::Message> message;
 
-    message = Get<Tmf::Agent>().AllocateAndInitPriorityConfirmablePostMessage(kUriPanIdConflict);
+    message.Reset(Get<Tmf::Agent>().AllocateAndInitPriorityConfirmablePostMessage(kUriPanIdConflict));
     VerifyOrExit(message != nullptr, error = kErrorNoBufs);
 
     SuccessOrExit(error = MeshCoP::ChannelMaskTlv::AppendTo(*message, mChannelMask));
@@ -105,11 +105,11 @@ void PanIdQueryServer::SendConflict(void)
     SuccessOrExit(error = Tlv::Append<MeshCoP::PanIdTlv>(*message, mPanId));
 
     SuccessOrExit(error = Get<Tmf::Agent>().SendMessageTo(*message, mCommissioner));
+    message.Release();
 
     LogInfo("Sent %s", UriToString<kUriPanIdConflict>());
 
 exit:
-    FreeMessageOnError(message, error);
     LogWarnOnError(error, "send panid conflict");
 }
 

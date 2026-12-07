@@ -591,12 +591,12 @@ exit:
 
 Coap::Message *Leader::ProcessCommissionerGetRequest(const Coap::Message &aMessage) const
 {
-    Error          error    = kErrorNone;
-    Coap::Message *response = nullptr;
-    OffsetRange    offsetRange;
+    OwnedPtr<Coap::Message> response;
+    Coap::Message          *result = nullptr;
+    OffsetRange             offsetRange;
 
-    response = Get<Tmf::Agent>().AllocateAndInitPriorityResponseFor(aMessage);
-    VerifyOrExit(response != nullptr, error = kErrorNoBufs);
+    response.Reset(Get<Tmf::Agent>().AllocateAndInitPriorityResponseFor(aMessage));
+    VerifyOrExit(response != nullptr);
 
     if (Tlv::FindTlvValueOffsetRange(aMessage, MeshCoP::Tlv::kGet, offsetRange) == kErrorNone)
     {
@@ -611,7 +611,7 @@ Coap::Message *Leader::ProcessCommissionerGetRequest(const Coap::Message &aMessa
 
             if (FindCommissioningDataSubTlv(type, subTlvInfo) == kErrorNone)
             {
-                SuccessOrExit(error = subTlvInfo.mTlv->AppendTo(*response));
+                SuccessOrExit(subTlvInfo.mTlv->AppendTo(*response));
             }
         }
     }
@@ -623,13 +623,14 @@ Coap::Message *Leader::ProcessCommissionerGetRequest(const Coap::Message &aMessa
 
         if (dataTlv != nullptr)
         {
-            SuccessOrExit(error = response->AppendBytes(dataTlv->GetValue(), dataTlv->GetLength()));
+            SuccessOrExit(response->AppendBytes(dataTlv->GetValue(), dataTlv->GetLength()));
         }
     }
 
+    result = response.Release();
+
 exit:
-    FreeAndNullMessageOnError(response, error);
-    return response;
+    return result;
 }
 
 Error Leader::FindBorderAgentRloc(uint16_t &aRloc16) const

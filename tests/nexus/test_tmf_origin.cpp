@@ -203,7 +203,7 @@ static Error SendUntrustedLargeAddressError(Node &aNode, const Ip6::Address &aDe
     static constexpr uint8_t  kUnknownTlvType = 0xfe;
     static constexpr uint16_t kPaddingLength  = 1280;
 
-    Tmf::Message            *message;
+    OwnedPtr<Tmf::Message>   message;
     Ip6::MessageInfo         messageInfo;
     Ip6::InterfaceIdentifier meshLocalIid;
     uint8_t                  padding[kPaddingLength];
@@ -212,7 +212,7 @@ static Error SendUntrustedLargeAddressError(Node &aNode, const Ip6::Address &aDe
     meshLocalIid.Clear();
     ClearAllBytes(padding);
 
-    message = aNode.Get<Tmf::Agent>().AllocateAndInitPostMessageTo(kUriAddressError, aDestination);
+    message.Reset(aNode.Get<Tmf::Agent>().AllocateAndInitPostMessageTo(kUriAddressError, aDestination));
     VerifyOrQuit(message != nullptr);
     SuccessOrQuit(Tlv::Append<ThreadTargetTlv>(*message, aTarget));
     SuccessOrQuit(Tlv::Append<ThreadMeshLocalEidTlv>(*message, meshLocalIid));
@@ -226,7 +226,11 @@ static Error SendUntrustedLargeAddressError(Node &aNode, const Ip6::Address &aDe
     messageInfo.SetPeerPort(Tmf::kUdpPort);
 
     error = aNode.Get<Ip6::Udp>().SendDatagram(*message, messageInfo);
-    FreeMessageOnError(message, error);
+
+    if (error == kErrorNone)
+    {
+        message.Release();
+    }
 
     return error;
 }
