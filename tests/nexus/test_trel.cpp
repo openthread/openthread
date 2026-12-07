@@ -290,27 +290,26 @@ void TestTrelEnableRequiresUdpPort(void)
 
     mac.SetEnabled(false);
     SuccessOrQuit(node.Get<Dns::Multicast::Core>().SetEnabled(true, kInfraIfIndex));
-    node.mTrel.mUdpPort = 0;
+    node.mTrel.mIsReady = false;
 
     otTrelSetEnabled(&node, true);
     VerifyOrQuit(node.mTrel.mEnableCalls == enableCalls);
 
-    // The platform leaves the port output untouched while it is not ready.
     mac.SetEnabled(true);
-    VerifyOrQuit(node.mTrel.mEnableCalls == enableCalls + 1);
+    VerifyOrQuit(node.mTrel.mEnableCalls == enableCalls);
     VerifyOrQuit(!otTrelIsEnabled(&node));
     nexus.AdvanceTime(0);
     VerifyTrelDiscovery(node, 0);
 
-    node.mTrel.mUdpPort = udpPort;
+    node.mTrel.mIsReady = true;
     otTrelSetEnabled(&node, true);
-    VerifyOrQuit(node.mTrel.mEnableCalls == enableCalls + 2);
+    VerifyOrQuit(node.mTrel.mEnableCalls == enableCalls + 1);
     VerifyOrQuit(otTrelIsEnabled(&node));
     nexus.AdvanceTime(3000);
     VerifyTrelDiscovery(node, udpPort);
 
     otTrelSetEnabled(&node, true);
-    VerifyOrQuit(node.mTrel.mEnableCalls == enableCalls + 2);
+    VerifyOrQuit(node.mTrel.mEnableCalls == enableCalls + 1);
     VerifyOrQuit(!otTaskletsArePending(&node));
 
     otTrelSetEnabled(&node, false);
@@ -320,9 +319,10 @@ void TestTrelEnableRequiresUdpPort(void)
     nexus.AdvanceTime(4000); // Allow mDNS goodbye announcements to finish.
     VerifyTrelDiscovery(node, 0);
 
+    // A platform that reports readiness must still supply the bound port.
     node.mTrel.mUdpPort = 0;
     otTrelSetEnabled(&node, true);
-    VerifyOrQuit(node.mTrel.mEnableCalls == enableCalls + 3);
+    VerifyOrQuit(node.mTrel.mEnableCalls == enableCalls + 2);
     VerifyOrQuit(!otTrelIsEnabled(&node));
     nexus.AdvanceTime(0);
     VerifyTrelDiscovery(node, 0);
@@ -331,7 +331,7 @@ void TestTrelEnableRequiresUdpPort(void)
     node.mTrel.mUdpPort = udpPort;
     mac.SetEnabled(false);
     mac.SetEnabled(true);
-    VerifyOrQuit(node.mTrel.mEnableCalls == enableCalls + 3);
+    VerifyOrQuit(node.mTrel.mEnableCalls == enableCalls + 2);
     VerifyOrQuit(!otTrelIsEnabled(&node));
     nexus.AdvanceTime(0);
     VerifyTrelDiscovery(node, 0);

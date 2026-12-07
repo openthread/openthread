@@ -41,6 +41,8 @@ namespace Nexus {
 
 extern "C" {
 
+bool otPlatTrelCanEnable(otInstance *aInstance) { return AsNode(aInstance).mTrel.mIsReady; }
+
 void otPlatTrelEnable(otInstance *aInstance, uint16_t *aUdpPort) { AsNode(aInstance).mTrel.Enable(*aUdpPort); }
 
 void otPlatTrelDisable(otInstance *aInstance) { AsNode(aInstance).mTrel.Disable(); }
@@ -75,6 +77,7 @@ uint16_t Trel::sLastUsedUdpPort = kUdpPortStart;
 
 Trel::Trel(void)
     : mNode(nullptr)
+    , mIsReady(true)
     , mEnabled(false)
     , mUdpPort(sLastUsedUdpPort++)
     , mEnableCalls(0)
@@ -86,6 +89,7 @@ void Trel::Init(Node &aNode) { mNode = &aNode; }
 
 void Trel::Reset(void)
 {
+    mIsReady = true;
     mEnabled = false;
     ClearAllBytes(mCounters);
 }

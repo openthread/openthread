@@ -603,15 +603,16 @@ OT_TOOL_WEAK void trelDnssdProcess(otInstance *aInstance, const otSysMainloopCon
 //---------------------------------------------------------------------------------------------------------------------
 // otPlatTrel
 
-void otPlatTrelEnable(otInstance *aInstance, uint16_t *aUdpPort)
+bool otPlatTrelCanEnable(otInstance *aInstance)
 {
     OT_UNUSED_VARIABLE(aInstance);
 
-    *aUdpPort = 0;
+    return !IsSystemDryRun() && sInitialized && !sEnabled;
+}
 
-    VerifyOrExit(!IsSystemDryRun());
-
-    VerifyOrExit(sInitialized && !sEnabled);
+void otPlatTrelEnable(otInstance *aInstance, uint16_t *aUdpPort)
+{
+    VerifyOrExit(otPlatTrelCanEnable(aInstance));
 
     PrepareSocket(*aUdpPort);
     trelDnssdStartBrowse();
