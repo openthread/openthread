@@ -358,6 +358,12 @@ public:
     uint32_t SlotsToUsec(uint16_t aNumSlots) const;
 
 protected:
+    enum SlotMode : uint8_t // Used in `DetermineSlot()`.
+    {
+        kSlotContaining,
+        kNextSlotAtOrAfter,
+    };
+
     struct SlotInfo
     {
         uint8_t GetIndexAsUint8(void) const { return static_cast<uint8_t>(mIndex); }
@@ -374,7 +380,7 @@ protected:
         mSlotDuration = aSlotDuration;
     }
 
-    void DetermineSlotInfo(Radio::Time64 aTime, uint16_t aPeriod, SlotInfo &aSlotInfo) const;
+    void DetermineSlot(SlotMode aMode, Radio::Time64 aTime, uint16_t aPeriod, SlotInfo &aSlotInfo) const;
     void AdvanceToNextSlot(uint16_t aPeriod, SlotInfo &aSlotInfo) const;
 
     Radio::Time64 mStartTime;
@@ -629,7 +635,19 @@ public:
      */
     void FindNextListenWindow(Radio::Time64 aTime, TimeWindow &aWindow) const;
 
+    /**
+     * Rebases the schedule's start time and adjusts its phase so the new start time is the closest slot boundary
+     * at or after @p aTime.
+     *
+     * Does nothing if the schedule is unspecified (`!IsSpecified()`).
+     *
+     * @param[in] aTime  The reference radio time in microseconds.
+     */
+    void RebaseStartTime(Radio::Time64 aTime);
+
 private:
+    uint16_t SlotsUntilPhase(uint16_t aSlotIndex) const;
+
     uint16_t mPeriod;
     uint16_t mPhase;
     uint8_t  mMinDuration;

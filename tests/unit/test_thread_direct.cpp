@@ -1172,6 +1172,90 @@ void TestListenScheduleFindNextListenWindow(void)
     printf("TestListenScheduleFindNextListenWindow() passed\n");
 }
 
+void TestListenScheduleRebaseStartTime(void)
+{
+    static const uint16_t     kPeriods[]     = {1, 5, 16, 100};
+    static const SlotDuration kSlotDurs[]    = {kSlotDuration625Usec, kSlotDuration1250Usec};
+    static const uint64_t     kBaseStartTime = 500000;
+
+    // Rebase on unspecified schedule is a no-op.
+    {
+        ListenSchedule schedule;
+
+        schedule.RebaseStartTime(kBaseStartTime);
+        VerifyOrQuit(!schedule.IsSpecified());
+        VerifyOrQuit(schedule.GetStartTime() == 0);
+        schedule.RebaseStartTime(0);
+        VerifyOrQuit(!schedule.IsSpecified());
+        VerifyOrQuit(schedule.GetStartTime() == 0);
+    }
+
+    for (SlotDuration slotDuration : kSlotDurs)
+    {
+        uint64_t slotDur = SlotDurationToUsec(slotDuration);
+
+        for (uint16_t period : kPeriods)
+        {
+            const uint16_t phases[] = {
+                0,
+                static_cast<uint16_t>(1 % period),
+                static_cast<uint16_t>(period / 2),
+                static_cast<uint16_t>(period - 1),
+            };
+            const uint64_t queryTimes[] = {
+                0,
+                kBaseStartTime,
+                kBaseStartTime + 1,
+                kBaseStartTime + slotDur - 1,
+                kBaseStartTime + slotDur,
+                kBaseStartTime + 3 * slotDur + 200,
+                kBaseStartTime + (period + 5) * slotDur,
+                kBaseStartTime + (2 * period + 7) * slotDur + slotDur / 2,
+                kBaseStartTime - 1,
+                kBaseStartTime - slotDur,
+                kBaseStartTime - (period + 3) * slotDur + 100,
+            };
+
+            for (uint16_t phase : phases)
+            {
+                ListenSchedule orig;
+
+                SuccessOrQuit(orig.Init(kBaseStartTime, slotDuration, period, phase, 4, 6));
+
+                for (Radio::Time64 queryTime : queryTimes)
+                {
+                    ListenSchedule rebased = orig;
+
+                    rebased.RebaseStartTime(queryTime);
+
+                    VerifyOrQuit(rebased.IsSpecified());
+                    VerifyOrQuit(rebased.GetStartTime() >= queryTime);
+                    VerifyOrQuit((rebased.GetStartTime() - queryTime) < slotDur);
+                    VerifyOrQuit(rebased.GetSlotDuration() == orig.GetSlotDuration());
+                    VerifyOrQuit(rebased.GetPeriod() == orig.GetPeriod());
+                    VerifyOrQuit(rebased.GetPhase() < rebased.GetPeriod());
+                    VerifyOrQuit(rebased.GetMinDuration() == orig.GetMinDuration());
+                    VerifyOrQuit(rebased.GetExtendedDuration() == orig.GetExtendedDuration());
+
+                    for (Radio::Time64 checkTime : queryTimes)
+                    {
+                        TimeWindow origWin;
+                        TimeWindow rebasedWin;
+
+                        orig.FindNextListenWindow(checkTime, origWin);
+                        rebased.FindNextListenWindow(checkTime, rebasedWin);
+
+                        VerifyOrQuit(rebasedWin.GetStartTime() == origWin.GetStartTime());
+                        VerifyOrQuit(rebasedWin.GetDuration() == origWin.GetDuration());
+                    }
+                }
+            }
+        }
+    }
+
+    printf("TestListenScheduleRebaseStartTime() passed\n");
+}
+
 #endif // OT_CONFIG_THREAD_DIRECT_ENABLE
 
 //----------------------------------------------------------------------------------------------------------------------
@@ -2213,6 +2297,7 @@ int main(void)
     ot::ThreadDirect::TestLocalRadioAvailability();
     ot::ThreadDirect::TestListenScheduleInit();
     ot::ThreadDirect::TestListenScheduleFindNextListenWindow();
+    ot::ThreadDirect::TestListenScheduleRebaseStartTime();
 #if OPENTHREAD_CONFIG_TD_WAKE_LISTENER_ENABLE
     ot::ThreadDirect::TestListenerConfigAndApi();
     ot::ThreadDirect::TestListenerPeriodicWindows();
