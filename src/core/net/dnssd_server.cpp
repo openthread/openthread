@@ -1140,13 +1140,19 @@ exit:
 
 void Server::OnUpstreamQueryDone(UpstreamQueryTransaction &aQueryTransaction, Message *aResponseMessage)
 {
-    Error error = kErrorNone;
+    Error             error = kErrorNone;
+    OwnedPtr<Message> response(aResponseMessage);
 
-    VerifyOrExit(aQueryTransaction.IsValid(), error = kErrorInvalidArgs);
+    VerifyOrExit(aQueryTransaction.IsValid());
 
-    if (aResponseMessage != nullptr)
+    if (response != nullptr)
     {
-        error = mSocket.SendTo(*aResponseMessage, aQueryTransaction.GetMessageInfo());
+        error = mSocket.SendTo(*response, aQueryTransaction.GetMessageInfo());
+
+        if (error == kErrorNone)
+        {
+            response.Release();
+        }
     }
     else
     {
@@ -1156,7 +1162,7 @@ void Server::OnUpstreamQueryDone(UpstreamQueryTransaction &aQueryTransaction, Me
     ResetUpstreamQueryTransaction(aQueryTransaction, error);
 
 exit:
-    FreeMessageOnError(aResponseMessage, error);
+    return;
 }
 
 Server::UpstreamQueryTransaction *Server::AllocateUpstreamQueryTransaction(const Ip6::MessageInfo &aMessageInfo)

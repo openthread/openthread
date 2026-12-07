@@ -1473,7 +1473,7 @@ Error Server::VerifySignature(const Host::Key  &aKey,
     Crypto::Sha256                 sha256;
     Crypto::Sha256::Hash           hash;
     Crypto::Ecdsa::P256::Signature signature;
-    Message                       *signerNameMessage = nullptr;
+    OwnedPtr<Message>              signerNameMessage;
 
     VerifyOrExit(aSigRdataLength >= Crypto::Ecdsa::P256::Signature::kSize, error = kErrorInvalidArgs);
 
@@ -1484,7 +1484,7 @@ Error Server::VerifySignature(const Host::Key  &aKey,
 
     // The uncompressed (canonical) form of the signer name should be used for signature
     // verification. See https://tools.ietf.org/html/rfc2931#section-3.1 for details.
-    signerNameMessage = Get<Ip6::Udp>().NewMessage();
+    signerNameMessage.Reset(Get<Ip6::Udp>().NewMessage());
     VerifyOrExit(signerNameMessage != nullptr, error = kErrorNoBufs);
     SuccessOrExit(error = Dns::Name::AppendName(aSignerName, *signerNameMessage));
     sha256.Update(*signerNameMessage, signerNameMessage->GetOffset(), signerNameMessage->GetLength());
@@ -1508,7 +1508,6 @@ Error Server::VerifySignature(const Host::Key  &aKey,
 
 exit:
     LogWarnOnError(error, "verify message signature");
-    FreeMessage(signerNameMessage);
     return error;
 }
 
@@ -1638,13 +1637,13 @@ void Server::SendResponse(const Dns::UpdateHeader    &aHeader,
                           Dns::UpdateHeader::Response aResponseCode,
                           const Ip6::MessageInfo     &aMessageInfo)
 {
-    Error             error    = kErrorNone;
-    Message          *response = nullptr;
+    Error             error = kErrorNone;
+    OwnedPtr<Message> response;
     Dns::UpdateHeader header;
 
     VerifyOrExit(mState == kStateRunning, error = kErrorInvalidState);
 
-    response = GetSocket().NewMessage();
+    response.Reset(GetSocket().NewMessage());
     VerifyOrExit(response != nullptr, error = kErrorNoBufs);
 
     header.SetMessageId(aHeader.GetMessageId());
@@ -1654,6 +1653,7 @@ void Server::SendResponse(const Dns::UpdateHeader    &aHeader,
     SuccessOrExit(error = response->Append(header));
 
     SuccessOrExit(error = GetSocket().SendTo(*response, aMessageInfo));
+    response.Release();
 
     if (aResponseCode != Dns::UpdateHeader::kResponseSuccess)
     {
@@ -1668,7 +1668,6 @@ void Server::SendResponse(const Dns::UpdateHeader    &aHeader,
 
 exit:
     LogWarnOnError(error, "send response");
-    FreeMessageOnError(response, error);
 }
 
 void Server::SendResponse(const Dns::UpdateHeader &aHeader,
@@ -1678,13 +1677,13 @@ void Server::SendResponse(const Dns::UpdateHeader &aHeader,
                           const Ip6::MessageInfo  &aMessageInfo)
 {
     Error             error;
-    Message          *response = nullptr;
+    OwnedPtr<Message> response;
     Dns::UpdateHeader header;
     Dns::OptRecord    optRecord;
     Dns::LeaseOption  leaseOption;
     uint16_t          optionSize;
 
-    response = GetSocket().NewMessage();
+    response.Reset(GetSocket().NewMessage());
     VerifyOrExit(response != nullptr, error = kErrorNoBufs);
 
     header.SetMessageId(aHeader.GetMessageId());
@@ -1717,6 +1716,7 @@ void Server::SendResponse(const Dns::UpdateHeader &aHeader,
     SuccessOrExit(error = response->AppendBytes(&leaseOption, optionSize));
 
     SuccessOrExit(error = GetSocket().SendTo(*response, aMessageInfo));
+    response.Release();
 
     LogInfo("Send success response with granted lease: %lu and key lease: %lu", ToUlong(aLease), ToUlong(aKeyLease));
 
@@ -1724,7 +1724,6 @@ void Server::SendResponse(const Dns::UpdateHeader &aHeader,
 
 exit:
     LogWarnOnError(error, "send response");
-    FreeMessageOnError(response, error);
 }
 
 void Server::HandleUdpReceive(Message &aMessage, const Ip6::MessageInfo &aMessageInfo)
