@@ -61,13 +61,15 @@ public:
     /**
      * Opens a PCAPNG file or FIFO for writing.
      *
-     * @param[in] aFilename  The path to the file or FIFO, or "-" for stdout.
+     * @param[in] aFilename       The path to the file or FIFO, or "-" for stdout.
+     * @param[in] aInterfaceName  The name of the capture interface, recorded in the Interface Description Block.
      *
-     * @retval OT_ERROR_NONE    Successfully opened the file and wrote headers.
-     * @retval OT_ERROR_FAILED  Failed to open the file or write headers.
+     * @retval OT_ERROR_NONE          Successfully opened the file and wrote headers.
+     * @retval OT_ERROR_INVALID_ARGS  @p aFilename is null, or @p aInterfaceName is too long.
+     * @retval OT_ERROR_FAILED        Failed to open the file or write headers.
      *
      */
-    otError Open(const char *aFilename);
+    otError Open(const char *aFilename, const char *aInterfaceName);
 
     /**
      * Checks if a filename passed to `Open()` refers to stdout.

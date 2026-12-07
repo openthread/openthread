@@ -52,6 +52,9 @@ constexpr uint16_t kVersionMajor             = 1;
 constexpr uint16_t kVersionMinor             = 0;
 constexpr uint64_t kSectionLengthUnspecified = 0xffffffffffffffffull;
 
+constexpr uint16_t kOptionEndOfOptions = 0;
+constexpr uint16_t kOptionIfName       = 2;
+
 // IEEE 802.15.4 TAP header and TLVs, see https://github.com/jkcko/ieee802.15.4-tap. Every TLV value used here fits
 // in 32 bits, so each TLV takes 8 bytes: type, length, and the value padded to 32 bits.
 constexpr uint8_t  kTapVersion          = 0;
@@ -70,6 +73,8 @@ constexpr uint8_t  kTapChannelPage      = 0;
 
 constexpr uint16_t kFcsSize = sizeof(uint16_t);
 
+static_assert(Encoder::kInterfaceDescriptionBlockSize == GetInterfaceDescriptionBlockSize(0),
+              "kInterfaceDescriptionBlockSize does not match GetInterfaceDescriptionBlockSize()");
 static_assert(Encoder::kMaxIeee802154TapHeaderSize == kTapHeaderSize + 4 * kTapTlvSize,
               "kMaxIeee802154TapHeaderSize does not match the TAP TLVs");
 static_assert(Encoder::kEthernetHeaderSize == sizeof(EthernetHeader::mDestination) + sizeof(EthernetHeader::mSource) +
@@ -169,18 +174,32 @@ exit:
     return error;
 }
 
-otError Encoder::AppendInterfaceDescription(LinkType aLinkType)
+otError Encoder::AppendInterfaceDescription(LinkType aLinkType, const char *aName)
 {
-    otError  error  = OT_ERROR_NONE;
-    uint8_t *cursor = mBuffer + mLength;
+    otError  error      = OT_ERROR_NONE;
+    size_t   nameLength = (aName != nullptr) ? strlen(aName) : 0;
+    uint8_t *cursor     = mBuffer + mLength;
 
-    VerifyOrExit(mBufferSize - mLength >= kInterfaceDescriptionBlockSize, error = OT_ERROR_NO_BUFS);
+    VerifyOrExit(nameLength <= kMaxInterfaceNameLength, error = OT_ERROR_INVALID_ARGS);
+    VerifyOrExit(mBufferSize - mLength >= GetInterfaceDescriptionBlockSize(static_cast<uint32_t>(nameLength)),
+                 error = OT_ERROR_NO_BUFS);
 
     Put32(cursor, kBlockTypeInterfaceDescription);
     Put32(cursor, 0); // Block total length, written by `EndBlock()`
     Put16(cursor, aLinkType);
     Put16(cursor, 0); // Reserved
     Put32(cursor, kSnapLength);
+
+    if (nameLength > 0)
+    {
+        Put16(cursor, kOptionIfName);
+        Put16(cursor, static_cast<uint16_t>(nameLength));
+        PutBytes(cursor, aName, static_cast<uint32_t>(nameLength));
+        PutPadding(cursor);
+        Put16(cursor, kOptionEndOfOptions);
+        Put16(cursor, 0);
+    }
+
     EndBlock(cursor);
 
 exit:
@@ -309,15 +328,20 @@ exit:
     return cursor;
 }
 
+void Encoder::PutPadding(uint8_t *&aCursor) const
+{
+    while (static_cast<uint32_t>(aCursor - (mBuffer + mLength)) % sizeof(uint32_t) != 0)
+    {
+        Put8(aCursor, 0);
+    }
+}
+
 void Encoder::EndBlock(uint8_t *aCursor)
 {
     uint8_t *block = mBuffer + mLength;
     uint32_t blockTotalLength;
 
-    while (static_cast<uint32_t>(aCursor - block) % sizeof(uint32_t) != 0)
-    {
-        Put8(aCursor, 0);
-    }
+    PutPadding(aCursor);
 
     blockTotalLength = static_cast<uint32_t>(aCursor - block) + sizeof(uint32_t);
     LittleEndian::WriteUint32(blockTotalLength, block + sizeof(uint32_t));

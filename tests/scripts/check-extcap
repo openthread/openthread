@@ -34,6 +34,7 @@ readonly OT_SRCDIR
 readonly OT_RCP_PATH="${OT_SRCDIR}/build/simulation/examples/apps/ncp/ot-rcp"
 readonly OT_CLI_FTD_PATH="${OT_SRCDIR}/build/simulation/examples/apps/cli/ot-cli-ftd"
 readonly OT_EXTCAP_BIN="${OT_SRCDIR}/build/extcap/ot-extcap"
+readonly OT_EXTCAP_TEST_BIN="${OT_SRCDIR}/build/extcap/ot-extcap-test-interfaces"
 readonly FIXED_NETWORK_KEY="00112233445566778899aabbccddeeff"
 
 TEST_TEMP_DIR="$(mktemp -d)"
@@ -107,24 +108,31 @@ setup_environment()
 {
     export XDG_CONFIG_HOME="${TEST_TEMP_DIR}/config"
     export HOME="${TEST_TEMP_DIR}"
+    # Use the interfaces config file in XDG_CONFIG_HOME.
+    unset OT_EXTCAP_CONFIG
     mkdir -p "${XDG_CONFIG_HOME}/wireshark"
     # Wireshark's IEEE 802.15.4 key table (UAT): "key","key index","key hash"
     echo "\"${FIXED_NETWORK_KEY}\",\"1\",\"Thread hash\"" >"${XDG_CONFIG_HOME}/wireshark/ieee802154_keys"
 }
 
 #
-# Generates Thread network traffic on Channel 11 using ot-cli-ftd via inline expect here-doc.
+# Generates Thread network traffic using ot-cli-ftd via inline expect here-doc.
+#
+# Arguments: [node id (default: 1)] [channel (default: 11)]
 #
 gen_traffic()
 {
-    echo "Generating Thread network traffic on Channel 11 using ot-cli-ftd..."
+    local node_id="${1:-1}"
+    local channel="${2:-11}"
+
+    echo "Generating Thread network traffic on Channel ${channel} using ot-cli-ftd node ${node_id}..."
     expect - <<EOF
 set timeout 15
-spawn ${OT_CLI_FTD_PATH} 1
+spawn ${OT_CLI_FTD_PATH} ${node_id}
 expect ">"
 send "dataset init new\r\n"
 expect "Done"
-send "dataset channel 11\r\n"
+send "dataset channel ${channel}\r\n"
 expect "Done"
 send "dataset networkkey ${FIXED_NETWORK_KEY}\r\n"
 expect "Done"
@@ -148,7 +156,7 @@ expect "Done"
 send "\x04"
 expect eof
 EOF
-    echo "Generating Thread network traffic done!"
+    echo "Generating Thread network traffic on Channel ${channel} done!"
 }
 
 #
@@ -168,6 +176,15 @@ build_binaries()
     if [[ ! -x ${OT_EXTCAP_BIN} ]]; then
         die "ot-extcap executable not found at ${OT_EXTCAP_BIN}"
     fi
+}
+
+#
+# Test Case: Unit Tests of Interface Discovery
+#
+test_unit()
+{
+    echo "=== Test Case: Unit Tests of Interface Discovery ==="
+    "${OT_EXTCAP_TEST_BIN}"
 }
 
 #
@@ -192,6 +209,16 @@ install_extcap()
         g_extcap_symlink="${extcap_dir}/ot-extcap"
         sudo ln -sf "${OT_EXTCAP_BIN}" "${g_extcap_symlink}"
     fi
+}
+
+#
+# Counts the frames of a capture file that match a display filter.
+#
+# Arguments: <capture file> <display filter>
+#
+count_frames()
+{
+    tshark -r "$1" -Y "$2" | wc -l
 }
 
 #
@@ -229,7 +256,7 @@ test_forkpty_capture()
     [[ -s ${capture_file} ]] || die "Capture file ${capture_file} is missing or empty"
 
     echo "Decrypting IEEE 802.15.4 frames and checking for decrypted Thread MLE commands..."
-    mle_count=$(tshark -r "${capture_file}" -Y "mle.cmd" | wc -l)
+    mle_count=$(count_frames "${capture_file}" "mle.cmd")
     echo "Decrypted MLE Frame Count: ${mle_count}"
     [[ ${mle_count} -gt 0 ]] || die "No MLE frames decoded in Forkpty capture"
     echo "Forkpty transport capture & decryption PASSED."
@@ -270,10 +297,80 @@ test_standalone_capture()
     [[ -s ${capture_file} ]] || die "Capture file ${capture_file} is missing or empty"
 
     echo "Decrypting IEEE 802.15.4 frames and checking for decrypted Thread MLE commands..."
-    mle_count=$(tshark -r "${capture_file}" -Y "mle.cmd" | wc -l)
+    mle_count=$(count_frames "${capture_file}" "mle.cmd")
     echo "Decrypted MLE Frame Count: ${mle_count}"
     [[ ${mle_count} -gt 0 ]] || die "No MLE frames decoded in standalone capture"
     echo "Standalone capture to stdout PASSED."
+}
+
+#
+# Test Case: Multi-Interface, Multi-Channel Capture
+#
+# Configures two simulated RCPs in the interfaces config file and captures two Thread networks, on channels 11 and
+# 15, with one tshark capture using both interfaces.
+#
+test_multi_interface_capture()
+{
+    echo "=== Test Case: Multi-Interface, Multi-Channel Capture (Interfaces Config File) ==="
+    local capture_file="${TEST_TEMP_DIR}/capture_multi.pcapng"
+    local config_file="${XDG_CONFIG_HOME}/ot-extcap/interfaces.conf"
+    local tshark_pid=""
+    local traffic_pid=""
+    local count=""
+    local interfaces=""
+
+    rm -f "${capture_file}"
+
+    mkdir -p "$(dirname "${config_file}")"
+    cat >"${config_file}" <<EOF
+# <name> <radio-url>
+sim_rcp_1 spinel+hdlc+forkpty://${OT_RCP_PATH}?forkpty-arg=2
+sim_rcp_2 spinel+hdlc+forkpty://${OT_RCP_PATH}?forkpty-arg=3
+EOF
+
+    interfaces=$(tshark -D 2>/dev/null)
+    for iface in sim_rcp_1 sim_rcp_2; do
+        grep -q "${iface} (OpenThread Sniffer (${iface}))" <<<"${interfaces}" || die "Interface ${iface} not listed by tshark"
+    done
+
+    echo "Starting tshark capture on sim_rcp_1 (channel 11) and sim_rcp_2 (channel 15)..."
+    tshark -i sim_rcp_1 -o extcap.sim_rcp_1.channel:11 -o extcap.sim_rcp_1.debug:true \
+        -i sim_rcp_2 -o extcap.sim_rcp_2.channel:15 -o extcap.sim_rcp_2.debug:true \
+        -a duration:20 -w "${capture_file}" >"${TEST_TEMP_DIR}/tshark_multi.log" 2>&1 &
+    tshark_pid=$!
+    g_spawned_pids+=("${tshark_pid}")
+    sleep 3
+
+    if ! kill -0 "${tshark_pid}" 2>/dev/null; then
+        die "tshark process died unexpectedly"
+    fi
+
+    gen_traffic 1 11 &
+    traffic_pid=$!
+    g_spawned_pids+=("${traffic_pid}")
+    gen_traffic 4 15
+    wait "${traffic_pid}" || die "Failed to generate traffic on channel 11"
+
+    wait "${tshark_pid}" || true
+
+    sleep 1
+
+    [[ -s ${capture_file} ]] || die "Capture file ${capture_file} is missing or empty"
+
+    echo "Checking for decrypted Thread MLE commands on both interfaces..."
+    count=$(count_frames "${capture_file}" 'mle.cmd && frame.interface_name == "sim_rcp_1" && wpan-tap.ch_num == 11')
+    echo "Decrypted MLE Frame Count on sim_rcp_1 (channel 11): ${count}"
+    [[ ${count} -gt 0 ]] || die "No MLE frames decoded on sim_rcp_1 (channel 11)"
+
+    count=$(count_frames "${capture_file}" 'mle.cmd && frame.interface_name == "sim_rcp_2" && wpan-tap.ch_num == 15')
+    echo "Decrypted MLE Frame Count on sim_rcp_2 (channel 15): ${count}"
+    [[ ${count} -gt 0 ]] || die "No MLE frames decoded on sim_rcp_2 (channel 15)"
+
+    count=$(count_frames "${capture_file}" '(frame.interface_name == "sim_rcp_1" && wpan-tap.ch_num != 11) || (frame.interface_name == "sim_rcp_2" && wpan-tap.ch_num != 15)')
+    [[ ${count} -eq 0 ]] || die "${count} frames captured on an unexpected channel"
+
+    rm -f "${config_file}"
+    echo "Multi-interface, multi-channel capture PASSED."
 }
 
 #
@@ -291,8 +388,10 @@ main()
     build_binaries
     install_extcap
 
+    test_unit
     test_forkpty_capture
     test_standalone_capture
+    test_multi_interface_capture
 
     echo "=============================================="
     echo "ALL OT-EXTCAP FUNCTIONAL TESTS PASSED!"

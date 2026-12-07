@@ -96,6 +96,52 @@ void TestSectionHeaderAndInterfaceDescription(void)
     VerifyOrQuit(encoder.GetLength() == sizeof(buffer));
 }
 
+void TestInterfaceDescriptionWithName(void)
+{
+    // `if_name` option (type 2, length 5, "wpan0" padded to 8 bytes), followed by the end of options.
+    constexpr uint8_t  kOptions[] = {2, 0, 5, 0, 'w', 'p', 'a', 'n', '0', 0, 0, 0, 0, 0, 0, 0};
+    constexpr uint32_t kBlockSize = GetInterfaceDescriptionBlockSize(sizeof("wpan0") - 1);
+
+    uint8_t buffer[kBlockSize + Encoder::kInterfaceDescriptionBlockSize];
+    Encoder encoder(buffer, sizeof(buffer));
+
+    printf("TestInterfaceDescriptionWithName\n");
+
+    VerifyOrQuit(kBlockSize == Encoder::kInterfaceDescriptionBlockSize + sizeof(kOptions));
+
+    SuccessOrQuit(encoder.AppendInterfaceDescription(kLinkTypeIeee802154Tap, "wpan0"));
+    VerifyOrQuit(encoder.GetLength() == kBlockSize);
+    VerifyBlockTotalLength(buffer, kBlockSize);
+    VerifyOrQuit(LittleEndian::ReadUint16(buffer + kIdbLinkTypeOffset) == kLinkTypeIeee802154Tap);
+    VerifyOrQuit(
+        memcmp(buffer + Encoder::kInterfaceDescriptionBlockSize - sizeof(uint32_t), kOptions, sizeof(kOptions)) == 0);
+
+    // An empty name is the same as no name.
+    SuccessOrQuit(encoder.AppendInterfaceDescription(kLinkTypeIeee802154Tap, ""));
+    VerifyOrQuit(encoder.GetLength() == sizeof(buffer));
+    VerifyBlockTotalLength(buffer + kBlockSize, Encoder::kInterfaceDescriptionBlockSize);
+
+    // A full buffer leaves the encoded blocks unchanged.
+    VerifyOrQuit(encoder.AppendInterfaceDescription(kLinkTypeIeee802154Tap, "wpan0") == OT_ERROR_NO_BUFS);
+    VerifyOrQuit(encoder.GetLength() == sizeof(buffer));
+}
+
+void TestInterfaceDescriptionWithLongName(void)
+{
+    static char longName[Encoder::kMaxInterfaceNameLength + 2];
+
+    uint8_t buffer[Encoder::kInterfaceDescriptionBlockSize];
+    Encoder encoder(buffer, sizeof(buffer));
+
+    printf("TestInterfaceDescriptionWithLongName\n");
+
+    memset(longName, 'a', sizeof(longName) - 1);
+    longName[sizeof(longName) - 1] = '\0';
+
+    VerifyOrQuit(encoder.AppendInterfaceDescription(kLinkTypeIeee802154Tap, longName) == OT_ERROR_INVALID_ARGS);
+    VerifyOrQuit(encoder.GetLength() == 0);
+}
+
 void TestIeee802154Frame(void)
 {
     uint8_t      buffer[Encoder::kMaxIeee802154FrameBlockSize];
@@ -208,6 +254,8 @@ void TestEthernetFrame(void)
 int main(void)
 {
     ot::Pcapng::TestSectionHeaderAndInterfaceDescription();
+    ot::Pcapng::TestInterfaceDescriptionWithName();
+    ot::Pcapng::TestInterfaceDescriptionWithLongName();
     ot::Pcapng::TestIeee802154Frame();
     ot::Pcapng::TestEthernetFrame();
 
