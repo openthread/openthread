@@ -29,6 +29,7 @@
 #include "pcapng.hpp"
 
 #include <errno.h>
+#include <string.h>
 
 #include "common/code_utils.hpp"
 #include "lib/pcapng/pcapng.hpp"
@@ -53,7 +54,7 @@ otError PcapngWriter::Open(const char *aFilename)
 
     VerifyOrExit(aFilename != nullptr, error = OT_ERROR_INVALID_ARGS);
 
-    mFile = fopen(aFilename, "wb");
+    mFile = IsStdout(aFilename) ? stdout : fopen(aFilename, "wb");
     VerifyOrExit(mFile != nullptr, error = OT_ERROR_FAILED);
 
     SuccessOrExit(error = encoder.AppendSectionHeader());
@@ -71,11 +72,22 @@ exit:
     return error;
 }
 
+bool PcapngWriter::IsStdout(const char *aFilename) { return aFilename != nullptr && strcmp(aFilename, "-") == 0; }
+
 void PcapngWriter::Close(void)
 {
     if (mFile != nullptr)
     {
-        fclose(mFile);
+        // The writer does not own stdout, so it only flushes it.
+        if (mFile == stdout)
+        {
+            fflush(mFile);
+        }
+        else
+        {
+            fclose(mFile);
+        }
+
         mFile = nullptr;
     }
 }

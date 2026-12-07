@@ -196,10 +196,13 @@ exit:
     return;
 }
 
+// The only interface, which is also the default when `--extcap-interface` is not given.
+constexpr char kRadioUrlInterface[] = "spinel_radio_url";
+
 void ListInterfaces(void)
 {
     printf("extcap {version=1.0.0}{display=OpenThread Sniffer}{help=https://openthread.io}\n");
-    printf("interface {value=spinel_radio_url}{display=OpenThread Sniffer over Radio URL...}\n");
+    printf("interface {value=%s}{display=OpenThread Sniffer over Radio URL...}\n", kRadioUrlInterface);
 }
 
 void ListConfig(const char *aInterface)
@@ -218,7 +221,7 @@ void ListConfig(const char *aInterface)
            "logging}{type=boolflag}{default=false}\n");
 
     // If the special custom generic interface is selected, dynamically expose the free-form text input
-    if (aInterface != nullptr && strcmp(aInterface, "spinel_radio_url") == 0)
+    if (strcmp(aInterface, kRadioUrlInterface) == 0)
     {
         printf("arg {number=2}{call=--radio-url}{display=Radio URL}{tooltip=Enter full Radio URL, e.g. "
                "spinel+hdlc+forkpty://[path_to_rcp] or spinel+hdlc+uart://[port]}{type=string}{required=true}\n");
@@ -230,9 +233,8 @@ void ListDlts(void) { printf("dlt {number=283}{name=IEEE802_15_4_TAP}{display=IE
 std::string ResolveInterfaceToRadioUrl(const char *aInterface, const char *aRadioUrl)
 {
     std::string resolvedUrl;
-    std::string interfaceVal = aInterface ? aInterface : "";
 
-    if (interfaceVal == "spinel_radio_url")
+    if (strcmp(aInterface, kRadioUrlInterface) == 0)
     {
         VerifyOrExit(aRadioUrl != nullptr && aRadioUrl[0] != '\0',
                      { LogAndPrint("Error: Radio URL must be provided for custom interface"); });
@@ -241,7 +243,7 @@ std::string ResolveInterfaceToRadioUrl(const char *aInterface, const char *aRadi
     }
     else
     {
-        LogAndPrint("Error: Unknown interface '%s'", interfaceVal.c_str());
+        LogAndPrint("Error: Unknown interface '%s'", aInterface);
     }
 
 exit:
@@ -259,6 +261,8 @@ int RunCapture(const char *aInterface, const char *aFifo, uint8_t aChannel, cons
     struct sigaction sa;
 
     VerifyOrExit(aFifo != nullptr, LogAndPrint("The fifo must be provided to capture"));
+    VerifyOrExit(!PcapngWriter::IsStdout(aFifo) || !isatty(STDOUT_FILENO),
+                 LogAndPrint("Refusing to write PCAPNG to a terminal, redirect stdout to a file or a pipe"));
 
     // Quit the main loop on SIGINT/SIGTERM. Ignore SIGPIPE: write errors (EPIPE) are handled when Wireshark
     // closes the FIFO.
@@ -273,10 +277,10 @@ int RunCapture(const char *aInterface, const char *aFifo, uint8_t aChannel, cons
     radioUrl = ResolveInterfaceToRadioUrl(aInterface, aRadioUrl);
     VerifyOrExit(!radioUrl.empty());
 
-    // 2. Open PCAPNG Writer (blocks until Wireshark opens the FIFO for reading)
-    Log("Opening FIFO: %s (blocking until Wireshark opens it)", aFifo);
+    // 2. Open PCAPNG Writer (blocks until a reader, e.g. Wireshark, opens the FIFO)
+    Log("Opening output: %s", aFifo);
     VerifyOrExit(sPcapngWriter.Open(aFifo) == OT_ERROR_NONE,
-                 LogAndPrint("Failed to open FIFO for writing: %s: %s", aFifo, strerror(errno)));
+                 LogAndPrint("Failed to open output for writing: %s: %s", aFifo, strerror(errno)));
 
     // 3. Initialize OpenThread POSIX Platform
     Log("Initializing OpenThread POSIX platform with URL: %s", radioUrl.c_str());
@@ -362,16 +366,20 @@ void PrintHelp(void)
     printf("OpenThread Wireshark Extcap Sniffer (ot-extcap)\n\n");
     printf("Usage:\n");
     printf("  ot-extcap [options]\n\n");
+    printf("Examples:\n");
+    printf("  ot-extcap --radio-url <url> --channel 15 --fifo capture.pcapng\n");
+    printf("  ot-extcap --radio-url <url> --channel 15 --fifo - | tshark -i -\n\n");
     printf("Options:\n");
-    printf("  --capture                       Start live packet capture\n");
+    printf("  --capture                       Start live packet capture (implied by --fifo)\n");
     printf("  --channel <ch>                  IEEE 802.15.4 channel to capture (range: 11-26, default: 11)\n");
     printf("  --debug                         Enable verbose debug logging to syslog (LOG_DEBUG)\n");
     printf("  --extcap-config                 List configuration options for a selected interface\n");
     printf("  --extcap-dlts                   List DLTs (Data Link Types) for a selected interface\n");
     printf("  --extcap-interface <interface>  Specify the interface for capture or configuration\n");
+    printf("                                  (default: %s)\n", kRadioUrlInterface);
     printf("  --extcap-interfaces             List available OpenThread sniffer interfaces\n");
     printf("  --extcap-version <version>      Specify the Wireshark version string\n");
-    printf("  --fifo <path>                   Specify the FIFO pipe for dumping captured PCAPNG packets\n");
+    printf("  --fifo <path>                   Write captured PCAPNG packets to a FIFO or file, or - for stdout\n");
     printf("  -h, --help                      Display this help message\n");
     printf("  --radio-url <url>               Specify the Radio URL for generic custom interface\n");
 }
@@ -432,7 +440,7 @@ int main(int argc, char *argv[])
     bool        optDlts       = false;
     bool        optCapture    = false;
     bool        optHelp       = false;
-    const char *optInterface  = nullptr;
+    const char *optInterface  = kRadioUrlInterface;
     const char *optFifo       = nullptr;
     const char *optRadioUrl   = nullptr;
     uint8_t     optChannel    = OT_RADIO_2P4GHZ_OQPSK_CHANNEL_MIN;
@@ -508,8 +516,8 @@ int main(int argc, char *argv[])
 
     Log("Command line options parsed. Interfaces=%d, Config=%d, Dlts=%d, Capture=%d, Interface='%s', "
         "Fifo='%s', Channel=%d, RadioUrl='%s', Debug=%d",
-        optInterfaces, optConfig, optDlts, optCapture, optInterface ? optInterface : "", optFifo ? optFifo : "",
-        optChannel, optRadioUrl ? optRadioUrl : "", sDebugEnabled);
+        optInterfaces, optConfig, optDlts, optCapture, optInterface, optFifo ? optFifo : "", optChannel,
+        optRadioUrl ? optRadioUrl : "", sDebugEnabled);
 
     if (optHelp || argc == 1)
     {
@@ -519,11 +527,6 @@ int main(int argc, char *argv[])
     {
         ListInterfaces();
     }
-    else if (optInterface == nullptr)
-    {
-        LogAndPrint("Error: An interface must be provided");
-        rval = EXIT_FAILURE;
-    }
     else if (optConfig)
     {
         ListConfig(optInterface);
@@ -532,7 +535,7 @@ int main(int argc, char *argv[])
     {
         ListDlts();
     }
-    else if (optCapture)
+    else if (optCapture || optFifo != nullptr)
     {
         rval = RunCapture(optInterface, optFifo, optChannel, optRadioUrl);
     }
