@@ -58,6 +58,7 @@ struct Trel
     static uint16_t sLastUsedUdpPort;
 
     Node    *mNode;
+    bool     mIsReady;
     bool     mEnabled;
     uint16_t mUdpPort;
     uint32_t mEnableCalls;

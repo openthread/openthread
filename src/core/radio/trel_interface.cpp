@@ -94,6 +94,7 @@ void Interface::UpdateState(void)
         uint16_t udpPort = 0;
 
         VerifyOrExit(mState == kStateDisabled);
+        VerifyOrExit(otPlatTrelCanEnable(&GetInstance()));
 
         otPlatTrelEnable(&GetInstance(), &udpPort);
         VerifyOrExit(udpPort != 0);
@@ -212,5 +213,12 @@ exit:
 
 } // namespace Trel
 } // namespace ot
+
+OT_TOOL_WEAK bool otPlatTrelCanEnable(otInstance *aInstance)
+{
+    OT_UNUSED_VARIABLE(aInstance);
+
+    return true;
+}
 
 #endif // #if OPENTHREAD_CONFIG_RADIO_LINK_TREL_ENABLE
