@@ -683,6 +683,127 @@ void TestRadioAvailabilityRebaseStartTime(void)
     printf("TestRadioAvailabilityRebaseStartTime() passed\n");
 }
 
+void TestSlotGridSyncToSlotBoundary(void)
+{
+    static const SlotDuration kSlotDurs[]    = {kSlotDuration625Usec, kSlotDuration1250Usec};
+    static const uint8_t      kBitmap[]      = {0xa5};
+    static const uint64_t     kBaseStartTime = 500000;
+    static const uint32_t     kMaxDrift      = 100;
+    static const int64_t      kSlotShifts[]  = {-20, -1, 0, 1, 20, 1000};
+    static const uint32_t     kDrifts[]      = {0, 1, 50, kMaxDrift};
+
+    for (SlotDuration slotDuration : kSlotDurs)
+    {
+        uint64_t slotDur = SlotDurationToUsec(slotDuration);
+
+        // Exact boundaries, positive drift, and negative drift across `RadioAvailability` and `ListenSchedule`.
+        for (int64_t slotShift : kSlotShifts)
+        {
+            Radio::Time64 targetBoundary = static_cast<Radio::Time64>(static_cast<int64_t>(kBaseStartTime) +
+                                                                      slotShift * static_cast<int64_t>(slotDur));
+
+            for (uint32_t drift : kDrifts)
+            {
+                RadioAvailability ram;
+                ListenSchedule    slw;
+
+                // Positive drift (`targetBoundary + drift`).
+                SuccessOrQuit(ram.Init(kBaseStartTime, slotDuration, 8, kBitmap));
+                SuccessOrQuit(slw.Init(kBaseStartTime, slotDuration, 16, 3, 2, 1));
+
+                SuccessOrQuit(ram.SyncToSlotBoundary(targetBoundary + drift, (drift == 0) ? 0 : kMaxDrift));
+                VerifyOrQuit(ram.GetStartTime() == kBaseStartTime + drift);
+                VerifyOrQuit(ram.GetSlotDuration() == slotDuration);
+                VerifyOrQuit(ram.GetBitLength() == 8);
+                VerifyOrQuit(ram.GetBitmap()[0] == kBitmap[0]);
+                SuccessOrQuit(ram.SyncToSlotBoundary(targetBoundary + drift, 0));
+
+                SuccessOrQuit(slw.SyncToSlotBoundary(targetBoundary + drift, (drift == 0) ? 0 : kMaxDrift));
+                VerifyOrQuit(slw.GetStartTime() == kBaseStartTime + drift);
+                VerifyOrQuit(slw.GetPeriod() == 16);
+                VerifyOrQuit(slw.GetPhase() == 3);
+                SuccessOrQuit(slw.SyncToSlotBoundary(targetBoundary + drift, 0));
+
+                // Negative drift (`targetBoundary - drift`).
+                SuccessOrQuit(ram.Init(kBaseStartTime, slotDuration, 8, kBitmap));
+                SuccessOrQuit(slw.Init(kBaseStartTime, slotDuration, 16, 3, 2, 1));
+
+                SuccessOrQuit(ram.SyncToSlotBoundary(targetBoundary - drift, (drift == 0) ? 0 : kMaxDrift));
+                VerifyOrQuit(ram.GetStartTime() == kBaseStartTime - drift);
+                SuccessOrQuit(ram.SyncToSlotBoundary(targetBoundary - drift, 0));
+
+                SuccessOrQuit(slw.SyncToSlotBoundary(targetBoundary - drift, (drift == 0) ? 0 : kMaxDrift));
+                VerifyOrQuit(slw.GetStartTime() == kBaseStartTime - drift);
+                SuccessOrQuit(slw.SyncToSlotBoundary(targetBoundary - drift, 0));
+            }
+
+            // Drift exceeding `kMaxDrift` must fail and leave `mStartTime` unchanged.
+            {
+                RadioAvailability ram;
+
+                SuccessOrQuit(ram.Init(kBaseStartTime, slotDuration, 8, kBitmap));
+                VerifyOrQuit(ram.SyncToSlotBoundary(targetBoundary + kMaxDrift + 1, kMaxDrift) == kErrorInvalidArgs);
+                VerifyOrQuit(ram.GetStartTime() == kBaseStartTime);
+
+                VerifyOrQuit(ram.SyncToSlotBoundary(targetBoundary - kMaxDrift - 1, kMaxDrift) == kErrorInvalidArgs);
+                VerifyOrQuit(ram.GetStartTime() == kBaseStartTime);
+
+                VerifyOrQuit(ram.SyncToSlotBoundary(targetBoundary + slotDur / 2, kMaxDrift) == kErrorInvalidArgs);
+                VerifyOrQuit(ram.GetStartTime() == kBaseStartTime);
+            }
+        }
+    }
+
+    // Midpoint tie-breaking for 1250 us slot (ties go to lower boundary, so positive shift by +625).
+    {
+        RadioAvailability ram;
+
+        SuccessOrQuit(ram.Init(kBaseStartTime, kSlotDuration1250Usec, 8, kBitmap));
+        SuccessOrQuit(ram.SyncToSlotBoundary(kBaseStartTime + 625, 625));
+        VerifyOrQuit(ram.GetStartTime() == kBaseStartTime + 625);
+    }
+
+    // Near-zero underflow protection when shifting `mStartTime` backward.
+    {
+        RadioAvailability ram;
+
+        SuccessOrQuit(ram.Init(20, kSlotDuration625Usec, 8, kBitmap));
+        VerifyOrQuit(ram.SyncToSlotBoundary(20 + 625 - 50, 100) == kErrorInvalidArgs);
+        VerifyOrQuit(ram.GetStartTime() == 20);
+
+        // `aSlotBoundary = 100` with `mStartTime = 500` has `distToPrev = 225 < distToNext = 400`,
+        // so it shifts `mStartTime` forward to `725` (`725 - 625 == 100`).
+        SuccessOrQuit(ram.Init(500, kSlotDuration625Usec, 8, kBitmap));
+        VerifyOrQuit(ram.SyncToSlotBoundary(100, 224) == kErrorInvalidArgs);
+        VerifyOrQuit(ram.GetStartTime() == 500);
+        SuccessOrQuit(ram.SyncToSlotBoundary(100, 225));
+        VerifyOrQuit(ram.GetStartTime() == 725);
+        SuccessOrQuit(ram.SyncToSlotBoundary(100, 0));
+    }
+
+    // Near-`UINT64_MAX` overflow protection.
+    {
+        static const uint64_t kMaxTime = NumericLimits<uint64_t>::kMax;
+
+        RadioAvailability ram;
+
+        SuccessOrQuit(ram.Init(kMaxTime - 10, kSlotDuration625Usec, 8, kBitmap));
+        VerifyOrQuit(ram.SyncToSlotBoundary(kMaxTime - 10 - 625 + 50, 100) == kErrorInvalidArgs);
+        VerifyOrQuit(ram.GetStartTime() == kMaxTime - 10);
+
+        // `aSlotBoundary = kMaxTime - 100` with `mStartTime = kMaxTime - 500` has `distToNext = 225 < distToPrev =
+        // 400`, so it shifts `mStartTime` backward to `kMaxTime - 725` (`(kMaxTime - 725) + 625 == kMaxTime - 100`).
+        SuccessOrQuit(ram.Init(kMaxTime - 500, kSlotDuration625Usec, 8, kBitmap));
+        VerifyOrQuit(ram.SyncToSlotBoundary(kMaxTime - 100, 224) == kErrorInvalidArgs);
+        VerifyOrQuit(ram.GetStartTime() == kMaxTime - 500);
+        SuccessOrQuit(ram.SyncToSlotBoundary(kMaxTime - 100, 225));
+        VerifyOrQuit(ram.GetStartTime() == kMaxTime - 725);
+        SuccessOrQuit(ram.SyncToSlotBoundary(kMaxTime - 100, 0));
+    }
+
+    printf("TestSlotGridSyncToSlotBoundary() passed\n");
+}
+
 static Error               sRadioAvailabilityError = kErrorNotImplemented;
 static Radio::Availability sRadioAvailability;
 
@@ -2294,6 +2415,7 @@ int main(void)
     ot::ThreadDirect::TestRadioAvailabilityFindNextAvailableWindow();
     ot::ThreadDirect::TestRadioAvailabilityCompare();
     ot::ThreadDirect::TestRadioAvailabilityRebaseStartTime();
+    ot::ThreadDirect::TestSlotGridSyncToSlotBoundary();
     ot::ThreadDirect::TestLocalRadioAvailability();
     ot::ThreadDirect::TestListenScheduleInit();
     ot::ThreadDirect::TestListenScheduleFindNextListenWindow();

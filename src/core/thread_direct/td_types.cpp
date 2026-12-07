@@ -167,6 +167,37 @@ uint32_t SlotGrid::SlotsToUsec(uint16_t aNumSlots) const
     return dur;
 }
 
+Error SlotGrid::SyncToSlotBoundary(Radio::Time64 aSlotBoundary, uint32_t aMaxDrift)
+{
+    Error    error = kErrorInvalidArgs;
+    SlotInfo slotInfo;
+    uint32_t distToNext;
+    uint32_t distToPrev;
+
+    DetermineSlot(kSlotContaining, aSlotBoundary, 1, slotInfo);
+
+    distToNext = slotInfo.mWindow.GetDuration();
+    distToPrev = GetSlotDurationInUsec() - distToNext;
+
+    if (distToPrev <= distToNext)
+    {
+        VerifyOrExit(distToPrev <= aMaxDrift);
+        VerifyOrExit(CanAddSafely<uint64_t>(mStartTime, distToPrev));
+        mStartTime += distToPrev;
+    }
+    else
+    {
+        VerifyOrExit(distToNext <= aMaxDrift);
+        VerifyOrExit(mStartTime >= distToNext);
+        mStartTime -= distToNext;
+    }
+
+    error = kErrorNone;
+
+exit:
+    return error;
+}
+
 void SlotGrid::DetermineSlot(SlotMode aMode, Radio::Time64 aTime, uint16_t aPeriod, SlotInfo &aSlotInfo) const
 {
     // Determines the slot within the time-slot grid relative to `aTime` for a

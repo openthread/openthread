@@ -357,6 +357,21 @@ public:
      */
     uint32_t SlotsToUsec(uint16_t aNumSlots) const;
 
+    /**
+     * Adjusts the slot grid's start time to synchronize with a given slot boundary enforcing a maximum allowed drift.
+     *
+     * Finds the closest slot boundary on this grid to @p aSlotBoundary. If the absolute difference (drift) is within
+     * @p aMaxDrift, shifts `mStartTime` by the signed drift so the grid aligns with @p aSlotBoundary while preserving
+     * slot indices. If an error is returned, `mStartTime` remains unchanged.
+     *
+     * @param[in] aSlotBoundary  The target slot boundary time in microseconds.
+     * @param[in] aMaxDrift      The maximum allowed drift in microseconds.
+     *
+     * @retval kErrorNone         Successfully synchronized the slot grid to @p aSlotBoundary.
+     * @retval kErrorInvalidArgs  The drift exceeds @p aMaxDrift, or adjusting `mStartTime` would overflow/underflow.
+     */
+    Error SyncToSlotBoundary(Radio::Time64 aSlotBoundary, uint32_t aMaxDrift);
+
 protected:
     enum SlotMode : uint8_t // Used in `DetermineSlot()`.
     {
