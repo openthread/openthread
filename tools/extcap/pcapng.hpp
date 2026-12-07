@@ -61,13 +61,24 @@ public:
     /**
      * Opens a PCAPNG file or FIFO for writing.
      *
-     * @param[in] aFilename  The path to the file or FIFO.
+     * @param[in] aFilename  The path to the file or FIFO, or "-" for stdout.
      *
      * @retval OT_ERROR_NONE    Successfully opened the file and wrote headers.
      * @retval OT_ERROR_FAILED  Failed to open the file or write headers.
      *
      */
     otError Open(const char *aFilename);
+
+    /**
+     * Checks if a filename passed to `Open()` refers to stdout.
+     *
+     * @param[in] aFilename  The filename.
+     *
+     * @retval true   @p aFilename is "-", which refers to stdout.
+     * @retval false  @p aFilename is the path to a file or FIFO.
+     *
+     */
+    static bool IsStdout(const char *aFilename);
 
     /**
      * Closes the PCAPNG file.

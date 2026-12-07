@@ -81,6 +81,22 @@ Click **Start** or double-click the interface name in Wireshark. `ot-extcap` wil
 
 ---
 
+## Standalone Capture
+
+`ot-extcap` can also capture without Wireshark or `tshark`. `--fifo` implies `--capture`, and the interface defaults to `spinel_radio_url`, so only the Radio URL, the channel, and the output are needed:
+
+```bash
+# Capture to a PCAPNG file until interrupted (Ctrl-C)
+./build/extcap/ot-extcap --radio-url 'spinel+hdlc+uart:///dev/ttyUSB0?uart-baudrate=460800' --channel 15 --fifo capture.pcapng
+
+# Capture to stdout (`--fifo -`) and decode live with tshark
+./build/extcap/ot-extcap --radio-url 'spinel+hdlc+uart:///dev/ttyUSB0?uart-baudrate=460800' --channel 15 --fifo - | tshark -i -
+```
+
+`ot-extcap` refuses to write the binary capture to a terminal, so redirect stdout to a file or a pipe when using `--fifo -`.
+
+---
+
 ## Command-Line Verification
 
 You can verify that Wireshark correctly recognizes the plugin using `tshark`:

@@ -236,6 +236,47 @@ test_forkpty_capture()
 }
 
 #
+# Test Case: Standalone Capture to stdout (without Wireshark or tshark driving ot-extcap)
+#
+# Relies on the defaults for standalone use: the interface defaults to spinel_radio_url and --fifo implies --capture.
+#
+test_standalone_capture()
+{
+    echo "=== Test Case: Standalone Capture to stdout (Forkpty Transport) ==="
+    local capture_file="${TEST_TEMP_DIR}/capture_standalone.pcapng"
+    local extcap_pid=""
+    local mle_count=""
+
+    rm -f "${capture_file}"
+
+    echo "Starting ot-extcap writing to stdout..."
+    "${OT_EXTCAP_BIN}" --channel 11 \
+        --radio-url "spinel+hdlc+forkpty://${OT_RCP_PATH}?forkpty-arg=2" \
+        --debug --fifo - >"${capture_file}" 2>"${TEST_TEMP_DIR}/extcap_standalone.log" &
+    extcap_pid=$!
+    g_spawned_pids+=("${extcap_pid}")
+    sleep 2
+
+    if ! kill -0 "${extcap_pid}" 2>/dev/null; then
+        die "ot-extcap process died unexpectedly"
+    fi
+
+    gen_traffic
+
+    sleep 2
+    kill -TERM "${extcap_pid}"
+    wait "${extcap_pid}" || die "ot-extcap did not exit cleanly on SIGTERM"
+
+    [[ -s ${capture_file} ]] || die "Capture file ${capture_file} is missing or empty"
+
+    echo "Decrypting IEEE 802.15.4 frames and checking for decrypted Thread MLE commands..."
+    mle_count=$(tshark -r "${capture_file}" -Y "mle.cmd" | wc -l)
+    echo "Decrypted MLE Frame Count: ${mle_count}"
+    [[ ${mle_count} -gt 0 ]] || die "No MLE frames decoded in standalone capture"
+    echo "Standalone capture to stdout PASSED."
+}
+
+#
 # Main entry point for functional test execution sequence.
 #
 main()
@@ -251,6 +292,7 @@ main()
     install_extcap
 
     test_forkpty_capture
+    test_standalone_capture
 
     echo "=============================================="
     echo "ALL OT-EXTCAP FUNCTIONAL TESTS PASSED!"
