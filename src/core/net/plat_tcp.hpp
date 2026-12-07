@@ -444,7 +444,7 @@ public:
          *
          * @returns A pointer to the received message, or `nullptr` if there is no received data.
          */
-        const Message *GetRxMessage(void) const { return mRxMessage; }
+        const Message *GetRxMessage(void) const { return mRxMessage.Get(); }
 
         /**
          * Removes a specified number of parsed bytes from the received message.
@@ -468,7 +468,7 @@ public:
          * Calling this method invalidates the `Message` pointer previously obtained from `GetRxMessage()`, and it must
          * no longer be used.
          */
-        void FreeRxMessage(void);
+        void FreeRxMessage(void) { mRxMessage.Free(); }
 
         /**
          * Gracefully closes the TCP connection.
@@ -528,15 +528,15 @@ public:
         void  HandleDisconnected(DisconnectReason aReason);
         void  SignalEvent(Event aEvent);
 
-        Connection      *mNext;
-        State            mState;
-        DisconnectReason mDisconnectReason;
-        SockAddr         mLocalSockAddr;
-        SockAddr         mPeerSockAddr;
-        Message         *mRxMessage;
-        MessageQueue     mTxQueue;
-        EventHandler     mEventHandler;
-        DeleteHandler    mDeleteHandler;
+        Connection       *mNext;
+        State             mState;
+        DisconnectReason  mDisconnectReason;
+        SockAddr          mLocalSockAddr;
+        SockAddr          mPeerSockAddr;
+        OwnedPtr<Message> mRxMessage;
+        MessageQueue      mTxQueue;
+        EventHandler      mEventHandler;
+        DeleteHandler     mDeleteHandler;
     };
 
     /**
