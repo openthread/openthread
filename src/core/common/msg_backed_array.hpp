@@ -42,6 +42,7 @@
 #include "common/message.hpp"
 #include "common/non_copyable.hpp"
 #include "common/numeric_limits.hpp"
+#include "common/owned_ptr.hpp"
 
 namespace ot {
 
@@ -102,28 +103,15 @@ public:
      */
     explicit MessageBackedArray(Instance &aInstance)
         : InstanceLocator(aInstance)
-        , mMessage(nullptr)
     {
     }
-
-    /**
-     * Destructor.
-     */
-    ~MessageBackedArray(void) { Clear(); }
 
     /**
      * Clears the array.
      *
      * This frees the underlying message used for storage.
      */
-    void Clear(void)
-    {
-        if (mMessage != nullptr)
-        {
-            mMessage->Free();
-            mMessage = nullptr;
-        }
-    }
+    void Clear(void) { mMessage.Free(); }
 
     /**
      * Returns the current array length (number of elements in the array).
@@ -242,7 +230,7 @@ public:
 
         if (mMessage == nullptr)
         {
-            mMessage = Get<MessagePool>().Allocate(Message::kTypeOther);
+            mMessage.Reset(Get<MessagePool>().Allocate(Message::kTypeOther));
             VerifyOrExit(mMessage != nullptr);
         }
 
@@ -308,7 +296,7 @@ public:
     }
 
 private:
-    Message *mMessage;
+    OwnedPtr<Message> mMessage;
 };
 
 } // namespace ot
