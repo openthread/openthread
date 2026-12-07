@@ -213,6 +213,33 @@ void TestNumUtils(void)
     VerifyOrQuit(DivideAndRoundUp<uint8_t>(10, 10) == 1);
     VerifyOrQuit(DivideAndRoundUp<uint8_t>(11, 10) == 2);
 
+    static_assert(AbsDiff<uint8_t>(10, 3) == 7, "AbsDiff constexpr failed");
+    static_assert(AbsDiff<uint8_t>(3, 10) == 7, "AbsDiff constexpr failed");
+
+    VerifyOrQuit(AbsDiff<uint8_t>(0, 0) == 0);
+    VerifyOrQuit(AbsDiff<uint8_t>(42, 42) == 0);
+    VerifyOrQuit(AbsDiff<uint8_t>(255, 255) == 0);
+    VerifyOrQuit(AbsDiff<uint8_t>(0, 255) == 255);
+    VerifyOrQuit(AbsDiff<uint8_t>(255, 0) == 255);
+    VerifyOrQuit(AbsDiff<uint8_t>(100, 37) == 63);
+    VerifyOrQuit(AbsDiff<uint8_t>(37, 100) == 63);
+
+    VerifyOrQuit(AbsDiff<uint16_t>(0, 0) == 0);
+    VerifyOrQuit(AbsDiff<uint16_t>(0, 0xffff) == 0xffff);
+    VerifyOrQuit(AbsDiff<uint16_t>(0xffff, 0) == 0xffff);
+    VerifyOrQuit(AbsDiff<uint16_t>(1000, 2500) == 1500);
+    VerifyOrQuit(AbsDiff<uint16_t>(2500, 1000) == 1500);
+
+    VerifyOrQuit(AbsDiff<uint32_t>(0, 0xffffffffU) == 0xffffffffU);
+    VerifyOrQuit(AbsDiff<uint32_t>(0xffffffffU, 0) == 0xffffffffU);
+    VerifyOrQuit(AbsDiff<uint32_t>(100000U, 250000U) == 150000U);
+    VerifyOrQuit(AbsDiff<uint32_t>(250000U, 100000U) == 150000U);
+
+    VerifyOrQuit(AbsDiff<uint64_t>(0, 0xffffffffffffffffULL) == 0xffffffffffffffffULL);
+    VerifyOrQuit(AbsDiff<uint64_t>(0xffffffffffffffffULL, 0) == 0xffffffffffffffffULL);
+    VerifyOrQuit(AbsDiff<uint64_t>(0x100000000ULL, 0x250000000ULL) == 0x150000000ULL);
+    VerifyOrQuit(AbsDiff<uint64_t>(0x250000000ULL, 0x100000000ULL) == 0x150000000ULL);
+
     printf("TestNumUtils() passed\n");
 }
 
