@@ -101,8 +101,8 @@ extern "C" void otPlatRadioTxDone(otInstance *aInstance, otRadioFrame *aFrame, o
 
         if (channel != aFrame->mChannel)
         {
-            OT_ASSERT((otPlatRadioGetSupportedChannelMask(aInstance) & (1UL << channel)) != 0);
-            IgnoreError(otPlatRadioReceive(aInstance, channel));
+            OT_ASSERT((instance.Get<Radio::Radio>().GetSupportedChannelMask() & (1UL << channel)) != 0);
+            IgnoreError(instance.Get<Radio::Radio>().Receive(channel));
         }
 #endif
 
@@ -162,21 +162,22 @@ extern "C" void otPlatDiagRadioReceiveDone(otInstance *aInstance, otRadioFrame *
 
 extern "C" void otPlatDiagRadioTransmitDone(otInstance *aInstance, otRadioFrame *aFrame, otError aError)
 {
-    Mac::TxFrame &txFrame = *static_cast<Mac::TxFrame *>(aFrame);
+    Instance     &instance = AsCoreType(aInstance);
+    Mac::TxFrame &txFrame  = *static_cast<Mac::TxFrame *>(aFrame);
 #if OPENTHREAD_RADIO
     uint8_t channel = txFrame.GetRxChannelAfterTxDone();
 
     if (channel != aFrame->mChannel)
     {
-        OT_ASSERT((otPlatRadioGetSupportedChannelMask(aInstance) & (1UL << channel)) != 0);
-        IgnoreError(otPlatRadioReceive(aInstance, channel));
+        OT_ASSERT((instance.Get<Radio::Radio>().GetSupportedChannelMask() & (1UL << channel)) != 0);
+        IgnoreError(instance.Get<Radio::Radio>().Receive(channel));
     }
 #endif
 #if OPENTHREAD_CONFIG_MULTI_RADIO
     txFrame.SetRadioType(Radio::kTypeIeee802154);
 #endif
 
-    AsCoreType(aInstance).Get<Radio::Callbacks>().HandleDiagsTransmitDone(txFrame, aError);
+    instance.Get<Radio::Callbacks>().HandleDiagsTransmitDone(txFrame, aError);
 }
 #endif
 #else  // #if OPENTHREAD_CONFIG_RADIO_LINK_IEEE_802_15_4_ENABLE

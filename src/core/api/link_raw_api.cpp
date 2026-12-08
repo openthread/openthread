@@ -282,9 +282,7 @@ uint16_t otLinkGetShortAddress(otInstance *aInstance)
 
 void otLinkGetFactoryAssignedIeeeEui64(otInstance *aInstance, otExtAddress *aEui64)
 {
-    AssertPointerIsNotNull(aEui64);
-
-    otPlatRadioGetIeeeEui64(aInstance, aEui64->m8);
+    AsCoreType(aInstance).Get<Radio::Radio>().GetIeeeEui64(AsCoreType(aEui64));
 }
 
 otError otLinkSetRxOnWhenIdle(otInstance *aInstance, bool aRxOnWhenIdle)

@@ -594,7 +594,7 @@ public:
     Error ResetCsl(void);
 #endif // OPENTHREAD_CONFIG_MAC_CSL_RECEIVER_ENABLE
 
-#if OT_CONFIG_RADIO_TIME_ENABLE
+#if OT_CONFIG_RADIO_TIME_ENABLE || OPENTHREAD_CONFIG_DIAG_ENABLE
     /**
      * Get the current radio time in microseconds referenced to a continuous monotonic local radio clock (64 bits
      * width).
@@ -609,7 +609,9 @@ public:
      * @returns The current radio clock time as a `Time32`.
      */
     Time32 GetNowAsTime32(void) { return ConvertTime64To32(GetNow()); }
+#endif // OT_CONFIG_RADIO_TIME_ENABLE || OPENTHREAD_CONFIG_DIAG_ENABLE
 
+#if OT_CONFIG_RADIO_TIME_ENABLE
     /**
      * Get the current accuracy, in units of ± ppm, of the clock used for scheduling CSL operations.
      *
@@ -1032,9 +1034,11 @@ inline Error Radio::EnableCsl(uint32_t aCslPeriod, Mac::ShortAddress aShortAddr,
 inline Error Radio::ResetCsl(void) { return otPlatRadioResetCsl(GetInstancePtr()); }
 #endif
 
-#if OT_CONFIG_RADIO_TIME_ENABLE
+#if OT_CONFIG_RADIO_TIME_ENABLE || OPENTHREAD_CONFIG_DIAG_ENABLE
 inline Time64 Radio::GetNow(void) { return otPlatRadioGetNow(GetInstancePtr()); }
+#endif
 
+#if OT_CONFIG_RADIO_TIME_ENABLE
 inline uint8_t Radio::GetCslAccuracy(void) { return otPlatRadioGetCslAccuracy(GetInstancePtr()); }
 
 inline uint8_t Radio::GetCslUncertainty(void) { return otPlatRadioGetCslUncertainty(GetInstancePtr()); }
@@ -1139,9 +1143,11 @@ inline Error Radio::EnableCsl(uint32_t, Mac::ShortAddress, const Mac::ExtAddress
 inline Error Radio::ResetCsl(void) { return kErrorNotImplemented; }
 #endif
 
-#if OT_CONFIG_RADIO_TIME_ENABLE
+#if OT_CONFIG_RADIO_TIME_ENABLE || OPENTHREAD_CONFIG_DIAG_ENABLE
 inline Time64 Radio::GetNow(void) { return NumericLimits<uint64_t>::kMax; }
+#endif
 
+#if OT_CONFIG_RADIO_TIME_ENABLE
 inline uint8_t Radio::GetCslAccuracy(void) { return NumericLimits<uint8_t>::kMax; }
 
 inline uint8_t Radio::GetCslUncertainty(void) { return NumericLimits<uint8_t>::kMax; }
