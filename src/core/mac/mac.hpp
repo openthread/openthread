@@ -115,14 +115,6 @@ public:
     ~Mac(void) { ClearMode2Key(); }
 
     /**
-     * Initializes the `Mac`.
-     *
-     * This method MUST be called after OpenThread `Instance` is fully initialized (from `Instance::AfterInit()`) and
-     * only after `KeyManager` is also fully initialized.
-     */
-    void Init(void);
-
-    /**
      * Starts an IEEE 802.15.4 Active Scan.
      *
      * @param[in]  aScanChannels  A bit vector indicating which channels to scan. Zero is mapped to all channels.
@@ -646,6 +638,10 @@ private:
         kStarting,
         kFinishing,
     };
+
+    // Called from `Instance::AfterInit()` (after `KeyManager` is initialized) so that radio enablement and the
+    // resulting callbacks happen only after all `Instance` sub-components are constructed.
+    void Init(void);
 
     // Accessed by `ThreadNetif`, which owns the public Extended Address API.
     void SetExtAddress(const ExtAddress &aExtAddress) { mLinks.SetExtAddress(aExtAddress); }
