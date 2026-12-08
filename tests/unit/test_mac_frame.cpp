@@ -28,6 +28,7 @@
 
 #include "common/code_utils.hpp"
 #include "common/debug.hpp"
+#include "instance/instance.hpp"
 #include "mac/mac.hpp"
 #include "mac/mac_frame.hpp"
 #include "radio/radio.hpp"
@@ -1176,6 +1177,183 @@ void TestMacTxFrameCslIe(void)
     }
 }
 
+#if OPENTHREAD_CONFIG_RADIO_LINK_IEEE_802_15_4_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE
+static void BuildMode2RxFrame(Mac::RxFrame &aRxFrame,
+                              uint8_t (&aPsdu)[OT_RADIO_FRAME_MAX_SIZE],
+                              const Mac::ExtAddress &aSrcExtAddr,
+                              uint8_t                aChannel,
+                              const uint8_t (&aKeySource)[Mac::Frame::kKeySourceSizeMode2],
+                              uint8_t                 aKeyIndex,
+                              uint32_t                aFrameCounter,
+                              const Mac::KeyMaterial &aKeyMaterial,
+                              const Mac::ExtAddress  &aMode2ExtAddr,
+                              const uint8_t          *aPayload,
+                              uint16_t                aPayloadLength)
+{
+    static constexpr Mac::PanId kSrcPanId = 0x1234;
+    static constexpr uint8_t    kSeqNum   = 0x42;
+
+    Mac::TxFrame                 txFrame;
+    Mac::TxFrame::BuildInfo      buildInfo;
+    Mac::TxFrame::PayloadBuilder payloadBuilder;
+    Mac::TxFrame::ParseInfo      txInfo;
+
+    ClearAllBytes(aPsdu);
+    ClearAllBytes(txFrame);
+    txFrame.mPsdu = aPsdu;
+    txFrame.SetChannel(aChannel);
+#if OPENTHREAD_CONFIG_MULTI_RADIO
+    txFrame.SetRadioType(Radio::kTypeIeee802154);
+#endif
+
+    buildInfo.mType          = Mac::Frame::kTypeData;
+    buildInfo.mVersion       = Mac::Frame::kVersion2006;
+    buildInfo.mSecurityLevel = Mac::Frame::kSecurityEncMic32;
+    buildInfo.mKeyIdMode     = Mac::Frame::kKeyIdMode2;
+    buildInfo.mAddrs.mSource.SetExtended(aSrcExtAddr);
+    buildInfo.mAddrs.mDestination.SetShort(Mac::kShortAddrBroadcast);
+    buildInfo.mPanIds.SetSource(kSrcPanId);
+    buildInfo.mPanIds.SetDestination(Mac::kPanIdBroadcast);
+
+    txFrame.PrepareHeaders(buildInfo, payloadBuilder);
+    SuccessOrQuit(payloadBuilder.AppendBytes(aPayload, aPayloadLength));
+    txFrame.FinishPayload(payloadBuilder);
+
+    SuccessOrQuit(txInfo.ParseFrom(txFrame, Mac::Frame::kParseFully));
+    txInfo.WriteSequenceNum(kSeqNum);
+    txInfo.WriteFrameCounter(aFrameCounter);
+    txInfo.WriteKeySource(aKeySource);
+    txInfo.WriteKeyIndex(aKeyIndex);
+    txInfo.SetAesKey(aKeyMaterial);
+    txInfo.ProcessTransmitAesCcm(aMode2ExtAddr);
+
+    VerifyOrQuit(txInfo.mPayload.GetLength() == aPayloadLength);
+    VerifyOrQuit(!txInfo.mPayload.MatchesBytesIn(aPayload));
+
+    ClearAllBytes(aRxFrame);
+    aRxFrame.mPsdu    = aPsdu;
+    aRxFrame.mLength  = txFrame.GetLength();
+    aRxFrame.mChannel = aChannel;
+#if OPENTHREAD_CONFIG_MULTI_RADIO
+    aRxFrame.SetRadioType(Radio::kTypeIeee802154);
+#endif
+    aRxFrame.SetRssi(-20);
+    aRxFrame.SetLqi(255);
+}
+
+void TestMacReceiveSecurityKeyIdMode2(void)
+{
+    static const otExtAddress kMode2ExtAddr = {{0x35, 0x06, 0xfe, 0xb8, 0x23, 0xd4, 0x87, 0x12}};
+    static const otMacKey     kMode2Key     = {
+        {0x78, 0x58, 0x16, 0x86, 0xfd, 0xb4, 0x58, 0x0f, 0xb0, 0x92, 0x54, 0x6a, 0xec, 0xbd, 0x15, 0x66},
+    };
+    static const uint8_t     kValidKeySource[Mac::Frame::kKeySourceSizeMode2]      = {0xff, 0xff, 0xff, 0xff};
+    static constexpr uint8_t kValidKeyIndex                                        = 0xff;
+    static const uint8_t     kInvalidKeySources[][Mac::Frame::kKeySourceSizeMode2] = {
+        {0xff, 0xff, 0xff, 0xfe},
+        {0xfe, 0xff, 0xff, 0xff},
+        {0x12, 0x34, 0x56, 0x78},
+        {0x00, 0x00, 0x00, 0x00},
+    };
+    static constexpr uint8_t kInvalidKeyIndices[] = {0xfe, 0x00, 0x01};
+    static const uint8_t     kLocalExtAddrBytes[] = {0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88};
+    static const uint8_t     kSrcExtAddrBytes[]   = {0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff, 0x00, 0x11};
+    static const uint8_t     kPayload[]           = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08};
+
+    Instance               *instance;
+    Mac::Mac               *mac;
+    Mac::ExtAddress         localExtAddr;
+    Mac::ExtAddress         srcExtAddr;
+    Mac::KeyMaterial        mode2KeyMaterial;
+    uint8_t                 psdu[OT_RADIO_FRAME_MAX_SIZE];
+    uint8_t                 encryptedPsdu[OT_RADIO_FRAME_MAX_SIZE];
+    Mac::RxFrame            rxFrame;
+    Mac::RxFrame::ParseInfo rxInfo;
+    uint32_t                frameCounter   = 1;
+    uint32_t                expectedTotal  = 0;
+    uint32_t                expectedData   = 0;
+    uint32_t                expectedErrSec = 0;
+
+    printf("TestMacReceiveSecurityKeyIdMode2\n");
+
+    instance = testInitInstance();
+    VerifyOrQuit(instance != nullptr);
+
+    localExtAddr.Set(kLocalExtAddrBytes);
+    srcExtAddr.Set(kSrcExtAddrBytes);
+    instance->Get<ThreadNetif>().SetExtAddress(localExtAddr);
+
+    mac = &instance->Get<Mac::Mac>();
+    mac->SetRxOnWhenIdle(true);
+    mac->ResetCounters();
+
+    mode2KeyMaterial.SetFrom(AsCoreType(&kMode2Key));
+
+    BuildMode2RxFrame(rxFrame, psdu, srcExtAddr, mac->GetPanChannel(), kValidKeySource, kValidKeyIndex, frameCounter++,
+                      mode2KeyMaterial, AsCoreType(&kMode2ExtAddr), kPayload, sizeof(kPayload));
+
+    otPlatRadioReceiveDone(instance, &rxFrame, OT_ERROR_NONE);
+
+    expectedTotal++;
+    expectedData++;
+    VerifyOrQuit(mac->GetCounters().mRxTotal == expectedTotal);
+    VerifyOrQuit(mac->GetCounters().mRxData == expectedData);
+    VerifyOrQuit(mac->GetCounters().mRxErrSec == expectedErrSec);
+
+    SuccessOrQuit(rxInfo.ParseFrom(rxFrame, Mac::Frame::kParseFully));
+    VerifyOrQuit(rxInfo.mPayload.GetLength() == sizeof(kPayload));
+    VerifyOrQuit(rxInfo.mPayload.MatchesBytesIn(kPayload));
+
+    for (const auto &invalidKeySource : kInvalidKeySources)
+    {
+        BuildMode2RxFrame(rxFrame, psdu, srcExtAddr, mac->GetPanChannel(), invalidKeySource, kValidKeyIndex,
+                          frameCounter++, mode2KeyMaterial, AsCoreType(&kMode2ExtAddr), kPayload, sizeof(kPayload));
+        memcpy(encryptedPsdu, psdu, rxFrame.mLength);
+
+        otPlatRadioReceiveDone(instance, &rxFrame, OT_ERROR_NONE);
+
+        expectedTotal++;
+        expectedErrSec++;
+        VerifyOrQuit(mac->GetCounters().mRxTotal == expectedTotal);
+        VerifyOrQuit(mac->GetCounters().mRxData == expectedData);
+        VerifyOrQuit(mac->GetCounters().mRxErrSec == expectedErrSec);
+        VerifyOrQuit(memcmp(psdu, encryptedPsdu, rxFrame.mLength) == 0);
+    }
+
+    for (uint8_t invalidKeyIndex : kInvalidKeyIndices)
+    {
+        BuildMode2RxFrame(rxFrame, psdu, srcExtAddr, mac->GetPanChannel(), kValidKeySource, invalidKeyIndex,
+                          frameCounter++, mode2KeyMaterial, AsCoreType(&kMode2ExtAddr), kPayload, sizeof(kPayload));
+        memcpy(encryptedPsdu, psdu, rxFrame.mLength);
+
+        otPlatRadioReceiveDone(instance, &rxFrame, OT_ERROR_NONE);
+
+        expectedTotal++;
+        expectedErrSec++;
+        VerifyOrQuit(mac->GetCounters().mRxTotal == expectedTotal);
+        VerifyOrQuit(mac->GetCounters().mRxData == expectedData);
+        VerifyOrQuit(mac->GetCounters().mRxErrSec == expectedErrSec);
+        VerifyOrQuit(memcmp(psdu, encryptedPsdu, rxFrame.mLength) == 0);
+    }
+
+    // Corrupt the last byte of the MIC.
+    BuildMode2RxFrame(rxFrame, psdu, srcExtAddr, mac->GetPanChannel(), kValidKeySource, kValidKeyIndex, frameCounter++,
+                      mode2KeyMaterial, AsCoreType(&kMode2ExtAddr), kPayload, sizeof(kPayload));
+    psdu[rxFrame.mLength - rxFrame.GetFcsSize() - 1] ^= 0x01;
+
+    otPlatRadioReceiveDone(instance, &rxFrame, OT_ERROR_NONE);
+
+    expectedTotal++;
+    expectedErrSec++;
+    VerifyOrQuit(mac->GetCounters().mRxTotal == expectedTotal);
+    VerifyOrQuit(mac->GetCounters().mRxData == expectedData);
+    VerifyOrQuit(mac->GetCounters().mRxErrSec == expectedErrSec);
+
+    mode2KeyMaterial.Clear();
+    testFreeInstance(instance);
+}
+#endif // OPENTHREAD_CONFIG_RADIO_LINK_IEEE_802_15_4_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE
+
 } // namespace ot
 
 int main(void)
@@ -1189,6 +1367,9 @@ int main(void)
     ot::TestMacFrameValidation();
     ot::TestMacTxFrameCopyAndTimeIe();
     ot::TestMacTxFrameCslIe();
+#if OPENTHREAD_CONFIG_RADIO_LINK_IEEE_802_15_4_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE
+    ot::TestMacReceiveSecurityKeyIdMode2();
+#endif
     printf("All tests passed\n");
     return 0;
 }
