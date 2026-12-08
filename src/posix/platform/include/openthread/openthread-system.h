@@ -314,7 +314,7 @@ void otSysUpstreamDnsSetServerList(const otIp6Address *aUpstreamDnsServers, int 
  *
  * Callers must ensure TREL is disabled before this call. With `OPENTHREAD_POSIX_CONFIG_TREL_SELECT_INFRA_IF` enabled,
  * call this function to select the interface before applying the user's preference with `otTrelSetEnabled()`.
- * If an earlier enable request could not bind a socket because the interface was not ready, call
+ * If an earlier enable request was deferred because `otPlatTrelCanEnable()` returned `false`, call
  * `otTrelSetEnabled()` again with `true` after initialization to retry. The OpenThread stack must also request
  * enablement before TREL starts.
  */
