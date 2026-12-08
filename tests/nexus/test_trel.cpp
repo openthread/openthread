@@ -1640,7 +1640,7 @@ void TestMultiRadioFtdChildLinkRequestRadio(void)
 int main(void)
 {
 #if OPENTHREAD_CONFIG_RADIO_LINK_TREL_ENABLE
-    ot::Nexus::TestTrelEnableRequiresUdpPort();
+    ot::Nexus::TestTrelEnableRequiresPlatformReadiness();
     ot::Nexus::TestTrelBasic();
     ot::Nexus::TestTrelUserDisableReenable();
     ot::Nexus::TestTrelDelayedMdnsStartAndPeerRemovalDelay();
