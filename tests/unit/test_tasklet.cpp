@@ -800,6 +800,8 @@ void TestTasklet(void)
 
         VerifyOrQuit(!sSignalPendingCalled);
         VerifyOrQuit(!scheduler.AreTaskletsPending());
+
+        sTask1 = nullptr;
     }
 }
 
