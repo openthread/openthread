@@ -83,8 +83,9 @@ public:
     /**
      * Enables or disables the TREL interface by a `Requester`.
      *
-     * The interface is enabled when both `kRequesterUser` and `kRequesterStack` request it and the platform returns
-     * a bound UDP port. A repeated enable request from `kRequesterUser` retries if the interface is still disabled.
+     * The interface becomes enabled when both `kRequesterUser` and `kRequesterStack` request it and the platform
+     * reports readiness via `otPlatTrelCanEnable()`. A repeated enable request from `kRequesterUser` retries if the
+     * interface is still disabled and `kRequesterStack` still requests enablement.
      *
      * Upon OpenThread initialization, the interface state relative to `kRequesterUser` is considered enabled, i.e.,
      * the stack itself will directly control when to enable/disable the TREL interface (when radio link state changes).
@@ -101,7 +102,8 @@ public:
     /**
      * Indicates whether the TREL interface is enabled.
      *
-     * The interface is enabled when both requesters have enabled it and the platform has bound the UDP socket.
+     * The interface becomes enabled when both the user and the stack request it and the platform reports readiness
+     * via `otPlatTrelCanEnable()`.
      *
      * @retval TRUE if the TREL interface is enabled.
      * @retval FALSE if the TREL interface is disabled.
