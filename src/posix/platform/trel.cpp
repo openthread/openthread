@@ -607,12 +607,12 @@ bool otPlatTrelCanEnable(otInstance *aInstance)
 {
     OT_UNUSED_VARIABLE(aInstance);
 
-    return !IsSystemDryRun() && sInitialized && !sEnabled;
+    return !IsSystemDryRun() && sInitialized;
 }
 
 void otPlatTrelEnable(otInstance *aInstance, uint16_t *aUdpPort)
 {
-    VerifyOrExit(otPlatTrelCanEnable(aInstance));
+    VerifyOrExit(otPlatTrelCanEnable(aInstance) && !sEnabled);
 
     PrepareSocket(*aUdpPort);
     trelDnssdStartBrowse();
