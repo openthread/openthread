@@ -1796,7 +1796,7 @@ otError RadioSpinel::Transmit(otRadioFrame &aFrame)
     if ((mTransmitFrame->mInfo.mTxInfo.mIeInfo != nullptr) &&
         (mTransmitFrame->mInfo.mTxInfo.mIeInfo->mTimeIeOffset != 0))
     {
-        otRadioTime64 netRadioTime = otPlatRadioGetNow(mInstance);
+        otRadioTime64 netRadioTime = GetNow();
         otRadioTime64 netSyncTime;
         uint8_t      *timeIe = mTransmitFrame->mPsdu + mTransmitFrame->mInfo.mTxInfo.mIeInfo->mTimeIeOffset;
 

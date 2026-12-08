@@ -54,10 +54,10 @@
 
 #include <openthread/cli.h>
 #include <openthread/diag.h>
+#include <openthread/instance.h>
 #include <openthread/logging.h>
 #include <openthread/tasklet.h>
 #include <openthread/thread.h>
-#include <openthread/platform/radio.h>
 #if !OPENTHREAD_POSIX_CONFIG_DAEMON_ENABLE
 #include <openthread/cli.h>
 #include "cli/cli_config.h"
@@ -338,11 +338,11 @@ static otInstance *InitInstance(PosixConfig *aConfig)
 
     if (aConfig->mPrintRadioVersion)
     {
-        printf("%s\n", otPlatRadioGetVersionString(instance));
+        printf("%s\n", otGetRadioVersionString(instance));
     }
     else
     {
-        syslog(LOG_INFO, "RCP version: %s", otPlatRadioGetVersionString(instance));
+        syslog(LOG_INFO, "RCP version: %s", otGetRadioVersionString(instance));
     }
 
     if (aConfig->mPlatformConfig.mDryRun)

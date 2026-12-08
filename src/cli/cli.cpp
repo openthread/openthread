@@ -5732,7 +5732,7 @@ template <> otError Interpreter::Process<Cmd("radio")>(Arg aArgs[])
 template <> otError Interpreter::Process<Cmd("rcp")>(Arg aArgs[])
 {
     otError     error   = OT_ERROR_NONE;
-    const char *version = otPlatRadioGetVersionString(GetInstancePtr());
+    const char *version = otGetRadioVersionString(GetInstancePtr());
 
     VerifyOrExit(version != otGetVersionString(), error = OT_ERROR_NOT_IMPLEMENTED);
     /**
@@ -5743,7 +5743,7 @@ template <> otError Interpreter::Process<Cmd("rcp")>(Arg aArgs[])
      * Done
      * @endcode
      * @par api_copy
-     * #otPlatRadioGetVersionString
+     * #otGetRadioVersionString
      */
     if (aArgs[0] == "version")
     {

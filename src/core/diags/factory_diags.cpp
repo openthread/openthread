@@ -300,7 +300,7 @@ Error Diags::ProcessFrame(uint8_t aArgsLength, char *aArgs[])
 
             if (!hasTxDelayBaseTime)
             {
-                txDelayBaseTime = static_cast<uint32_t>(otPlatRadioGetNow(&GetInstance()));
+                txDelayBaseTime = Get<Radio::Radio>().GetNowAsTime32();
             }
         }
         else if (StringMatch(aArgs[0], "-p"))
@@ -894,7 +894,7 @@ Error Diags::ProcessRadio(uint8_t aArgsLength, char *aArgs[])
 
         VerifyOrExit(aArgsLength == 1);
 
-        now = otPlatRadioGetNow(&GetInstance());
+        now = Get<Radio::Radio>().GetNow();
 
         // `UINT64_MAX` means the radio time is not supported or not ready (e.g. not synchronized with the RCP yet).
         VerifyOrExit(now != Radio::kMaxTime64, error = kErrorInvalidState);
