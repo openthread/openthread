@@ -91,15 +91,12 @@ void Interface::UpdateState(void)
 
     if (mUserEnabled && mStackEnabled)
     {
-        uint16_t udpPort = 0;
-
         VerifyOrExit(mState == kStateDisabled);
         VerifyOrExit(otPlatTrelCanEnable(&GetInstance()));
 
-        otPlatTrelEnable(&GetInstance(), &udpPort);
-
-        mUdpPort = udpPort;
-        mState   = kStateEnabled;
+        mState = kStateEnabled;
+        
+        otPlatTrelEnable(&GetInstance(), &mUdpPort);
         Get<PeerDiscoverer>().Start();
 
         LogInfo("Enabled interface, local port:%u", mUdpPort);
