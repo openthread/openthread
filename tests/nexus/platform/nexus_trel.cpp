@@ -97,14 +97,8 @@ void Trel::Reset(void)
 void Trel::Enable(uint16_t &aUdpPort)
 {
     mEnableCalls++;
-
-    VerifyOrExit(mUdpPort != 0);
-
     mEnabled = true;
     aUdpPort = mUdpPort;
-
-exit:
-    return;
 }
 
 void Trel::Disable(void) { mEnabled = false; }

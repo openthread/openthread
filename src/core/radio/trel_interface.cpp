@@ -97,7 +97,6 @@ void Interface::UpdateState(void)
         VerifyOrExit(otPlatTrelCanEnable(&GetInstance()));
 
         otPlatTrelEnable(&GetInstance(), &udpPort);
-        VerifyOrExit(udpPort != 0);
 
         mUdpPort = udpPort;
         mState   = kStateEnabled;
