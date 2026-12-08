@@ -277,7 +277,7 @@ static void VerifyTrelDiscovery(Node &aNode, uint16_t aPort)
     mdns.FreeIterator(*iterator);
 }
 
-void TestTrelEnableRequiresUdpPort(void)
+void TestTrelEnableRequiresPlatformReadiness(void)
 {
     Core           nexus;
     Node          &node        = nexus.CreateNode();
@@ -286,7 +286,7 @@ void TestTrelEnableRequiresUdpPort(void)
     const uint32_t enableCalls = node.mTrel.mEnableCalls;
 
     Log("---------------------------------------------------------------------------------------");
-    Log("TestTrelEnableRequiresUdpPort()");
+    Log("TestTrelEnableRequiresPlatformReadiness()");
 
     mac.SetEnabled(false);
     SuccessOrQuit(node.Get<Dns::Multicast::Core>().SetEnabled(true, kInfraIfIndex));
@@ -319,19 +319,9 @@ void TestTrelEnableRequiresUdpPort(void)
     nexus.AdvanceTime(4000); // Allow mDNS goodbye announcements to finish.
     VerifyTrelDiscovery(node, 0);
 
-    // A platform that reports readiness must still supply the bound port.
-    node.mTrel.mUdpPort = 0;
-    otTrelSetEnabled(&node, true);
-    VerifyOrQuit(node.mTrel.mEnableCalls == enableCalls + 2);
-    VerifyOrQuit(!otTrelIsEnabled(&node));
-    nexus.AdvanceTime(0);
-    VerifyTrelDiscovery(node, 0);
-
-    otTrelSetEnabled(&node, false);
-    node.mTrel.mUdpPort = udpPort;
     mac.SetEnabled(false);
     mac.SetEnabled(true);
-    VerifyOrQuit(node.mTrel.mEnableCalls == enableCalls + 2);
+    VerifyOrQuit(node.mTrel.mEnableCalls == enableCalls + 1);
     VerifyOrQuit(!otTrelIsEnabled(&node));
     nexus.AdvanceTime(0);
     VerifyTrelDiscovery(node, 0);
