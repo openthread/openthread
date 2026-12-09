@@ -162,8 +162,10 @@ exit:
     return error;
 }
 
-const Listener::TimedRx &Listener::DetermineCurWindow(const Radio::SyncedTime &aNow)
+void Listener::DetermineCurWindow(const Radio::SyncedTime &aNow, TimedRx &aTimedRx)
 {
+    aTimedRx.Clear();
+
     VerifyOrExit(mState == kRunning);
 
     while (mTimedRx.HasEnded(aNow))
@@ -171,8 +173,11 @@ const Listener::TimedRx &Listener::DetermineCurWindow(const Radio::SyncedTime &a
         mTimedRx.AdvanceStartTime(mInterval);
     }
 
+    aTimedRx = mTimedRx;
+    aTimedRx.ApplyTimeAhead();
+
 exit:
-    return mTimedRx;
+    return;
 }
 
 bool Listener::ProcessRxFrame(Mac::RxFrame::ParseInfo &aFrameInfo)

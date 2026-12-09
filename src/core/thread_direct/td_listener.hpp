@@ -207,9 +207,9 @@ private:
         bool            mIsUnicast : 1;
     };
 
-    const TimedRx &DetermineCurWindow(const Radio::SyncedTime &aNow);
-    bool           ProcessRxFrame(Mac::RxFrame::ParseInfo &aFrameInfo);
-    void           HandleKeyUnregistered(Key &aKey);
+    void DetermineCurWindow(const Radio::SyncedTime &aNow, TimedRx &aTimedRx);
+    bool ProcessRxFrame(Mac::RxFrame::ParseInfo &aFrameInfo);
+    void HandleKeyUnregistered(Key &aKey);
 
     uint32_t               mInterval;
     TimedRx                mTimedRx;
