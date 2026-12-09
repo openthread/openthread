@@ -62,14 +62,14 @@ public:
                                    uint16_t     aSourceRloc16,
                                    uint8_t      aLeaderRouterId)
     {
-        Mle::Mle            &senderMle = aSender.Get<Mle::Mle>();
-        Mle::Mle::TxMessage *message   = senderMle.NewMleMessage(Mle::kCommandParentResponse);
-        Mle::LeaderData      leaderData;
-        Mle::RxChallenge     response;
-        Mle::TxChallenge     challenge;
-        Ip6::Address         destination;
+        Mle::Mle                   &senderMle = aSender.Get<Mle::Mle>();
+        Mle::Mle::OwnedTxMessagePtr message;
+        Mle::LeaderData             leaderData;
+        Mle::RxChallenge            response;
+        Mle::TxChallenge            challenge;
+        Ip6::Address                destination;
 
-        VerifyOrQuit(message != nullptr);
+        SuccessOrQuit(senderMle.AllocateMessage(Mle::kCommandParentResponse, message));
         message->SetDirectTransmission();
 
         leaderData = senderMle.GetLeaderData();
@@ -89,7 +89,7 @@ public:
         SuccessOrQuit(message->AppendVersionTlv());
 
         destination.InitAsLinkLocalAddress(aChild.Get<Mac::Mac>().GetExtAddress());
-        SuccessOrQuit(message->SendTo(destination));
+        SuccessOrQuit(message.SendTo(destination));
     }
 
     static void SendChildIdResponse(Nexus::Node &aSender,
@@ -98,12 +98,12 @@ public:
                                     uint16_t     aChildRloc16,
                                     uint8_t      aLeaderRouterId)
     {
-        Mle::Mle            &senderMle = aSender.Get<Mle::Mle>();
-        Mle::Mle::TxMessage *message   = senderMle.NewMleMessage(Mle::kCommandChildIdResponse);
-        Mle::LeaderData      leaderData;
-        Ip6::Address         destination;
+        Mle::Mle                   &senderMle = aSender.Get<Mle::Mle>();
+        Mle::Mle::OwnedTxMessagePtr message;
+        Mle::LeaderData             leaderData;
+        Ip6::Address                destination;
 
-        VerifyOrQuit(message != nullptr);
+        SuccessOrQuit(senderMle.AllocateMessage(Mle::kCommandChildIdResponse, message));
         message->SetDirectTransmission();
 
         leaderData = senderMle.GetLeaderData();
@@ -116,23 +116,23 @@ public:
         SuccessOrQuit(message->AppendNetworkDataTlv(NetworkData::kFullSet));
 
         destination.InitAsLinkLocalAddress(aChild.Get<Mac::Mac>().GetExtAddress());
-        SuccessOrQuit(message->SendTo(destination));
+        SuccessOrQuit(message.SendTo(destination));
     }
 
     static void SendChildUpdateResponse(Nexus::Node &aSender, Nexus::Node &aChild, uint16_t aSourceRloc16)
     {
-        Mle::Mle            &senderMle = aSender.Get<Mle::Mle>();
-        Mle::Mle::TxMessage *message   = senderMle.NewMleMessage(Mle::kCommandChildUpdateResponse);
-        Ip6::Address         destination;
+        Mle::Mle                   &senderMle = aSender.Get<Mle::Mle>();
+        Mle::Mle::OwnedTxMessagePtr message;
+        Ip6::Address                destination;
 
-        VerifyOrQuit(message != nullptr);
+        SuccessOrQuit(senderMle.AllocateMessage(Mle::kCommandChildUpdateResponse, message));
 
         SuccessOrQuit(Tlv::Append<Mle::SourceAddressTlv>(*message, aSourceRloc16));
         SuccessOrQuit(message->AppendModeTlv(aChild.Get<Mle::Mle>().GetDeviceMode()));
         SuccessOrQuit(message->AppendLeaderDataTlv());
 
         destination.InitAsLinkLocalAddress(aChild.Get<Mac::Mac>().GetExtAddress());
-        SuccessOrQuit(message->SendTo(destination));
+        SuccessOrQuit(message.SendTo(destination));
     }
 
     static void ProcessAddressSolicitResponse(Nexus::Node             &aReed,

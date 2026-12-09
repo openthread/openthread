@@ -41,18 +41,18 @@ public:
                                                       uint8_t      aClockAccuracy,
                                                       uint8_t      aUncertainty)
     {
-        Mle::Mle            &parentMle = aParent.Get<Mle::Mle>();
-        Mle::Mle::TxMessage *message   = parentMle.NewMleMessage(Mle::kCommandChildUpdateRequest);
-        Ip6::Address         destination;
+        Mle::Mle                   &parentMle = aParent.Get<Mle::Mle>();
+        Mle::Mle::OwnedTxMessagePtr message;
+        Ip6::Address                destination;
 
-        VerifyOrQuit(message != nullptr);
+        SuccessOrQuit(parentMle.AllocateMessage(Mle::kCommandChildUpdateRequest, message));
 
         SuccessOrQuit(message->AppendSourceAddressAndLeaderDataTlvs());
         SuccessOrQuit(Tlv::Append<Mle::CslClockAccuracyTlv>(
             *message, Mle::CslClockAccuracyTlvValue(aClockAccuracy, aUncertainty)));
 
         destination.InitAsLinkLocalAddress(aChild.Get<Mac::Mac>().GetExtAddress());
-        SuccessOrQuit(message->SendTo(destination));
+        SuccessOrQuit(message.SendTo(destination));
     }
 };
 
