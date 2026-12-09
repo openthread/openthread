@@ -494,35 +494,49 @@ static void InitLinkedBuffer(otLinkedBuffer &aBuffer, const uint8_t *aData, size
 
 static struct tcpcb &GetTcb(EndpointContext &aContext) { return AsCoreType(aContext.mEndpoint).GetTcb(); }
 
-// Delivers a segment from the client (port `kClientPort1`) to the server endpoint, carrying the stream bytes
-// [aOffset, aOffset + aLength), so that tests can drop or reorder segments.
-static void InjectSegment(Instance        *aInstance,
-                          EndpointContext &aServerCtx,
-                          uint32_t         aOffset,
-                          uint16_t         aLength,
-                          bool             aFin)
+// Delivers a raw TCP segment from the client address (`kClientAddrString`) to the server address
+// (`kServerAddrString`) with caller-specified header fields, optional TCP options, and optional payload.
+static void InjectRawSegment(Instance      *aInstance,
+                             uint16_t       aSrcPort,
+                             uint16_t       aDstPort,
+                             uint32_t       aSeq,
+                             uint32_t       aAck,
+                             uint8_t        aFlags,
+                             const uint8_t *aOptions       = nullptr,
+                             uint8_t        aOptionsLength = 0,
+                             const uint8_t *aPayload       = nullptr,
+                             uint16_t       aPayloadLength = 0)
 {
-    static const uint8_t kPayload[1000] = {};
-
-    const struct tcpcb &tcb     = GetTcb(aServerCtx);
-    Message            *message = aInstance->Get<MessagePool>().Allocate(Message::kTypeIp6);
-    struct tcphdr       tcpHeader;
-    Ip6::Header         ip6Header;
-    Ip6::MessageInfo    messageInfo;
+    Message         *message = aInstance->Get<MessagePool>().Allocate(Message::kTypeIp6);
+    struct tcphdr    tcpHeader;
+    Ip6::Header      ip6Header;
+    Ip6::MessageInfo messageInfo;
 
     VerifyOrQuit(message != nullptr);
-    VerifyOrQuit(aLength <= sizeof(kPayload));
+    VerifyOrQuit((aOptionsLength % 4) == 0);
+    VerifyOrQuit(sizeof(tcpHeader) + aOptionsLength <= TCP_MAXHLEN);
 
     ClearAllBytes(tcpHeader);
-    tcpHeader.th_sport  = BigEndian::HostSwap16(kClientPort1);
-    tcpHeader.th_dport  = BigEndian::HostSwap16(kServerPort);
-    tcpHeader.th_seq    = BigEndian::HostSwap32(tcb.irs + 1 + aOffset);
-    tcpHeader.th_ack    = BigEndian::HostSwap32(tcb.snd_nxt);
-    tcpHeader.th_off_x2 = (sizeof(tcpHeader) / 4) << TH_OFF_SHIFT;
-    tcpHeader.th_flags  = TH_ACK | (aFin ? TH_FIN : 0);
+    tcpHeader.th_sport  = BigEndian::HostSwap16(aSrcPort);
+    tcpHeader.th_dport  = BigEndian::HostSwap16(aDstPort);
+    tcpHeader.th_seq    = BigEndian::HostSwap32(aSeq);
+    tcpHeader.th_ack    = BigEndian::HostSwap32(aAck);
+    tcpHeader.th_off_x2 = static_cast<uint8_t>(((sizeof(tcpHeader) + aOptionsLength) / 4) << TH_OFF_SHIFT);
+    tcpHeader.th_flags  = aFlags;
     tcpHeader.th_win    = BigEndian::HostSwap16(1024);
     SuccessOrQuit(message->Append(tcpHeader));
-    SuccessOrQuit(message->AppendBytes(kPayload, aLength));
+
+    if (aOptionsLength > 0)
+    {
+        VerifyOrQuit(aOptions != nullptr);
+        SuccessOrQuit(message->AppendBytes(aOptions, aOptionsLength));
+    }
+
+    if (aPayloadLength > 0)
+    {
+        VerifyOrQuit(aPayload != nullptr);
+        SuccessOrQuit(message->AppendBytes(aPayload, aPayloadLength));
+    }
 
     ip6Header.Clear();
     ip6Header.InitVersionTrafficClassFlow();
@@ -539,6 +553,23 @@ static void InjectSegment(Instance        *aInstance,
     SuccessOrQuit(aInstance->Get<Ip6::Tcp>().HandleMessage(ip6Header, *message, messageInfo));
     message->Free();
     ProcessAllTasklets(aInstance);
+}
+
+// Delivers a segment from the client (port `kClientPort1`) to the server endpoint, carrying the stream bytes
+// [aOffset, aOffset + aLength), so that tests can drop or reorder segments.
+static void InjectSegment(Instance        *aInstance,
+                          EndpointContext &aServerCtx,
+                          uint32_t         aOffset,
+                          uint16_t         aLength,
+                          bool             aFin)
+{
+    static const uint8_t kPayload[1000] = {};
+
+    const struct tcpcb &tcb = GetTcb(aServerCtx);
+
+    VerifyOrQuit(aLength <= sizeof(kPayload));
+    InjectRawSegment(aInstance, kClientPort1, kServerPort, tcb.irs + 1 + aOffset, tcb.snd_nxt,
+                     TH_ACK | (aFin ? TH_FIN : 0), nullptr, 0, kPayload, aLength);
 }
 
 // Delivers and consumes `aLength` bytes of in-order data, advancing the server's receive buffer read index.
@@ -1159,6 +1190,167 @@ static void TestOutOfOrderFinFillingReceiveBuffer(bool aWrapAround)
     testFreeInstance(instance);
 }
 
+static void TestListenSocketRstSegments(void)
+{
+    static constexpr uint32_t kSeq              = 1000;
+    static constexpr uint32_t kAck              = 2000;
+    static const uint8_t      kTfoEmptyOption[] = {TCPOPT_FAST_OPEN, TCPOLEN_FAST_OPEN_EMPTY, TCPOPT_NOP, TCPOPT_NOP};
+
+    Instance       *instance = InitTestInstance();
+    EndpointContext serverCtx;
+    EndpointContext clientCtx;
+    ListenerContext listenerCtx;
+
+    printf("TestListenSocketRstSegments\n");
+
+    InitHeapEndpoint(instance, serverCtx);
+    InitHeapEndpoint(instance, clientCtx);
+    InitListener(instance, listenerCtx, &serverCtx, nullptr);
+
+    // RST-bearing segments and SYN|ACK on a listening socket must not accept or allocate an endpoint.
+    InjectRawSegment(instance, kClientPort1, kServerPort, kSeq, 0, TH_SYN | TH_RST);
+    VerifyOrQuit(listenerCtx.mAcceptIndex == 0);
+    VerifyOrQuit(GetTcb(serverCtx).t_state == TCP6S_CLOSED);
+
+    InjectRawSegment(instance, kClientPort1, kServerPort, kSeq, 0, TH_SYN | TH_RST, kTfoEmptyOption,
+                     sizeof(kTfoEmptyOption));
+    VerifyOrQuit(listenerCtx.mAcceptIndex == 0);
+    VerifyOrQuit(GetTcb(serverCtx).t_state == TCP6S_CLOSED);
+
+    InjectRawSegment(instance, kClientPort1, kServerPort, kSeq, kAck, TH_SYN | TH_RST | TH_ACK);
+    VerifyOrQuit(listenerCtx.mAcceptIndex == 0);
+    VerifyOrQuit(GetTcb(serverCtx).t_state == TCP6S_CLOSED);
+
+    InjectRawSegment(instance, kClientPort1, kServerPort, kSeq, 0, TH_RST);
+    VerifyOrQuit(listenerCtx.mAcceptIndex == 0);
+    VerifyOrQuit(GetTcb(serverCtx).t_state == TCP6S_CLOSED);
+
+    InjectRawSegment(instance, kClientPort1, kServerPort, kSeq, kAck, TH_SYN | TH_ACK);
+    VerifyOrQuit(listenerCtx.mAcceptIndex == 0);
+    VerifyOrQuit(GetTcb(serverCtx).t_state == TCP6S_CLOSED);
+
+    ConnectClient(instance, clientCtx, kClientPort1);
+    VerifyOrQuit(listenerCtx.mAcceptDoneCount == 1);
+
+    SuccessOrQuit(otTcpListenerDeinitialize(&listenerCtx.mListener));
+    CleanupHeapEndpoint(clientCtx);
+    CleanupHeapEndpoint(serverCtx);
+    testFreeInstance(instance);
+}
+
+static void TestTfoPastFinInSynReceived(void)
+{
+    static constexpr uint32_t kInitialSeq       = 1000;
+    static const uint8_t      kTfoEmptyOption[] = {TCPOPT_FAST_OPEN, TCPOLEN_FAST_OPEN_EMPTY, TCPOPT_NOP, TCPOPT_NOP};
+
+    Instance       *instance = InitTestInstance();
+    EndpointContext serverCtx;
+    ListenerContext listenerCtx;
+
+    printf("TestTfoPastFinInSynReceived\n");
+
+    InitHeapEndpoint(instance, serverCtx);
+    InitListener(instance, listenerCtx, &serverCtx, nullptr);
+    RemoveUnicastAddress(instance, kClientAddrString);
+
+    InjectRawSegment(instance, kClientPort1, kServerPort, kInitialSeq, 0, TH_SYN, kTfoEmptyOption,
+                     sizeof(kTfoEmptyOption));
+    VerifyOrQuit(listenerCtx.mAcceptIndex == 1);
+    VerifyOrQuit(GetTcb(serverCtx).t_state == TCPS_SYN_RECEIVED);
+    VerifyOrQuit(IS_FASTOPEN(GetTcb(serverCtx).t_flags) != 0);
+    VerifyOrQuit(GetTcb(serverCtx).irs == kInitialSeq);
+    VerifyOrQuit(GetTcb(serverCtx).rcv_nxt == kInitialSeq + 1);
+
+    // Past 0-length FIN at seq == irs (< rcv_nxt) must be trimmed without entering tcp_reass().
+    InjectRawSegment(instance, kClientPort1, kServerPort, kInitialSeq, 0, TH_FIN);
+    VerifyOrQuit(GetTcb(serverCtx).t_state == TCPS_SYN_RECEIVED);
+    VerifyOrQuit(GetTcb(serverCtx).reass_fin_index == -1);
+    VerifyOrQuit(GetTcb(serverCtx).rcv_nxt == kInitialSeq + 1);
+    VerifyOrQuit(!serverCtx.mLastEndOfStream);
+
+    SuccessOrQuit(otTcpListenerDeinitialize(&listenerCtx.mListener));
+    CleanupHeapEndpoint(serverCtx);
+    testFreeInstance(instance);
+}
+
+static void TestTrimmedFinBeyondReceiveWindow(void)
+{
+    static constexpr uint16_t kOverflowBytes = 50;
+    static constexpr uint16_t kGapBytes      = 50;
+
+    uint8_t         recvBuffer[256];
+    Instance       *instance = InitTestInstance();
+    EndpointContext serverCtx;
+    EndpointContext clientCtx;
+    ListenerContext listenerCtx;
+    size_t          rcvWnd;
+
+    printf("TestTrimmedFinBeyondReceiveWindow\n");
+
+    // Part 1: In-order fast path (th_seq == rcv_nxt, tlen > rcv_wnd, TH_FIN set).
+    InitHeapEndpoint(instance, serverCtx, recvBuffer, sizeof(recvBuffer));
+    InitHeapEndpoint(instance, clientCtx);
+    InitListener(instance, listenerCtx, &serverCtx, nullptr);
+
+    ConnectClient(instance, clientCtx, kClientPort1);
+    RemoveUnicastAddress(instance, kClientAddrString);
+
+    rcvWnd = GetTcb(serverCtx).recvbuf.size;
+    VerifyOrQuit(rcvWnd > kGapBytes);
+
+    InjectSegment(instance, serverCtx, 0, static_cast<uint16_t>(rcvWnd + kOverflowBytes), true);
+    VerifyOrQuit(serverCtx.mLastBytesAvailable == rcvWnd);
+    VerifyOrQuit(!serverCtx.mLastEndOfStream);
+    VerifyOrQuit(GetTcb(serverCtx).t_state == TCPS_ESTABLISHED);
+    VerifyOrQuit(GetTcb(serverCtx).reass_fin_index == -1);
+
+    // Committing received bytes and retransmitting the trimmed tail with FIN completes the stream.
+    SuccessOrQuit(otTcpCommitReceive(serverCtx.mEndpoint, rcvWnd, 0));
+    InjectSegment(instance, serverCtx, static_cast<uint32_t>(rcvWnd), kOverflowBytes, true);
+    VerifyOrQuit(serverCtx.mLastBytesAvailable == kOverflowBytes);
+    VerifyOrQuit(serverCtx.mLastEndOfStream);
+    VerifyOrQuit(GetTcb(serverCtx).t_state == TCPS_CLOSE_WAIT);
+
+    SuccessOrQuit(otTcpListenerDeinitialize(&listenerCtx.mListener));
+    CleanupHeapEndpoint(clientCtx);
+    CleanupHeapEndpoint(serverCtx);
+    testFreeInstance(instance);
+
+    // Part 2: Out-of-order reassembly path (th_seq > rcv_nxt, th_seq + tlen > rcv_nxt + rcv_wnd, TH_FIN set).
+    instance = InitTestInstance();
+    InitHeapEndpoint(instance, serverCtx, recvBuffer, sizeof(recvBuffer));
+    InitHeapEndpoint(instance, clientCtx);
+    InitListener(instance, listenerCtx, &serverCtx, nullptr);
+
+    ConnectClient(instance, clientCtx, kClientPort1);
+    RemoveUnicastAddress(instance, kClientAddrString);
+
+    rcvWnd = GetTcb(serverCtx).recvbuf.size;
+
+    InjectSegment(instance, serverCtx, kGapBytes, static_cast<uint16_t>(rcvWnd), true);
+    VerifyOrQuit(GetTcb(serverCtx).reass_fin_index == -1);
+    VerifyOrQuit(!serverCtx.mLastEndOfStream);
+    VerifyOrQuit(GetTcb(serverCtx).t_state == TCPS_ESTABLISHED);
+
+    // Filling the gap delivers the buffered window without a premature end of stream.
+    InjectSegment(instance, serverCtx, 0, kGapBytes, false);
+    VerifyOrQuit(serverCtx.mLastBytesAvailable == rcvWnd);
+    VerifyOrQuit(!serverCtx.mLastEndOfStream);
+    VerifyOrQuit(GetTcb(serverCtx).t_state == TCPS_ESTABLISHED);
+    VerifyOrQuit(GetTcb(serverCtx).reass_fin_index == -1);
+
+    SuccessOrQuit(otTcpCommitReceive(serverCtx.mEndpoint, rcvWnd, 0));
+    InjectSegment(instance, serverCtx, static_cast<uint32_t>(rcvWnd), kGapBytes, true);
+    VerifyOrQuit(serverCtx.mLastBytesAvailable == kGapBytes);
+    VerifyOrQuit(serverCtx.mLastEndOfStream);
+    VerifyOrQuit(GetTcb(serverCtx).t_state == TCPS_CLOSE_WAIT);
+
+    SuccessOrQuit(otTcpListenerDeinitialize(&listenerCtx.mListener));
+    CleanupHeapEndpoint(clientCtx);
+    CleanupHeapEndpoint(serverCtx);
+    testFreeInstance(instance);
+}
+
 #endif // OPENTHREAD_CONFIG_TCP_ENABLE
 
 } // namespace ot
@@ -1182,6 +1374,9 @@ int main(void)
     ot::TestOutOfOrderFinOnFullyBufferedData();
     ot::TestOutOfOrderFinFillingReceiveBuffer(true);
     ot::TestOutOfOrderFinFillingReceiveBuffer(false);
+    ot::TestListenSocketRstSegments();
+    ot::TestTfoPastFinInSynReceived();
+    ot::TestTrimmedFinBeyondReceiveWindow();
 #endif
 
     printf("All tests passed\n");
