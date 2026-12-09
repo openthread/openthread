@@ -118,6 +118,7 @@ template <> otError TcpExample::Process<Cmd("init")>(Arg aArgs[])
 {
     otError error = OT_ERROR_NONE;
     size_t  receiveBufferSize;
+    bool    sendBufferInitialized = false;
 
     VerifyOrExit(!mInitialized, error = OT_ERROR_ALREADY);
 
@@ -142,6 +143,9 @@ template <> otError TcpExample::Process<Cmd("init")>(Arg aArgs[])
 #if OPENTHREAD_CONFIG_TLS_ENABLE
         else if (aArgs[0] == "tls")
         {
+            int  rv;
+            bool hasOwnCert = true;
+
             mUseCircularSendBuffer = true;
             mUseTls                = true;
 
@@ -150,6 +154,15 @@ template <> otError TcpExample::Process<Cmd("init")>(Arg aArgs[])
 
             mbedtls_ssl_init(&mSslContext);
             mbedtls_ssl_config_init(&mSslConfig);
+
+            rv = mbedtls_ssl_config_defaults(&mSslConfig, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_TRANSPORT_STREAM,
+                                             MBEDTLS_SSL_PRESET_DEFAULT);
+            if (rv != 0)
+            {
+                OutputLine("mbedtls_ssl_config_defaults returned %d", rv);
+                ExitNow(error = OT_ERROR_FAILED);
+            }
+
 #if (MBEDTLS_VERSION_NUMBER < 0x04000000)
             mbedtls_ssl_conf_rng(&mSslConfig, Crypto::MbedTls::CryptoSecurePrng, nullptr);
 #endif
@@ -165,31 +178,48 @@ template <> otError TcpExample::Process<Cmd("init")>(Arg aArgs[])
 #endif
 
 #if (MBEDTLS_VERSION_NUMBER >= 0x03000000) && (MBEDTLS_VERSION_NUMBER < 0x04000000)
-            int rv = mbedtls_pk_parse_key(&mPKey, reinterpret_cast<const unsigned char *>(sSrvKey), sSrvKeyLength,
-                                          nullptr, 0, Crypto::MbedTls::CryptoSecurePrng, nullptr);
+            rv = mbedtls_pk_parse_key(&mPKey, reinterpret_cast<const unsigned char *>(sSrvKey), sSrvKeyLength, nullptr,
+                                      0, Crypto::MbedTls::CryptoSecurePrng, nullptr);
 #else
-            int rv = mbedtls_pk_parse_key(&mPKey, reinterpret_cast<const unsigned char *>(sSrvKey), sSrvKeyLength,
-                                          nullptr, 0);
+            rv = mbedtls_pk_parse_key(&mPKey, reinterpret_cast<const unsigned char *>(sSrvKey), sSrvKeyLength, nullptr,
+                                      0);
 #endif
             if (rv != 0)
             {
                 OutputLine("mbedtls_pk_parse_key returned %d", rv);
+                hasOwnCert = false;
             }
 
             rv = mbedtls_x509_crt_parse(&mSrvCert, reinterpret_cast<const unsigned char *>(sSrvPem), sSrvPemLength);
             if (rv != 0)
             {
                 OutputLine("mbedtls_x509_crt_parse (1) returned %d", rv);
+                hasOwnCert = false;
             }
+
             rv = mbedtls_x509_crt_parse(&mSrvCert, reinterpret_cast<const unsigned char *>(sCasPem), sCasPemLength);
             if (rv != 0)
             {
                 OutputLine("mbedtls_x509_crt_parse (2) returned %d", rv);
             }
+
+            if (hasOwnCert)
+            {
+                mbedtls_ssl_conf_ca_chain(&mSslConfig, mSrvCert.next, nullptr);
+
+                rv = mbedtls_ssl_conf_own_cert(&mSslConfig, &mSrvCert, &mPKey);
+                if (rv != 0)
+                {
+                    OutputLine("mbedtls_ssl_conf_own_cert returned %d", rv);
+                    ExitNow(error = OT_ERROR_FAILED);
+                }
+            }
+
             rv = mbedtls_ssl_setup(&mSslContext, &mSslConfig);
             if (rv != 0)
             {
                 OutputLine("mbedtls_ssl_setup returned %d", rv);
+                ExitNow(error = OT_ERROR_FAILED);
             }
         }
 #endif // OPENTHREAD_CONFIG_TLS_ENABLE
@@ -215,6 +245,7 @@ template <> otError TcpExample::Process<Cmd("init")>(Arg aArgs[])
     }
 
     otTcpCircularSendBufferInitialize(&mSendBuffer, mSendBufferBytes, sizeof(mSendBufferBytes));
+    sendBufferInitialized = true;
 
     {
         otTcpEndpointInitializeArgs endpointArgs;
@@ -260,21 +291,26 @@ template <> otError TcpExample::Process<Cmd("init")>(Arg aArgs[])
     mInitialized = true;
 
 exit:
-    if (error != OT_ERROR_NONE)
+    if ((error != OT_ERROR_NONE) && !mInitialized)
     {
 #if OPENTHREAD_CONFIG_TLS_ENABLE
         if (mUseTls)
         {
-            mbedtls_ssl_config_free(&mSslConfig);
             mbedtls_ssl_free(&mSslContext);
+            mbedtls_ssl_config_free(&mSslConfig);
 
             mbedtls_pk_free(&mPKey);
             mbedtls_x509_crt_free(&mSrvCert);
+
+            mUseTls = false;
         }
 #endif // OPENTHREAD_CONFIG_TLS_ENABLE
 
-        otTcpCircularSendBufferForceDiscardAll(&mSendBuffer);
-        OT_UNUSED_VARIABLE(otTcpCircularSendBufferDeinitialize(&mSendBuffer));
+        if (sendBufferInitialized)
+        {
+            otTcpCircularSendBufferForceDiscardAll(&mSendBuffer);
+            IgnoreError(otTcpCircularSendBufferDeinitialize(&mSendBuffer));
+        }
     }
 
     return error;
@@ -302,8 +338,8 @@ template <> otError TcpExample::Process<Cmd("deinit")>(Arg aArgs[])
 #if OPENTHREAD_CONFIG_TLS_ENABLE
     if (mUseTls)
     {
-        mbedtls_ssl_config_free(&mSslConfig);
         mbedtls_ssl_free(&mSslContext);
+        mbedtls_ssl_config_free(&mSslConfig);
 
         mbedtls_pk_free(&mPKey);
         mbedtls_x509_crt_free(&mSrvCert);
@@ -432,27 +468,20 @@ template <> otError TcpExample::Process<Cmd("connect")>(Arg aArgs[])
         VerifyOrExit(aArgs[3].IsEmpty(), error = OT_ERROR_INVALID_ARGS);
     }
 
-#if OPENTHREAD_CONFIG_TLS_ENABLE
-    if (mUseTls)
-    {
-        int rv = mbedtls_ssl_config_defaults(&mSslConfig, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_TRANSPORT_STREAM,
-                                             MBEDTLS_SSL_PRESET_DEFAULT);
-        if (rv != 0)
-        {
-            OutputLine("mbedtls_ssl_config_defaults returned %d", rv);
-        }
-    }
-#endif
-
     SuccessOrExit(error = otTcpConnect(&mEndpoint, &sockaddr, flags));
     mEndpointConnected         = true;
     mEndpointConnectedFastOpen = ((flags & OT_TCP_CONNECT_NO_FAST_OPEN) == 0);
 
 #if OPENTHREAD_CONFIG_TLS_ENABLE
-    if (mUseTls && mEndpointConnectedFastOpen)
+    if (mUseTls)
     {
-        PrepareTlsHandshake();
-        ContinueTlsHandshake();
+        mbedtls_ssl_conf_endpoint(&mSslConfig, MBEDTLS_SSL_IS_CLIENT);
+
+        if (mEndpointConnectedFastOpen)
+        {
+            PrepareTlsHandshake();
+            ContinueTlsHandshake();
+        }
     }
 #endif
 
@@ -1090,22 +1119,7 @@ otTcpIncomingConnectionAction TcpExample::HandleTcpAcceptReady(otTcpListener    
      */
     if (mUseTls)
     {
-        int rv;
-
-        rv = mbedtls_ssl_config_defaults(&mSslConfig, MBEDTLS_SSL_IS_SERVER, MBEDTLS_SSL_TRANSPORT_STREAM,
-                                         MBEDTLS_SSL_PRESET_DEFAULT);
-        if (rv != 0)
-        {
-            OutputLine("mbedtls_ssl_config_defaults returned %d", rv);
-        }
-
-        mbedtls_ssl_conf_ca_chain(&mSslConfig, mSrvCert.next, nullptr);
-        rv = mbedtls_ssl_conf_own_cert(&mSslConfig, &mSrvCert, &mPKey);
-
-        if (rv != 0)
-        {
-            OutputLine("mbedtls_ssl_conf_own_cert returned %d", rv);
-        }
+        mbedtls_ssl_conf_endpoint(&mSslConfig, MBEDTLS_SSL_IS_SERVER);
     }
 #endif // OPENTHREAD_CONFIG_TLS_ENABLE
 
