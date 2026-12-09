@@ -95,7 +95,7 @@ void Interface::UpdateState(void)
         VerifyOrExit(otPlatTrelCanEnable(&GetInstance()));
 
         mState = kStateEnabled;
-        
+
         otPlatTrelEnable(&GetInstance(), &mUdpPort);
         Get<PeerDiscoverer>().Start();
 
