@@ -32,6 +32,18 @@
 #include <string.h>
 
 #include <openthread/config.h>
+
+#if OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE
+#include <map>
+#include <vector>
+#include <openthread/platform/crypto.h>
+
+extern std::map<otCryptoKeyRef, std::vector<uint8_t>> gTestCryptoKeys;
+extern unsigned int                                   gTestCryptoImports;
+extern unsigned int                                   gTestCryptoDestroys;
+extern otCryptoKeyRef                                 gTestCryptoFailExport;
+extern void (*gTestCryptoChangeCallback)(void);
+#endif
 #include <openthread/platform/alarm-milli.h>
 #include <openthread/platform/diag.h>
 #include <openthread/platform/dns.h>

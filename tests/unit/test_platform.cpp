@@ -29,6 +29,7 @@
 #include "test_platform.h"
 
 #include <map>
+#include <set>
 #include <vector>
 
 #include <stdio.h>
@@ -44,12 +45,26 @@ constexpr uint16_t kFlashSwapSize = 2048;
 constexpr uint8_t  kFlashSwapNum  = 2;
 
 std::map<uint32_t, std::vector<std::vector<uint8_t>>> settings;
+#if OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE
+std::map<otCryptoKeyRef, std::vector<uint8_t>> gTestCryptoKeys;
+unsigned int                                   gTestCryptoImports;
+unsigned int                                   gTestCryptoDestroys;
+otCryptoKeyRef                                 gTestCryptoFailExport;
+void (*gTestCryptoChangeCallback)(void);
+static std::set<otCryptoKeyRef> sVolatileCryptoKeys;
+static otCryptoKeyRef           sNextVolatileKeyRef = 0x70000000;
+#endif
 
 ot::Instance *testInitInstance(void)
 {
     otInstance *instance = nullptr;
 
     settings.clear();
+#if OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE
+    gTestCryptoKeys.clear();
+    sVolatileCryptoKeys.clear();
+    gTestCryptoFailExport = 0;
+#endif
     for (uint8_t idx = 0; idx < kFlashSwapNum; idx++)
     {
         otPlatFlashErase(nullptr, idx);
@@ -83,6 +98,13 @@ ot::Instance *testInitInstance(void)
 ot::Instance *testResetInstance(ot::Instance *aInstance)
 {
     otInstanceFinalize(aInstance);
+#if OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE
+    for (otCryptoKeyRef ref : sVolatileCryptoKeys)
+    {
+        gTestCryptoKeys.erase(ref);
+    }
+    sVolatileCryptoKeys.clear();
+#endif
 
 #if OPENTHREAD_CONFIG_MULTIPLE_INSTANCE_ENABLE
     {
@@ -554,41 +576,61 @@ otError otPlatCryptoImportKey(otCryptoKeyRef      *aKeyRef,
                               const uint8_t       *aKey,
                               size_t               aKeyLen)
 {
-    OT_UNUSED_VARIABLE(aKeyRef);
     OT_UNUSED_VARIABLE(aKeyType);
     OT_UNUSED_VARIABLE(aKeyAlgorithm);
     OT_UNUSED_VARIABLE(aKeyUsage);
-    OT_UNUSED_VARIABLE(aKeyPersistence);
-    OT_UNUSED_VARIABLE(aKey);
-    OT_UNUSED_VARIABLE(aKeyLen);
 
+    if (aKeyPersistence == OT_CRYPTO_KEY_STORAGE_VOLATILE)
+    {
+        *aKeyRef = sNextVolatileKeyRef++;
+        sVolatileCryptoKeys.insert(*aKeyRef);
+    }
+    else if (gTestCryptoKeys.count(*aKeyRef) != 0)
+    {
+        return OT_ERROR_ALREADY;
+    }
+    gTestCryptoKeys[*aKeyRef] = std::vector<uint8_t>(aKey, aKey + aKeyLen);
+    gTestCryptoImports++;
+    if (gTestCryptoChangeCallback != nullptr)
+    {
+        gTestCryptoChangeCallback();
+    }
     return OT_ERROR_NONE;
 }
 
 otError otPlatCryptoExportKey(otCryptoKeyRef aKeyRef, uint8_t *aBuffer, size_t aBufferLen, size_t *aKeyLen)
 {
-    OT_UNUSED_VARIABLE(aKeyRef);
-    OT_UNUSED_VARIABLE(aBuffer);
-    OT_UNUSED_VARIABLE(aBufferLen);
-
-    *aKeyLen = 0;
-
+    if (aKeyRef == gTestCryptoFailExport)
+    {
+        return OT_ERROR_FAILED;
+    }
+    auto key = gTestCryptoKeys.find(aKeyRef);
+    if (key == gTestCryptoKeys.end())
+    {
+        return OT_ERROR_NOT_FOUND;
+    }
+    if (key->second.size() > aBufferLen)
+    {
+        return OT_ERROR_NO_BUFS;
+    }
+    *aKeyLen = key->second.size();
+    memcpy(aBuffer, key->second.data(), *aKeyLen);
     return OT_ERROR_NONE;
 }
 
 otError otPlatCryptoDestroyKey(otCryptoKeyRef aKeyRef)
 {
-    OT_UNUSED_VARIABLE(aKeyRef);
-
-    return OT_ERROR_NONE;
+    gTestCryptoDestroys++;
+    sVolatileCryptoKeys.erase(aKeyRef);
+    otError error = gTestCryptoKeys.erase(aKeyRef) ? OT_ERROR_NONE : OT_ERROR_NOT_FOUND;
+    if (gTestCryptoChangeCallback != nullptr)
+    {
+        gTestCryptoChangeCallback();
+    }
+    return error;
 }
 
-bool otPlatCryptoHasKey(otCryptoKeyRef aKeyRef)
-{
-    OT_UNUSED_VARIABLE(aKeyRef);
-
-    return false;
-}
+bool otPlatCryptoHasKey(otCryptoKeyRef aKeyRef) { return gTestCryptoKeys.count(aKeyRef) != 0; }
 
 otError otPlatCryptoEcdsaGenerateAndImportKey(otCryptoKeyRef aKeyRef)
 {
