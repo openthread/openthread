@@ -750,9 +750,11 @@ void RcpCapsDiag::ProcessSpinelSpeed(void)
                      kZeroTerminatorSize;
     }
 
-    mRadioSpinel.SetDiagOutputCallback(callback, context);
-
 exit:
+    mRadioSpinel.SetDiagOutputCallback(callback, context);
+    mDiagOutput       = nullptr;
+    mDiagOutputLength = 0;
+
     if (error == OT_ERROR_NONE)
     {
         speed = static_cast<uint32_t>((sumLength * kBitsPerByte * kUsPerSec) / sumTime);
