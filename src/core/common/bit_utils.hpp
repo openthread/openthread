@@ -106,6 +106,18 @@ uint16_t CountMatchingBits(const uint8_t *aFirst, const uint8_t *aSecond, uint16
 uint8_t DetermineMinBitSizeFor(uint32_t aValue);
 
 /**
+ * Clears any unused trailing bits in the last byte of an MSB-first bitmask beyond a given bit length.
+ *
+ * Bits are numbered starting from the most significant bit (MSB) of the first byte (`aMask[0]`). When @p aBitLength
+ * is not a multiple of 8, the unused low bits in the last byte (`aMask[aBitLength / 8]`) are cleared to `0`. Does
+ * nothing if @p aBitLength is `0` or a multiple of 8.
+ *
+ * @param[in,out] aMask       A pointer to the bitmask byte array.
+ * @param[in]     aBitLength  The length of the bitmask in bits.
+ */
+void ClearTrailingBits(uint8_t *aMask, uint16_t aBitLength);
+
+/**
  * Rotates a bitmask pattern forward (to the right) in place by a given number of bits.
  *
  * Bits are numbered starting from the most significant bit (MSB) of the first byte (`aMask[0]`). Shifting forward

@@ -460,6 +460,7 @@ public:
     /**
      * Initializes the `RadioAvailability` schedule.
      *
+     * Any unused trailing bits in the last byte of @p aBitmap beyond @p aBitLength are cleared to `0`.
      * If an error is returned, the existing `RadioAvailability` remains unchanged.
      *
      * @param[in] aStartTime     The start time of the schedule.
