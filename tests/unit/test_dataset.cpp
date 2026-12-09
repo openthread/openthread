@@ -49,6 +49,33 @@ template <size_t kSize> Error SetFromTlvsAndValidate(const uint8_t (&aTlvs)[kSiz
     return dataset.ValidateTlvs();
 }
 
+void TestKeyTlvLengths(void)
+{
+    struct TestCase
+    {
+        Tlv::Type mType;
+        uint8_t   mLength;
+    };
+
+    const TestCase cases[] = {
+        {Tlv::kNetworkKey, sizeof(NetworkKeyTlv::ValueType)},
+        {Tlv::kPskc, sizeof(PskcTlv::ValueType)},
+    };
+    uint8_t value[OT_MAX(sizeof(NetworkKeyTlv::ValueType), sizeof(PskcTlv::ValueType)) + 1] = {};
+
+    for (const TestCase &test : cases)
+    {
+        Dataset dataset;
+
+        SuccessOrQuit(dataset.WriteTlv(test.mType, value, test.mLength - 1));
+        VerifyOrQuit(dataset.ValidateTlvs() == kErrorParse);
+        SuccessOrQuit(dataset.WriteTlv(test.mType, value, test.mLength));
+        SuccessOrQuit(dataset.ValidateTlvs());
+        SuccessOrQuit(dataset.WriteTlv(test.mType, value, test.mLength + 1));
+        VerifyOrQuit(dataset.ValidateTlvs() == kErrorParse);
+    }
+}
+
 void TestDataset(void)
 {
     static const uint8_t kTlvBytes[] = {
@@ -726,6 +753,7 @@ void TestDatasetAddAndRemoveTlv(void)
 
 int main(void)
 {
+    ot::MeshCoP::TestKeyTlvLengths();
     ot::MeshCoP::TestDataset();
     ot::MeshCoP::TestSecurityPolicy();
     ot::MeshCoP::TestDatasetAddAndRemoveTlv();
