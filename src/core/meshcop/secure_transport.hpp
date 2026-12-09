@@ -239,7 +239,7 @@ public:
 
 protected:
     explicit SecureSession(SecureTransport &aTransport);
-    ~SecureSession(void) { FreeMbedtls(); }
+    ~SecureSession(void);
 
     bool IsSessionInUse(void) const { return (mNext != this); }
 

@@ -682,6 +682,11 @@ void TestDtlsMultiSession(void)
         VerifyOrQuit(numSessions == 2);
         VerifyOrQuit(sHeapSessionsAllocated == 2);
     }
+
+    VerifyOrQuit(sHeapSessionsAllocated == 0);
+    VerifyOrQuit(sDtlsEvent[node0.GetId()] == Dtls::Session::kDisconnectedLocalClosed);
+    VerifyOrQuit(sDtlsEvent[node1.GetId()] == Dtls::Session::kConnected);
+    VerifyOrQuit(sDtlsEvent[node2.GetId()] == Dtls::Session::kConnected);
 }
 
 } // namespace Nexus

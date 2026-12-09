@@ -56,6 +56,17 @@ SecureSession::SecureSession(SecureTransport &aTransport)
     Init();
 }
 
+SecureSession::~SecureSession(void)
+{
+    if (IsSessionInUse())
+    {
+        IgnoreError(mTransport.mSessions.Remove(*this));
+        MarkAsNotUsed();
+    }
+
+    FreeMbedtls();
+}
+
 void SecureSession::Init(void)
 {
     mTimerSet       = false;
