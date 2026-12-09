@@ -668,6 +668,10 @@ private:
     // Nested types
 
 #if OT_CONFIG_MAC_TARGET_TIME_RX_ENABLE
+    static_assert(Radio::kHeaderPhrDuration == 32, "Radio::kHeaderPhrDuration must match PHR duration in mac.h");
+
+    static constexpr uint32_t kTimedRxTimeAhead = OPENTHREAD_CONFIG_MAC_TIMED_RX_TIME_AHEAD;
+
     class NextRadioFireTime
     {
         // Tracks the current synced time (`mNow`) and the earliest
@@ -704,6 +708,7 @@ private:
         bool          HasStarted(const Radio::SyncedTime &aNow) const { return mStartTime <= aNow.GetAsTime64(); }
         bool          HasEnded(const Radio::SyncedTime &aNow) const { return GetEndTime() <= aNow.GetAsTime64(); }
         void          AdvanceStartTime(uint32_t aInterval) { mStartTime += aInterval; }
+        void          ApplyTimeAhead(void);
         void          ScheduleOnRadio(Radio::Radio &aRadio) const;
         bool          operator==(const TimedRx &aOther) const;
 
@@ -844,7 +849,10 @@ private:
         void               SetParentAccuracy(const CslAccuracy &aCslAccuracy) { mParentAccuracy = aCslAccuracy; }
 
     private:
-        static constexpr uint32_t kMinReceiveOnAhead = OPENTHREAD_CONFIG_MIN_RECEIVE_ON_AHEAD;
+        // CSL sample time points to the start of MHR (end of PHR), which is
+        // `Radio::kHeaderPhrDuration` (1 octet, 32 us) after the end-of-SFD
+        // reference used by `kTimedRxTimeAhead`.
+        static constexpr uint32_t kMinReceiveOnAhead = kTimedRxTimeAhead + Radio::kHeaderPhrDuration;
         static constexpr uint32_t kMinReceiveOnAfter = OPENTHREAD_CONFIG_MIN_RECEIVE_ON_AFTER;
 
         void     SetLastSyncToNow(void);

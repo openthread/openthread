@@ -1795,10 +1795,11 @@ void TestListenerConfigAndApi(void)
 
 void TestListenerPeriodicWindows(void)
 {
-    static constexpr uint8_t  kChannel  = 17;
-    static constexpr uint32_t kDuration = 1500;
-    static constexpr uint32_t kInterval = 6000;
-    static constexpr uint32_t kPeriods  = 4;
+    static constexpr uint8_t  kChannel      = 17;
+    static constexpr uint32_t kDuration     = 1500;
+    static constexpr uint32_t kInterval     = 6000;
+    static constexpr uint32_t kPeriods      = 4;
+    static constexpr uint32_t kTimedRxAhead = OPENTHREAD_CONFIG_MAC_TIMED_RX_TIME_AHEAD;
 
     for (uint64_t timeOffset : kRadioTimeOffsets)
     {
@@ -1840,26 +1841,28 @@ void TestListenerPeriodicWindows(void)
 
         for (uint32_t period = 0; period < kPeriods; period++)
         {
-            // Stay in receive for `kDuration - 1` microseconds.
-            AdvanceTime(*instance, kDuration - 1);
+            uint32_t activeDuration = (period == 0) ? kDuration : (kDuration + kTimedRxAhead);
+
+            // Stay in receive for `activeDuration - 1` microseconds.
+            AdvanceTime(*instance, activeDuration - 1);
             VerifyOrQuit(sRadioState == OT_RADIO_STATE_RECEIVE);
             VerifyOrQuit(sChannel == kChannel);
             VerifyOrQuit(sReceiveChangeCount == period + 1);
             VerifyOrQuit(sSleepChangeCount == period);
 
-            // At `kDuration`, the window ends and the radio transitions to sleep.
+            // At window end, the radio transitions to sleep.
             AdvanceTime(*instance, 1);
             VerifyOrQuit(sRadioState == OT_RADIO_STATE_SLEEP);
             VerifyOrQuit(sReceiveChangeCount == period + 1);
             VerifyOrQuit(sSleepChangeCount == period + 1);
 
-            // Stay in sleep for `(kInterval - kDuration) - 1` microseconds.
-            AdvanceTime(*instance, (kInterval - kDuration) - 1);
+            // Stay in sleep until `kTimedRxAhead` before the next periodic window.
+            AdvanceTime(*instance, (kInterval - kDuration - kTimedRxAhead) - 1);
             VerifyOrQuit(sRadioState == OT_RADIO_STATE_SLEEP);
             VerifyOrQuit(sReceiveChangeCount == period + 1);
             VerifyOrQuit(sSleepChangeCount == period + 1);
 
-            // At `kInterval`, the next periodic window starts on `kChannel`.
+            // Next periodic window starts `kTimedRxAhead` ahead of `kInterval` on `kChannel`.
             AdvanceTime(*instance, 1);
             VerifyOrQuit(sRadioState == OT_RADIO_STATE_RECEIVE);
             VerifyOrQuit(sChannel == kChannel);
@@ -1874,9 +1877,9 @@ void TestListenerPeriodicWindows(void)
         listener->Stop();
         VerifyOrQuit(!listener->IsRunning());
 
-        // The already-active timed receive window finishes its remaining duration (`kDuration - 500`)
-        // and then sleeps, with no further periodic windows scheduled afterward.
-        AdvanceTime(*instance, (kDuration - 500) - 1);
+        // The already-active timed receive window finishes its remaining duration
+        // (`kDuration + kTimedRxAhead - 500`) and then sleeps, with no further periodic windows scheduled afterward.
+        AdvanceTime(*instance, (kDuration + kTimedRxAhead - 500) - 1);
         VerifyOrQuit(sRadioState == OT_RADIO_STATE_RECEIVE);
 
         AdvanceTime(*instance, 1);
@@ -1938,7 +1941,8 @@ void TestListenerPeriodicWindows(void)
         VerifyOrQuit(sRadioState == OT_RADIO_STATE_SLEEP);
         VerifyOrQuit(sSleepChangeCount == 1);
 
-        AdvanceTime(*instance, (Listener::Config::kDefaultInterval - Listener::Config::kDefaultDuration) - 1);
+        AdvanceTime(*instance,
+                    (Listener::Config::kDefaultInterval - Listener::Config::kDefaultDuration - kTimedRxAhead) - 1);
         VerifyOrQuit(sRadioState == OT_RADIO_STATE_SLEEP);
         VerifyOrQuit(sReceiveChangeCount == 1);
 
@@ -1950,7 +1954,7 @@ void TestListenerPeriodicWindows(void)
         listener->Stop();
 
         // 5. Start with `mDuration == mInterval` (100% duty cycle) and verify back-to-back receive windows.
-        AdvanceTime(*instance, Listener::Config::kDefaultDuration);
+        AdvanceTime(*instance, Listener::Config::kDefaultDuration + kTimedRxAhead);
         VerifyOrQuit(sRadioState == OT_RADIO_STATE_SLEEP);
 
         config.Clear();
@@ -1996,12 +2000,13 @@ void TestListenerPeriodicWindows(void)
         AdvanceTime(*instance, 11000);
         VerifyOrQuit(sReceiveChangeCount == 0);
 
-        // Re-enable `SubMac` at `T0 + 13000`; next window `[T0 + 15000, T0 + 16000)` is 2000 us away.
+        // Re-enable `SubMac` at `T0 + 13000`; next window `[T0 + 15000 - kTimedRxAhead, T0 + 16000)` is
+        // `2000 - kTimedRxAhead` us away.
         SuccessOrQuit(subMac->Enable());
         VerifyOrQuit(sRadioState == OT_RADIO_STATE_SLEEP);
         VerifyOrQuit(sReceiveChangeCount == 0);
 
-        AdvanceTime(*instance, 2000 - 1);
+        AdvanceTime(*instance, (2000 - kTimedRxAhead) - 1);
         VerifyOrQuit(sRadioState == OT_RADIO_STATE_SLEEP);
 
         AdvanceTime(*instance, 1);
@@ -2009,7 +2014,7 @@ void TestListenerPeriodicWindows(void)
         VerifyOrQuit(sChannel == 21);
         VerifyOrQuit(sReceiveChangeCount == 1);
 
-        AdvanceTime(*instance, 1000 - 1);
+        AdvanceTime(*instance, (1000 + kTimedRxAhead) - 1);
         VerifyOrQuit(sRadioState == OT_RADIO_STATE_RECEIVE);
 
         AdvanceTime(*instance, 1);
@@ -2031,7 +2036,7 @@ void TestListenerPeriodicWindows(void)
         VerifyOrQuit(sRadioState == OT_RADIO_STATE_SLEEP);
         VerifyOrQuit(sReceiveChangeCount == 0);
 
-        AdvanceTime(*instance, 3500 - 1);
+        AdvanceTime(*instance, (3500 - kTimedRxAhead) - 1);
         VerifyOrQuit(sRadioState == OT_RADIO_STATE_SLEEP);
         VerifyOrQuit(sReceiveChangeCount == 0);
 
@@ -2040,13 +2045,13 @@ void TestListenerPeriodicWindows(void)
         VerifyOrQuit(sChannel == 23);
         VerifyOrQuit(sReceiveChangeCount == 1);
 
-        AdvanceTime(*instance, 1000 - 1);
+        AdvanceTime(*instance, (1000 + kTimedRxAhead) - 1);
         VerifyOrQuit(sRadioState == OT_RADIO_STATE_RECEIVE);
 
         AdvanceTime(*instance, 1);
         VerifyOrQuit(sRadioState == OT_RADIO_STATE_SLEEP);
 
-        AdvanceTime(*instance, 4000 - 1);
+        AdvanceTime(*instance, (4000 - kTimedRxAhead) - 1);
         VerifyOrQuit(sRadioState == OT_RADIO_STATE_SLEEP);
 
         AdvanceTime(*instance, 1);
@@ -2055,7 +2060,7 @@ void TestListenerPeriodicWindows(void)
         VerifyOrQuit(sReceiveChangeCount == 2);
 
         listener->Stop();
-        AdvanceTime(*instance, 1000);
+        AdvanceTime(*instance, 1000 + kTimedRxAhead);
         VerifyOrQuit(sRadioState == OT_RADIO_STATE_SLEEP);
 
         // Past `mStartTime` (10 intervals + 1800 us ago) aligns to the next grid point (3200 us ahead).
@@ -2072,7 +2077,7 @@ void TestListenerPeriodicWindows(void)
         VerifyOrQuit(sRadioState == OT_RADIO_STATE_SLEEP);
         VerifyOrQuit(sReceiveChangeCount == 0);
 
-        AdvanceTime(*instance, 3200 - 1);
+        AdvanceTime(*instance, (3200 - kTimedRxAhead) - 1);
         VerifyOrQuit(sRadioState == OT_RADIO_STATE_SLEEP);
         VerifyOrQuit(sReceiveChangeCount == 0);
 
@@ -2081,10 +2086,10 @@ void TestListenerPeriodicWindows(void)
         VerifyOrQuit(sChannel == 24);
         VerifyOrQuit(sReceiveChangeCount == 1);
 
-        AdvanceTime(*instance, 1000);
+        AdvanceTime(*instance, 1000 + kTimedRxAhead);
         VerifyOrQuit(sRadioState == OT_RADIO_STATE_SLEEP);
 
-        AdvanceTime(*instance, 4000 - 1);
+        AdvanceTime(*instance, (4000 - kTimedRxAhead) - 1);
         VerifyOrQuit(sRadioState == OT_RADIO_STATE_SLEEP);
 
         AdvanceTime(*instance, 1);
@@ -2093,6 +2098,110 @@ void TestListenerPeriodicWindows(void)
         VerifyOrQuit(sReceiveChangeCount == 2);
 
         listener->Stop();
+
+        testFreeInstance(instance);
+    }
+
+    // 8. Start at `startTime < kTimedRxAhead` (`now == 0`, `timeOffset == 0`): first window is clamped at `0` without
+    // underflow, while subsequent periodic windows still receive the full `kTimedRxAhead`.
+    {
+        Instance        *instance;
+        Mac::SubMac     *subMac;
+        Listener        *listener;
+        Listener::Config config;
+
+        ResetPlatformState(0);
+
+        instance = static_cast<Instance *>(testInitInstance());
+        VerifyOrQuit(instance != nullptr);
+
+        subMac   = &instance->Get<Mac::SubMac>();
+        listener = &instance->Get<Listener>();
+
+        SuccessOrQuit(subMac->Enable());
+        SuccessOrQuit(subMac->Sleep());
+        VerifyOrQuit(instance->Get<Radio::Radio>().GetNow() == 0);
+
+        config.Clear();
+        config.mChannel  = 25;
+        config.mDuration = 1000;
+        config.mInterval = 5000;
+
+        SuccessOrQuit(listener->Start(config));
+        VerifyOrQuit(sRadioState == OT_RADIO_STATE_RECEIVE);
+        VerifyOrQuit(sChannel == 25);
+
+        // First window `[0, 1000)` ends at `1000`.
+        AdvanceTime(*instance, 1000 - 1);
+        VerifyOrQuit(sRadioState == OT_RADIO_STATE_RECEIVE);
+
+        AdvanceTime(*instance, 1);
+        VerifyOrQuit(sRadioState == OT_RADIO_STATE_SLEEP);
+
+        // Second window `[5000 - kTimedRxAhead, 6000)` gets full `kTimedRxAhead`.
+        AdvanceTime(*instance, (4000 - kTimedRxAhead) - 1);
+        VerifyOrQuit(sRadioState == OT_RADIO_STATE_SLEEP);
+
+        AdvanceTime(*instance, 1);
+        VerifyOrQuit(sRadioState == OT_RADIO_STATE_RECEIVE);
+        VerifyOrQuit(sChannel == 25);
+
+        AdvanceTime(*instance, (1000 + kTimedRxAhead) - 1);
+        VerifyOrQuit(sRadioState == OT_RADIO_STATE_RECEIVE);
+
+        AdvanceTime(*instance, 1);
+        VerifyOrQuit(sRadioState == OT_RADIO_STATE_SLEEP);
+
+        listener->Stop();
+
+        // 9. When `0 < mInterval - mDuration < kTimedRxAhead`, the first window still opens full `kTimedRxAhead`
+        // before `mStartTime`, and subsequent overlapping windows run seamlessly back-to-back without sleeping.
+        if (kTimedRxAhead > 1)
+        {
+            uint32_t slack = kTimedRxAhead / 2;
+
+            AdvanceTime(*instance, 5000);
+            sReceiveChangeCount = 0;
+            sSleepChangeCount   = 0;
+
+            config.Clear();
+            config.mChannel   = 26;
+            config.mDuration  = 1000;
+            config.mInterval  = 1000 + slack;
+            config.mStartTime = instance->Get<Radio::Radio>().GetNow() + 2000;
+
+            SuccessOrQuit(listener->Start(config));
+            VerifyOrQuit(sRadioState == OT_RADIO_STATE_SLEEP);
+
+            // First window starts full `kTimedRxAhead` ahead of `mStartTime` (`2000 - kTimedRxAhead` from now).
+            AdvanceTime(*instance, (2000 - kTimedRxAhead) - 1);
+            VerifyOrQuit(sRadioState == OT_RADIO_STATE_SLEEP);
+
+            AdvanceTime(*instance, 1);
+            VerifyOrQuit(sRadioState == OT_RADIO_STATE_RECEIVE);
+            VerifyOrQuit(sChannel == 26);
+
+            // Advance through the first window (`1000 + kTimedRxAhead`) and subsequent overlapping periods.
+            AdvanceTime(*instance, 1000 + kTimedRxAhead);
+            VerifyOrQuit(sRadioState == OT_RADIO_STATE_RECEIVE);
+            VerifyOrQuit(sChannel == 26);
+
+            for (uint32_t period = 0; period < kPeriods; period++)
+            {
+                AdvanceTime(*instance, (1000 + slack) - 1);
+                VerifyOrQuit(sRadioState == OT_RADIO_STATE_RECEIVE);
+                VerifyOrQuit(sChannel == 26);
+
+                AdvanceTime(*instance, 1);
+                VerifyOrQuit(sRadioState == OT_RADIO_STATE_RECEIVE);
+                VerifyOrQuit(sChannel == 26);
+            }
+
+            VerifyOrQuit(sReceiveChangeCount == 1);
+            VerifyOrQuit(sSleepChangeCount == 0);
+
+            listener->Stop();
+        }
 
         testFreeInstance(instance);
     }
@@ -2108,7 +2217,8 @@ void TestListenerAndCslScheduling(void)
     static constexpr uint8_t  kTdChannel           = 20;
     static constexpr uint16_t kCslPeriodTenSymbols = 250;
     static constexpr uint32_t kCslPeriodUs         = Mac::CslPeriodToUsec(kCslPeriodTenSymbols); // 40000 us
-    static constexpr uint32_t kCslAhead            = OPENTHREAD_CONFIG_MIN_RECEIVE_ON_AHEAD;
+    static constexpr uint32_t kTimedRxAhead        = OPENTHREAD_CONFIG_MAC_TIMED_RX_TIME_AHEAD;
+    static constexpr uint32_t kCslAhead            = kTimedRxAhead + Radio::kHeaderPhrDuration;
     static constexpr uint32_t kCslAfter            = OPENTHREAD_CONFIG_MIN_RECEIVE_ON_AFTER;
     static constexpr uint32_t kCslDuration         = kCslAhead + kCslAfter;
     static constexpr uint64_t kCslSyncTime         = 10000;
@@ -2203,9 +2313,9 @@ void TestListenerAndCslScheduling(void)
         AdvanceTo(*instance, cslEnd);
         VerifyOrQuit(sRadioState == OT_RADIO_STATE_SLEEP);
 
-        // Second TD window `[60000, 64000)` runs after CSL Window 1 on `kTdChannel`.
-        tdStart = 60000;
-        tdEnd   = tdStart + 4000;
+        // Second TD window `[60000 - kTimedRxAhead, 64000)` runs after CSL Window 1 on `kTdChannel`.
+        tdStart = 60000 - kTimedRxAhead;
+        tdEnd   = 60000 + 4000;
 
         AdvanceTo(*instance, tdStart - 1);
         VerifyOrQuit(sRadioState == OT_RADIO_STATE_SLEEP);
@@ -2436,14 +2546,14 @@ void TestListenerAndCslScheduling(void)
         cslStart = kCslSyncTime + 6 * kCslPeriodUs - kCslAhead;
         cslEnd   = cslStart + kCslDuration;
 
-        tdStart = cslStart - 20000;
+        tdStart = (cslStart + kTimedRxAhead) - 20000;
         tdEnd   = cslEnd + 2000;
 
         AdvanceTo(*instance, tdStart);
 
         config.Clear();
         config.mChannel  = kTdChannel;
-        config.mDuration = kCslDuration + 2000;
+        config.mDuration = kCslDuration + 2000 - kTimedRxAhead;
         config.mInterval = 20000;
         SuccessOrQuit(listener->Start(config));
 

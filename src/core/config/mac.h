@@ -516,7 +516,17 @@
 /**
  * @def OPENTHREAD_CONFIG_CSL_RECEIVE_TIME_AHEAD
  *
- * Reception scheduling and ramp up time needed for the CSL receiver to be ready, in units of microseconds.
+ * The time (in microseconds) ahead of the next CSL receive window's start time at which OpenThread invokes
+ * `otPlatRadioReceiveAt()` to schedule that window.
+ *
+ * Importantly, this config does NOT alter `aStart` or `aDuration` passed to `otPlatRadioReceiveAt()` in any way. It
+ * only controls how soon before `aStart` OpenThread calls `otPlatRadioReceiveAt()`. Please see config
+ * `OPENTHREAD_CONFIG_MAC_TIMED_RX_TIME_AHEAD` and documentation of `otPlatRadioReceiveAt()`.
+ *
+ * This config is a leftover from the earlier CSL implementation. With `otPlatRadioReceiveAt()`, the intended model is
+ * that OpenThread can schedule the next receive window well ahead of time (for example, as soon as the previous CSL
+ * window finishes) and let the radio platform handle the timing. This existing behavior and config are retained for
+ * backward compatibility, though they may be removed in a future revision.
  */
 #ifndef OPENTHREAD_CONFIG_CSL_RECEIVE_TIME_AHEAD
 #define OPENTHREAD_CONFIG_CSL_RECEIVE_TIME_AHEAD 320
@@ -525,11 +535,25 @@
 /**
  * @def OPENTHREAD_CONFIG_MIN_RECEIVE_ON_AHEAD
  *
+ * @deprecated Use `OPENTHREAD_CONFIG_MAC_TIMED_RX_TIME_AHEAD` instead.
+ *
+ * New builds (especially those supporting Thread Direct) MUST configure `OPENTHREAD_CONFIG_MAC_TIMED_RX_TIME_AHEAD`
+ * and MUST NOT define this deprecated config. For backward compatibility with existing builds, this config is still
+ * supported when `OPENTHREAD_CONFIG_MAC_TIMED_RX_TIME_AHEAD` is not defined. Its value is used to derive
+ * `OPENTHREAD_CONFIG_MAC_TIMED_RX_TIME_AHEAD` by subtracting the 32-microsecond (1-octet) PHR duration between end of
+ * SFD and start of MHR (clamped at `0`), preserving existing CSL receive timing for values `>= 32` (values `< 32`
+ * clamp to `0`, corresponding to the end-of-SFD floor). Defining both configs results in a compile-time error.
+ *
+ * Original definition:
+ *
  * The minimum time (in microseconds) before the MHR start that the radio should be in receive state and ready to
- * properly receive in order to properly receive any IEEE 802.15.4 frame. Defaults to the duration of SHR + PHR.
+ * properly receive any IEEE 802.15.4 frame. Previously defaulted to the duration of SHR + PHR.
  */
-#ifndef OPENTHREAD_CONFIG_MIN_RECEIVE_ON_AHEAD
-#define OPENTHREAD_CONFIG_MIN_RECEIVE_ON_AHEAD (6 * 32)
+#ifdef OPENTHREAD_CONFIG_MIN_RECEIVE_ON_AHEAD
+#ifdef OPENTHREAD_CONFIG_MAC_TIMED_RX_TIME_AHEAD
+#error "Do not define both OPENTHREAD_CONFIG_MAC_TIMED_RX_TIME_AHEAD and OPENTHREAD_CONFIG_MIN_RECEIVE_ON_AHEAD. " \
+       "Use OPENTHREAD_CONFIG_MAC_TIMED_RX_TIME_AHEAD."
+#endif
 #endif
 
 /**
@@ -542,6 +566,46 @@
  */
 #ifndef OPENTHREAD_CONFIG_MIN_RECEIVE_ON_AFTER
 #define OPENTHREAD_CONFIG_MIN_RECEIVE_ON_AFTER ((127 + 6 + 39) * 32)
+#endif
+
+/**
+ * @def OPENTHREAD_CONFIG_MAC_TIMED_RX_TIME_AHEAD
+ *
+ * The lead time (in microseconds) ahead of the expected end of the Start of Frame Delimiter (SFD) of an incoming
+ * IEEE 802.15.4 frame applied by OpenThread when scheduling a timed reception (such as CSL or Thread Direct). Its
+ * exact role depends on whether the radio platform supports `OT_RADIO_CAPS_RECEIVE_TIMING`:
+ *
+ * - Without `OT_RADIO_CAPS_RECEIVE_TIMING` (default software-driven timed RX in `SubMac`):
+ *   OpenThread schedules its software timer to call `otPlatRadioReceive()` this many microseconds ahead of the
+ *   earliest expected end-of-SFD time. This value must account for software timer and RTOS task dispatch latency
+ *   (from timer expiration to `otPlatRadioReceive()` executing), radio ramp-up and settling time, and the SHR
+ *   preamble and SFD duration required by the radio.
+ *
+ * - With `OT_RADIO_CAPS_RECEIVE_TIMING` (platform-offloaded timed RX via `otPlatRadioReceiveAt()`):
+ *   OpenThread subtracts this configured value from the earliest expected end-of-SFD time when computing `aStart`
+ *   (and extends `aDuration` by the same amount). A radio platform implementing `otPlatRadioReceiveAt()` can
+ *   therefore leave this config at its default (`5 * 32` microseconds) or its required preamble + SFD duration so
+ *   that `aStart` represents the start-of-SHR (RX-ready) deadline while handling RF ramp-up and settling internally,
+ *   set it to the full lead time to start RX directly at `aStart`, set it to `0` so that `aStart` directly represents
+ *   the earliest expected end-of-SFD time, or add it back to `aStart` to recover the end-of-SFD time (noting that in
+ *   unlikely edge cases where OpenThread clamps the applied lead time to avoid overlapping adjacent windows, adding
+ *   the full configured value back can overshoot). See `otPlatRadioReceiveAt()` for details.
+ *
+ * Defaults to `(5 * 32)` microseconds (the 5-octet IEEE 802.15.4 SHR duration: 4-octet preamble + 1-octet SFD).
+ *
+ * For backward compatibility with existing builds that still configure the deprecated
+ * `OPENTHREAD_CONFIG_MIN_RECEIVE_ON_AHEAD` (which was measured ahead of MHR start, 1 octet or 32 microseconds after
+ * the end of SFD), if that legacy config is defined and `OPENTHREAD_CONFIG_MAC_TIMED_RX_TIME_AHEAD` is not, the
+ * default is derived as `OPENTHREAD_CONFIG_MIN_RECEIVE_ON_AHEAD - 32` (clamped at `0`) so that existing CSL receive
+ * timing remains unchanged for values `>= 32` (values `< 32` clamp to `0`, corresponding to the end-of-SFD floor).
+ */
+#ifndef OPENTHREAD_CONFIG_MAC_TIMED_RX_TIME_AHEAD
+#ifdef OPENTHREAD_CONFIG_MIN_RECEIVE_ON_AHEAD
+#define OPENTHREAD_CONFIG_MAC_TIMED_RX_TIME_AHEAD \
+    (((OPENTHREAD_CONFIG_MIN_RECEIVE_ON_AHEAD) > 32) ? ((OPENTHREAD_CONFIG_MIN_RECEIVE_ON_AHEAD) - 32) : 0)
+#else
+#define OPENTHREAD_CONFIG_MAC_TIMED_RX_TIME_AHEAD (5 * 32)
+#endif
 #endif
 
 /**
