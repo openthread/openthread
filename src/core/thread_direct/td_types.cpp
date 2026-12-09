@@ -308,6 +308,7 @@ Error RadioAvailability::Init(Radio::Time64  aStartTime,
     mBitLength    = aBitLength;
     mSlotDuration = aSlotDuration;
     memcpy(mBitmap, aBitmap, BytesForBitSize(aBitLength));
+    ClearTrailingBits(mBitmap, aBitLength);
 
 exit:
     return error;
