@@ -157,6 +157,10 @@ jobs:
       run: |
         top_builddir=$(pwd)/build/alt ./tests/toranj/build.sh --alt-config tests
         ctest --test-dir build/alt -L thread_direct --output-on-failure --no-tests=error
+    - name: Build & Run Dataset Storage Test (Key References)
+      run: |
+        top_builddir=$(pwd)/build/key-ref ./tests/toranj/build.sh --enable-plat-key-ref tests
+        ctest --test-dir build/key-ref -R '^ot-test-dataset_storage$' --output-on-failure --no-tests=error
 
   toranj-build-log-level:
     name: toranj-build-log-level-${{ matrix.LOG_LEVEL }}
