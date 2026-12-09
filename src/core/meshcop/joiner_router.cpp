@@ -116,62 +116,62 @@ void JoinerRouter::SetJoinerUdpPort(uint16_t aJoinerUdpPort)
 
 void JoinerRouter::HandleUdpReceive(Message &aMessage, const Ip6::MessageInfo &aMessageInfo)
 {
-    Error          error;
-    Coap::Message *message = nullptr;
-    uint16_t       borderAgentRloc;
-    OffsetRange    offsetRange;
+    OwnedPtr<Coap::Message> message;
+    uint16_t                borderAgentRloc;
+    OffsetRange             offsetRange;
 
     LogInfo("JoinerRouter::HandleUdpReceive");
 
-    SuccessOrExit(error = Get<NetworkData::Leader>().FindBorderAgentRloc(borderAgentRloc));
+    SuccessOrExit(Get<NetworkData::Leader>().FindBorderAgentRloc(borderAgentRloc));
 
-    message = Get<Tmf::Agent>().AllocateAndInitPriorityNonConfirmablePostMessage(kUriRelayRx);
-    VerifyOrExit(message != nullptr, error = kErrorNoBufs);
+    message.Reset(Get<Tmf::Agent>().AllocateAndInitPriorityNonConfirmablePostMessage(kUriRelayRx));
+    VerifyOrExit(message != nullptr);
 
-    SuccessOrExit(error = Tlv::Append<JoinerUdpPortTlv>(*message, aMessageInfo.GetPeerPort()));
-    SuccessOrExit(error = Tlv::Append<JoinerIidTlv>(*message, aMessageInfo.GetPeerAddr().GetIid()));
-    SuccessOrExit(error = Tlv::Append<JoinerRouterLocatorTlv>(*message, Get<Mle::Mle>().GetRloc16()));
+    SuccessOrExit(Tlv::Append<JoinerUdpPortTlv>(*message, aMessageInfo.GetPeerPort()));
+    SuccessOrExit(Tlv::Append<JoinerIidTlv>(*message, aMessageInfo.GetPeerAddr().GetIid()));
+    SuccessOrExit(Tlv::Append<JoinerRouterLocatorTlv>(*message, Get<Mle::Mle>().GetRloc16()));
 
     offsetRange.InitFromMessageOffsetToEnd(aMessage);
-    SuccessOrExit(
-        error = Tlv::AppendTlvWithValueFromMessage(*message, Tlv::kJoinerDtlsEncapsulation, aMessage, offsetRange));
+    SuccessOrExit(Tlv::AppendTlvWithValueFromMessage(*message, Tlv::kJoinerDtlsEncapsulation, aMessage, offsetRange));
 
-    SuccessOrExit(error = Get<Tmf::Agent>().SendMessageToRloc(*message, borderAgentRloc));
+    SuccessOrExit(Get<Tmf::Agent>().SendMessageToRloc(*message, borderAgentRloc));
+    message.Release();
 
     LogInfo("Sent %s", UriToString<kUriRelayRx>());
 
 exit:
-    FreeMessageOnError(message, error);
+    return;
 }
 
 template <> void JoinerRouter::HandleTmf<kUriRelayTx>(Coap::Msg &aMsg)
 {
-    Error                    error;
     uint16_t                 joinerPort;
     Ip6::InterfaceIdentifier joinerIid;
     Kek                      kek;
     OffsetRange              offsetRange;
-    Message                 *message = nullptr;
+    OwnedPtr<Message>        message;
     Message::Settings        settings(kNoLinkSecurity, Message::kPriorityNet);
     Ip6::MessageInfo         messageInfo;
 
-    VerifyOrExit(aMsg.IsNonConfirmable(), error = kErrorDrop);
+    VerifyOrExit(aMsg.IsNonConfirmable());
 
     LogInfo("Received %s", UriToString<kUriRelayTx>());
 
-    SuccessOrExit(error = Tlv::Find<JoinerUdpPortTlv>(aMsg.mMessage, joinerPort));
-    SuccessOrExit(error = Tlv::Find<JoinerIidTlv>(aMsg.mMessage, joinerIid));
+    SuccessOrExit(Tlv::Find<JoinerUdpPortTlv>(aMsg.mMessage, joinerPort));
+    SuccessOrExit(Tlv::Find<JoinerIidTlv>(aMsg.mMessage, joinerIid));
 
-    SuccessOrExit(error = Tlv::FindTlvValueOffsetRange(aMsg.mMessage, Tlv::kJoinerDtlsEncapsulation, offsetRange));
+    SuccessOrExit(Tlv::FindTlvValueOffsetRange(aMsg.mMessage, Tlv::kJoinerDtlsEncapsulation, offsetRange));
 
-    VerifyOrExit((message = mSocket.NewMessage(settings)) != nullptr, error = kErrorNoBufs);
+    message.Reset(mSocket.NewMessage(settings));
+    VerifyOrExit(message != nullptr);
 
-    SuccessOrExit(error = message->AppendBytesFromMessage(aMsg.mMessage, offsetRange));
+    SuccessOrExit(message->AppendBytesFromMessage(aMsg.mMessage, offsetRange));
 
     messageInfo.GetPeerAddr().InitAsLinkLocalAddress(joinerIid);
     messageInfo.SetPeerPort(joinerPort);
 
-    SuccessOrExit(error = mSocket.SendTo(*message, messageInfo));
+    SuccessOrExit(mSocket.SendTo(*message, messageInfo));
+    message.Release();
 
     if (Tlv::Find<JoinerRouterKekTlv>(aMsg.mMessage, kek) == kErrorNone)
     {
@@ -181,13 +181,13 @@ template <> void JoinerRouter::HandleTmf<kUriRelayTx>(Coap::Msg &aMsg)
     }
 
 exit:
-    FreeMessageOnError(message, error);
+    return;
 }
 
 void JoinerRouter::DelaySendingJoinerEntrust(const Ip6::MessageInfo &aMessageInfo, const Kek &aKek)
 {
-    Error                 error   = kErrorNone;
-    Message              *message = Get<MessagePool>().Allocate(Message::kTypeOther);
+    Error                 error = kErrorNone;
+    OwnedPtr<Message>     message(Get<MessagePool>().Allocate(Message::kTypeOther));
     JoinerEntrustMetadata metadata;
 
     VerifyOrExit(message != nullptr, error = kErrorNoBufs);
@@ -199,7 +199,7 @@ void JoinerRouter::DelaySendingJoinerEntrust(const Ip6::MessageInfo &aMessageInf
 
     SuccessOrExit(error = metadata.AppendTo(*message));
 
-    mDelayedJoinEnts.Enqueue(*message);
+    mDelayedJoinEnts.Enqueue(*message.Release());
 
     if (!mTimer.IsRunning())
     {
@@ -207,7 +207,6 @@ void JoinerRouter::DelaySendingJoinerEntrust(const Ip6::MessageInfo &aMessageInf
     }
 
 exit:
-    FreeMessageOnError(message, error);
     LogWarnOnError(error, "schedule joiner entrust");
 }
 
@@ -243,27 +242,30 @@ exit:
 
 Error JoinerRouter::SendJoinerEntrust(const JoinerEntrustMetadata &aMetadata)
 {
-    Error          error   = kErrorNone;
-    Coap::Message *message = nullptr;
+    Error                   error = kErrorNone;
+    OwnedPtr<Coap::Message> message;
+    uint16_t                length;
 
     IgnoreError(Get<Tmf::Agent>().AbortTransaction(HandleJoinerEntrustResponse, this));
 
-    message = PrepareJoinerEntrustMessage();
+    message.Reset(PrepareJoinerEntrustMessage());
     VerifyOrExit(message != nullptr, error = kErrorNoBufs);
+
+    length = message->GetLength();
+    OT_UNUSED_VARIABLE(length);
 
     Get<KeyManager>().SetKek(aMetadata.mKek);
 
-    SuccessOrExit(
-        error = Get<Tmf::Agent>().SendMessage(*message, aMetadata.mMessageInfo, HandleJoinerEntrustResponse, this));
+    SuccessOrExit(error = Get<Tmf::Agent>().SendMessage(message.PassOwnership(), aMetadata.mMessageInfo,
+                                                        HandleJoinerEntrustResponse, this));
 
-    LogInfo("Sent %s (len= %d)", UriToString<kUriJoinerEntrust>(), message->GetLength());
+    LogInfo("Sent %s (len= %d)", UriToString<kUriJoinerEntrust>(), length);
     LogCert("[THCI] direction=send | type=JOIN_ENT.ntf");
 
 exit:
     if (error != kErrorNone)
     {
         Get<KeyManager>().ClearKek();
-        FreeMessage(message);
     }
 
     return error;
@@ -276,30 +278,30 @@ Coap::Message *JoinerRouter::PrepareJoinerEntrustMessage(void)
         Tlv::kActiveTimestamp, Tlv::kChannelMask,     Tlv::kPskc,          Tlv::kSecurityPolicy,
     };
 
-    Error          error   = kErrorNone;
-    Coap::Message *message = nullptr;
-    Dataset        dataset;
+    OwnedPtr<Coap::Message> message;
+    Coap::Message          *result = nullptr;
+    Dataset                 dataset;
 
-    message = Get<Tmf::Agent>().AllocateAndInitPriorityConfirmablePostMessage(kUriJoinerEntrust);
-    VerifyOrExit(message != nullptr, error = kErrorNoBufs);
+    message.Reset(Get<Tmf::Agent>().AllocateAndInitPriorityConfirmablePostMessage(kUriJoinerEntrust));
+    VerifyOrExit(message != nullptr);
 
     message->SetSubType(Message::kSubTypeJoinerEntrust);
 
-    SuccessOrExit(error = Get<ActiveDatasetManager>().Read(dataset));
+    SuccessOrExit(Get<ActiveDatasetManager>().Read(dataset));
 
     for (Tlv::Type tlvType : kTlvTypes)
     {
         const Tlv *tlv = dataset.FindTlv(tlvType);
 
-        VerifyOrExit(tlv != nullptr, error = kErrorInvalidState);
-        SuccessOrExit(error = tlv->AppendTo(*message));
+        VerifyOrExit(tlv != nullptr);
+        SuccessOrExit(tlv->AppendTo(*message));
     }
 
-    SuccessOrExit(error = Tlv::Append<NetworkKeySequenceTlv>(*message, Get<KeyManager>().GetCurrentKeySequence()));
+    SuccessOrExit(Tlv::Append<NetworkKeySequenceTlv>(*message, Get<KeyManager>().GetCurrentKeySequence()));
+    result = message.Release();
 
 exit:
-    FreeAndNullMessageOnError(message, error);
-    return message;
+    return result;
 }
 
 void JoinerRouter::HandleJoinerEntrustResponse(Coap::Msg *aMsg, Error aResult)

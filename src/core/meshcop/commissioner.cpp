@@ -938,22 +938,21 @@ exit:
 
 void Commissioner::SendJoinFinalizeResponse(const Coap::Message &aRequest, StateTlv::State aState)
 {
-    Error          error = kErrorNone;
-    Coap::Message *message;
+    OwnedPtr<Coap::Message> message(Get<Tmf::SecureAgent>().AllocateAndInitPriorityResponseFor(aRequest));
 
-    message = Get<Tmf::SecureAgent>().AllocateAndInitPriorityResponseFor(aRequest);
-    VerifyOrExit(message != nullptr, error = kErrorNoBufs);
+    VerifyOrExit(message != nullptr);
 
     message->SetOffset(message->GetLength());
     message->SetSubType(Message::kSubTypeJoinerFinalizeResponse);
 
-    SuccessOrExit(error = Tlv::Append<StateTlv>(*message, aState));
+    SuccessOrExit(Tlv::Append<StateTlv>(*message, aState));
 
 #if OPENTHREAD_CONFIG_REFERENCE_DEVICE_ENABLE
     LogCertMessage("[THCI] direction=send | type=JOIN_FIN.rsp |", *message);
 #endif
 
-    SuccessOrExit(error = Get<Tmf::SecureAgent>().SendMessage(*message));
+    SuccessOrExit(Get<Tmf::SecureAgent>().SendMessage(*message));
+    message.Release();
 
     SignalJoinerEvent(kJoinerEventFinalize, mActiveJoiner);
 
@@ -966,7 +965,7 @@ void Commissioner::SendJoinFinalizeResponse(const Coap::Message &aRequest, State
     LogInfo("Sent %s response", UriToString<kUriJoinerFinalize>());
 
 exit:
-    FreeMessageOnError(message, error);
+    return;
 }
 
 Error Commissioner::SendRelayTransmit(void *aContext, Message &aMessage, const Ip6::MessageInfo &aMessageInfo)
@@ -1015,12 +1014,12 @@ Error Commissioner::SendAnnounceBeginRequest(uint32_t            aChannelMask,
                                              uint16_t            aPeriod,
                                              const Ip6::Address &aAddress)
 {
-    Error          error   = kErrorNone;
-    Coap::Message *message = nullptr;
+    Error                   error = kErrorNone;
+    OwnedPtr<Coap::Message> message;
 
     VerifyOrExit(IsActive(), error = kErrorInvalidState);
 
-    message = Get<Tmf::Agent>().AllocateAndInitPriorityPostMessageTo(kUriAnnounceBegin, aAddress);
+    message.Reset(Get<Tmf::Agent>().AllocateAndInitPriorityPostMessageTo(kUriAnnounceBegin, aAddress));
     VerifyOrExit(message != nullptr, error = kErrorNoBufs);
 
     SuccessOrExit(error = Tlv::Append<CommissionerSessionIdTlv>(*message, GetSessionId()));
@@ -1031,11 +1030,11 @@ Error Commissioner::SendAnnounceBeginRequest(uint32_t            aChannelMask,
     SuccessOrExit(error = Tlv::Append<PeriodTlv>(*message, aPeriod));
 
     SuccessOrExit(error = Get<Tmf::Agent>().SendMessageTo(*message, aAddress));
+    message.Release();
 
     LogInfo("Sent %s", UriToString<kUriAnnounceBegin>());
 
 exit:
-    FreeMessageOnError(message, error);
     return error;
 }
 
@@ -1047,12 +1046,12 @@ Error Commissioner::SendEnergyScanQuery(uint32_t             aChannelMask,
                                         EnergyReportCallback aCallback,
                                         void                *aContext)
 {
-    Error          error   = kErrorNone;
-    Coap::Message *message = nullptr;
+    Error                   error = kErrorNone;
+    OwnedPtr<Coap::Message> message;
 
     VerifyOrExit(IsActive(), error = kErrorInvalidState);
 
-    message = Get<Tmf::Agent>().AllocateAndInitPriorityPostMessageTo(kUriEnergyScan, aAddress);
+    message.Reset(Get<Tmf::Agent>().AllocateAndInitPriorityPostMessageTo(kUriEnergyScan, aAddress));
     VerifyOrExit(message != nullptr, error = kErrorNoBufs);
 
     SuccessOrExit(error = Tlv::Append<CommissionerSessionIdTlv>(*message, GetSessionId()));
@@ -1064,13 +1063,13 @@ Error Commissioner::SendEnergyScanQuery(uint32_t             aChannelMask,
     SuccessOrExit(error = Tlv::Append<ScanDurationTlv>(*message, aScanDuration));
 
     SuccessOrExit(error = Get<Tmf::Agent>().SendMessageTo(*message, aAddress));
+    message.Release();
 
     LogInfo("Sent %s", UriToString<kUriEnergyScan>());
 
     mEnergyReportCallback.Set(aCallback, aContext);
 
 exit:
-    FreeMessageOnError(message, error);
     return error;
 }
 
@@ -1106,12 +1105,12 @@ Error Commissioner::SendPanIdQuery(uint16_t              aPanId,
                                    PanIdConflictCallback aCallback,
                                    void                 *aContext)
 {
-    Error          error   = kErrorNone;
-    Coap::Message *message = nullptr;
+    Error                   error = kErrorNone;
+    OwnedPtr<Coap::Message> message;
 
     VerifyOrExit(IsActive(), error = kErrorInvalidState);
 
-    message = Get<Tmf::Agent>().AllocateAndInitPriorityPostMessageTo(kUriPanIdQuery, aAddress);
+    message.Reset(Get<Tmf::Agent>().AllocateAndInitPriorityPostMessageTo(kUriPanIdQuery, aAddress));
     VerifyOrExit(message != nullptr, error = kErrorNoBufs);
 
     SuccessOrExit(error = Tlv::Append<CommissionerSessionIdTlv>(*message, GetSessionId()));
@@ -1121,13 +1120,13 @@ Error Commissioner::SendPanIdQuery(uint16_t              aPanId,
     SuccessOrExit(error = Tlv::Append<PanIdTlv>(*message, aPanId));
 
     SuccessOrExit(error = Get<Tmf::Agent>().SendMessageTo(*message, aAddress));
+    message.Release();
 
     LogInfo("Sent %s", UriToString<kUriPanIdQuery>());
 
     mPanIdConflictCallback.Set(aCallback, aContext);
 
 exit:
-    FreeMessageOnError(message, error);
     return error;
 }
 
