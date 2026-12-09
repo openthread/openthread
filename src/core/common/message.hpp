@@ -538,7 +538,7 @@ public:
     /**
      * Returns the number of buffers in the message.
      */
-    uint8_t GetBufferCount(void) const;
+    uint16_t GetBufferCount(void) const;
 
     /**
      * Returns the byte offset within the message.

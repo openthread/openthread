@@ -446,6 +446,132 @@ public:
         message->Free();
         testFreeInstance(instance);
     }
+
+    static void TestMaxLength(void)
+    {
+        static constexpr uint16_t kMaxLength     = NumericLimits<uint16_t>::kMax;
+        static constexpr uint16_t kReserved      = 48;
+        static constexpr uint16_t kPayloadLength = 100;
+        static const uint8_t      kPattern[]     = {0x12, 0x34, 0x56, 0x78};
+
+        Instance    *instance;
+        MessagePool *messagePool;
+        Message     *message;
+        uint16_t     expectedBuffers;
+        uint16_t     initialBuffers;
+        uint16_t     maxPrependBuffers;
+        uint16_t     overflowPrepend;
+        uint8_t      header[kReserved];
+
+        printf("TestMaxLength()\n");
+
+        instance = static_cast<Instance *>(testInitInstance());
+        VerifyOrQuit(instance != nullptr);
+
+        messagePool = &instance->Get<MessagePool>();
+
+        expectedBuffers = static_cast<uint16_t>(
+            1 + DivideAndRoundUp<uint32_t>(kMaxLength - Message::kHeadBufferDataSize, Message::kBufferDataSize));
+
+        message = messagePool->Allocate(Message::kTypeOther, /* aReserveHeader */ 0);
+        VerifyOrQuit(message != nullptr);
+
+        VerifyOrQuit(message->PrependBytes(nullptr, kMaxLength) == kErrorNoBufs);
+        VerifyOrQuit(message->GetReserved() == 0);
+        VerifyOrQuit(message->GetLength() == 0);
+        VerifyOrQuit(message->GetBufferCount() == 1);
+
+        SuccessOrQuit(message->SetLength(kPayloadLength));
+        initialBuffers    = message->GetBufferCount();
+        maxPrependBuffers = (kMaxLength - kPayloadLength) / Message::kBufferDataSize;
+        overflowPrepend   = static_cast<uint16_t>(maxPrependBuffers * Message::kBufferDataSize + 1);
+        VerifyOrQuit(message->PrependBytes(nullptr, overflowPrepend) == kErrorNoBufs);
+        VerifyOrQuit(message->GetReserved() == 0);
+        VerifyOrQuit(message->GetLength() == kPayloadLength);
+        VerifyOrQuit(message->GetBufferCount() == initialBuffers);
+
+        SuccessOrQuit(message->SetLength(0));
+
+        if (static_cast<uint32_t>(messagePool->GetFreeBufferCount()) + message->GetBufferCount() >= expectedBuffers)
+        {
+            SuccessOrQuit(message->SetLength(kMaxLength));
+            VerifyOrQuit(message->GetLength() == kMaxLength);
+            VerifyOrQuit(message->GetBufferCount() == expectedBuffers);
+
+            message->WriteBytes(kMaxLength - sizeof(kPattern), kPattern, sizeof(kPattern));
+            VerifyOrQuit(message->Compare(kMaxLength - sizeof(kPattern), kPattern));
+
+            VerifyOrQuit(message->IncreaseLength(1) == kErrorNoBufs);
+            VerifyOrQuit(message->PrependBytes(kPattern, 1) == kErrorNoBufs);
+            VerifyOrQuit(message->GetLength() == kMaxLength);
+            VerifyOrQuit(message->GetBufferCount() == expectedBuffers);
+
+            SuccessOrQuit(message->SetLength(0));
+            VerifyOrQuit(message->GetBufferCount() == 1);
+        }
+        else
+        {
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+            uint16_t freeBuffers = messagePool->GetFreeBufferCount();
+#endif
+
+            VerifyOrQuit(message->SetLength(kMaxLength) == kErrorNoBufs);
+            VerifyOrQuit(message->GetLength() == 0);
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+            VerifyOrQuit(message->GetBufferCount() == freeBuffers + 1);
+#endif
+        }
+
+        message->Free();
+
+        message = messagePool->Allocate(Message::kTypeIp6, kReserved);
+        VerifyOrQuit(message != nullptr);
+
+        if (static_cast<uint32_t>(messagePool->GetFreeBufferCount()) + message->GetBufferCount() >= expectedBuffers)
+        {
+            Random::NonCrypto::FillBuffer(header, sizeof(header));
+
+            SuccessOrQuit(message->SetLength(kMaxLength - kReserved));
+            VerifyOrQuit(message->GetBufferCount() == expectedBuffers);
+            VerifyOrQuit(message->IncreaseLength(1) == kErrorNoBufs);
+
+            message->SetOffset(kMaxLength - kReserved);
+            SuccessOrQuit(message->PrependBytes(header, sizeof(header)));
+            VerifyOrQuit(message->GetReserved() == 0);
+            VerifyOrQuit(message->GetLength() == kMaxLength);
+            VerifyOrQuit(message->GetOffset() == kMaxLength);
+            VerifyOrQuit(message->Compare(0, header));
+
+            VerifyOrQuit(message->PrependBytes(header, 1) == kErrorNoBufs);
+            VerifyOrQuit(message->GetReserved() == 0);
+            VerifyOrQuit(message->GetLength() == kMaxLength);
+        }
+
+        message->Free();
+
+        if (messagePool->GetFreeBufferCount() >= expectedBuffers)
+        {
+            message = messagePool->Allocate(Message::kTypeOther, kMaxLength);
+            VerifyOrQuit(message != nullptr);
+            VerifyOrQuit(message->GetReserved() == kMaxLength);
+            VerifyOrQuit(message->GetLength() == 0);
+            VerifyOrQuit(message->GetBufferCount() == expectedBuffers);
+            VerifyOrQuit(message->SetLength(1) == kErrorNoBufs);
+
+            SuccessOrQuit(message->PrependBytes(kPattern, sizeof(kPattern)));
+            VerifyOrQuit(message->GetReserved() == kMaxLength - sizeof(kPattern));
+            VerifyOrQuit(message->GetLength() == sizeof(kPattern));
+            VerifyOrQuit(message->Compare(0, kPattern));
+
+            message->Free();
+        }
+        else
+        {
+            VerifyOrQuit(messagePool->Allocate(Message::kTypeOther, kMaxLength) == nullptr);
+        }
+
+        testFreeInstance(instance);
+    }
 };
 
 void TestAppender(void)
@@ -716,6 +842,7 @@ int main(void)
     }
 
     ot::UnitTester::TestCloning();
+    ot::UnitTester::TestMaxLength();
     ot::TestAppender();
 #if OPENTHREAD_CONFIG_IP6_FRAGMENTATION_ENABLE
     ot::TestFragmentLoopbackToHost();

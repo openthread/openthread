@@ -257,6 +257,20 @@ void TestCliBasic(void)
     {
         Log("- %s", line.GetLine());
     }
+
+    Log("---------------------------------------------------------------------------------------");
+    Log("Check `udp send -s` with near-max payload length does not overflow message resize");
+
+    leader.InputCli("udp open");
+    VerifyOrQuit(leader.IsCliOutputSuccess());
+
+    leader.InputCli("udp send -s 65534");
+    VerifyOrQuit(!leader.IsCliOutputSuccess());
+    VerifyOrQuit(leader.GetCliOutputLines().GetLength() == 1);
+    VerifyOrQuit(leader.GetCliOutputLines()[0].EndsWith("Error 3: NoBufs"));
+
+    leader.InputCli("udp close");
+    VerifyOrQuit(leader.IsCliOutputSuccess());
 }
 
 } // namespace Nexus
