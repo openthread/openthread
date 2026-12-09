@@ -867,7 +867,7 @@ void Mac::ProcessTransmitSecurity(TxFrame::ParseInfo &aFrameInfo)
         mKeyIdMode2FrameCounter++;
         aFrameInfo.WriteFrameCounter(mKeyIdMode2FrameCounter);
         aFrameInfo.WriteKeySource(kMode2KeySource);
-        aFrameInfo.WriteKeyIndex(0xff);
+        aFrameInfo.WriteKeyIndex(kMode2KeyIndex);
         extAddress = &AsCoreType(&kMode2ExtAddress);
         break;
 
@@ -1711,6 +1711,9 @@ Error Mac::ProcessReceiveSecurity(RxFrame::ParseInfo &aFrameInfo, const Address 
         break;
 
     case Frame::kKeyIdMode2:
+        VerifyOrExit((aFrameInfo.mKeySource.GetLength() == sizeof(kMode2KeySource)) &&
+                     aFrameInfo.mKeySource.MatchesBytesIn(kMode2KeySource));
+        VerifyOrExit(aFrameInfo.mKeyIndex == kMode2KeyIndex);
         macKey     = &mMode2KeyMaterial;
         extAddress = &AsCoreType(&kMode2ExtAddress);
         break;

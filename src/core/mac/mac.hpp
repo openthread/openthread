@@ -719,6 +719,8 @@ private:
     using OperationTask = TaskletIn<Mac, &Mac::PerformNextOperation>;
     using MacTimer      = TimerMilliIn<Mac, &Mac::HandleTimer>;
 
+    static constexpr uint8_t kMode2KeyIndex = 0xff;
+
     static const otExtAddress kMode2ExtAddress;
     static const uint8_t      kMode2KeySource[Frame::kKeySourceSizeMode2];
     static const otMacKey     kMode2Key;
