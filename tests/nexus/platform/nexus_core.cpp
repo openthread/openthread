@@ -31,6 +31,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <ctime>
 
 #include "mac_frame.h"
 #include "nexus_node.hpp"
@@ -38,6 +39,7 @@
 #include "thread/child_table.hpp"
 #include "thread/mle.hpp"
 #include "thread/network_data_leader.hpp"
+#include "utils/parse_cmdline.hpp"
 
 namespace ot {
 namespace Nexus {
@@ -45,10 +47,35 @@ namespace Nexus {
 Core *Core::sCore  = nullptr;
 bool  Core::sInUse = false;
 
+static uint64_t GenerateRandomSeed(void)
+{
+    uint64_t seed = 0;
+    FILE    *file = fopen("/dev/urandom", "rb");
+
+    if (file != nullptr)
+    {
+        size_t readLength = fread(&seed, 1, sizeof(seed), file);
+
+        fclose(file);
+
+        if (readLength == sizeof(seed))
+        {
+            ExitNow();
+        }
+    }
+
+    seed = static_cast<uint64_t>(time(nullptr)) ^ (static_cast<uint64_t>(clock()) << 32) ^
+           static_cast<uint64_t>(reinterpret_cast<uintptr_t>(&seed));
+
+exit:
+    return seed;
+}
+
 Core::Core(void)
     : mCurNodeId(0)
     , mPendingAction(false)
     , mSaveNodeLogs(false)
+    , mRandomSeed(kDefaultRandomSeed)
     , mNow(0)
 {
     const char *pcapFile;
@@ -60,6 +87,8 @@ Core::Core(void)
 
     ClearAllBytes(mLowpanContexts);
     mNextAlarmTime = NumericLimits<uint64_t>::kMax;
+
+    InitRandomSeed();
 
     pcapFile = getenv("OT_NEXUS_PCAP_FILE");
 
@@ -87,6 +116,35 @@ Core::Core(void)
 
         mSaveNodeLogs = activate;
     }
+}
+
+void Core::InitRandomSeed(void)
+{
+    const char *seedEnv = getenv("OT_NEXUS_SEED");
+
+    mRandomSeed = kDefaultRandomSeed;
+
+    if ((seedEnv != nullptr) && (seedEnv[0] != '\0'))
+    {
+        if (StringMatch(seedEnv, "random", kStringCaseInsensitiveMatch))
+        {
+            mRandomSeed = GenerateRandomSeed();
+            Log("Using random Nexus seed: %llu", static_cast<unsigned long long>(mRandomSeed));
+        }
+        else
+        {
+            VerifyOrQuit(Utils::CmdLineParser::ParseAsUint64(seedEnv, mRandomSeed) == kErrorNone,
+                         "Invalid OT_NEXUS_SEED value");
+        }
+    }
+
+    mPrng.Seed(mRandomSeed);
+}
+
+void Core::SetRandomSeed(uint64_t aSeed)
+{
+    mRandomSeed = aSeed;
+    mPrng.Seed(aSeed);
 }
 
 void Core::SaveTestInfo(const char *aFilename, Node *aLeaderNode)
@@ -725,8 +783,10 @@ void Core::Reset(void)
     mNodes.Clear();
     ClearAllBytes(mLowpanContexts);
     mCurNodeId     = 0;
+    mPendingAction = false;
     mNow           = 0;
     mNextAlarmTime = NumericLimits<uint64_t>::kMax;
+    mPrng.Seed(mRandomSeed);
 
     for (Observer &observer : mObservers)
     {

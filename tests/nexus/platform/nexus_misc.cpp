@@ -26,7 +26,6 @@
  *  POSSIBILITY OF SUCH DAMAGE.
  */
 
-#include <stdio.h>
 #include <stdlib.h>
 
 #include <openthread/platform/entropy.h>
@@ -66,33 +65,21 @@ void otPlatFree(void *aPtr) { free(aPtr); }
 
 otError otPlatEntropyGet(uint8_t *aOutput, uint16_t aOutputLength)
 {
+    Error error = kErrorNone;
+
+    VerifyOrExit(aOutput != nullptr, error = kErrorInvalidArgs);
+
 #ifndef FUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION
-    Error  error = OT_ERROR_NONE;
-    FILE  *file  = nullptr;
-    size_t readLength;
-
-    file = fopen("/dev/urandom", "rb");
-    VerifyOrExit(file != nullptr, error = kErrorFailed);
-
-    readLength = fread(aOutput, 1, aOutputLength, file);
-
-    if (readLength != aOutputLength)
-    {
-        error = kErrorFailed;
-    }
-
-    fclose(file);
-
-exit:
-    return error;
+    Core::Get().GetPrng().Fill(aOutput, aOutputLength);
 #else
     for (uint16_t length = 0; length < aOutputLength; length++)
     {
-        aOutput[length] = (uint8_t)rand();
+        aOutput[length] = static_cast<uint8_t>(rand());
     }
-
-    return OT_ERROR_NONE;
 #endif
+
+exit:
+    return error;
 }
 
 //---------------------------------------------------------------------------------------------------------------------

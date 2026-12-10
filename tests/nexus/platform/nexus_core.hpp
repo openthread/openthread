@@ -36,6 +36,7 @@
 #include "nexus_alarm.hpp"
 #include "nexus_observer.hpp"
 #include "nexus_pcap.hpp"
+#include "nexus_prng.hpp"
 #include "nexus_radio.hpp"
 #include "nexus_utils.hpp"
 #include "common/array.hpp"
@@ -52,6 +53,8 @@ class Node;
 class Core
 {
 public:
+    static constexpr uint64_t kDefaultRandomSeed = Prng::kDefaultSeed;
+
     Core(void);
     ~Core(void);
 
@@ -77,6 +80,27 @@ public:
 
     void Reset(void);
     void SetNodeEnabled(uint32_t aNodeId, bool aEnabled);
+
+    /**
+     * Sets the simulation random seed and immediately reseeds the PRNG.
+     *
+     * @param[in] aSeed  The 64-bit random seed.
+     */
+    void SetRandomSeed(uint64_t aSeed);
+
+    /**
+     * Returns the current simulation random seed.
+     *
+     * @returns The 64-bit random seed.
+     */
+    uint64_t GetRandomSeed(void) const { return mRandomSeed; }
+
+    /**
+     * Returns the deterministic PRNG owned by the simulation core.
+     *
+     * @returns A reference to the `Prng` instance.
+     */
+    Prng &GetPrng(void) { return mPrng; }
 
     //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
     // Test specific helper methods
@@ -163,6 +187,7 @@ private:
         String<64> mValue;
     };
 
+    void     InitRandomSeed(void);
     TestVar &NewTestVar(const char *aName);
     void     UpdateLowpanContexts(Node &aNode);
 
@@ -183,12 +208,14 @@ private:
 
     OwningList<Node>      mNodes;
     Pcap                  mPcap;
+    Prng                  mPrng;
     Array<NetworkKey, 16> mNetworkKeys;
     Array<TestVar, 128>   mTestVars;
     Ip6::Prefix           mLowpanContexts[16];
     uint16_t              mCurNodeId;
     bool                  mPendingAction;
     bool                  mSaveNodeLogs;
+    uint64_t              mRandomSeed;
     uint64_t              mNow;
     uint64_t              mNextAlarmTime;
 
