@@ -295,8 +295,7 @@ Error Server::SendReply(const Ip6::Address    &aDst,
     Ip6::MessageInfo  messageInfo;
     OwnedPtr<Message> message;
 
-    message.Reset(mSocket.NewMessage());
-    VerifyOrExit(message != nullptr, error = kErrorNoBufs);
+    SuccessOrExit(error = mSocket.NewMessage(message));
     SuccessOrExit(error = AppendHeader(*message, aTransactionId));
     SuccessOrExit(error = AppendServerIdOption(*message));
     SuccessOrExit(error = AppendClientIdOption(*message, aClientAddress));
@@ -305,8 +304,7 @@ Error Server::SendReply(const Ip6::Address    &aDst,
 
     messageInfo.SetPeerAddr(aDst);
     messageInfo.SetPeerPort(kDhcpClientPort);
-    SuccessOrExit(error = mSocket.SendTo(*message, messageInfo));
-    message.Release();
+    error = mSocket.SendTo(message.PassOwnership(), messageInfo);
 
 exit:
     return error;

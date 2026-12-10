@@ -253,8 +253,7 @@ Error Server::Response::AllocateAndInitFrom(const Request &aRequest)
 {
     Error error = kErrorNone;
 
-    mMessage.Reset(Get<Server>().mSocket.NewMessage());
-    VerifyOrExit(!mMessage.IsNull(), error = kErrorNoBufs);
+    SuccessOrExit(error = Get<Server>().mSocket.NewMessage(mMessage));
 
     mHeader.SetType(Header::kTypeResponse);
     mHeader.SetMessageId(aRequest.mHeader.GetMessageId());
@@ -294,12 +293,7 @@ void Server::Response::Send(const Ip6::MessageInfo &aMessageInfo)
 
     mMessage->Write(0, mHeader);
 
-    SuccessOrExit(Get<Server>().mSocket.SendTo(*mMessage, aMessageInfo));
-
-    // When `SendTo()` returns success it takes over ownership of
-    // the given message, so we release ownership of `mMessage`.
-
-    mMessage.Release();
+    SuccessOrExit(Get<Server>().mSocket.SendTo(mMessage.PassOwnership(), aMessageInfo));
 
     LogInfo("Send response, rcode:%u", rcode);
 
@@ -1147,12 +1141,7 @@ void Server::OnUpstreamQueryDone(UpstreamQueryTransaction &aQueryTransaction, Me
 
     if (response != nullptr)
     {
-        error = mSocket.SendTo(*response, aQueryTransaction.GetMessageInfo());
-
-        if (error == kErrorNone)
-        {
-            response.Release();
-        }
+        error = mSocket.SendTo(response.PassOwnership(), aQueryTransaction.GetMessageInfo());
     }
     else
     {

@@ -257,8 +257,7 @@ void Client::Solicit(uint16_t aRloc16)
     OwnedPtr<Message> message;
     Ip6::MessageInfo  messageInfo;
 
-    message.Reset(mSocket.NewMessage());
-    VerifyOrExit(message != nullptr, error = kErrorNoBufs);
+    SuccessOrExit(error = mSocket.NewMessage(message));
 
     SuccessOrExit(error = AppendHeader(*message));
     SuccessOrExit(error = AppendElapsedTimeOption(*message));
@@ -274,8 +273,7 @@ void Client::Solicit(uint16_t aRloc16)
     messageInfo.SetSockAddr(Get<Mle::Mle>().GetMeshLocalRloc());
     messageInfo.mPeerPort = kDhcpServerPort;
 
-    SuccessOrExit(error = mSocket.SendTo(*message, messageInfo));
-    message.Release();
+    SuccessOrExit(error = mSocket.SendTo(message.PassOwnership(), messageInfo));
     LogInfo("solicit");
 
 exit:

@@ -1484,8 +1484,7 @@ Error Server::VerifySignature(const Host::Key  &aKey,
 
     // The uncompressed (canonical) form of the signer name should be used for signature
     // verification. See https://tools.ietf.org/html/rfc2931#section-3.1 for details.
-    signerNameMessage.Reset(Get<Ip6::Udp>().NewMessage());
-    VerifyOrExit(signerNameMessage != nullptr, error = kErrorNoBufs);
+    SuccessOrExit(error = Get<Ip6::Udp>().NewMessage(signerNameMessage));
     SuccessOrExit(error = Dns::Name::AppendName(aSignerName, *signerNameMessage));
     sha256.Update(*signerNameMessage, signerNameMessage->GetOffset(), signerNameMessage->GetLength());
 
@@ -1643,8 +1642,7 @@ void Server::SendResponse(const Dns::UpdateHeader    &aHeader,
 
     VerifyOrExit(mState == kStateRunning, error = kErrorInvalidState);
 
-    response.Reset(GetSocket().NewMessage());
-    VerifyOrExit(response != nullptr, error = kErrorNoBufs);
+    SuccessOrExit(error = GetSocket().NewMessage(response));
 
     header.SetMessageId(aHeader.GetMessageId());
     header.SetType(Dns::UpdateHeader::kTypeResponse);
@@ -1652,8 +1650,7 @@ void Server::SendResponse(const Dns::UpdateHeader    &aHeader,
     header.SetResponseCode(aResponseCode);
     SuccessOrExit(error = response->Append(header));
 
-    SuccessOrExit(error = GetSocket().SendTo(*response, aMessageInfo));
-    response.Release();
+    SuccessOrExit(error = GetSocket().SendTo(response.PassOwnership(), aMessageInfo));
 
     if (aResponseCode != Dns::UpdateHeader::kResponseSuccess)
     {
@@ -1683,8 +1680,7 @@ void Server::SendResponse(const Dns::UpdateHeader &aHeader,
     Dns::LeaseOption  leaseOption;
     uint16_t          optionSize;
 
-    response.Reset(GetSocket().NewMessage());
-    VerifyOrExit(response != nullptr, error = kErrorNoBufs);
+    SuccessOrExit(error = GetSocket().NewMessage(response));
 
     header.SetMessageId(aHeader.GetMessageId());
     header.SetType(Dns::UpdateHeader::kTypeResponse);
@@ -1715,8 +1711,7 @@ void Server::SendResponse(const Dns::UpdateHeader &aHeader,
     SuccessOrExit(error = response->Append(optRecord));
     SuccessOrExit(error = response->AppendBytes(&leaseOption, optionSize));
 
-    SuccessOrExit(error = GetSocket().SendTo(*response, aMessageInfo));
-    response.Release();
+    SuccessOrExit(error = GetSocket().SendTo(response.PassOwnership(), aMessageInfo));
 
     LogInfo("Send success response with granted lease: %lu and key lease: %lu", ToUlong(aLease), ToUlong(aKeyLease));
 
