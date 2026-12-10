@@ -262,7 +262,7 @@ EMSCRIPTEN_BINDINGS(nexus_simulator)
 
                  if (extAddr.FromString(aExtAddress.c_str()) == ot::kErrorNone)
                  {
-                     Node *node = Core::Get().GetNodes().FindMatching(extAddr);
+                     Node *node = Core::Get().FindNodeByExtAddress(extAddr);
                      if (node != nullptr)
                      {
                          id = node->GetId();

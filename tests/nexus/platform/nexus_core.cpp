@@ -36,6 +36,7 @@
 #include "mac_frame.h"
 #include "nexus_node.hpp"
 #include "nexus_radio_model.hpp"
+#include "common/encoding.hpp"
 #include "thread/child_table.hpp"
 #include "thread/mle.hpp"
 #include "thread/network_data_leader.hpp"
@@ -442,6 +443,11 @@ void Core::AddOmrPrefixTestVar(const char *aName, Node &aNode)
 
 Core::~Core(void)
 {
+    mNodesById.clear();
+#if OPENTHREAD_CONFIG_RADIO_LINK_IEEE_802_15_4_ENABLE
+    mNodesByExtAddr.clear();
+#endif
+
     while (!mNodes.IsEmpty())
     {
         Node *node = mNodes.GetHead();
@@ -491,9 +497,64 @@ void Core::SetNodeEnabled(uint32_t aNodeId, bool aEnabled)
     }
 }
 
-Node *Core::FindNodeById(uint32_t aNodeId) { return mNodes.FindMatching(aNodeId); }
+Node *Core::FindNodeById(uint32_t aNodeId)
+{
+    auto it = mNodesById.find(aNodeId);
 
-Node *Core::FindNodeByExtAddress(const Mac::ExtAddress &aExtAddress) { return mNodes.FindMatching(aExtAddress); }
+    return (it != mNodesById.end()) ? it->second : nullptr;
+}
+
+Node *Core::FindNodeByExtAddress(const Mac::ExtAddress &aExtAddress)
+{
+#if OPENTHREAD_CONFIG_RADIO_LINK_IEEE_802_15_4_ENABLE
+    auto it = mNodesByExtAddr.find(BigEndian::ReadUint64(aExtAddress.m8));
+
+    return (it != mNodesByExtAddr.end()) ? it->second : nullptr;
+#else
+    return mNodes.FindMatching(aExtAddress);
+#endif
+}
+
+#if OPENTHREAD_CONFIG_RADIO_LINK_IEEE_802_15_4_ENABLE
+void Core::UpdateNodeExtAddress(Node &aNode, const Mac::ExtAddress &aExtAddress)
+{
+    uint64_t key = BigEndian::ReadUint64(aExtAddress.m8);
+
+    VerifyOrExit(!aNode.mHasIndexedExtAddr || (aNode.mIndexedExtAddr != key));
+
+    RemoveNodeExtAddress(aNode);
+
+    mNodesByExtAddr.emplace(key, &aNode);
+    aNode.mIndexedExtAddr    = key;
+    aNode.mHasIndexedExtAddr = true;
+
+exit:
+    return;
+}
+
+void Core::RemoveNodeExtAddress(Node &aNode)
+{
+    VerifyOrExit(aNode.mHasIndexedExtAddr);
+
+    {
+        auto range = mNodesByExtAddr.equal_range(aNode.mIndexedExtAddr);
+
+        for (auto it = range.first; it != range.second; ++it)
+        {
+            if (it->second == &aNode)
+            {
+                mNodesByExtAddr.erase(it);
+                break;
+            }
+        }
+    }
+
+    aNode.mHasIndexedExtAddr = false;
+
+exit:
+    return;
+}
+#endif // OPENTHREAD_CONFIG_RADIO_LINK_IEEE_802_15_4_ENABLE
 
 Node &Core::CreateNode(void)
 {
@@ -517,6 +578,7 @@ Node &Core::CreateNode(void)
 #endif
 
     mNodes.Push(*node);
+    mNodesById[node->GetId()] = node;
 
     node->GetInstance().AfterInit();
 
@@ -588,7 +650,7 @@ void Core::HandleNeighborTableChanged(otNeighborTableEvent aEvent, const otNeigh
 
     if (extAddr != nullptr)
     {
-        Node *node = core.GetNodes().FindMatching(*extAddr);
+        Node *node = core.FindNodeByExtAddress(*extAddr);
 
         if (node != nullptr)
         {
@@ -642,7 +704,7 @@ void Core::HandleStateChanged(otChangedFlags aFlags, void *aContext)
         {
             uint32_t srcId  = node->GetInstance().GetId();
             uint32_t dstId  = 0xffff;
-            Node    *rxNode = core.mNodes.FindMatching(AsCoreType(&parentInfo.mExtAddress));
+            Node    *rxNode = core.FindNodeByExtAddress(AsCoreType(&parentInfo.mExtAddress));
 
             if (rxNode != nullptr)
             {
@@ -780,6 +842,10 @@ bool Core::IsUiConnected(void) const
 
 void Core::Reset(void)
 {
+    mNodesById.clear();
+#if OPENTHREAD_CONFIG_RADIO_LINK_IEEE_802_15_4_ENABLE
+    mNodesByExtAddr.clear();
+#endif
     mNodes.Clear();
     ClearAllBytes(mLowpanContexts);
     mCurNodeId     = 0;
@@ -822,7 +888,11 @@ void Core::AdvanceTime(uint32_t aDuration)
 
 void Core::Process(Node &aNode)
 {
-    otTaskletsProcess(&aNode.GetInstance());
+    if (aNode.mPendingTasklet)
+    {
+        aNode.mPendingTasklet = false;
+        otTaskletsProcess(&aNode.GetInstance());
+    }
 
     ProcessRadio(aNode);
     ProcessInfraIf(aNode);
