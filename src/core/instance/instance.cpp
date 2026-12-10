@@ -182,6 +182,9 @@ Instance::Instance(void)
     , mThreadDirectKeyManager(*this)
     , mThreadDirectLocalRadioAvailability(*this)
 #endif
+#if OPENTHREAD_CONFIG_TD_WAKE_INITIATOR_ENABLE
+    , mThreadDirectInitiatorManager(*this)
+#endif
 #if OPENTHREAD_CONFIG_TD_WAKE_LISTENER_ENABLE
     , mThreadDirectListener(*this)
 #endif

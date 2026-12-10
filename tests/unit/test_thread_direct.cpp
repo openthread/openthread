@@ -27,6 +27,7 @@
  */
 
 #include <openthread/config.h>
+#include <openthread/thread_direct_initiator.h>
 #include <openthread/thread_direct_listener.h>
 #include <openthread/platform/alarm-micro.h>
 #include <openthread/platform/alarm-milli.h>
@@ -40,6 +41,7 @@
 #include "common/num_utils.hpp"
 #include "instance/instance.hpp"
 #include "mac/sub_mac.hpp"
+#include "thread_direct/td_initiator.hpp"
 #include "thread_direct/td_listener.hpp"
 #include "thread_direct/td_local_radio_avail.hpp"
 #include "thread_direct/td_types.hpp"
@@ -2532,6 +2534,354 @@ void TestListenerAndCslScheduling(void)
 
 #endif // OPENTHREAD_CONFIG_TD_WAKE_LISTENER_ENABLE
 
+#if OPENTHREAD_CONFIG_TD_WAKE_INITIATOR_ENABLE
+
+struct InitiatorDoneTracker
+{
+    uint32_t                 mCount;
+    otThreadDirectInitiator *mLastInitiator;
+    otError                  mLastError;
+    void                    *mLastContext;
+
+    void Clear(void)
+    {
+        mCount         = 0;
+        mLastInitiator = nullptr;
+        mLastError     = OT_ERROR_NONE;
+        mLastContext   = nullptr;
+    }
+};
+
+static void HandleInitiatorDone(otThreadDirectInitiator *aInitiator, otError aError, void *aContext)
+{
+    InitiatorDoneTracker *tracker = static_cast<InitiatorDoneTracker *>(aContext);
+
+    VerifyOrQuit(tracker != nullptr);
+    tracker->mCount++;
+    tracker->mLastInitiator = aInitiator;
+    tracker->mLastError     = aError;
+    tracker->mLastContext   = aContext;
+}
+
+static void MakeInitiatorKeyMaterial(otThreadDirectKeyMaterial &aMaterial, uint8_t aSeed)
+{
+    ClearAllBytes(aMaterial);
+
+#if OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE
+    aMaterial.mKeyMaterial.mKeyRef = aSeed;
+#else
+    for (uint16_t i = 0; i < OT_THREAD_DIRECT_KEY_SIZE; i++)
+    {
+        aMaterial.mKeyMaterial.mKey.m8[i] = static_cast<uint8_t>((aSeed * 17U) + i + 1U);
+    }
+#endif
+}
+
+static void MakeInitiatorKeyId(otThreadDirectKeyId &aKeyId, uint8_t aSeed)
+{
+    for (uint16_t i = 0; i < OT_THREAD_DIRECT_KEY_ID_SIZE; i++)
+    {
+        aKeyId.m8[i] = static_cast<uint8_t>((aSeed << 4) + i + 1U);
+    }
+}
+
+static uint32_t CountActiveInitiators(otInstance              *aInstance,
+                                      otThreadDirectInitiator *aTarget = nullptr,
+                                      bool                    *aFound  = nullptr)
+{
+    otThreadDirectInitiatorIterator iterator;
+    otThreadDirectInitiator        *init;
+    uint32_t                        count = 0;
+
+    if (aFound != nullptr)
+    {
+        *aFound = false;
+    }
+
+    otThreadDirectInitiatorInitIterator(aInstance, &iterator);
+
+    while ((init = otThreadDirectInitiatorGetNext(&iterator)) != nullptr)
+    {
+        count++;
+
+        if ((aFound != nullptr) && (init == aTarget))
+        {
+            *aFound = true;
+        }
+    }
+
+    return count;
+}
+
+void TestInitiatorConfigAndApi(void)
+{
+    Instance                          *instance;
+    otThreadDirectKeyMaterial          keyMat1;
+    otThreadDirectKeyMaterial          keyMat2;
+    otThreadDirectKeyId                keyId1;
+    otThreadDirectKeyId                keyId2;
+    otThreadDirectKey                 *key1;
+    otThreadDirectKey                 *key2;
+    Initiator::Config                  config;
+    Initiator::Config                  invalidConfig;
+    otThreadDirectInitiatorRequestInfo reqInfo;
+    otThreadDirectLinkConfig           linkConfig;
+    InitiatorDoneTracker               tracker1;
+    InitiatorDoneTracker               tracker2;
+    otThreadDirectInitiator           *init1;
+    otThreadDirectInitiator           *init2;
+    otThreadDirectInitiator           *init3;
+    Radio::Time64                      now;
+    Radio::Time64                      farNow;
+    bool                               found;
+
+    instance = static_cast<Instance *>(testInitInstance());
+    VerifyOrQuit(instance != nullptr);
+
+    now = instance->Get<Radio::Radio>().GetNow();
+
+    MakeInitiatorKeyMaterial(keyMat1, 1);
+    MakeInitiatorKeyMaterial(keyMat2, 2);
+    MakeInitiatorKeyId(keyId1, 1);
+    MakeInitiatorKeyId(keyId2, 2);
+
+    key1 = otThreadDirectRegisterKey(instance, &keyMat1, &keyId1);
+    key2 = otThreadDirectRegisterKey(instance, &keyMat2, &keyId2);
+    VerifyOrQuit(key1 != nullptr);
+    VerifyOrQuit(key2 != nullptr);
+
+    // Verify `Config` defaults when cleared (zero-initialized).
+    config.Clear();
+    VerifyOrQuit(config.GetWakeChannel() == OT_THREAD_DIRECT_INITIATOR_CHANNEL);
+    VerifyOrQuit(config.GetLinkChannel() == OT_THREAD_DIRECT_INITIATOR_CHANNEL);
+    VerifyOrQuit(config.GetWakeInterval() == OT_THREAD_DIRECT_INITIATOR_INTERVAL);
+    VerifyOrQuit(config.GetWakeDuration() == OT_THREAD_DIRECT_INITIATOR_DURATION);
+    VerifyOrQuit(config.GetRendezvousTime() == OT_THREAD_DIRECT_INITIATOR_RENDEZVOUS_TIME);
+    VerifyOrQuit(config.GetRetryInterval() == OT_THREAD_DIRECT_INITIATOR_RETRY_INTERVAL);
+    VerifyOrQuit(config.GetRetryCount() == OT_THREAD_DIRECT_INITIATOR_RETRY_COUNT);
+    VerifyOrQuit(config.DetermineStartTime(now) == now);
+
+    // `mKey == nullptr` is invalid.
+    VerifyOrQuit(!config.IsValid(now));
+    VerifyOrQuit(otThreadDirectInitiatorStart(instance, &config) == nullptr);
+
+    config.mKey = key1;
+    VerifyOrQuit(config.IsValid(now));
+
+    // Verify `Config` getters with explicit values.
+    config.mWakeChannel    = 15;
+    config.mWakeInterval   = 15000;
+    config.mWakeDuration   = 3090000;
+    config.mRendezvousTime = 20;
+    VerifyOrQuit(config.GetWakeChannel() == 15);
+    VerifyOrQuit(config.GetLinkChannel() == 15);
+    VerifyOrQuit(config.GetWakeInterval() == 15000);
+    VerifyOrQuit(config.GetWakeDuration() == 3090000);
+    VerifyOrQuit(config.GetRendezvousTime() == 20);
+    VerifyOrQuit(config.IsValid(now));
+
+    config.mLinkChannel = 22;
+    VerifyOrQuit(config.GetLinkChannel() == 22);
+    VerifyOrQuit(config.IsValid(now));
+
+    // When `mHasConnParams` is false, `mRetryInterval` and `mRetryCount` are ignored and defaults are returned.
+    config.mHasConnParams = false;
+    config.mRetryInterval = 99;
+    config.mRetryCount    = 99;
+    VerifyOrQuit(config.GetRetryInterval() == OT_THREAD_DIRECT_INITIATOR_RETRY_INTERVAL);
+    VerifyOrQuit(config.GetRetryCount() == OT_THREAD_DIRECT_INITIATOR_RETRY_COUNT);
+    VerifyOrQuit(config.IsValid(now));
+
+    // When `mHasConnParams` is true, `mRetryCount = 0` is valid and `mRetryInterval = 0` uses default.
+    config.mHasConnParams = true;
+    config.mRetryInterval = 0;
+    config.mRetryCount    = 0;
+    VerifyOrQuit(config.GetRetryInterval() == OT_THREAD_DIRECT_INITIATOR_RETRY_INTERVAL);
+    VerifyOrQuit(config.GetRetryCount() == 0);
+    VerifyOrQuit(config.IsValid(now));
+
+    config.mRetryInterval = Initiator::Config::kMaxRetryInterval;
+    config.mRetryCount    = Initiator::Config::kMaxRetryCount;
+    VerifyOrQuit(config.GetRetryInterval() == Initiator::Config::kMaxRetryInterval);
+    VerifyOrQuit(config.GetRetryCount() == Initiator::Config::kMaxRetryCount);
+    VerifyOrQuit(config.IsValid(now));
+
+    // Invalid Connection Parameters when `mHasConnParams` is true.
+    invalidConfig                = config;
+    invalidConfig.mRetryInterval = Initiator::Config::kMaxRetryInterval + 1;
+    VerifyOrQuit(!invalidConfig.IsValid(now));
+    VerifyOrQuit(otThreadDirectInitiatorStart(instance, &invalidConfig) == nullptr);
+
+    invalidConfig             = config;
+    invalidConfig.mRetryCount = Initiator::Config::kMaxRetryCount + 1;
+    VerifyOrQuit(!invalidConfig.IsValid(now));
+    VerifyOrQuit(otThreadDirectInitiatorStart(instance, &invalidConfig) == nullptr);
+
+    // Valid and invalid Wake and Link channel boundaries.
+    config.Clear();
+    config.mKey         = key1;
+    config.mWakeChannel = 11;
+    config.mLinkChannel = 26;
+    VerifyOrQuit(config.IsValid(now));
+
+    invalidConfig              = config;
+    invalidConfig.mWakeChannel = 10;
+    VerifyOrQuit(!invalidConfig.IsValid(now));
+    VerifyOrQuit(otThreadDirectInitiatorStart(instance, &invalidConfig) == nullptr);
+
+    invalidConfig.mWakeChannel = 27;
+    VerifyOrQuit(!invalidConfig.IsValid(now));
+    VerifyOrQuit(otThreadDirectInitiatorStart(instance, &invalidConfig) == nullptr);
+
+    invalidConfig              = config;
+    invalidConfig.mLinkChannel = 10;
+    VerifyOrQuit(!invalidConfig.IsValid(now));
+    VerifyOrQuit(otThreadDirectInitiatorStart(instance, &invalidConfig) == nullptr);
+
+    invalidConfig.mLinkChannel = 27;
+    VerifyOrQuit(!invalidConfig.IsValid(now));
+    VerifyOrQuit(otThreadDirectInitiatorStart(instance, &invalidConfig) == nullptr);
+
+    // `kMaxInterval` boundary.
+    config.Clear();
+    config.mKey          = key1;
+    config.mWakeInterval = Initiator::Config::kMaxInterval;
+    VerifyOrQuit(config.IsValid(now));
+
+    invalidConfig               = config;
+    invalidConfig.mWakeInterval = Initiator::Config::kMaxInterval + 1;
+    VerifyOrQuit(!invalidConfig.IsValid(now));
+    VerifyOrQuit(otThreadDirectInitiatorStart(instance, &invalidConfig) == nullptr);
+
+    // `mStartTime` validation and `DetermineStartTime()` alignment for past, current, and future values.
+    config.Clear();
+    config.mKey          = key1;
+    config.mWakeInterval = 15000;
+    config.mStartTime    = now;
+    VerifyOrQuit(config.IsValid(now));
+    VerifyOrQuit(config.DetermineStartTime(now) == now);
+
+    farNow            = 5000000000000ULL;
+    config.mStartTime = farNow - 100ULL * 15000;
+    VerifyOrQuit(config.IsValid(farNow));
+    VerifyOrQuit(config.DetermineStartTime(farNow) == farNow);
+
+    config.mStartTime = farNow - (1000000ULL * 15000 + 4321);
+    VerifyOrQuit(config.IsValid(farNow));
+    VerifyOrQuit(config.DetermineStartTime(farNow) == farNow + (15000 - 4321));
+
+    config.mStartTime = now + Initiator::Config::kMaxFutureStartOffset;
+    VerifyOrQuit(config.IsValid(now));
+    VerifyOrQuit(config.DetermineStartTime(now) == now + Initiator::Config::kMaxFutureStartOffset);
+
+    invalidConfig            = config;
+    invalidConfig.mStartTime = now + Initiator::Config::kMaxFutureStartOffset + 1;
+    VerifyOrQuit(!invalidConfig.IsValid(now));
+    VerifyOrQuit(otThreadDirectInitiatorStart(instance, &invalidConfig) == nullptr);
+
+    invalidConfig.mStartTime = Radio::kMaxTime64;
+    VerifyOrQuit(!invalidConfig.IsValid(now));
+    VerifyOrQuit(otThreadDirectInitiatorStart(instance, &invalidConfig) == nullptr);
+
+    // Verify empty iterator initially.
+    VerifyOrQuit(CountActiveInitiators(instance) == 0);
+
+    // Start multiple concurrent initiators across `key1` and `key2`.
+    tracker1.Clear();
+    tracker2.Clear();
+
+    config.Clear();
+    config.mKey                 = key1;
+    config.mDoneCallback        = HandleInitiatorDone;
+    config.mDoneCallbackContext = &tracker1;
+
+    init1 = otThreadDirectInitiatorStart(instance, &config);
+    VerifyOrQuit(init1 != nullptr);
+    VerifyOrQuit(otThreadDirectInitiatorGetInstance(init1) == instance);
+    VerifyOrQuit(otThreadDirectInitiatorGetRequestInfo(init1, &reqInfo) == OT_ERROR_NOT_FOUND);
+
+    ClearAllBytes(linkConfig);
+    VerifyOrQuit(otThreadDirectInitiatorEstablishLink(init1, &linkConfig) == nullptr);
+
+    init2 = otThreadDirectInitiatorStart(instance, &config);
+    VerifyOrQuit(init2 != nullptr);
+    VerifyOrQuit(init2 != init1);
+
+    config.mKey                 = key2;
+    config.mDoneCallbackContext = &tracker2;
+    init3                       = otThreadDirectInitiatorStart(instance, &config);
+    VerifyOrQuit(init3 != nullptr);
+
+    VerifyOrQuit(CountActiveInitiators(instance, init1, &found) == 3);
+    VerifyOrQuit(found);
+    VerifyOrQuit(CountActiveInitiators(instance, init2, &found) == 3);
+    VerifyOrQuit(found);
+    VerifyOrQuit(CountActiveInitiators(instance, init3, &found) == 3);
+    VerifyOrQuit(found);
+
+    // Stopping `init1` removes it without invoking `mDoneCallback`.
+    otThreadDirectInitiatorStop(init1);
+    VerifyOrQuit(tracker1.mCount == 0);
+    VerifyOrQuit(CountActiveInitiators(instance, init1, &found) == 2);
+    VerifyOrQuit(!found);
+
+    // Unregistering `key1` aborts `init2` with `OT_ERROR_ABORT`, leaving `init3` (on `key2`) active.
+    otThreadDirectUnregisterKey(instance, key1);
+    VerifyOrQuit(tracker1.mCount == 1);
+    VerifyOrQuit(tracker1.mLastInitiator == init2);
+    VerifyOrQuit(tracker1.mLastError == OT_ERROR_ABORT);
+    VerifyOrQuit(tracker1.mLastContext == &tracker1);
+    VerifyOrQuit(tracker2.mCount == 0);
+    VerifyOrQuit(CountActiveInitiators(instance, init3, &found) == 1);
+    VerifyOrQuit(found);
+
+    // Starting with an unregistered key pointer must fail.
+    invalidConfig.Clear();
+    invalidConfig.mKey = key1;
+    VerifyOrQuit(otThreadDirectInitiatorStart(instance, &invalidConfig) == nullptr);
+
+    otThreadDirectInitiatorStop(init3);
+    VerifyOrQuit(tracker2.mCount == 0);
+    VerifyOrQuit(CountActiveInitiators(instance) == 0);
+
+#if !OPENTHREAD_CONFIG_TD_WAKE_INITIATOR_USE_HEAP_ENABLE
+    // Verify fixed-size `Pool` limit and reuse after `Stop()`.
+    {
+        static constexpr uint16_t kMaxCount = OPENTHREAD_CONFIG_TD_WAKE_INITIATOR_MAX_CONCURRENT;
+
+        otThreadDirectInitiator *inits[kMaxCount];
+
+        config.Clear();
+        config.mKey = key2;
+
+        for (uint16_t i = 0; i < kMaxCount; i++)
+        {
+            inits[i] = otThreadDirectInitiatorStart(instance, &config);
+            VerifyOrQuit(inits[i] != nullptr);
+        }
+
+        VerifyOrQuit(otThreadDirectInitiatorStart(instance, &config) == nullptr);
+
+        otThreadDirectInitiatorStop(inits[0]);
+        inits[0] = otThreadDirectInitiatorStart(instance, &config);
+        VerifyOrQuit(inits[0] != nullptr);
+
+        for (uint16_t i = 0; i < kMaxCount; i++)
+        {
+            otThreadDirectInitiatorStop(inits[i]);
+        }
+
+        VerifyOrQuit(CountActiveInitiators(instance) == 0);
+    }
+#endif
+
+    testFreeInstance(instance);
+
+    printf("TestInitiatorConfigAndApi() passed\n");
+}
+
+#endif // OPENTHREAD_CONFIG_TD_WAKE_INITIATOR_ENABLE
+
 } // namespace ThreadDirect
 } // namespace ot
 
@@ -2557,6 +2907,9 @@ int main(void)
 #if OPENTHREAD_CONFIG_MAC_CSL_RECEIVER_ENABLE
     ot::ThreadDirect::TestListenerAndCslScheduling();
 #endif
+#endif
+#if OPENTHREAD_CONFIG_TD_WAKE_INITIATOR_ENABLE
+    ot::ThreadDirect::TestInitiatorConfigAndApi();
 #endif
 
     printf("All tests passed\n");
