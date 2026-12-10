@@ -147,6 +147,7 @@
 #include "thread/time_sync_service.hpp"
 #include "thread/tmf.hpp"
 #include "thread/vendor_info.hpp"
+#include "thread_direct/td_initiator.hpp"
 #include "thread_direct/td_key_manager.hpp"
 #include "thread_direct/td_listener.hpp"
 #include "thread_direct/td_local_radio_avail.hpp"
@@ -735,6 +736,9 @@ private:
     ThreadDirect::KeyManager             mThreadDirectKeyManager;
     ThreadDirect::LocalRadioAvailability mThreadDirectLocalRadioAvailability;
 #endif
+#if OPENTHREAD_CONFIG_TD_WAKE_INITIATOR_ENABLE
+    ThreadDirect::InitiatorManager mThreadDirectInitiatorManager;
+#endif
 #if OPENTHREAD_CONFIG_TD_WAKE_LISTENER_ENABLE
     ThreadDirect::Listener mThreadDirectListener;
 #endif
@@ -1154,6 +1158,10 @@ template <> inline ThreadDirect::LocalRadioAvailability &Instance::Get(void)
 {
     return mThreadDirectLocalRadioAvailability;
 }
+#endif
+
+#if OPENTHREAD_CONFIG_TD_WAKE_INITIATOR_ENABLE
+template <> inline ThreadDirect::InitiatorManager &Instance::Get(void) { return mThreadDirectInitiatorManager; }
 #endif
 
 #if OPENTHREAD_CONFIG_TD_WAKE_LISTENER_ENABLE
