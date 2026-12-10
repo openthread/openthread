@@ -551,13 +551,13 @@ void TestCoapBlock2Etag(void)
     IgnoreError(router.Get<Coap::ApplicationCoap>().Stop());
 }
 
-static void SendBlock1FirstBlock(Node &aSender, const Ip6::MessageInfo &aMessageInfo)
+static Coap::Message *NewBlock1FirstBlockMessage(Coap::CoapBase &aCoap)
 {
     Coap::Message  *message;
     Coap::BlockInfo blockInfo;
     uint8_t         payload[16];
 
-    message = aSender.Get<Coap::ApplicationCoap>().NewMessage();
+    message = aCoap.NewMessage();
     VerifyOrQuit(message != nullptr);
     SuccessOrQuit(message->Init(Coap::kTypeConfirmable, Coap::kCodePut));
     SuccessOrQuit(message->AppendUriPathOptions("test"));
@@ -570,6 +570,13 @@ static void SendBlock1FirstBlock(Node &aSender, const Ip6::MessageInfo &aMessage
     memset(payload, 0xaa, sizeof(payload));
     SuccessOrQuit(message->AppendPayloadMarker());
     SuccessOrQuit(message->AppendBytes(payload, sizeof(payload)));
+
+    return message;
+}
+
+static void SendBlock1FirstBlock(Node &aSender, const Ip6::MessageInfo &aMessageInfo)
+{
+    Coap::Message *message = NewBlock1FirstBlockMessage(aSender.Get<Coap::ApplicationCoap>());
 
     sRequestHandlerCalled         = false;
     sReceiveHookCalled            = false;
@@ -657,6 +664,106 @@ void TestCoapBlockTeardown(void)
     leader.Get<Coap::ApplicationCoap>().RemoveBlockWiseResource(resource);
 }
 
+struct CoapSecureConnectContext
+{
+    uint32_t mConnectCount;
+    uint32_t mDisconnectCount;
+};
+
+static void HandleCoapSecureConnect(otCoapSecureConnectEvent aEvent, void *aContext)
+{
+    CoapSecureConnectContext &context = *static_cast<CoapSecureConnectContext *>(aContext);
+
+    if (aEvent == OT_COAP_SECURE_CONNECTED)
+    {
+        context.mConnectCount++;
+    }
+    else
+    {
+        context.mDisconnectCount++;
+    }
+}
+
+void TestCoapSecureBlockTeardown(void)
+{
+    static const uint8_t kPsk[]         = {'p', 's', 'k'};
+    static const char    kPskIdentity[] = "pskIdentity";
+
+    CoapSecureConnectContext leaderConnectContext;
+    CoapSecureConnectContext routerConnectContext;
+
+    ClearAllBytes(leaderConnectContext);
+    ClearAllBytes(routerConnectContext);
+
+    {
+        Core                    nexus;
+        Node                   &leader = nexus.CreateNode();
+        Node                   &router = nexus.CreateNode();
+        Coap::ResourceBlockWise resource("test", &HandleRequest, &leader.GetInstance(), &ReceiveHook, &TransmitHook);
+        Coap::Message          *message;
+        Ip6::SockAddr           sockAddr;
+
+        nexus.AdvanceTime(0);
+
+        SuccessOrQuit(Instance::SetGlobalLogLevel(kLogLevelInfo));
+
+        Log("TestCoapSecureBlockTeardown: Form network");
+        leader.Form();
+        nexus.AdvanceTime(13 * 1000);
+        VerifyOrQuit(leader.Get<Mle::Mle>().IsLeader());
+
+        router.Join(leader);
+        nexus.AdvanceTime(10 * 1000);
+        VerifyOrQuit(router.Get<Mle::Mle>().IsChild() || router.Get<Mle::Mle>().IsRouter());
+
+        leader.Get<Coap::ApplicationCoapSecure>().SetPreSharedKey(
+            kPsk, sizeof(kPsk), reinterpret_cast<const uint8_t *>(kPskIdentity), sizeof(kPskIdentity) - 1);
+        leader.Get<Coap::ApplicationCoapSecure>().SetConnectCallback(&HandleCoapSecureConnect, &leaderConnectContext);
+        SuccessOrQuit(leader.Get<Coap::ApplicationCoapSecure>().Open(OT_DEFAULT_COAP_SECURE_PORT));
+        leader.Get<Coap::ApplicationCoapSecure>().AddBlockWiseResource(resource);
+
+        router.Get<Coap::ApplicationCoapSecure>().SetPreSharedKey(
+            kPsk, sizeof(kPsk), reinterpret_cast<const uint8_t *>(kPskIdentity), sizeof(kPskIdentity) - 1);
+        router.Get<Coap::ApplicationCoapSecure>().SetConnectCallback(&HandleCoapSecureConnect, &routerConnectContext);
+        SuccessOrQuit(router.Get<Coap::ApplicationCoapSecure>().Open(0));
+
+        sockAddr.SetAddress(leader.Get<Mle::Mle>().GetMeshLocalEid());
+        sockAddr.SetPort(OT_DEFAULT_COAP_SECURE_PORT);
+
+        SuccessOrQuit(router.Get<Coap::ApplicationCoapSecure>().Connect(sockAddr));
+        nexus.AdvanceTime(5 * 1000);
+
+        VerifyOrQuit(leader.Get<Coap::ApplicationCoapSecure>().IsConnected());
+        VerifyOrQuit(router.Get<Coap::ApplicationCoapSecure>().IsConnected());
+        VerifyOrQuit(leaderConnectContext.mConnectCount == 1);
+        VerifyOrQuit(routerConnectContext.mConnectCount == 1);
+        VerifyOrQuit(leaderConnectContext.mDisconnectCount == 0);
+        VerifyOrQuit(routerConnectContext.mDisconnectCount == 0);
+
+        message = NewBlock1FirstBlockMessage(router.Get<Coap::ApplicationCoapSecure>());
+
+        sRequestHandlerCalled         = false;
+        sReceiveHookCalled            = false;
+        sReproductionResponseReceived = false;
+        sReproductionResponseCode     = OT_COAP_CODE_EMPTY;
+
+        SuccessOrQuit(router.Get<Coap::ApplicationCoapSecure>().SendMessageWithResponseHandlerSeparateParams(
+            *message, &HandleReproductionResponse, nullptr, nullptr, nullptr));
+
+        nexus.AdvanceTime(5 * 1000);
+
+        VerifyOrQuit(sReceiveHookCalled);
+        VerifyOrQuit(!sRequestHandlerCalled);
+        VerifyOrQuit(sReproductionResponseReceived);
+        VerifyOrQuit(sReproductionResponseCode == OT_COAP_CODE_CONTINUE);
+
+        leader.Get<Coap::ApplicationCoapSecure>().RemoveBlockWiseResource(resource);
+    }
+
+    VerifyOrQuit(leaderConnectContext.mDisconnectCount == 0);
+    VerifyOrQuit(routerConnectContext.mDisconnectCount == 0);
+}
+
 } // namespace Nexus
 } // namespace ot
 
@@ -665,6 +772,7 @@ int main(void)
     ot::Nexus::TestCoapBlock();
     ot::Nexus::TestCoapBlock2Etag();
     ot::Nexus::TestCoapBlockTeardown();
+    ot::Nexus::TestCoapSecureBlockTeardown();
     printf("All tests passed\n");
     return 0;
 }
