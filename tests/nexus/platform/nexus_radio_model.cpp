@@ -38,20 +38,14 @@ namespace Nexus {
 
 int16_t RadioModel::CalculateRssi(const Node &aTxNode, const Node &aRxNode)
 {
-    // Simple path loss model
+    // Simple path loss model:
     // RSSI = TxPower - PathLoss
     // PathLoss = kPathLossExponent * log10(distance) + kPathLossConstant
 
     double dx       = aTxNode.GetPositionX() - aRxNode.GetPositionX();
     double dy       = aTxNode.GetPositionY() - aRxNode.GetPositionY();
-    double distance = std::hypot(dx, dy);
-
-    distance = Max(distance, 1.0);
-
-    // Assume TxPower = 0 dBm
-    // RSSI = - (kPathLossConstant + kPathLossExponent * std::log10(distance))
-
-    double rssi = -(kPathLossConstant + kPathLossExponent * std::log10(distance));
+    double distance = Max(std::hypot(dx, dy), 1.0);
+    double rssi     = aTxNode.mRadio.mTxPower - (kPathLossConstant + kPathLossExponent * std::log10(distance));
 
     return static_cast<int16_t>(std::round(rssi));
 }

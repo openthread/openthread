@@ -79,6 +79,44 @@ void otPlatRadioSetAlternateShortAddress(otInstance *aInstance, otShortAddress a
     AsNode(aInstance).mRadio.mRadioContext.mAlternateShortAddress = aShortAddress;
 }
 
+otError otPlatRadioGetTransmitPower(otInstance *aInstance, int8_t *aPower)
+{
+    Error error = kErrorNone;
+
+    VerifyOrExit(aPower != nullptr, error = kErrorInvalidArgs);
+
+    *aPower = AsNode(aInstance).mRadio.mTxPower;
+
+exit:
+    return error;
+}
+
+otError otPlatRadioSetTransmitPower(otInstance *aInstance, int8_t aPower)
+{
+    AsNode(aInstance).mRadio.mTxPower = aPower;
+
+    return kErrorNone;
+}
+
+otError otPlatRadioGetCcaEnergyDetectThreshold(otInstance *aInstance, int8_t *aThreshold)
+{
+    Error error = kErrorNone;
+
+    VerifyOrExit(aThreshold != nullptr, error = kErrorInvalidArgs);
+
+    *aThreshold = AsNode(aInstance).mRadio.mCcaEnergyDetectThreshold;
+
+exit:
+    return error;
+}
+
+otError otPlatRadioSetCcaEnergyDetectThreshold(otInstance *aInstance, int8_t aThreshold)
+{
+    AsNode(aInstance).mRadio.mCcaEnergyDetectThreshold = aThreshold;
+
+    return kErrorNone;
+}
+
 bool otPlatRadioGetPromiscuous(otInstance *aInstance) { return AsNode(aInstance).mRadio.mPromiscuous; }
 
 void otPlatRadioSetPromiscuous(otInstance *aInstance, bool aEnable) { AsNode(aInstance).mRadio.mPromiscuous = aEnable; }
@@ -305,18 +343,29 @@ void otPlatRadioSetMacFrameCounter(otInstance *aInstance, uint32_t aMacFrameCoun
         radio.mRadioContext.mPrevMacFrameCounter = radio.mRadioContext.mMacFrameCounter;
         radio.mMacFrameCounterReset              = true;
     }
+    else
+    {
+        radio.mMacFrameCounterReset = false;
+    }
 
     radio.mRadioContext.mMacFrameCounter = aMacFrameCounter;
+}
+
+void otPlatRadioSetMacFrameCounterIfLarger(otInstance *aInstance, uint32_t aMacFrameCounter)
+{
+    Radio &radio = AsNode(aInstance).mRadio;
+
+    if (aMacFrameCounter > radio.mRadioContext.mMacFrameCounter)
+    {
+        radio.mRadioContext.mMacFrameCounter = aMacFrameCounter;
+        radio.mMacFrameCounterReset          = false;
+    }
 }
 
 // Not supported
 
 otError otPlatRadioEnergyScan(otInstance *, uint8_t, uint16_t) { return kErrorNotImplemented; }
 
-otError otPlatRadioGetTransmitPower(otInstance *, int8_t *) { return kErrorNotImplemented; }
-otError otPlatRadioSetTransmitPower(otInstance *, int8_t) { return kErrorNotImplemented; }
-otError otPlatRadioGetCcaEnergyDetectThreshold(otInstance *, int8_t *) { return kErrorNotImplemented; }
-otError otPlatRadioSetCcaEnergyDetectThreshold(otInstance *, int8_t) { return kErrorNotImplemented; }
 otError otPlatRadioGetFemLnaGain(otInstance *, int8_t *) { return kErrorNotImplemented; }
 otError otPlatRadioSetFemLnaGain(otInstance *, int8_t) { return kErrorNotImplemented; }
 bool    otPlatRadioIsCoexEnabled(otInstance *) { return false; }
@@ -393,14 +442,16 @@ Radio::Radio(void) { Reset(); }
 
 void Radio::Reset(void)
 {
-    mState                = kStateDisabled;
-    mPromiscuous          = false;
-    mSrcMatchEnabled      = false;
-    mMacFrameCounterReset = false;
-    mScheduledTxPending   = false;
-    mChannel              = 0;
-    mPanId                = 0;
-    mScheduledTxTime      = 0;
+    mState                    = kStateDisabled;
+    mPromiscuous              = false;
+    mSrcMatchEnabled          = false;
+    mMacFrameCounterReset     = false;
+    mScheduledTxPending       = false;
+    mChannel                  = 0;
+    mTxPower                  = kDefaultTxPower;
+    mCcaEnergyDetectThreshold = kDefaultCcaEnergyDetectThreshold;
+    mPanId                    = 0;
+    mScheduledTxTime          = 0;
     mSrcMatchShortEntries.Clear();
     mSrcMatchExtEntries.Clear();
     mLinkMetricsEntries.Clear();

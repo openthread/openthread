@@ -852,6 +852,9 @@ void Core::ProcessRadioTx(Node &aNode, Radio::Frame &aTxFrame, TxType aTxType)
     Radio::Frame           *ackFramePtr = nullptr;
     Error                   txError;
     const Neighbor         *dstNeighbor = nullptr;
+#if OPENTHREAD_CONFIG_MLE_LINK_METRICS_SUBJECT_ENABLE
+    int8_t ackRxRssi = OT_RADIO_RSSI_INVALID;
+#endif
 
     IgnoreError(txFrameInfo.ParseFrom(aTxFrame, Mac::Frame::kParseFully));
 
@@ -960,6 +963,9 @@ void Core::ProcessRadioTx(Node &aNode, Radio::Frame &aTxFrame, TxType aTxType)
                         ackPriority     = priority;
                         ackFramePending = framePending;
                         ackNode         = &rxNode;
+#if OPENTHREAD_CONFIG_MLE_LINK_METRICS_SUBJECT_ENABLE
+                        ackRxRssi = rxFrame.mInfo.mRxInfo.mRssi;
+#endif
                     }
                 }
             }
@@ -1000,7 +1006,7 @@ void Core::ProcessRadioTx(Node &aNode, Radio::Frame &aTxFrame, TxType aTxType)
                 if (!txFrameInfo.mAddrs.mSource.IsNone())
                 {
                     linkMetricsDataLen = ackNode->mRadio.GenerateEnhAckProbingData(
-                        txFrameInfo.mAddrs.mSource, kDefaultRxLqi, kDefaultRxRssi, linkMetricsData);
+                        txFrameInfo.mAddrs.mSource, kDefaultRxLqi, ackRxRssi, linkMetricsData);
 
                     if (linkMetricsDataLen > 0)
                     {
