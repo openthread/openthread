@@ -140,21 +140,23 @@ void SecureSession::HandleTransmitTask(Tasklet &aTasklet)
 
 void SecureSession::HandleTransmitTask(void)
 {
-    Error        error   = kErrorNone;
-    ot::Message *message = mTransmitQueue.GetHead();
+    ot::Message          *head = mTransmitQueue.GetHead();
+    OwnedPtr<ot::Message> message;
 
-    VerifyOrExit(message != nullptr);
-    mTransmitQueue.Dequeue(*message);
+    VerifyOrExit(head != nullptr);
+    mTransmitQueue.Dequeue(*head);
+    message.Reset(head);
 
     if (mTransmitQueue.GetHead() != nullptr)
     {
         mTransmitTask.Post();
     }
 
-    error = Dtls::Session::Send(*message);
+    SuccessOrExit(Dtls::Session::Send(*message));
+    message.Release();
 
 exit:
-    FreeMessageOnError(message, error);
+    return;
 }
 
 #if OPENTHREAD_CONFIG_COAP_SECURE_API_ENABLE

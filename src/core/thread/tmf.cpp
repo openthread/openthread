@@ -277,17 +277,16 @@ void Agent::PrepareMessageInfo(Ip6::MessageInfo &aMessageInfo) const
 
 Error Agent::SendResponseWithStateTlv(const Msg &aRequest, uint8_t aState)
 {
-    Error    error = kErrorNone;
-    Message *message;
+    Error             error = kErrorNone;
+    OwnedPtr<Message> message;
 
-    message = AllocateAndInitPriorityResponseFor(aRequest.mMessage);
+    message.Reset(AllocateAndInitPriorityResponseFor(aRequest.mMessage));
     VerifyOrExit(message != nullptr, error = kErrorNoBufs);
 
     SuccessOrExit(error = Tlv::Append<MeshCoP::StateTlv>(*message, aState));
-    SuccessOrExit(error = SendMessage(*message, aRequest.mMessageInfo));
+    error = SendMessage(message.PassOwnership(), aRequest.mMessageInfo);
 
 exit:
-    FreeMessageOnError(message, error);
     return error;
 }
 
