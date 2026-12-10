@@ -94,58 +94,6 @@ class PlatTcp;
  * @{
  */
 
-/**
- * Frees a given message buffer if not `nullptr`.
- *
- * And the ones that follow contain small but common code patterns used in many of the core modules. They
- * are intentionally defined as macros instead of inline methods/functions to ensure that they are fully inlined.
- * Note that an `inline` method/function is not necessarily always inlined by the toolchain and not inlining such
- * small implementations can add a rather large code-size overhead.
- *
- * @param[in] aMessage    A pointer to a `Message` to free (can be `nullptr`).
- */
-#define FreeMessage(aMessage)      \
-    do                             \
-    {                              \
-        if ((aMessage) != nullptr) \
-        {                          \
-            (aMessage)->Free();    \
-        }                          \
-    } while (false)
-
-/**
- * Frees a given message buffer if a given `Error` indicates an error.
- *
- * The parameter @p aMessage can be `nullptr` in which case this macro does nothing.
- *
- * @param[in] aMessage    A pointer to a `Message` to free (can be `nullptr`).
- * @param[in] aError      The `Error` to check.
- */
-#define FreeMessageOnError(aMessage, aError)                     \
-    do                                                           \
-    {                                                            \
-        if (((aError) != kErrorNone) && ((aMessage) != nullptr)) \
-        {                                                        \
-            (aMessage)->Free();                                  \
-        }                                                        \
-    } while (false)
-
-/**
- * Frees a given message buffer if a given `Error` indicates an error and sets the `aMessage` to `nullptr`.
- *
- * @param[in] aMessage    A pointer to a `Message` to free (can be `nullptr`).
- * @param[in] aError      The `Error` to check.
- */
-#define FreeAndNullMessageOnError(aMessage, aError)              \
-    do                                                           \
-    {                                                            \
-        if (((aError) != kErrorNone) && ((aMessage) != nullptr)) \
-        {                                                        \
-            (aMessage)->Free();                                  \
-            (aMessage) = nullptr;                                \
-        }                                                        \
-    } while (false)
-
 class Message;
 class MessagePool;
 class MessageQueue;

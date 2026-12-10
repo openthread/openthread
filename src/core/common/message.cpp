@@ -808,16 +808,16 @@ void Message::WriteBytesFromMessage(uint16_t       aWriteOffset,
 
 Message *Message::Clone(uint16_t aLength, uint16_t aReserveHeader) const
 {
-    Error            error = kErrorNone;
-    Message         *clone;
-    LinkSecurityMode linkSecurityMode = IsLinkSecurityEnabled() ? kWithLinkSecurity : kNoLinkSecurity;
+    OwnedPtr<Message> clone;
+    Message          *result           = nullptr;
+    LinkSecurityMode  linkSecurityMode = IsLinkSecurityEnabled() ? kWithLinkSecurity : kNoLinkSecurity;
 
-    clone = Get<MessagePool>().Allocate(GetType(), aReserveHeader, Settings(linkSecurityMode, GetPriority()));
-    VerifyOrExit(clone != nullptr, error = kErrorNoBufs);
+    clone.Reset(Get<MessagePool>().Allocate(GetType(), aReserveHeader, Settings(linkSecurityMode, GetPriority())));
+    VerifyOrExit(clone != nullptr);
 
     aLength = Min(aLength, GetLength());
 
-    SuccessOrExit(error = clone->AppendBytesFromMessage(*this, 0, aLength));
+    SuccessOrExit(clone->AppendBytesFromMessage(*this, 0, aLength));
 
     // Copy selected message information.
 
@@ -836,9 +836,10 @@ Message *Message::Clone(uint16_t aLength, uint16_t aReserveHeader) const
     clone->SetTimeSync(IsTimeSync());
 #endif
 
+    result = clone.Release();
+
 exit:
-    FreeAndNullMessageOnError(clone, error);
-    return clone;
+    return result;
 }
 
 template <> Message *Message::Clone<kNoReservedHeader>(void) const { return Clone(GetLength(), 0); }
