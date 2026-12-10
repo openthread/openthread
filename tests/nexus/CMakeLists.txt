@@ -101,6 +101,7 @@ set(NEXUS_PLATFORM_SOURCES
     platform/nexus_misc.cpp
     platform/nexus_node.cpp
     platform/nexus_pcap.cpp
+    platform/nexus_prng.cpp
     platform/nexus_radio.cpp
     platform/nexus_radio_model.cpp
     platform/nexus_settings.cpp
@@ -417,6 +418,7 @@ ot_nexus_test(csl_tx_window_reschedule "core;nexus")
 ot_nexus_test(data_poll_fast_polls "core;nexus")
 ot_nexus_test(data_poll_pending_expiry "core;nexus")
 ot_nexus_test(dataset_updater "core;nexus")
+ot_nexus_test(determinism "core;nexus")
 ot_nexus_test(discover_scan "core;nexus")
 ot_nexus_test(dnssd "core;nexus")
 ot_nexus_test(dns_client_config_auto_start "core;nexus")
