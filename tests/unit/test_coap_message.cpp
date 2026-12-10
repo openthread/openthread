@@ -465,66 +465,6 @@ public:
         message->Free();
         testFreeInstance(instance);
     }
-
-#if OPENTHREAD_CONFIG_COAP_BLOCKWISE_TRANSFER_ENABLE
-    static void HandleMessageFreed(const otMessage *aMessage, otError aError, void *aContext)
-    {
-        OT_UNUSED_VARIABLE(aMessage);
-        VerifyOrQuit(aError == kErrorDrop);
-        (*static_cast<uint32_t *>(aContext))++;
-    }
-
-    static void TestCoapBlockwiseLastResponseCleanup(void)
-    {
-        static const uint8_t kPayload[] = {0x01, 0x02, 0x03, 0x04};
-
-        Instance       *instance;
-        Coap::CoapBase *coap;
-        Coap::Message  *message;
-        uint16_t        freeBuffers;
-        uint32_t        freedCount = 0;
-
-        printf("TestCoapBlockwiseLastResponseCleanup()\n");
-
-        instance = static_cast<Instance *>(testInitInstance());
-        VerifyOrQuit(instance != nullptr);
-
-        coap = &instance->Get<Tmf::Agent>();
-
-        message = coap->NewMessage();
-        VerifyOrQuit(message != nullptr);
-        SuccessOrQuit(message->Init(Coap::kTypeConfirmable, Coap::kCodeGet));
-        SuccessOrQuit(message->AppendPayloadMarker());
-        SuccessOrQuit(message->AppendBytes(kPayload, sizeof(kPayload)));
-
-        freeBuffers = instance->Get<MessagePool>().GetFreeBufferCount();
-
-        SuccessOrQuit(coap->CacheLastBlockResponse(*message));
-        VerifyOrQuit(coap->mLastResponse != nullptr);
-        coap->mLastResponse->RegisterTxCallback(HandleMessageFreed, &freedCount);
-
-        SuccessOrQuit(coap->CacheLastBlockResponse(*message));
-        VerifyOrQuit(freedCount == 1);
-        VerifyOrQuit(coap->mLastResponse != nullptr);
-
-        freedCount = 0;
-        coap->mLastResponse->RegisterTxCallback(HandleMessageFreed, &freedCount);
-        coap->ClearAllRequestsAndResponses();
-        VerifyOrQuit(coap->mLastResponse == nullptr);
-        VerifyOrQuit(freedCount == 1);
-        VerifyOrQuit(instance->Get<MessagePool>().GetFreeBufferCount() == freeBuffers);
-
-        freedCount = 0;
-        SuccessOrQuit(coap->CacheLastBlockResponse(*message));
-        VerifyOrQuit(coap->mLastResponse != nullptr);
-        coap->mLastResponse->RegisterTxCallback(HandleMessageFreed, &freedCount);
-
-        message->Free();
-        testFreeInstance(instance);
-
-        VerifyOrQuit(freedCount == 1);
-    }
-#endif // OPENTHREAD_CONFIG_COAP_BLOCKWISE_TRANSFER_ENABLE
 };
 
 } // namespace ot
@@ -533,9 +473,6 @@ int main(void)
 {
     ot::UnitTester::TestCoapMessage();
     ot::UnitTester::TestCoapMessageErrorCleanup();
-#if OPENTHREAD_CONFIG_COAP_BLOCKWISE_TRANSFER_ENABLE
-    ot::UnitTester::TestCoapBlockwiseLastResponseCleanup();
-#endif
     printf("All tests passed\n");
     return 0;
 }

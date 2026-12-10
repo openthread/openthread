@@ -42,6 +42,7 @@ static bool       sRequestHandlerCalled         = false;
 static bool       sReceiveHookCalled            = false;
 static bool       sTransmitHookCalled           = false;
 static bool       sReproductionResponseReceived = false;
+static otCoapType sReproductionResponseType     = OT_COAP_TYPE_CONFIRMABLE;
 static otCoapCode sReproductionResponseCode     = OT_COAP_CODE_EMPTY;
 
 static void HandleReproductionResponse(void                *aContext,
@@ -56,6 +57,7 @@ static void HandleReproductionResponse(void                *aContext,
     sReproductionResponseReceived = true;
     if (aMessage != nullptr)
     {
+        sReproductionResponseType = otCoapMessageGetType(aMessage);
         sReproductionResponseCode = otCoapMessageGetCode(aMessage);
     }
 }
@@ -124,13 +126,14 @@ static otError ReceiveHook(void          *aContext,
 static otError TransmitHook(void *aContext, uint8_t *aBlock, uint32_t aPosition, uint16_t *aBlockLength, bool *aMore)
 {
     OT_UNUSED_VARIABLE(aContext);
-    OT_UNUSED_VARIABLE(aBlock);
-    OT_UNUSED_VARIABLE(aPosition);
+
+    const uint32_t kTotalLength = 48; // 3 blocks of 16 bytes
+    otError        error        = OT_ERROR_NONE;
+
+    VerifyOrExit(aPosition < kTotalLength, error = OT_ERROR_INVALID_ARGS);
 
     // Provide some data
     memset(aBlock, 0xaa, *aBlockLength);
-
-    const uint32_t kTotalLength = 48; // 3 blocks of 16 bytes
 
     if (aPosition + *aBlockLength >= kTotalLength)
     {
@@ -143,7 +146,9 @@ static otError TransmitHook(void *aContext, uint8_t *aBlock, uint32_t aPosition,
     }
 
     sTransmitHookCalled = true;
-    return OT_ERROR_NONE;
+
+exit:
+    return error;
 }
 
 void TestCoapBlock(void)
@@ -230,8 +235,8 @@ void TestCoapBlock(void)
     VerifyOrQuit(sTransmitHookCalled); // Router should transmit blocks
     VerifyOrQuit(sReceiveHookCalled);  // Leader should receive blocks
 
-    // Reproduction test case:
-    // Router sends GET request with Block2 number 1 (NUM > 0) but without active transfer
+    // Stateless Block2 test case:
+    // Router sends GET request with Block2 number 1 (NUM > 0) without a prior Block2 #0 request.
     message = router.Get<Coap::ApplicationCoap>().NewMessage();
     VerifyOrQuit(message != nullptr);
     SuccessOrQuit(message->Init(Coap::kTypeConfirmable, Coap::kCodeGet));
@@ -251,7 +256,55 @@ void TestCoapBlock(void)
     nexus.AdvanceTime(5 * 1000);
 
     VerifyOrQuit(sReproductionResponseReceived);
-    VerifyOrQuit(sReproductionResponseCode == OT_COAP_CODE_REQUEST_INCOMPLETE);
+    VerifyOrQuit(sReproductionResponseType == OT_COAP_TYPE_ACKNOWLEDGMENT);
+    VerifyOrQuit(sReproductionResponseCode == OT_COAP_CODE_CONTENT);
+
+    // Non-confirmable stateless Block2 request (NUM > 0) returns a non-confirmable 2.05 Content response.
+    message = router.Get<Coap::ApplicationCoap>().NewMessage();
+    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(message->Init(Coap::kTypeNonConfirmable, Coap::kCodeGet));
+    SuccessOrQuit(message->WriteRandomToken(Coap::Token::kDefaultLength));
+    SuccessOrQuit(message->AppendUriPathOptions("test"));
+
+    blockInfo.mBlockNumber = 1;
+    blockInfo.mBlockSzx    = Coap::kBlockSzx16;
+    blockInfo.mMoreBlocks  = false;
+    SuccessOrQuit(message->AppendBlockOption(Coap::kOptionBlock2, blockInfo));
+
+    sReproductionResponseReceived = false;
+    sReproductionResponseType     = OT_COAP_TYPE_CONFIRMABLE;
+    sReproductionResponseCode     = OT_COAP_CODE_EMPTY;
+
+    SuccessOrQuit(router.Get<Coap::ApplicationCoap>().SendMessageWithResponseHandlerSeparateParams(
+        *message, messageInfo, nullptr, &HandleReproductionResponse, nullptr, nullptr, nullptr));
+
+    nexus.AdvanceTime(5 * 1000);
+
+    VerifyOrQuit(sReproductionResponseReceived);
+    VerifyOrQuit(sReproductionResponseType == OT_COAP_TYPE_NON_CONFIRMABLE);
+    VerifyOrQuit(sReproductionResponseCode == OT_COAP_CODE_CONTENT);
+
+    // Out-of-range Block2 request (offset 48 >= kTotalLength 48) returns an error response.
+    message = router.Get<Coap::ApplicationCoap>().NewMessage();
+    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(message->Init(Coap::kTypeConfirmable, Coap::kCodeGet));
+    SuccessOrQuit(message->AppendUriPathOptions("test"));
+
+    blockInfo.mBlockNumber = 3;
+    blockInfo.mBlockSzx    = Coap::kBlockSzx16;
+    blockInfo.mMoreBlocks  = false;
+    SuccessOrQuit(message->AppendBlockOption(Coap::kOptionBlock2, blockInfo));
+
+    sReproductionResponseReceived = false;
+    sReproductionResponseCode     = OT_COAP_CODE_EMPTY;
+
+    SuccessOrQuit(router.Get<Coap::ApplicationCoap>().SendMessageWithResponseHandlerSeparateParams(
+        *message, messageInfo, nullptr, &HandleReproductionResponse, nullptr, nullptr, nullptr));
+
+    nexus.AdvanceTime(5 * 1000);
+
+    VerifyOrQuit(sReproductionResponseReceived);
+    VerifyOrQuit(sReproductionResponseCode == OT_COAP_CODE_INTERNAL_ERROR);
 
     leader.Get<Coap::ApplicationCoap>().RemoveBlockWiseResource(resource);
     IgnoreError(leader.Get<Coap::ApplicationCoap>().Stop());
@@ -611,7 +664,7 @@ void TestCoapBlockTeardown(void)
     messageInfo.SetPeerAddr(leader.Get<Mle::Mle>().GetMeshLocalEid());
     messageInfo.SetPeerPort(OT_DEFAULT_COAP_PORT);
 
-    // Send only Block1 #0 (M=1) so leader caches mLastResponse in ProcessBlock1Request().
+    // Send only Block1 #0 (M=1).
     SendBlock1FirstBlock(router, messageInfo);
     nexus.AdvanceTime(5 * 1000);
 
@@ -620,7 +673,7 @@ void TestCoapBlockTeardown(void)
     VerifyOrQuit(sReproductionResponseReceived);
     VerifyOrQuit(sReproductionResponseCode == OT_COAP_CODE_CONTINUE);
 
-    // Stop() and Start() must clear cached mLastResponse so a stale Block2 #1 request is rejected.
+    // Stop() and Start() cleanly allow subsequent stateless Block2 requests.
     SuccessOrQuit(leader.Get<Coap::ApplicationCoap>().Stop());
     SuccessOrQuit(leader.Get<Coap::ApplicationCoap>().Start(OT_DEFAULT_COAP_PORT));
 
@@ -643,9 +696,9 @@ void TestCoapBlockTeardown(void)
     nexus.AdvanceTime(5 * 1000);
 
     VerifyOrQuit(sReproductionResponseReceived);
-    VerifyOrQuit(sReproductionResponseCode == OT_COAP_CODE_REQUEST_INCOMPLETE);
+    VerifyOrQuit(sReproductionResponseCode == OT_COAP_CODE_CONTENT);
 
-    // Re-cache mLastResponse and tear down the nodes without finishing the transfer or calling Stop().
+    // Start an incomplete Block1 transfer and tear down the nodes without finishing or calling Stop().
     SendBlock1FirstBlock(router, messageInfo);
     nexus.AdvanceTime(5 * 1000);
 
@@ -657,6 +710,337 @@ void TestCoapBlockTeardown(void)
     leader.Get<Coap::ApplicationCoap>().RemoveBlockWiseResource(resource);
 }
 
+struct ConcurrentBlockContext
+{
+    static constexpr uint16_t kMaxPayloadSize = 128;
+
+    Instance *mInstance;
+    uint16_t  mResponseCount;
+    otError   mResult;
+    uint8_t   mCode;
+    uint16_t  mRxLength;
+    uint16_t  mTxTotalLength;
+    bool      mRespondWithBlock1AndBlock2;
+    uint8_t   mRxPayload[kMaxPayloadSize];
+    uint8_t   mTxPayload[kMaxPayloadSize];
+};
+
+static otError ConcurrentReceiveHook(void          *aContext,
+                                     const uint8_t *aBlock,
+                                     uint32_t       aPosition,
+                                     uint16_t       aBlockLength,
+                                     bool           aMore,
+                                     uint32_t       aTotalLength)
+{
+    OT_UNUSED_VARIABLE(aMore);
+    OT_UNUSED_VARIABLE(aTotalLength);
+
+    ConcurrentBlockContext &context = *static_cast<ConcurrentBlockContext *>(aContext);
+
+    VerifyOrQuit(aPosition + aBlockLength <= sizeof(context.mRxPayload));
+    if (aBlockLength > 0)
+    {
+        memcpy(&context.mRxPayload[aPosition], aBlock, aBlockLength);
+    }
+
+    if (aPosition + aBlockLength > context.mRxLength)
+    {
+        context.mRxLength = static_cast<uint16_t>(aPosition + aBlockLength);
+    }
+
+    return OT_ERROR_NONE;
+}
+
+static otError ConcurrentTransmitHook(void     *aContext,
+                                      uint8_t  *aBlock,
+                                      uint32_t  aPosition,
+                                      uint16_t *aBlockLength,
+                                      bool     *aMore)
+{
+    ConcurrentBlockContext &context = *static_cast<ConcurrentBlockContext *>(aContext);
+
+    VerifyOrQuit(aPosition < context.mTxTotalLength);
+
+    if (aPosition + *aBlockLength >= context.mTxTotalLength)
+    {
+        *aBlockLength = static_cast<uint16_t>(context.mTxTotalLength - aPosition);
+        *aMore        = false;
+    }
+    else
+    {
+        *aMore = true;
+    }
+
+    memcpy(aBlock, &context.mTxPayload[aPosition], *aBlockLength);
+    return OT_ERROR_NONE;
+}
+
+static void ConcurrentResponseHandler(void                *aContext,
+                                      otMessage           *aMessage,
+                                      const otMessageInfo *aMessageInfo,
+                                      otError              aResult)
+{
+    OT_UNUSED_VARIABLE(aMessageInfo);
+
+    ConcurrentBlockContext &context = *static_cast<ConcurrentBlockContext *>(aContext);
+
+    context.mResponseCount++;
+    context.mResult = aResult;
+
+    if (aMessage != nullptr)
+    {
+        context.mCode = otCoapMessageGetCode(aMessage);
+    }
+}
+
+static void HandleConcurrentRequest(void *aContext, otMessage *aMessage, const otMessageInfo *aMessageInfo)
+{
+    ConcurrentBlockContext &context  = *static_cast<ConcurrentBlockContext *>(aContext);
+    Coap::Message          &request  = AsCoapMessage(aMessage);
+    Coap::ApplicationCoap  &coap     = context.mInstance->Get<Coap::ApplicationCoap>();
+    Coap::Message          *response = coap.NewMessage();
+    Coap::BlockInfo         block1Info;
+    Coap::BlockInfo         block2Info;
+
+    VerifyOrQuit(response != nullptr);
+
+    if (request.ReadCode() == Coap::kCodeGet)
+    {
+        SuccessOrQuit(request.ReadBlockOptionValues(Coap::kOptionBlock2, block2Info));
+        SuccessOrQuit(response->InitAsResponse(Coap::kTypeAck, Coap::kCodeContent, request));
+
+        block2Info.mMoreBlocks =
+            (block2Info.GetBlockOffsetPosition() + block2Info.GetBlockSize() < context.mTxTotalLength);
+        SuccessOrQuit(response->AppendBlockOption(Coap::kOptionBlock2, block2Info));
+
+        SuccessOrQuit(coap.SendMessageWithResponseHandlerSeparateParams(
+            *response, AsCoreType(aMessageInfo), nullptr, nullptr, &ConcurrentTransmitHook, nullptr, &context));
+    }
+    else
+    {
+        SuccessOrQuit(response->InitAsResponse(Coap::kTypeAck, Coap::kCodeChanged, request));
+
+        if (context.mRespondWithBlock1AndBlock2)
+        {
+            block2Info.mBlockNumber = 0;
+            block2Info.mBlockSzx    = Coap::kBlockSzx16;
+            block2Info.mMoreBlocks  = (context.mTxTotalLength > block2Info.GetBlockSize());
+            SuccessOrQuit(response->AppendBlockOption(Coap::kOptionBlock2, block2Info));
+        }
+
+        if (request.ReadBlockOptionValues(Coap::kOptionBlock1, block1Info) == kErrorNone)
+        {
+            block1Info.mMoreBlocks = false;
+            SuccessOrQuit(response->AppendBlockOption(Coap::kOptionBlock1, block1Info));
+        }
+
+        if (context.mRespondWithBlock1AndBlock2)
+        {
+            SuccessOrQuit(coap.SendMessageWithResponseHandlerSeparateParams(
+                *response, AsCoreType(aMessageInfo), nullptr, nullptr, &ConcurrentTransmitHook, nullptr, &context));
+        }
+        else
+        {
+            SuccessOrQuit(coap.SendMessage(*response, AsCoreType(aMessageInfo)));
+        }
+    }
+}
+
+void TestCoapBlock2Concurrent(void)
+{
+    Core                    nexus;
+    Node                   &leader  = nexus.CreateNode();
+    Node                   &router1 = nexus.CreateNode();
+    Node                   &router2 = nexus.CreateNode();
+    ConcurrentBlockContext  serverContext;
+    ConcurrentBlockContext  client1Context;
+    ConcurrentBlockContext  client2Context;
+    Coap::ResourceBlockWise resource("conc", &HandleConcurrentRequest, &serverContext, &ConcurrentReceiveHook,
+                                     &ConcurrentTransmitHook);
+    Coap::Message          *message;
+    Coap::BlockInfo         blockInfo;
+    Ip6::MessageInfo        messageInfo;
+
+    nexus.AdvanceTime(0);
+
+    SuccessOrQuit(Instance::SetGlobalLogLevel(kLogLevelInfo));
+
+    Log("TestCoapBlock2Concurrent: Form network");
+    leader.Form();
+    nexus.AdvanceTime(13 * 1000);
+    VerifyOrQuit(leader.Get<Mle::Mle>().IsLeader());
+
+    router1.Join(leader);
+    router2.Join(leader);
+    nexus.AdvanceTime(10 * 1000);
+    VerifyOrQuit(router1.Get<Mle::Mle>().IsChild() || router1.Get<Mle::Mle>().IsRouter());
+    VerifyOrQuit(router2.Get<Mle::Mle>().IsChild() || router2.Get<Mle::Mle>().IsRouter());
+
+    SuccessOrQuit(leader.Get<Coap::ApplicationCoap>().Start(OT_DEFAULT_COAP_PORT));
+    SuccessOrQuit(router1.Get<Coap::ApplicationCoap>().Start(OT_DEFAULT_COAP_PORT));
+    SuccessOrQuit(router2.Get<Coap::ApplicationCoap>().Start(OT_DEFAULT_COAP_PORT));
+
+    ClearAllBytes(serverContext);
+    serverContext.mInstance      = &leader.GetInstance();
+    serverContext.mTxTotalLength = 80;
+    for (uint16_t i = 0; i < serverContext.mTxTotalLength; i++)
+    {
+        serverContext.mTxPayload[i] = static_cast<uint8_t>(i);
+    }
+
+    leader.Get<Coap::ApplicationCoap>().AddBlockWiseResource(resource);
+
+    messageInfo.SetPeerAddr(leader.Get<Mle::Mle>().GetMeshLocalEid());
+    messageInfo.SetPeerPort(OT_DEFAULT_COAP_PORT);
+
+    // Case 1: Concurrent automatic Block2 GETs from router1 (szx=16) and router2 (szx=32).
+    ClearAllBytes(client1Context);
+    ClearAllBytes(client2Context);
+    client1Context.mResult = OT_ERROR_FAILED;
+    client2Context.mResult = OT_ERROR_FAILED;
+
+    message = router1.Get<Coap::ApplicationCoap>().NewMessage();
+    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(message->Init(Coap::kTypeConfirmable, Coap::kCodeGet));
+    SuccessOrQuit(message->WriteRandomToken(Coap::Token::kDefaultLength));
+    SuccessOrQuit(message->AppendUriPathOptions("conc"));
+    blockInfo.mBlockNumber = 0;
+    blockInfo.mBlockSzx    = Coap::kBlockSzx16;
+    blockInfo.mMoreBlocks  = false;
+    SuccessOrQuit(message->AppendBlockOption(Coap::kOptionBlock2, blockInfo));
+    SuccessOrQuit(router1.Get<Coap::ApplicationCoap>().SendMessageWithResponseHandlerSeparateParams(
+        *message, messageInfo, nullptr, &ConcurrentResponseHandler, nullptr, &ConcurrentReceiveHook, &client1Context));
+
+    message = router2.Get<Coap::ApplicationCoap>().NewMessage();
+    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(message->Init(Coap::kTypeConfirmable, Coap::kCodeGet));
+    SuccessOrQuit(message->WriteRandomToken(Coap::Token::kDefaultLength));
+    SuccessOrQuit(message->AppendUriPathOptions("conc"));
+    blockInfo.mBlockNumber = 0;
+    blockInfo.mBlockSzx    = Coap::kBlockSzx32;
+    blockInfo.mMoreBlocks  = false;
+    SuccessOrQuit(message->AppendBlockOption(Coap::kOptionBlock2, blockInfo));
+    SuccessOrQuit(router2.Get<Coap::ApplicationCoap>().SendMessageWithResponseHandlerSeparateParams(
+        *message, messageInfo, nullptr, &ConcurrentResponseHandler, nullptr, &ConcurrentReceiveHook, &client2Context));
+
+    nexus.AdvanceTime(5 * 1000);
+
+    VerifyOrQuit(client1Context.mResponseCount == 1);
+    VerifyOrQuit(client1Context.mResult == OT_ERROR_NONE);
+    VerifyOrQuit(client1Context.mRxLength == 80);
+    VerifyOrQuit(memcmp(client1Context.mRxPayload, serverContext.mTxPayload, 80) == 0);
+
+    VerifyOrQuit(client2Context.mResponseCount == 1);
+    VerifyOrQuit(client2Context.mResult == OT_ERROR_NONE);
+    VerifyOrQuit(client2Context.mRxLength == 80);
+    VerifyOrQuit(memcmp(client2Context.mRxPayload, serverContext.mTxPayload, 80) == 0);
+
+    // Case 2: Client B fetches Block2 #0, Client A completes an entire Block1 PUT, and Client B
+    // then resumes Block2 from block 1.
+    ClearAllBytes(client2Context);
+    client2Context.mResult = OT_ERROR_FAILED;
+
+    message = router2.Get<Coap::ApplicationCoap>().NewMessage();
+    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(message->Init(Coap::kTypeConfirmable, Coap::kCodeGet));
+    SuccessOrQuit(message->WriteRandomToken(Coap::Token::kDefaultLength));
+    SuccessOrQuit(message->AppendUriPathOptions("conc"));
+    blockInfo.mBlockNumber = 0;
+    blockInfo.mBlockSzx    = Coap::kBlockSzx32;
+    blockInfo.mMoreBlocks  = false;
+    SuccessOrQuit(message->AppendBlockOption(Coap::kOptionBlock2, blockInfo));
+    SuccessOrQuit(router2.Get<Coap::ApplicationCoap>().SendMessageWithResponseHandlerSeparateParams(
+        *message, messageInfo, nullptr, &ConcurrentResponseHandler, nullptr, nullptr, &client2Context));
+
+    nexus.AdvanceTime(1 * 1000);
+    VerifyOrQuit(client2Context.mResponseCount == 1);
+    VerifyOrQuit(client2Context.mCode == Coap::kCodeContent);
+
+    ClearAllBytes(client1Context);
+    client1Context.mResult        = OT_ERROR_FAILED;
+    client1Context.mTxTotalLength = 32;
+    for (uint16_t i = 0; i < client1Context.mTxTotalLength; i++)
+    {
+        client1Context.mTxPayload[i] = static_cast<uint8_t>(0xa0 + i);
+    }
+
+    message = router1.Get<Coap::ApplicationCoap>().NewMessage();
+    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(message->Init(Coap::kTypeConfirmable, Coap::kCodePut));
+    SuccessOrQuit(message->WriteRandomToken(Coap::Token::kDefaultLength));
+    SuccessOrQuit(message->AppendUriPathOptions("conc"));
+    blockInfo.mBlockNumber = 0;
+    blockInfo.mBlockSzx    = Coap::kBlockSzx16;
+    blockInfo.mMoreBlocks  = true;
+    SuccessOrQuit(message->AppendBlockOption(Coap::kOptionBlock1, blockInfo));
+    SuccessOrQuit(router1.Get<Coap::ApplicationCoap>().SendMessageWithResponseHandlerSeparateParams(
+        *message, messageInfo, nullptr, &ConcurrentResponseHandler, &ConcurrentTransmitHook, nullptr, &client1Context));
+
+    nexus.AdvanceTime(5 * 1000);
+    VerifyOrQuit(client1Context.mResponseCount == 1);
+    VerifyOrQuit(client1Context.mResult == OT_ERROR_NONE);
+    VerifyOrQuit(serverContext.mRxLength == 32);
+
+    ClearAllBytes(client2Context);
+    client2Context.mResult = OT_ERROR_FAILED;
+
+    message = router2.Get<Coap::ApplicationCoap>().NewMessage();
+    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(message->Init(Coap::kTypeConfirmable, Coap::kCodeGet));
+    SuccessOrQuit(message->WriteRandomToken(Coap::Token::kDefaultLength));
+    SuccessOrQuit(message->AppendUriPathOptions("conc"));
+    blockInfo.mBlockNumber = 1;
+    blockInfo.mBlockSzx    = Coap::kBlockSzx32;
+    blockInfo.mMoreBlocks  = false;
+    SuccessOrQuit(message->AppendBlockOption(Coap::kOptionBlock2, blockInfo));
+    SuccessOrQuit(router2.Get<Coap::ApplicationCoap>().SendMessageWithResponseHandlerSeparateParams(
+        *message, messageInfo, nullptr, &ConcurrentResponseHandler, nullptr, &ConcurrentReceiveHook, &client2Context));
+
+    nexus.AdvanceTime(5 * 1000);
+    VerifyOrQuit(client2Context.mResponseCount == 1);
+    VerifyOrQuit(client2Context.mResult == OT_ERROR_NONE);
+    VerifyOrQuit(client2Context.mRxLength == 80);
+    VerifyOrQuit(memcmp(&client2Context.mRxPayload[32], &serverContext.mTxPayload[32], 48) == 0);
+
+    // Case 3: Combined Block1 + Block2 transfer.
+    serverContext.mRespondWithBlock1AndBlock2 = true;
+    serverContext.mRxLength                   = 0;
+    ClearAllBytes(serverContext.mRxPayload);
+
+    ClearAllBytes(client1Context);
+    client1Context.mResult        = OT_ERROR_FAILED;
+    client1Context.mTxTotalLength = 32;
+    for (uint16_t i = 0; i < client1Context.mTxTotalLength; i++)
+    {
+        client1Context.mTxPayload[i] = static_cast<uint8_t>(0x50 + i);
+    }
+
+    message = router1.Get<Coap::ApplicationCoap>().NewMessage();
+    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(message->Init(Coap::kTypeConfirmable, Coap::kCodePost));
+    SuccessOrQuit(message->WriteRandomToken(Coap::Token::kDefaultLength));
+    SuccessOrQuit(message->AppendUriPathOptions("conc"));
+    blockInfo.mBlockNumber = 0;
+    blockInfo.mBlockSzx    = Coap::kBlockSzx16;
+    blockInfo.mMoreBlocks  = true;
+    SuccessOrQuit(message->AppendBlockOption(Coap::kOptionBlock1, blockInfo));
+    SuccessOrQuit(router1.Get<Coap::ApplicationCoap>().SendMessageWithResponseHandlerSeparateParams(
+        *message, messageInfo, nullptr, &ConcurrentResponseHandler, &ConcurrentTransmitHook, &ConcurrentReceiveHook,
+        &client1Context));
+
+    nexus.AdvanceTime(5 * 1000);
+    VerifyOrQuit(client1Context.mResult == OT_ERROR_NONE);
+    VerifyOrQuit(serverContext.mRxLength == 32);
+    VerifyOrQuit(memcmp(serverContext.mRxPayload, client1Context.mTxPayload, 32) == 0);
+    VerifyOrQuit(client1Context.mRxLength == 80);
+    VerifyOrQuit(memcmp(client1Context.mRxPayload, serverContext.mTxPayload, 80) == 0);
+
+    leader.Get<Coap::ApplicationCoap>().RemoveBlockWiseResource(resource);
+    IgnoreError(leader.Get<Coap::ApplicationCoap>().Stop());
+    IgnoreError(router1.Get<Coap::ApplicationCoap>().Stop());
+    IgnoreError(router2.Get<Coap::ApplicationCoap>().Stop());
+}
+
 } // namespace Nexus
 } // namespace ot
 
@@ -665,6 +1049,7 @@ int main(void)
     ot::Nexus::TestCoapBlock();
     ot::Nexus::TestCoapBlock2Etag();
     ot::Nexus::TestCoapBlockTeardown();
+    ot::Nexus::TestCoapBlock2Concurrent();
     printf("All tests passed\n");
     return 0;
 }

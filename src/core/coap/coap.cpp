@@ -132,9 +132,6 @@ void CoapBase::ClearAllRequestsAndResponses(void)
 {
     mPendingRequests.AbortAllRequests();
     mResponseCache.RemoveAll();
-#if OPENTHREAD_CONFIG_COAP_BLOCKWISE_TRANSFER_ENABLE
-    mLastResponse.Free();
-#endif
 }
 
 void CoapBase::AddResource(Resource &aResource) { IgnoreError(mResources.Add(aResource)); }
@@ -808,19 +805,10 @@ Error CoapBase::ProcessBlockwiseSend(Msg &aMsg, const SendCallbacks &aCallbacks)
     SuccessOrExit(error = aMsg.mMessage.AppendPayloadMarker());
     SuccessOrExit(error = aMsg.mMessage.AppendBytes(buf, blockSize));
 
-    switch (type)
+    if (type == kTypeNonConfirmable)
     {
-    case kTypeAck:
-        SuccessOrExit(error = CacheLastBlockResponse(aMsg.mMessage));
-        break;
-
-    case kTypeNonConfirmable:
         // Block-Wise messages always have to be confirmable
         aMsg.UpdateType(kTypeConfirmable);
-        break;
-
-    default:
-        break;
     }
 
 exit:
@@ -984,18 +972,10 @@ Error CoapBase::ProcessBlockwiseRequest(Msg &aRxMsg, const Message::UriPathStrin
             case 2:
                 if (resource.mTransmitHook != nullptr)
                 {
-                    switch (ProcessBlock2Request(aRxMsg, resource))
+                    if (ProcessBlock2Request(aRxMsg, resource) != kErrorNone)
                     {
-                    case kErrorNone:
-                        break;
-                    case kErrorNoFrameReceived:
-                        IgnoreError(SendResponse(kCodeRequestIncomplete, aRxMsg));
-                        error = kErrorDrop;
-                        break;
-                    default:
                         IgnoreError(SendResponse(kCodeInternalError, aRxMsg));
                         error = kErrorDrop;
-                        break;
                     }
                 }
                 break;
@@ -1012,19 +992,6 @@ Error CoapBase::ProcessBlockwiseRequest(Msg &aRxMsg, const Message::UriPathStrin
             ExitNow();
         }
     }
-
-exit:
-    return error;
-}
-
-Error CoapBase::CacheLastBlockResponse(const Message &aResponse)
-{
-    Error error = kErrorNone;
-
-    mLastResponse.Free();
-
-    mLastResponse.Reset(AsCoapMessagePtr(aResponse.Clone<kNoReservedHeader>()));
-    VerifyOrExit(mLastResponse != nullptr, error = kErrorNoBufs);
 
 exit:
     return error;
@@ -1272,8 +1239,6 @@ Error CoapBase::ProcessBlock1Request(Msg &aRxMsg, const ResourceBlockWise &aReso
 
         SuccessOrExit(error = response->AppendBlockOption(kOptionBlock1, msgBlockInfo));
 
-        SuccessOrExit(error = CacheLastBlockResponse(*response));
-
         LogInfo("Acknowledge Block1 Nr. %d, Size: %d bytes", msgBlockInfo.mBlockNumber, msgBlockInfo.GetBlockSize());
 
         SuccessOrExit(error = SendMessage(response.PassOwnership(), aRxMsg.mMessageInfo));
@@ -1283,7 +1248,6 @@ Error CoapBase::ProcessBlock1Request(Msg &aRxMsg, const ResourceBlockWise &aReso
     else
     {
         // Conclude block-wise transfer if last block has been received
-        mLastResponse.Free();
         error = kErrorNone;
     }
 
@@ -1295,10 +1259,8 @@ Error CoapBase::ProcessBlock2Request(Msg &aRxMsg, const ResourceBlockWise &aReso
 {
     Error             error = kErrorNone;
     OwnedPtr<Message> response;
-    uint64_t          optionBuf          = 0;
     uint8_t           buf[kMaxBlockSize] = {0};
     uint16_t          blockSize;
-    Option::Iterator  iterator;
     BlockInfo         msgBlockInfo;
     BlockInfo         responseBlockInfo;
 
@@ -1313,12 +1275,23 @@ Error CoapBase::ProcessBlock2Request(Msg &aRxMsg, const ResourceBlockWise &aReso
         ExitNow();
     }
 
-    VerifyOrExit(mLastResponse != nullptr, error = kErrorNoFrameReceived);
-
     response.Reset(NewMessage());
     VerifyOrExit(response != nullptr, error = kErrorNoBufs);
 
-    SuccessOrExit(error = response->Init(kTypeAck, kCodeContent, aRxMsg.GetMessageId()));
+    switch (aRxMsg.GetType())
+    {
+    case kTypeConfirmable:
+        SuccessOrExit(error = response->Init(kTypeAck, kCodeContent, aRxMsg.GetMessageId()));
+        break;
+
+    case kTypeNonConfirmable:
+        SuccessOrExit(error = response->Init(kTypeNonConfirmable, kCodeContent));
+        break;
+
+    default:
+        ExitNow(error = kErrorInvalidArgs);
+    }
+
     SuccessOrExit(error = response->WriteTokenFromMessage(aRxMsg.mMessage));
 
     responseBlockInfo.mMoreBlocks = false;
@@ -1339,38 +1312,10 @@ Error CoapBase::ProcessBlock2Request(Msg &aRxMsg, const ResourceBlockWise &aReso
 
     responseBlockInfo.mBlockNumber = msgBlockInfo.GetBlockOffsetPosition() / responseBlockInfo.GetBlockSize();
 
-    // Copy options from last response
-    SuccessOrExit(error = iterator.Init(*mLastResponse));
-
-    while (!iterator.IsDone())
-    {
-        uint16_t optionNumber = iterator.GetOption()->GetNumber();
-
-        if (optionNumber == kOptionBlock2)
-        {
-            SuccessOrExit(error = response->AppendBlockOption(kOptionBlock2, responseBlockInfo));
-        }
-        else if (optionNumber == kOptionBlock1)
-        {
-            SuccessOrExit(error = iterator.ReadOptionValue(&optionBuf));
-            SuccessOrExit(error = response->AppendOption(optionNumber, iterator.GetOption()->GetLength(), &optionBuf));
-        }
-
-        SuccessOrExit(error = iterator.Advance());
-    }
+    SuccessOrExit(error = response->AppendBlockOption(kOptionBlock2, responseBlockInfo));
 
     SuccessOrExit(error = response->AppendPayloadMarker());
     SuccessOrExit(error = response->AppendBytes(buf, blockSize));
-
-    if (responseBlockInfo.mMoreBlocks)
-    {
-        SuccessOrExit(error = CacheLastBlockResponse(*response));
-    }
-    else
-    {
-        // Conclude block-wise transfer if last block has been received
-        mLastResponse.Free();
-    }
 
     LogInfo("Send Block2 Nr. %d, Size: %d bytes, More Blocks Flag %d", responseBlockInfo.mBlockNumber,
             responseBlockInfo.GetBlockSize(), responseBlockInfo.mMoreBlocks);
