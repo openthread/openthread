@@ -657,6 +657,234 @@ void TestCoapBlockTeardown(void)
     leader.Get<Coap::ApplicationCoap>().RemoveBlockWiseResource(resource);
 }
 
+struct LinkSecBlockContext
+{
+    static constexpr uint16_t kMaxPayloadSize = 64;
+
+    Instance *mInstance;
+    uint16_t  mResponseCount;
+    otError   mResult;
+    uint16_t  mRxLength;
+    uint16_t  mTxTotalLength;
+    uint16_t  mInterceptedCount;
+    uint8_t   mRxPayload[kMaxPayloadSize];
+    uint8_t   mTxPayload[kMaxPayloadSize];
+};
+
+static Error InterceptLinkSecurityDisabled(void *aContext, const Coap::Msg &aRxMsg)
+{
+    LinkSecBlockContext &context = *static_cast<LinkSecBlockContext *>(aContext);
+
+    VerifyOrQuit(!aRxMsg.mMessage.IsLinkSecurityEnabled());
+    context.mInterceptedCount++;
+    return kErrorNone;
+}
+
+static otError LinkSecReceiveHook(void          *aContext,
+                                  const uint8_t *aBlock,
+                                  uint32_t       aPosition,
+                                  uint16_t       aBlockLength,
+                                  bool           aMore,
+                                  uint32_t       aTotalLength)
+{
+    OT_UNUSED_VARIABLE(aMore);
+    OT_UNUSED_VARIABLE(aTotalLength);
+
+    LinkSecBlockContext &context = *static_cast<LinkSecBlockContext *>(aContext);
+
+    VerifyOrQuit(aPosition + aBlockLength <= sizeof(context.mRxPayload));
+    if (aBlockLength > 0)
+    {
+        memcpy(&context.mRxPayload[aPosition], aBlock, aBlockLength);
+    }
+
+    if (aPosition + aBlockLength > context.mRxLength)
+    {
+        context.mRxLength = static_cast<uint16_t>(aPosition + aBlockLength);
+    }
+
+    return OT_ERROR_NONE;
+}
+
+static otError LinkSecTransmitHook(void     *aContext,
+                                   uint8_t  *aBlock,
+                                   uint32_t  aPosition,
+                                   uint16_t *aBlockLength,
+                                   bool     *aMore)
+{
+    LinkSecBlockContext &context = *static_cast<LinkSecBlockContext *>(aContext);
+
+    VerifyOrQuit(aPosition < context.mTxTotalLength);
+
+    if (aPosition + *aBlockLength >= context.mTxTotalLength)
+    {
+        *aBlockLength = static_cast<uint16_t>(context.mTxTotalLength - aPosition);
+        *aMore        = false;
+    }
+    else
+    {
+        *aMore = true;
+    }
+
+    memcpy(aBlock, &context.mTxPayload[aPosition], *aBlockLength);
+    return OT_ERROR_NONE;
+}
+
+static void LinkSecResponseHandler(void                *aContext,
+                                   otMessage           *aMessage,
+                                   const otMessageInfo *aMessageInfo,
+                                   otError              aResult)
+{
+    OT_UNUSED_VARIABLE(aMessage);
+    OT_UNUSED_VARIABLE(aMessageInfo);
+
+    LinkSecBlockContext &context = *static_cast<LinkSecBlockContext *>(aContext);
+
+    context.mResponseCount++;
+    context.mResult = aResult;
+}
+
+static void HandleLinkSecRequest(void *aContext, otMessage *aMessage, const otMessageInfo *aMessageInfo)
+{
+    LinkSecBlockContext   &context  = *static_cast<LinkSecBlockContext *>(aContext);
+    Coap::Message         &request  = AsCoapMessage(aMessage);
+    Coap::ApplicationCoap &coap     = context.mInstance->Get<Coap::ApplicationCoap>();
+    Coap::Message         *response = coap.NewMessage();
+    Coap::BlockInfo        blockInfo;
+
+    VerifyOrQuit(response != nullptr);
+
+    if (request.ReadCode() == Coap::kCodeGet)
+    {
+        SuccessOrQuit(request.ReadBlockOptionValues(Coap::kOptionBlock2, blockInfo));
+        SuccessOrQuit(response->InitAsResponse(Coap::kTypeAck, Coap::kCodeContent, request));
+
+        blockInfo.mMoreBlocks =
+            (blockInfo.GetBlockOffsetPosition() + blockInfo.GetBlockSize() < context.mTxTotalLength);
+        SuccessOrQuit(response->AppendBlockOption(Coap::kOptionBlock2, blockInfo));
+
+        SuccessOrQuit(coap.SendMessageWithResponseHandlerSeparateParams(
+            *response, AsCoreType(aMessageInfo), nullptr, nullptr, &LinkSecTransmitHook, nullptr, &context));
+    }
+    else
+    {
+        SuccessOrQuit(response->InitAsResponse(Coap::kTypeAck, Coap::kCodeChanged, request));
+        SuccessOrQuit(coap.SendMessage(*response, AsCoreType(aMessageInfo)));
+    }
+}
+
+void TestCoapBlockLinkSecurityDisabled(void)
+{
+    Core                    nexus;
+    Node                   &leader = nexus.CreateNode();
+    Node                   &router = nexus.CreateNode();
+    LinkSecBlockContext     serverContext;
+    LinkSecBlockContext     clientContext;
+    Coap::ResourceBlockWise resource("sec", &HandleLinkSecRequest, &serverContext, &LinkSecReceiveHook,
+                                     &LinkSecTransmitHook);
+    Coap::Message          *message;
+    Coap::BlockInfo         blockInfo;
+    Ip6::MessageInfo        messageInfo;
+
+    nexus.AdvanceTime(0);
+
+    SuccessOrQuit(Instance::SetGlobalLogLevel(kLogLevelInfo));
+
+    Log("TestCoapBlockLinkSecurityDisabled: Form network");
+    leader.Form();
+    nexus.AdvanceTime(13 * 1000);
+    VerifyOrQuit(leader.Get<Mle::Mle>().IsLeader());
+
+    router.Join(leader);
+    nexus.AdvanceTime(10 * 1000);
+    VerifyOrQuit(router.Get<Mle::Mle>().IsChild() || router.Get<Mle::Mle>().IsRouter());
+
+    SuccessOrQuit(leader.Get<Ip6::Filter>().AddUnsecurePort(OT_DEFAULT_COAP_PORT));
+    SuccessOrQuit(leader.Get<Coap::ApplicationCoap>().Start(OT_DEFAULT_COAP_PORT));
+    SuccessOrQuit(router.Get<Coap::ApplicationCoap>().Start(OT_DEFAULT_COAP_PORT));
+
+    ClearAllBytes(serverContext);
+    serverContext.mInstance      = &leader.GetInstance();
+    serverContext.mTxTotalLength = 48;
+    for (uint16_t i = 0; i < serverContext.mTxTotalLength; i++)
+    {
+        serverContext.mTxPayload[i] = static_cast<uint8_t>(0x30 + i);
+    }
+
+    leader.Get<Coap::ApplicationCoap>().SetInterceptor(&InterceptLinkSecurityDisabled, &serverContext);
+    leader.Get<Coap::ApplicationCoap>().AddBlockWiseResource(resource);
+
+    messageInfo.SetPeerAddr(leader.Get<ThreadNetif>().GetLinkLocalAddress());
+    messageInfo.SetPeerPort(OT_DEFAULT_COAP_PORT);
+
+    // Block2 GET with link security disabled across all 3 blocks.
+    ClearAllBytes(clientContext);
+    clientContext.mResult = OT_ERROR_FAILED;
+
+    message = router.Get<Coap::ApplicationCoap>().NewMessage();
+    VerifyOrQuit(message != nullptr);
+    message->SetLinkSecurityEnabled(false);
+    SuccessOrQuit(message->Init(Coap::kTypeConfirmable, Coap::kCodeGet));
+    SuccessOrQuit(message->WriteRandomToken(Coap::Token::kDefaultLength));
+    SuccessOrQuit(message->AppendUriPathOptions("sec"));
+
+    blockInfo.mBlockNumber = 0;
+    blockInfo.mBlockSzx    = Coap::kBlockSzx16;
+    blockInfo.mMoreBlocks  = false;
+    SuccessOrQuit(message->AppendBlockOption(Coap::kOptionBlock2, blockInfo));
+
+    SuccessOrQuit(router.Get<Coap::ApplicationCoap>().SendMessageWithResponseHandlerSeparateParams(
+        *message, messageInfo, nullptr, &LinkSecResponseHandler, nullptr, &LinkSecReceiveHook, &clientContext));
+
+    nexus.AdvanceTime(5 * 1000);
+
+    VerifyOrQuit(clientContext.mResponseCount == 1);
+    VerifyOrQuit(clientContext.mResult == OT_ERROR_NONE);
+    VerifyOrQuit(clientContext.mRxLength == 48);
+    VerifyOrQuit(memcmp(clientContext.mRxPayload, serverContext.mTxPayload, 48) == 0);
+    VerifyOrQuit(serverContext.mInterceptedCount == 3);
+
+    // Block1 PUT with link security disabled across all 3 blocks.
+    ClearAllBytes(clientContext);
+    clientContext.mResult        = OT_ERROR_FAILED;
+    clientContext.mTxTotalLength = 48;
+    for (uint16_t i = 0; i < clientContext.mTxTotalLength; i++)
+    {
+        clientContext.mTxPayload[i] = static_cast<uint8_t>(0x70 + i);
+    }
+
+    serverContext.mInterceptedCount = 0;
+    serverContext.mRxLength         = 0;
+
+    message = router.Get<Coap::ApplicationCoap>().NewMessage();
+    VerifyOrQuit(message != nullptr);
+    message->SetLinkSecurityEnabled(false);
+    SuccessOrQuit(message->Init(Coap::kTypeConfirmable, Coap::kCodePut));
+    SuccessOrQuit(message->WriteRandomToken(Coap::Token::kDefaultLength));
+    SuccessOrQuit(message->AppendUriPathOptions("sec"));
+
+    blockInfo.mBlockNumber = 0;
+    blockInfo.mBlockSzx    = Coap::kBlockSzx16;
+    blockInfo.mMoreBlocks  = true;
+    SuccessOrQuit(message->AppendBlockOption(Coap::kOptionBlock1, blockInfo));
+
+    SuccessOrQuit(router.Get<Coap::ApplicationCoap>().SendMessageWithResponseHandlerSeparateParams(
+        *message, messageInfo, nullptr, &LinkSecResponseHandler, &LinkSecTransmitHook, nullptr, &clientContext));
+
+    nexus.AdvanceTime(5 * 1000);
+
+    VerifyOrQuit(clientContext.mResponseCount == 1);
+    VerifyOrQuit(clientContext.mResult == OT_ERROR_NONE);
+    VerifyOrQuit(serverContext.mRxLength == 48);
+    VerifyOrQuit(memcmp(serverContext.mRxPayload, clientContext.mTxPayload, 48) == 0);
+    VerifyOrQuit(serverContext.mInterceptedCount == 3);
+
+    leader.Get<Coap::ApplicationCoap>().SetInterceptor(nullptr, nullptr);
+    leader.Get<Coap::ApplicationCoap>().RemoveBlockWiseResource(resource);
+    IgnoreError(leader.Get<Coap::ApplicationCoap>().Stop());
+    IgnoreError(router.Get<Coap::ApplicationCoap>().Stop());
+}
+
 } // namespace Nexus
 } // namespace ot
 
@@ -665,6 +893,7 @@ int main(void)
     ot::Nexus::TestCoapBlock();
     ot::Nexus::TestCoapBlock2Etag();
     ot::Nexus::TestCoapBlockTeardown();
+    ot::Nexus::TestCoapBlockLinkSecurityDisabled();
     printf("All tests passed\n");
     return 0;
 }

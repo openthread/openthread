@@ -524,6 +524,86 @@ public:
 
         VerifyOrQuit(freedCount == 1);
     }
+
+    static void TestCoapBlockwisePrepareNextBlockRequest(void)
+    {
+        Instance                     *instance;
+        Coap::CoapBase               *coap;
+        Coap::Message                *oldMessage;
+        Coap::Message                *nextMessage;
+        Ip6::MessageInfo              messageInfo;
+        Coap::TxParameters            txParams = Coap::TxParameters::GetDefault();
+        Coap::CoapBase::SendCallbacks callbacks;
+        Coap::CoapBase::Request       requestOld;
+        Coap::BlockInfo               blockInfo;
+        Coap::BlockInfo               readBlockInfo;
+        uint16_t                      freeBuffers;
+        bool                          loopbackToHost;
+
+        printf("TestCoapBlockwisePrepareNextBlockRequest()\n");
+
+        instance = static_cast<Instance *>(testInitInstance());
+        VerifyOrQuit(instance != nullptr);
+
+        coap        = &instance->Get<Tmf::Agent>();
+        freeBuffers = instance->Get<MessagePool>().GetFreeBufferCount();
+
+        callbacks.Clear();
+        requestOld.Clear();
+
+        oldMessage = coap->NewMessage();
+        VerifyOrQuit(oldMessage != nullptr);
+
+        loopbackToHost = !oldMessage->IsLoopbackToHostAllowed();
+        oldMessage->SetLinkSecurityEnabled(false);
+        SuccessOrQuit(oldMessage->SetPriority(Message::kPriorityHigh));
+        oldMessage->SetLoopbackToHostAllowed(loopbackToHost);
+        oldMessage->SetOrigin(Message::kOriginHostUntrusted);
+        oldMessage->SetSubType(Message::kSubTypeJoinerEntrust);
+
+        SuccessOrQuit(oldMessage->Init(Coap::kTypeConfirmable, Coap::kCodePut));
+        SuccessOrQuit(oldMessage->WriteRandomToken(Coap::Token::kDefaultLength));
+        SuccessOrQuit(oldMessage->AppendUriPathOptions("test"));
+
+        blockInfo.mBlockNumber = 0;
+        blockInfo.mBlockSzx    = Coap::kBlockSzx16;
+        blockInfo.mMoreBlocks  = true;
+        SuccessOrQuit(oldMessage->AppendBlockOption(Coap::kOptionBlock1, blockInfo));
+
+        {
+            Coap::Msg txMsg(*oldMessage, messageInfo);
+
+            SuccessOrQuit(txMsg.ParseHeaderAndOptions(Coap::Msg::kRemovePayloadMarkerIfNoPayload));
+            SuccessOrQuit(coap->mPendingRequests.Add(txMsg, txParams, callbacks, requestOld));
+        }
+
+        nextMessage = coap->NewMessage();
+        VerifyOrQuit(nextMessage != nullptr);
+        VerifyOrQuit(nextMessage->IsLinkSecurityEnabled());
+        VerifyOrQuit(nextMessage->IsLoopbackToHostAllowed() != loopbackToHost);
+
+        blockInfo.mBlockNumber = 1;
+        blockInfo.mMoreBlocks  = false;
+        SuccessOrQuit(coap->PrepareNextBlockRequest(Coap::kOptionBlock1, requestOld, *nextMessage, blockInfo));
+
+        VerifyOrQuit(!nextMessage->IsLinkSecurityEnabled());
+        VerifyOrQuit(nextMessage->GetPriority() == Message::kPriorityHigh);
+        VerifyOrQuit(nextMessage->IsLoopbackToHostAllowed() == loopbackToHost);
+        VerifyOrQuit(nextMessage->GetOrigin() == Message::kOriginHostUntrusted);
+        VerifyOrQuit(nextMessage->GetSubType() == Message::kSubTypeJoinerEntrust);
+        VerifyOrQuit(nextMessage->HasSameTokenAs(requestOld.GetMessage()));
+        SuccessOrQuit(nextMessage->ReadBlockOptionValues(Coap::kOptionBlock1, readBlockInfo));
+        VerifyOrQuit(readBlockInfo.mBlockNumber == 1);
+        VerifyOrQuit(readBlockInfo.mBlockSzx == Coap::kBlockSzx16);
+        VerifyOrQuit(!readBlockInfo.mMoreBlocks);
+
+        coap->mPendingRequests.Remove(requestOld);
+        oldMessage->Free();
+        nextMessage->Free();
+
+        VerifyOrQuit(instance->Get<MessagePool>().GetFreeBufferCount() == freeBuffers);
+        testFreeInstance(instance);
+    }
 #endif // OPENTHREAD_CONFIG_COAP_BLOCKWISE_TRANSFER_ENABLE
 };
 
@@ -535,6 +615,7 @@ int main(void)
     ot::UnitTester::TestCoapMessageErrorCleanup();
 #if OPENTHREAD_CONFIG_COAP_BLOCKWISE_TRANSFER_ENABLE
     ot::UnitTester::TestCoapBlockwiseLastResponseCleanup();
+    ot::UnitTester::TestCoapBlockwisePrepareNextBlockRequest();
 #endif
     printf("All tests passed\n");
     return 0;

@@ -1038,19 +1038,25 @@ Error CoapBase::PrepareNextBlockRequest(uint16_t         aBlockOptionNumber,
     Error            error;
     bool             isOptionSet = false;
     Option::Iterator iterator;
+    const Message   &oldRequest = aRequestOld.GetMessage();
 
-    SuccessOrExit(
-        error = aRequest.Init(kTypeConfirmable, static_cast<ot::Coap::Code>(aRequestOld.GetMessage().ReadCode())));
+    aRequest.SetLinkSecurityEnabled(oldRequest.IsLinkSecurityEnabled());
+    IgnoreError(aRequest.SetPriority(oldRequest.GetPriority()));
+    aRequest.SetLoopbackToHostAllowed(oldRequest.IsLoopbackToHostAllowed());
+    aRequest.SetOrigin(oldRequest.GetOrigin());
+    aRequest.SetSubType(oldRequest.GetSubType());
+
+    SuccessOrExit(error = aRequest.Init(kTypeConfirmable, static_cast<ot::Coap::Code>(oldRequest.ReadCode())));
 
     aRequestOld.RemoveMetadataFromMessage();
 
     // Per RFC 7959, all requests in a block-wise transfer MUST use the
     // same token.
-    IgnoreError(aRequest.WriteTokenFromMessage(aRequestOld.GetMessage()));
+    IgnoreError(aRequest.WriteTokenFromMessage(oldRequest));
 
-    // Copy options from last response to next message
+    // Copy options from last request to next message
 
-    SuccessOrExit(error = iterator.Init(aRequestOld.GetMessage()));
+    SuccessOrExit(error = iterator.Init(oldRequest));
 
     for (; !iterator.IsDone() && iterator.GetOption()->GetLength() != 0; error = iterator.Advance())
     {
@@ -1121,7 +1127,9 @@ Error CoapBase::SendNextBlock1Request(Request &aRequest, Msg &aRxMsg)
 
     VerifyOrExit(blockSize <= msgBlockInfo.GetBlockSize(), error = kErrorInvalidArgs);
 
-    request.Reset(NewMessage());
+    request.Reset(NewMessage(
+        Message::Settings(aRequest.GetMessage().IsLinkSecurityEnabled() ? kWithLinkSecurity : kNoLinkSecurity,
+                          aRequest.GetMessage().GetPriority())));
     VerifyOrExit(request != nullptr, error = kErrorNoBufs);
 
     SuccessOrExit(error = PrepareNextBlockRequest(kOptionBlock1, aRequest, *request, requestBlockInfo));
@@ -1177,7 +1185,9 @@ Error CoapBase::SendNextBlock2Request(Request &aRequest, Msg &aRxMsg, uint32_t a
         ExitNow();
     }
 
-    request.Reset(NewMessage());
+    request.Reset(NewMessage(
+        Message::Settings(aRequest.GetMessage().IsLinkSecurityEnabled() ? kWithLinkSecurity : kNoLinkSecurity,
+                          aRequest.GetMessage().GetPriority())));
     VerifyOrExit(request != nullptr, error = kErrorNoBufs);
 
     requestBlockInfo = msgBlockInfo;
