@@ -1008,7 +1008,6 @@ private:
     Error ProcessBlockwiseSend(Msg &aMsg, const SendCallbacks &aCallbacks);
     Error ProcessBlockwiseResponse(Msg &aRxMsg, Request &aRequest);
     Error ProcessBlockwiseRequest(Msg &aRxMsg, const Message::UriPathStringBuffer &aUriPath, bool &aDidHandle);
-    Error CacheLastBlockResponse(const Message &aResponse);
     Error PrepareNextBlockRequest(uint16_t         aBlockOptionNumber,
                                   Request         &aRequestOld,
                                   Message         &aRequest,
@@ -1034,7 +1033,6 @@ private:
     uint16_t                   mMessageId;
 #if OPENTHREAD_CONFIG_COAP_BLOCKWISE_TRANSFER_ENABLE
     LinkedList<ResourceBlockWise> mBlockWiseResources;
-    OwnedPtr<Message>             mLastResponse;
 #endif
 };
 
