@@ -604,7 +604,22 @@ void MeshForwarder::UpdateFragmentPriority(Lowpan::FragmentHeader &aFragmentHead
         VerifyOrExit(aFragmentHeader.GetDatagramOffset() == 0);
 
         entry = mFwdFrameInfoArray.PushBack();
-        VerifyOrExit(entry != nullptr);
+
+        if (entry == nullptr)
+        {
+            // Array is full. Prefer evicting the oldest non-dropped entry
+            // first, falling back to the oldest entry marked to drop.
+
+            for (FwdFrameInfo &info : mFwdFrameInfoArray)
+            {
+                if ((entry == nullptr) || info.ShouldEvictBefore(*entry))
+                {
+                    entry = &info;
+                }
+            }
+
+            VerifyOrExit(entry != nullptr);
+        }
 
         entry->Init(aSrcRloc16, aFragmentHeader.GetDatagramTag(), aPriority);
         Get<TimeTicker>().RegisterReceiver(TimeTicker::kMeshForwarder);
@@ -646,6 +661,29 @@ void MeshForwarder::FwdFrameInfo::Init(uint16_t aSrcRloc16, uint16_t aDatagramTa
 bool MeshForwarder::FwdFrameInfo::Matches(const Info &aInfo) const
 {
     return (mSrcRloc16 == aInfo.mSrcRloc16) && (mDatagramTag == aInfo.mDatagramTag);
+}
+
+bool MeshForwarder::FwdFrameInfo::ShouldEvictBefore(const FwdFrameInfo &aOther) const
+{
+    // Determines whether this entry should be evicted before `aOther` when
+    // `mFwdFrameInfoArray` is full. Prefers evicting non-dropped entries first
+    // (so dropped-fragment tracking is retained longer), breaking ties by
+    // evicting the oldest entry (smallest remaining lifetime).
+
+    bool shouldEvict;
+
+#if OPENTHREAD_CONFIG_DELAY_AWARE_QUEUE_MANAGEMENT_ENABLE
+    if (mShouldDrop != aOther.mShouldDrop)
+    {
+        shouldEvict = !mShouldDrop;
+    }
+    else
+#endif
+    {
+        shouldEvict = (mLifetime < aOther.mLifetime);
+    }
+
+    return shouldEvict;
 }
 
 MeshForwarder::FwdFrameInfo *MeshForwarder::FindFwdFrameInfoEntry(uint16_t aSrcRloc16, uint16_t aDatagramTag)
