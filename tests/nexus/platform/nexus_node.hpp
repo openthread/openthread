@@ -76,6 +76,7 @@ protected:
 
 class Node : public Platform, public Heap::Allocatable<Node>, public LinkedListEntry<Node>, public Instance
 {
+    friend class Core;
     friend class Heap::Allocatable<Node>;
 
 public:
@@ -224,6 +225,10 @@ private:
     float      mX;
     float      mY;
     uint32_t   mLastParentId;
+#if OPENTHREAD_CONFIG_RADIO_LINK_IEEE_802_15_4_ENABLE
+    uint64_t mIndexedExtAddr;
+    bool     mHasIndexedExtAddr;
+#endif
 };
 
 inline Node &AsNode(otInstance *aInstance) { return Node::From(aInstance); }

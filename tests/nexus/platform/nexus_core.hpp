@@ -32,6 +32,7 @@
 #include "openthread-core-config.h"
 
 #include <stdio.h>
+#include <unordered_map>
 
 #include "nexus_alarm.hpp"
 #include "nexus_observer.hpp"
@@ -120,6 +121,22 @@ public:
     void UpdateNextAlarmMicro(const Alarm &aAlarm);
     void UpdateNextScheduledTx(const Radio &aRadio);
     void MarkPendingAction(void) { mPendingAction = true; }
+#if OPENTHREAD_CONFIG_RADIO_LINK_IEEE_802_15_4_ENABLE
+    /**
+     * Updates the extended address index entry for a node.
+     *
+     * @param[in] aNode        The node whose extended address changed.
+     * @param[in] aExtAddress  The new extended address in big-endian byte order.
+     */
+    void UpdateNodeExtAddress(Node &aNode, const Mac::ExtAddress &aExtAddress);
+
+    /**
+     * Removes the extended address index entry for a node, if indexed.
+     *
+     * @param[in] aNode  The node to remove from the extended address index.
+     */
+    void RemoveNodeExtAddress(Node &aNode);
+#endif
 
     Node *FindNodeByAddress(const Ip6::Address &aAddress);
     bool  IsThreadAddress(const Ip6::Address &aAddress);
@@ -182,7 +199,11 @@ private:
     static Core *sCore;
     static bool  sInUse;
 
-    OwningList<Node>      mNodes;
+    OwningList<Node>                     mNodes;
+    std::unordered_map<uint32_t, Node *> mNodesById;
+#if OPENTHREAD_CONFIG_RADIO_LINK_IEEE_802_15_4_ENABLE
+    std::unordered_multimap<uint64_t, Node *> mNodesByExtAddr;
+#endif
     Pcap                  mPcap;
     Array<NetworkKey, 16> mNetworkKeys;
     Array<TestVar, 128>   mTestVars;

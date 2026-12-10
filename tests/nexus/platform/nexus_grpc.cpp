@@ -566,8 +566,7 @@ void GrpcServer::DumpState(std::queue<nexus::SimulationEvent> *aQueue)
 
         while (node.Get<NeighborTable>().GetNextNeighborInfo(iterator, neighborInfo) == kErrorNone)
         {
-            Node *neighborNode =
-                Core::Get().GetNodes().FindMatching(static_cast<const Mac::ExtAddress &>(neighborInfo.mExtAddress));
+            Node *neighborNode = Core::Get().FindNodeByExtAddress(AsCoreType(&neighborInfo.mExtAddress));
 
             if (neighborNode != nullptr)
             {

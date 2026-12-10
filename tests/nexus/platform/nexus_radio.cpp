@@ -65,8 +65,13 @@ void otPlatRadioSetPanId(otInstance *aInstance, otPanId aPanId) { AsNode(aInstan
 
 void otPlatRadioSetExtendedAddress(otInstance *aInstance, const otExtAddress *aExtAddress)
 {
-    AsCoreType(&AsNode(aInstance).mRadio.mRadioContext.mExtAddress)
-        .Set(aExtAddress->m8, Mac::ExtAddress::kReverseByteOrder);
+    Node            &node       = AsNode(aInstance);
+    Mac::ExtAddress &extAddress = AsCoreType(&node.mRadio.mRadioContext.mExtAddress);
+
+    extAddress.Set(aExtAddress->m8, Mac::ExtAddress::kReverseByteOrder);
+#if OPENTHREAD_CONFIG_RADIO_LINK_IEEE_802_15_4_ENABLE
+    Core::Get().UpdateNodeExtAddress(node, extAddress);
+#endif
 }
 
 void otPlatRadioSetShortAddress(otInstance *aInstance, otShortAddress aShortAddress)

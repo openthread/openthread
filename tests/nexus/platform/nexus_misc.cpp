@@ -45,8 +45,7 @@ extern "C" {
 
 void otTaskletsSignalPending(otInstance *aInstance)
 {
-    OT_UNUSED_VARIABLE(aInstance);
-
+    AsNode(aInstance).mPendingTasklet = true;
     Core::Get().MarkPendingAction();
 }
 
