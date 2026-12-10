@@ -81,10 +81,15 @@ class SSED_CslChannelManager(thread_cert.TestCase):
         print('SSED rloc:%s' % self.nodes[SSED].get_rloc())
         self.assertTrue(self.nodes[LEADER].ping(self.nodes[SSED].get_rloc()))
 
-        # let channel monitor collect >970 sample counts
+        # Let channel monitor collect > 970 samples (scan timer is jittered).
         self.simulator.go(980 * 41)
         results = self.nodes[SSED].get_channel_monitor_info()
-        self.assertTrue(int(results['count']) > 970)
+        for _ in range(10):
+            if int(results['count']) > 970:
+                break
+            self.simulator.go(10 * 41)
+            results = self.nodes[SSED].get_channel_monitor_info()
+        self.assertGreater(int(results['count']), 970)
 
         # Configure channel manager channel masks
         # Set cca threshold to 0 as we cannot change cca assessment in simulation.
