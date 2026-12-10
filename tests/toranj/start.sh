@@ -78,23 +78,27 @@ run()
 install_wpantund()
 {
     echo "Installing wpantund"
-    sudo apt-get --no-install-recommends install -y dbus libdbus-1-dev
-    sudo apt-get --no-install-recommends install -y autoconf-archive
-    sudo apt-get --no-install-recommends install -y libarchive-tools
-    sudo apt-get --no-install-recommends install -y libtool
-    sudo apt-get --no-install-recommends install -y libglib2.0-dev
-    sudo apt-get --no-install-recommends install -y lcov
+    if command -v add-apt-repository >/dev/null 2>&1; then
+        sudo add-apt-repository -y -n universe || die "add-apt-repository universe failed"
+    fi
+    sudo apt-get update || die "apt-get update failed"
+    sudo apt-get --no-install-recommends install -y \
+        dbus \
+        libdbus-1-dev \
+        autoconf-archive \
+        libarchive-tools \
+        libtool \
+        libglib2.0-dev \
+        lcov \
+        libboost-all-dev \
+        || die "wpantund dependencies install failed"
 
-    sudo add-apt-repository universe
-    sudo apt-get update
-    sudo apt-get --no-install-recommends install -y libboost-all-dev
-
-    rm -rf wpantund
-    git clone --depth=1 --branch=master https://github.com/openthread/wpantund.git || die "wpandtund clone"
+    rm -rf wpantund 2>/dev/null || sudo rm -rf wpantund || die "rm wpantund failed"
+    git clone --depth=1 --branch=master https://github.com/openthread/wpantund.git || die "wpantund clone failed"
     cd wpantund || die "cd wpantund failed"
     ./bootstrap.sh || die "wpantund bootstrap failed"
     ./configure || die "wpantund configure failed"
-    sudo make -j2 || die "wpantund make failed"
+    make -j"$(nproc 2>/dev/null || echo 2)" || die "wpantund make failed"
     sudo make install || die "wpantund make install failed"
     cd .. || die "cd .. failed"
 }
