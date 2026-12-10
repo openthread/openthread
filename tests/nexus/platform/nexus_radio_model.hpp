@@ -49,7 +49,7 @@ public:
     RadioModel(void) = delete;
 
     /**
-     * This static method calculates the RSSI between two nodes based on their distance.
+     * This static method calculates the RSSI between two nodes based on transmit power and distance.
      *
      * @param[in] aTxNode  The transmitter node.
      * @param[in] aRxNode  The receiver node.

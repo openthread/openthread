@@ -42,7 +42,9 @@ struct Radio
     static constexpr uint16_t kMaxSrcMatchShort = 80;
     static constexpr uint16_t kMaxSrcMatchExt   = 10;
 
-    static constexpr int8_t kRadioSensitivity = -100;
+    static constexpr int8_t kRadioSensitivity                = -100;
+    static constexpr int8_t kDefaultTxPower                  = 0;
+    static constexpr int8_t kDefaultCcaEnergyDetectThreshold = -75;
 
     static constexpr uint8_t kEnhAckProbingDataMaxLen = 2;
     static constexpr uint8_t kLinkMetricsMax          = 255;
@@ -96,6 +98,8 @@ struct Radio
     bool                                    mMacFrameCounterReset : 1;
     bool                                    mScheduledTxPending : 1;
     uint8_t                                 mChannel;
+    int8_t                                  mTxPower;
+    int8_t                                  mCcaEnergyDetectThreshold;
     Mac::PanId                              mPanId;
     uint64_t                                mScheduledTxTime;
     Frame                                   mTxFrame;

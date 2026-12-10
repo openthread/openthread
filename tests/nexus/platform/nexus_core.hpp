@@ -130,8 +130,7 @@ public:
     static void HandleStateChanged(otChangedFlags aFlags, void *aContext);
 
 private:
-    static constexpr int8_t  kDefaultRxRssi = -20;
-    static constexpr uint8_t kDefaultRxLqi  = 255;
+    static constexpr uint8_t kDefaultRxLqi = 255;
 
     enum AckPriority : uint8_t
     {
