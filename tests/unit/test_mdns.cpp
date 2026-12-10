@@ -6192,11 +6192,11 @@ void TestBrowser(void)
     Log("- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -");
     Log("Check query is sent at 80 percentage of TTL and then respond to it.");
 
-    // First query should be sent at 80-82% of TTL of 120 second (96.0-98.4 sec).
-    // We wait for 100 second. Note that 5 seconds already passed in the
-    // previous step.
+    // First query should be sent at 80-82% of TTL of 120 seconds (96.0-98.4 sec).
+    // We wait for 100 seconds total (5001 ms already passed since the last
+    // response).
 
-    AdvanceTime(91 * 1000 - 1);
+    AdvanceTime(91 * 1000 - 2);
 
     VerifyOrQuit(sDnsMessages.IsEmpty());
 
@@ -6658,9 +6658,8 @@ void TestSrvResolver(void)
 
     SendSrvResponse("mysrv._srv._udp.local.", "myhost.local.", 1234, 2, 3, 120, kInAnswerSection);
 
-    // First query should be sent at 80-82% of TTL of 120 second (96.0-98.4 sec).
-    // We wait for 100 second. Note that 5 seconds already passed in the
-    // previous step.
+    // First query should be sent at 80-82% of TTL of 120 seconds (96.0-98.4 sec).
+    // We wait for 100 seconds total.
 
     AdvanceTime(96 * 1000 - 1);
 
@@ -7140,9 +7139,8 @@ void TestTxtResolver(void)
 
     SendTxtResponse("mysrv._srv._udp.local.", kTxtData1, sizeof(kTxtData1), 120, kInAnswerSection);
 
-    // First query should be sent at 80-82% of TTL of 120 second (96.0-98.4 sec).
-    // We wait for 100 second. Note that 5 seconds already passed in the
-    // previous step.
+    // First query should be sent at 80-82% of TTL of 120 seconds (96.0-98.4 sec).
+    // We wait for 100 seconds total.
 
     AdvanceTime(96 * 1000 - 1);
 
@@ -7650,9 +7648,8 @@ void TestIp6AddrResolver(void)
 
     SendHostAddrResponse("myhost.local.", addrs, 4, /* aCachFlush */ true, kInAnswerSection);
 
-    // First query should be sent at 80-82% of TTL of 120 second (96.0-98.4 sec).
-    // We wait for 100 second. Note that 5 seconds already passed in the
-    // previous step.
+    // First query should be sent at 80-82% of TTL of 120 seconds (96.0-98.4 sec).
+    // We wait for 100 seconds total.
 
     AdvanceTime(96 * 1000 - 1);
 
@@ -8302,11 +8299,11 @@ void TestRecordQuerier(void)
     Log("- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -");
     Log("Check query is sent at 80 percentage of TTL and then respond to it.");
 
-    // First query should be sent at 80-82% of TTL of 120 second (96.0-98.4 sec).
-    // We wait for 100 second. Note that 5 seconds already passed in the
-    // previous step.
+    // First query should be sent at 80-82% of TTL of 120 seconds (96.0-98.4 sec).
+    // We wait for 100 seconds total (1 ms already passed since the last
+    // response).
 
-    AdvanceTime(96 * 1000 - 1);
+    AdvanceTime(96 * 1000 - 2);
 
     VerifyOrQuit(sDnsMessages.IsEmpty());
 
