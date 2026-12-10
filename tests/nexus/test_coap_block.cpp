@@ -657,6 +657,336 @@ void TestCoapBlockTeardown(void)
     leader.Get<Coap::ApplicationCoap>().RemoveBlockWiseResource(resource);
 }
 
+struct EmptyBlockContext
+{
+    static constexpr uint16_t kMaxPayloadSize = 64;
+
+    Instance *mInstance;
+    uint16_t  mResponseCount;
+    otError   mResult;
+    uint8_t   mCode;
+    uint16_t  mRxLength;
+    uint16_t  mLastRxBlockLength;
+    uint16_t  mTxTotalLength;
+    uint16_t  mRxHooksCalled;
+    uint16_t  mTxHooksCalled;
+    bool      mForceMoreOnFirstBlock;
+    bool      mOversizeSecondBlock;
+    uint8_t   mRxPayload[kMaxPayloadSize];
+    uint8_t   mTxPayload[kMaxPayloadSize];
+};
+
+static otError EmptyBlockReceiveHook(void          *aContext,
+                                     const uint8_t *aBlock,
+                                     uint32_t       aPosition,
+                                     uint16_t       aBlockLength,
+                                     bool           aMore,
+                                     uint32_t       aTotalLength)
+{
+    OT_UNUSED_VARIABLE(aMore);
+    OT_UNUSED_VARIABLE(aTotalLength);
+
+    EmptyBlockContext &context = *static_cast<EmptyBlockContext *>(aContext);
+
+    VerifyOrQuit(aPosition + aBlockLength <= sizeof(context.mRxPayload));
+    if (aBlockLength > 0)
+    {
+        memcpy(&context.mRxPayload[aPosition], aBlock, aBlockLength);
+    }
+
+    if (aPosition + aBlockLength > context.mRxLength)
+    {
+        context.mRxLength = static_cast<uint16_t>(aPosition + aBlockLength);
+    }
+
+    context.mLastRxBlockLength = aBlockLength;
+    context.mRxHooksCalled++;
+    return OT_ERROR_NONE;
+}
+
+static otError EmptyBlockTransmitHook(void     *aContext,
+                                      uint8_t  *aBlock,
+                                      uint32_t  aPosition,
+                                      uint16_t *aBlockLength,
+                                      bool     *aMore)
+{
+    EmptyBlockContext &context = *static_cast<EmptyBlockContext *>(aContext);
+
+    VerifyOrQuit(aPosition <= context.mTxTotalLength);
+
+    if ((aPosition > 0) && context.mOversizeSecondBlock)
+    {
+        *aBlockLength = static_cast<uint16_t>(*aBlockLength * 2);
+        *aMore        = true;
+        context.mTxHooksCalled++;
+        return OT_ERROR_NONE;
+    }
+
+    if (aPosition == context.mTxTotalLength)
+    {
+        *aBlockLength = 0;
+        *aMore        = false;
+    }
+    else if (aPosition + *aBlockLength >= context.mTxTotalLength)
+    {
+        *aBlockLength = static_cast<uint16_t>(context.mTxTotalLength - aPosition);
+        *aMore        = (aPosition == 0) && context.mForceMoreOnFirstBlock;
+    }
+    else
+    {
+        *aMore = true;
+    }
+
+    if (*aBlockLength > 0)
+    {
+        memcpy(aBlock, &context.mTxPayload[aPosition], *aBlockLength);
+    }
+
+    context.mTxHooksCalled++;
+    return OT_ERROR_NONE;
+}
+
+static void EmptyBlockResponseHandler(void                *aContext,
+                                      otMessage           *aMessage,
+                                      const otMessageInfo *aMessageInfo,
+                                      otError              aResult)
+{
+    OT_UNUSED_VARIABLE(aMessageInfo);
+
+    EmptyBlockContext &context = *static_cast<EmptyBlockContext *>(aContext);
+
+    context.mResponseCount++;
+    context.mResult = aResult;
+
+    if (aMessage != nullptr)
+    {
+        context.mCode = otCoapMessageGetCode(aMessage);
+    }
+}
+
+static void HandleEmptyBlockRequest(void *aContext, otMessage *aMessage, const otMessageInfo *aMessageInfo)
+{
+    EmptyBlockContext     &context  = *static_cast<EmptyBlockContext *>(aContext);
+    Coap::Message         &request  = AsCoapMessage(aMessage);
+    Coap::ApplicationCoap &coap     = context.mInstance->Get<Coap::ApplicationCoap>();
+    Coap::Message         *response = coap.NewMessage();
+    Coap::BlockInfo        blockInfo;
+
+    VerifyOrQuit(response != nullptr);
+
+    if (request.ReadCode() == Coap::kCodeGet)
+    {
+        SuccessOrQuit(request.ReadBlockOptionValues(Coap::kOptionBlock2, blockInfo));
+        SuccessOrQuit(response->InitAsResponse(Coap::kTypeAck, Coap::kCodeContent, request));
+
+        blockInfo.mMoreBlocks =
+            context.mForceMoreOnFirstBlock ||
+            (blockInfo.GetBlockOffsetPosition() + blockInfo.GetBlockSize() < context.mTxTotalLength);
+        SuccessOrQuit(response->AppendBlockOption(Coap::kOptionBlock2, blockInfo));
+
+        SuccessOrQuit(coap.SendMessageWithResponseHandlerSeparateParams(
+            *response, AsCoreType(aMessageInfo), nullptr, nullptr, &EmptyBlockTransmitHook, nullptr, &context));
+    }
+    else
+    {
+        SuccessOrQuit(response->InitAsResponse(Coap::kTypeAck, Coap::kCodeChanged, request));
+        SuccessOrQuit(coap.SendMessage(*response, AsCoreType(aMessageInfo)));
+    }
+}
+
+void TestCoapBlockEmptyPayload(void)
+{
+    Core                    nexus;
+    Node                   &leader = nexus.CreateNode();
+    Node                   &router = nexus.CreateNode();
+    EmptyBlockContext       serverContext;
+    EmptyBlockContext       clientContext;
+    Coap::ResourceBlockWise resource("empty", &HandleEmptyBlockRequest, &serverContext, &EmptyBlockReceiveHook,
+                                     &EmptyBlockTransmitHook);
+    Coap::Message          *message;
+    Coap::BlockInfo         blockInfo;
+    Ip6::MessageInfo        messageInfo;
+
+    nexus.AdvanceTime(0);
+
+    SuccessOrQuit(Instance::SetGlobalLogLevel(kLogLevelInfo));
+
+    Log("TestCoapBlockEmptyPayload: Form network");
+    leader.Form();
+    nexus.AdvanceTime(13 * 1000);
+    VerifyOrQuit(leader.Get<Mle::Mle>().IsLeader());
+
+    router.Join(leader);
+    nexus.AdvanceTime(10 * 1000);
+    VerifyOrQuit(router.Get<Mle::Mle>().IsChild() || router.Get<Mle::Mle>().IsRouter());
+
+    SuccessOrQuit(leader.Get<Coap::ApplicationCoap>().Start(OT_DEFAULT_COAP_PORT));
+    SuccessOrQuit(router.Get<Coap::ApplicationCoap>().Start(OT_DEFAULT_COAP_PORT));
+
+    ClearAllBytes(serverContext);
+    serverContext.mInstance      = &leader.GetInstance();
+    serverContext.mTxTotalLength = 0;
+
+    leader.Get<Coap::ApplicationCoap>().AddBlockWiseResource(resource);
+
+    messageInfo.SetPeerAddr(leader.Get<Mle::Mle>().GetMeshLocalEid());
+    messageInfo.SetPeerPort(OT_DEFAULT_COAP_PORT);
+
+    // Block1 PUT with 0-byte payload from ProcessBlockwiseSend().
+    ClearAllBytes(clientContext);
+    clientContext.mResult        = OT_ERROR_FAILED;
+    clientContext.mTxTotalLength = 0;
+
+    message = router.Get<Coap::ApplicationCoap>().NewMessage();
+    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(message->Init(Coap::kTypeConfirmable, Coap::kCodePut));
+    SuccessOrQuit(message->WriteRandomToken(Coap::Token::kDefaultLength));
+    SuccessOrQuit(message->AppendUriPathOptions("empty"));
+    blockInfo.mBlockNumber = 0;
+    blockInfo.mBlockSzx    = Coap::kBlockSzx16;
+    blockInfo.mMoreBlocks  = false;
+    SuccessOrQuit(message->AppendBlockOption(Coap::kOptionBlock1, blockInfo));
+
+    SuccessOrQuit(router.Get<Coap::ApplicationCoap>().SendMessageWithResponseHandlerSeparateParams(
+        *message, messageInfo, nullptr, &EmptyBlockResponseHandler, &EmptyBlockTransmitHook, nullptr, &clientContext));
+
+    nexus.AdvanceTime(5 * 1000);
+    VerifyOrQuit(clientContext.mResponseCount == 1);
+    VerifyOrQuit(clientContext.mResult == OT_ERROR_NONE);
+    VerifyOrQuit(clientContext.mCode == Coap::kCodeChanged);
+    VerifyOrQuit(clientContext.mTxHooksCalled == 1);
+    VerifyOrQuit(serverContext.mRxHooksCalled == 1);
+    VerifyOrQuit(serverContext.mRxLength == 0);
+
+    // Block2 GET with 0-byte payload at block 0 from ProcessBlockwiseSend().
+    ClearAllBytes(clientContext);
+    clientContext.mResult = OT_ERROR_FAILED;
+
+    message = router.Get<Coap::ApplicationCoap>().NewMessage();
+    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(message->Init(Coap::kTypeConfirmable, Coap::kCodeGet));
+    SuccessOrQuit(message->WriteRandomToken(Coap::Token::kDefaultLength));
+    SuccessOrQuit(message->AppendUriPathOptions("empty"));
+    blockInfo.mBlockNumber = 0;
+    blockInfo.mBlockSzx    = Coap::kBlockSzx16;
+    blockInfo.mMoreBlocks  = false;
+    SuccessOrQuit(message->AppendBlockOption(Coap::kOptionBlock2, blockInfo));
+
+    SuccessOrQuit(router.Get<Coap::ApplicationCoap>().SendMessageWithResponseHandlerSeparateParams(
+        *message, messageInfo, nullptr, &EmptyBlockResponseHandler, nullptr, &EmptyBlockReceiveHook, &clientContext));
+
+    nexus.AdvanceTime(5 * 1000);
+    VerifyOrQuit(clientContext.mResponseCount == 1);
+    VerifyOrQuit(clientContext.mResult == OT_ERROR_NONE);
+    VerifyOrQuit(clientContext.mCode == Coap::kCodeContent);
+    VerifyOrQuit(serverContext.mTxHooksCalled == 1);
+    VerifyOrQuit(clientContext.mRxHooksCalled == 1);
+    VerifyOrQuit(clientContext.mLastRxBlockLength == 0);
+
+    // Block2 GET with 16-byte block 0 (M=1) and 0-byte final block 1 from ProcessBlock2Request().
+    serverContext.mTxTotalLength         = 16;
+    serverContext.mForceMoreOnFirstBlock = true;
+    serverContext.mTxHooksCalled         = 0;
+    for (uint16_t i = 0; i < serverContext.mTxTotalLength; i++)
+    {
+        serverContext.mTxPayload[i] = static_cast<uint8_t>(0x40 + i);
+    }
+
+    ClearAllBytes(clientContext);
+    clientContext.mResult = OT_ERROR_FAILED;
+
+    message = router.Get<Coap::ApplicationCoap>().NewMessage();
+    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(message->Init(Coap::kTypeConfirmable, Coap::kCodeGet));
+    SuccessOrQuit(message->WriteRandomToken(Coap::Token::kDefaultLength));
+    SuccessOrQuit(message->AppendUriPathOptions("empty"));
+    blockInfo.mBlockNumber = 0;
+    blockInfo.mBlockSzx    = Coap::kBlockSzx16;
+    blockInfo.mMoreBlocks  = false;
+    SuccessOrQuit(message->AppendBlockOption(Coap::kOptionBlock2, blockInfo));
+
+    SuccessOrQuit(router.Get<Coap::ApplicationCoap>().SendMessageWithResponseHandlerSeparateParams(
+        *message, messageInfo, nullptr, &EmptyBlockResponseHandler, nullptr, &EmptyBlockReceiveHook, &clientContext));
+
+    nexus.AdvanceTime(5 * 1000);
+    VerifyOrQuit(clientContext.mResponseCount == 1);
+    VerifyOrQuit(clientContext.mResult == OT_ERROR_NONE);
+    VerifyOrQuit(clientContext.mCode == Coap::kCodeContent);
+    VerifyOrQuit(serverContext.mTxHooksCalled == 2);
+    VerifyOrQuit(clientContext.mRxHooksCalled == 2);
+    VerifyOrQuit(clientContext.mRxLength == 16);
+    VerifyOrQuit(clientContext.mLastRxBlockLength == 0);
+    VerifyOrQuit(memcmp(clientContext.mRxPayload, serverContext.mTxPayload, 16) == 0);
+
+    // Block1 PUT with 16-byte block 0 (M=1) and 0-byte block 1 from SendNextBlock1Request().
+    serverContext.mRxLength      = 0;
+    serverContext.mRxHooksCalled = 0;
+
+    ClearAllBytes(clientContext);
+    clientContext.mResult                = OT_ERROR_FAILED;
+    clientContext.mTxTotalLength         = 16;
+    clientContext.mForceMoreOnFirstBlock = true;
+    for (uint16_t i = 0; i < clientContext.mTxTotalLength; i++)
+    {
+        clientContext.mTxPayload[i] = static_cast<uint8_t>(0x20 + i);
+    }
+
+    message = router.Get<Coap::ApplicationCoap>().NewMessage();
+    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(message->Init(Coap::kTypeConfirmable, Coap::kCodePut));
+    SuccessOrQuit(message->WriteRandomToken(Coap::Token::kDefaultLength));
+    SuccessOrQuit(message->AppendUriPathOptions("empty"));
+    blockInfo.mBlockNumber = 0;
+    blockInfo.mBlockSzx    = Coap::kBlockSzx16;
+    blockInfo.mMoreBlocks  = true;
+    SuccessOrQuit(message->AppendBlockOption(Coap::kOptionBlock1, blockInfo));
+
+    SuccessOrQuit(router.Get<Coap::ApplicationCoap>().SendMessageWithResponseHandlerSeparateParams(
+        *message, messageInfo, nullptr, &EmptyBlockResponseHandler, &EmptyBlockTransmitHook, nullptr, &clientContext));
+
+    nexus.AdvanceTime(5 * 1000);
+    VerifyOrQuit(clientContext.mResponseCount == 1);
+    VerifyOrQuit(clientContext.mResult == OT_ERROR_NONE);
+    VerifyOrQuit(clientContext.mCode == Coap::kCodeChanged);
+    VerifyOrQuit(clientContext.mTxHooksCalled == 2);
+    VerifyOrQuit(serverContext.mRxHooksCalled == 2);
+    VerifyOrQuit(serverContext.mRxLength == 16);
+    VerifyOrQuit(serverContext.mLastRxBlockLength == 0);
+    VerifyOrQuit(memcmp(serverContext.mRxPayload, clientContext.mTxPayload, 16) == 0);
+
+    // Block2 GET where ProcessBlock2Request() receives an oversized blockSize with mMoreBlocks == true.
+    serverContext.mTxTotalLength         = 16;
+    serverContext.mForceMoreOnFirstBlock = true;
+    serverContext.mOversizeSecondBlock   = true;
+    serverContext.mTxHooksCalled         = 0;
+
+    ClearAllBytes(clientContext);
+    clientContext.mResult = OT_ERROR_FAILED;
+
+    message = router.Get<Coap::ApplicationCoap>().NewMessage();
+    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(message->Init(Coap::kTypeConfirmable, Coap::kCodeGet));
+    SuccessOrQuit(message->WriteRandomToken(Coap::Token::kDefaultLength));
+    SuccessOrQuit(message->AppendUriPathOptions("empty"));
+    blockInfo.mBlockNumber = 0;
+    blockInfo.mBlockSzx    = Coap::kBlockSzx16;
+    blockInfo.mMoreBlocks  = false;
+    SuccessOrQuit(message->AppendBlockOption(Coap::kOptionBlock2, blockInfo));
+
+    SuccessOrQuit(router.Get<Coap::ApplicationCoap>().SendMessageWithResponseHandlerSeparateParams(
+        *message, messageInfo, nullptr, &EmptyBlockResponseHandler, nullptr, &EmptyBlockReceiveHook, &clientContext));
+
+    nexus.AdvanceTime(5 * 1000);
+    VerifyOrQuit(clientContext.mResponseCount == 1);
+    VerifyOrQuit(clientContext.mResult == OT_ERROR_NONE);
+    VerifyOrQuit(clientContext.mCode == Coap::kCodeInternalError);
+    VerifyOrQuit(serverContext.mTxHooksCalled == 2);
+
+    leader.Get<Coap::ApplicationCoap>().RemoveBlockWiseResource(resource);
+    IgnoreError(leader.Get<Coap::ApplicationCoap>().Stop());
+    IgnoreError(router.Get<Coap::ApplicationCoap>().Stop());
+}
+
 } // namespace Nexus
 } // namespace ot
 
@@ -665,6 +995,7 @@ int main(void)
     ot::Nexus::TestCoapBlock();
     ot::Nexus::TestCoapBlock2Etag();
     ot::Nexus::TestCoapBlockTeardown();
+    ot::Nexus::TestCoapBlockEmptyPayload();
     printf("All tests passed\n");
     return 0;
 }
