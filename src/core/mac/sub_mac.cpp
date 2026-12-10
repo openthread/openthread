@@ -865,7 +865,14 @@ int8_t SubMac::GetRssi(void) const
     return rssi;
 }
 
-int8_t SubMac::GetNoiseFloor(void) const { return Get<Radio::Radio>().GetReceiveSensitivity(); }
+int8_t SubMac::GetNoiseFloor(void) const
+{
+#if OPENTHREAD_CONFIG_MAC_NOISE_FLOOR_ESTIMATOR_ENABLE && (OPENTHREAD_FTD || OPENTHREAD_MTD)
+    return Get<NoiseFloorEstimator>().GetNoiseFloor();
+#else
+    return Get<Radio::Radio>().GetReceiveSensitivity();
+#endif
+}
 
 Error SubMac::EnergyScan(uint8_t aScanChannel, uint16_t aScanDuration)
 {

@@ -89,6 +89,7 @@ Done
 - [networkname](#networkname)
 - [networktime](#networktime)
 - [nexthop](#nexthop)
+- [noisefloor](#noisefloor)
 - [panid](#panid)
 - [parent](#parent)
 - [parentpriority](#parentpriority)
@@ -3324,6 +3325,54 @@ Done
 
 nexthop 0x8001
 0x2000 cost:3
+Done
+```
+
+### noisefloor
+
+Get the noise floor used to compute link margin and link quality. This is the running average of the channel RSSI when the noise floor estimator has sampled the channel, otherwise the radio receive sensitivity.
+
+Also get the average deviation of the noise floor estimator's RSSI samples from its estimate, as `noisefloor deviation` does. The deviation line is omitted when there is no estimate (estimator disabled or not built, sleepy device, or no valid sample yet).
+
+```bash
+> noisefloor
+Noise Floor: -98 dBm
+Deviation: 3 dB
+Done
+```
+
+### noisefloor deviation
+
+Requires `OPENTHREAD_CONFIG_MAC_NOISE_FLOOR_ESTIMATOR_ENABLE`.
+
+Get the average deviation of the noise floor estimator's RSSI samples from its estimate. This is a diagnostic only and does not affect link quality. Fails with `InvalidState` when there is no estimate (estimator disabled, sleepy device, or no valid sample yet).
+
+```bash
+> noisefloor deviation
+3 dB
+Done
+```
+
+### noisefloor estimator
+
+Requires `OPENTHREAD_CONFIG_MAC_NOISE_FLOOR_ESTIMATOR_ENABLE`.
+
+Get whether the noise floor estimator is enabled.
+
+```bash
+> noisefloor estimator
+Enabled
+Done
+```
+
+### noisefloor estimator \<enable|disable\>
+
+Requires `OPENTHREAD_CONFIG_MAC_NOISE_FLOOR_ESTIMATOR_ENABLE`.
+
+Enable or disable the noise floor estimator. When it is disabled, the radio receive sensitivity is used as the noise floor.
+
+```bash
+> noisefloor estimator disable
 Done
 ```
 

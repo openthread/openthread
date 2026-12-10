@@ -47,6 +47,10 @@ struct Radio
     static constexpr int8_t kDefaultTxPower                  = 0;
     static constexpr int8_t kDefaultCcaEnergyDetectThreshold = -75;
 
+    static constexpr otRadioCaps kDefaultCaps =
+        (OT_RADIO_CAPS_TRANSMIT_SEC | OT_RADIO_CAPS_ALT_SHORT_ADDR | OT_RADIO_CAPS_SCHEDULED_TX |
+         OT_RADIO_CAPS_ENERGY_SCAN | OT_RADIO_CAPS_IDLE_RSSI);
+
     static constexpr uint8_t kEnhAckProbingDataMaxLen = 2;
     static constexpr uint8_t kLinkMetricsMax          = 255;
     static constexpr uint8_t kLinkMetricsScale        = 130;
@@ -143,11 +147,40 @@ struct Radio
     bool Matches(const Mac::Address &aAddress, Mac::PanId aPanId) const;
     bool HasFramePendingFor(const Mac::Address &aAddress) const;
 
+    /**
+     * Sets the noise this node's receiver sees on every channel.
+     *
+     * The noise is added to the radio model's ambient noise floor for this node only. It is reported by
+     * `otPlatRadioGetRssi()`, `otPlatRadioGetIdleRssi()` and energy scans, and in interference mode it also raises
+     * this node's receive threshold. By default no noise is set, and the radio model alone applies.
+     *
+     * @param[in] aRssi  The noise in dBm, or `OT_RADIO_RSSI_INVALID` to clear it.
+     */
+    void SetNoiseRssi(int8_t aRssi);
+
+    /**
+     * Sets the noise this node's receiver sees on a given channel.
+     *
+     * @param[in] aChannel  The channel.
+     * @param[in] aRssi     The noise in dBm, or `OT_RADIO_RSSI_INVALID` to clear it.
+     */
+    void SetNoiseRssi(uint8_t aChannel, int8_t aRssi);
+
+    /**
+     * Gets the noise set for this node's receiver on a given channel.
+     *
+     * @param[in] aChannel  The channel.
+     *
+     * @returns The noise in dBm, or `OT_RADIO_RSSI_INVALID` if none is set.
+     */
+    int8_t GetNoiseRssi(uint8_t aChannel) const;
+
     Error   ConfigureEnhAckProbing(Mac::ShortAddress      aShortAddress,
                                    const Mac::ExtAddress *aExtAddress,
                                    otLinkMetrics          aMetrics);
     uint8_t GenerateEnhAckProbingData(const Mac::Address &aAddress, uint8_t aLqi, int8_t aRssi, uint8_t *aData) const;
 
+    otRadioCaps                             mCaps; // Kept across `Reset()`, like the hardware.
     State                                   mState;
     bool                                    mPromiscuous : 1;
     bool                                    mSrcMatchEnabled : 1;
@@ -158,6 +191,7 @@ struct Radio
     uint8_t                                 mEnergyScanChannel;
     int8_t                                  mTxPower;
     int8_t                                  mCcaEnergyDetectThreshold;
+    int8_t                                  mNoiseRssi[ot::Radio::kChannelMax - ot::Radio::kChannelMin + 1];
     Mac::PanId                              mPanId;
     uint32_t                                mEnergyScanNodeId;
     uint32_t                                mAckSelfNodeId;

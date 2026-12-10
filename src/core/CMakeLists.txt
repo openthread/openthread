@@ -162,6 +162,7 @@ set(COMMON_SOURCES
     mac/mac_links.cpp
     mac/mac_ltvs.cpp
     mac/mac_types.cpp
+    mac/noise_floor_estimator.cpp
     mac/scan_result.cpp
     mac/sub_mac.cpp
     mac/sub_mac_callbacks.cpp

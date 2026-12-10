@@ -82,6 +82,16 @@
 #define OPENTHREAD_CONFIG_PLATFORM_RADIO_COEX_ENABLE 1
 #endif
 
+/**
+ * @def OPENTHREAD_CONFIG_MAC_NOISE_FLOOR_ESTIMATOR_ENABLE
+ *
+ * The POSIX host reaches its radio over Spinel, where every RSSI sample would be a round trip to the RCP. Disable the
+ * noise floor estimator so the radio receive sensitivity is used as the noise floor.
+ */
+#ifndef OPENTHREAD_CONFIG_MAC_NOISE_FLOOR_ESTIMATOR_ENABLE
+#define OPENTHREAD_CONFIG_MAC_NOISE_FLOOR_ESTIMATOR_ENABLE 0
+#endif
+
 #if OPENTHREAD_POSIX_CONFIG_DAEMON_ENABLE
 
 #ifndef OPENTHREAD_CONFIG_PLATFORM_NETIF_ENABLE
