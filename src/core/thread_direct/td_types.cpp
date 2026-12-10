@@ -290,6 +290,7 @@ Error RadioAvailability::Init(Radio::Time64  aStartTime,
     SlotGrid::Init(aStartTime, aSlotDuration);
     mBitLength = aBitLength;
     memcpy(mBitmap, aBitmap, BytesForBitSize(aBitLength));
+    ClearTrailingBits(mBitmap, aBitLength);
 
 exit:
     return error;

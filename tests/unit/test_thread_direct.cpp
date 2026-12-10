@@ -208,6 +208,28 @@ void TestRadioAvailabilityInitAndUnspecified(void)
     VerifyOrQuit(avail.GetBitLength() == 0);
     VerifyOrQuit(avail.GetStartTime() == 0);
 
+    // Verify unused trailing bits in the last byte and remaining bytes are cleared to 0.
+    for (uint8_t bitLen = 1; bitLen <= RadioAvailability::kMaxBitmapLength; bitLen++)
+    {
+        uint8_t allOnes[RadioAvailability::kMaxBitmapSize];
+        uint8_t expected[RadioAvailability::kMaxBitmapSize];
+        uint8_t numBytes     = BytesForBitSize(bitLen);
+        uint8_t numExtraBits = bitLen % kBitsPerByte;
+
+        memset(allOnes, 0xff, sizeof(allOnes));
+        ClearAllBytes(expected);
+        memset(expected, 0xff, numBytes);
+
+        if (numExtraBits != 0)
+        {
+            expected[numBytes - 1] = static_cast<uint8_t>(0xff << (kBitsPerByte - numExtraBits));
+        }
+
+        SuccessOrQuit(avail.Init(1000, kSlotDuration625Usec, bitLen, allOnes));
+        VerifyOrQuit(avail.GetBitLength() == bitLen);
+        VerifyOrQuit(memcmp(avail.GetBitmap(), expected, sizeof(expected)) == 0);
+    }
+
     printf("TestRadioAvailabilityInitAndUnspecified() passed\n");
 }
 
