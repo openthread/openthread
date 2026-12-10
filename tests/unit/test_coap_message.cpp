@@ -524,6 +524,160 @@ public:
 
         VerifyOrQuit(freedCount == 1);
     }
+
+    static Error EmptyBlockTransmitHook(void     *aContext,
+                                        uint8_t  *aBlock,
+                                        uint32_t  aPosition,
+                                        uint16_t *aBlockLength,
+                                        bool     *aMore)
+    {
+        OT_UNUSED_VARIABLE(aContext);
+        OT_UNUSED_VARIABLE(aBlock);
+        OT_UNUSED_VARIABLE(aPosition);
+
+        *aBlockLength = 0;
+        *aMore        = false;
+
+        return kErrorNone;
+    }
+
+    static Error NonEmptyBlockTransmitHook(void     *aContext,
+                                           uint8_t  *aBlock,
+                                           uint32_t  aPosition,
+                                           uint16_t *aBlockLength,
+                                           bool     *aMore)
+    {
+        OT_UNUSED_VARIABLE(aContext);
+        OT_UNUSED_VARIABLE(aPosition);
+
+        static const uint8_t kData[] = {0x11, 0x22, 0x33, 0x44};
+
+        VerifyOrQuit(*aBlockLength >= sizeof(kData));
+        memcpy(aBlock, kData, sizeof(kData));
+        *aBlockLength = sizeof(kData);
+        *aMore        = false;
+
+        return kErrorNone;
+    }
+
+    static Error OversizedBlockTransmitHook(void     *aContext,
+                                            uint8_t  *aBlock,
+                                            uint32_t  aPosition,
+                                            uint16_t *aBlockLength,
+                                            bool     *aMore)
+    {
+        OT_UNUSED_VARIABLE(aContext);
+        OT_UNUSED_VARIABLE(aBlock);
+        OT_UNUSED_VARIABLE(aPosition);
+
+        (*aBlockLength)++;
+        *aMore = false;
+
+        return kErrorNone;
+    }
+
+    static void TestCoapBlockwiseEmptyBlockPayloadMarker(void)
+    {
+        Instance                     *instance;
+        Coap::CoapBase               *coap;
+        Coap::Message                *message;
+        Ip6::MessageInfo              messageInfo;
+        Coap::CoapBase::SendCallbacks callbacks;
+        Coap::BlockInfo               blockInfo;
+        uint16_t                      freeBuffers;
+
+        printf("TestCoapBlockwiseEmptyBlockPayloadMarker()\n");
+
+        instance = static_cast<Instance *>(testInitInstance());
+        VerifyOrQuit(instance != nullptr);
+
+        coap        = &instance->Get<Tmf::Agent>();
+        freeBuffers = instance->Get<MessagePool>().GetFreeBufferCount();
+
+        blockInfo.mBlockNumber = 0;
+        blockInfo.mBlockSzx    = Coap::kBlockSzx16;
+        blockInfo.mMoreBlocks  = false;
+
+        // Block1 request with 0-byte block from transmit hook must not emit 0xFF payload marker.
+        message = coap->NewMessage();
+        VerifyOrQuit(message != nullptr);
+        SuccessOrQuit(message->Init(Coap::kTypeConfirmable, Coap::kCodePut));
+        SuccessOrQuit(message->AppendUriPathOptions("test"));
+        SuccessOrQuit(message->AppendBlockOption(Coap::kOptionBlock1, blockInfo));
+        SuccessOrQuit(message->AppendPayloadMarker());
+
+        callbacks.Clear();
+        callbacks.mBlockwiseTransmitHook = &EmptyBlockTransmitHook;
+
+        {
+            Coap::Msg txMsg(*message, messageInfo);
+
+            SuccessOrQuit(txMsg.ParseHeaderAndOptions(Coap::Msg::kRemovePayloadMarkerIfNoPayload));
+            SuccessOrQuit(coap->ProcessBlockwiseSend(txMsg, callbacks));
+            SuccessOrQuit(txMsg.ParseHeaderAndOptions(Coap::Msg::kRejectIfNoPayloadWithPayloadMarker));
+            VerifyOrQuit(message->DetermineLengthAfterOffset() == 0);
+        }
+
+        message->Free();
+
+        // Block2 ACK response with 0-byte block from transmit hook must not emit 0xFF payload marker.
+        message = coap->NewMessage();
+        VerifyOrQuit(message != nullptr);
+        SuccessOrQuit(message->Init(Coap::kTypeAck, Coap::kCodeContent, 0x1234));
+        SuccessOrQuit(message->AppendBlockOption(Coap::kOptionBlock2, blockInfo));
+        SuccessOrQuit(message->AppendPayloadMarker());
+
+        {
+            Coap::Msg txMsg(*message, messageInfo);
+
+            SuccessOrQuit(txMsg.ParseHeaderAndOptions(Coap::Msg::kRemovePayloadMarkerIfNoPayload));
+            SuccessOrQuit(coap->ProcessBlockwiseSend(txMsg, callbacks));
+            SuccessOrQuit(txMsg.ParseHeaderAndOptions(Coap::Msg::kRejectIfNoPayloadWithPayloadMarker));
+            VerifyOrQuit(message->DetermineLengthAfterOffset() == 0);
+        }
+
+        message->Free();
+
+        // Non-empty block from transmit hook must emit 0xFF payload marker and payload bytes.
+        message = coap->NewMessage();
+        VerifyOrQuit(message != nullptr);
+        SuccessOrQuit(message->Init(Coap::kTypeAck, Coap::kCodeContent, 0x1234));
+        SuccessOrQuit(message->AppendBlockOption(Coap::kOptionBlock2, blockInfo));
+
+        callbacks.mBlockwiseTransmitHook = &NonEmptyBlockTransmitHook;
+
+        {
+            Coap::Msg txMsg(*message, messageInfo);
+
+            SuccessOrQuit(txMsg.ParseHeaderAndOptions(Coap::Msg::kRemovePayloadMarkerIfNoPayload));
+            SuccessOrQuit(coap->ProcessBlockwiseSend(txMsg, callbacks));
+            SuccessOrQuit(txMsg.ParseHeaderAndOptions(Coap::Msg::kRejectIfNoPayloadWithPayloadMarker));
+            VerifyOrQuit(message->DetermineLengthAfterOffset() == 4);
+        }
+
+        message->Free();
+
+        // Oversized block returned by transmit hook must be rejected with kErrorInvalidArgs.
+        message = coap->NewMessage();
+        VerifyOrQuit(message != nullptr);
+        SuccessOrQuit(message->Init(Coap::kTypeConfirmable, Coap::kCodePut));
+        SuccessOrQuit(message->AppendUriPathOptions("test"));
+        SuccessOrQuit(message->AppendBlockOption(Coap::kOptionBlock1, blockInfo));
+
+        callbacks.mBlockwiseTransmitHook = &OversizedBlockTransmitHook;
+
+        {
+            Coap::Msg txMsg(*message, messageInfo);
+
+            SuccessOrQuit(txMsg.ParseHeaderAndOptions(Coap::Msg::kRemovePayloadMarkerIfNoPayload));
+            VerifyOrQuit(coap->ProcessBlockwiseSend(txMsg, callbacks) == kErrorInvalidArgs);
+        }
+
+        message->Free();
+        coap->ClearAllRequestsAndResponses();
+        VerifyOrQuit(instance->Get<MessagePool>().GetFreeBufferCount() == freeBuffers);
+        testFreeInstance(instance);
+    }
 #endif // OPENTHREAD_CONFIG_COAP_BLOCKWISE_TRANSFER_ENABLE
 };
 
@@ -535,6 +689,7 @@ int main(void)
     ot::UnitTester::TestCoapMessageErrorCleanup();
 #if OPENTHREAD_CONFIG_COAP_BLOCKWISE_TRANSFER_ENABLE
     ot::UnitTester::TestCoapBlockwiseLastResponseCleanup();
+    ot::UnitTester::TestCoapBlockwiseEmptyBlockPayloadMarker();
 #endif
     printf("All tests passed\n");
     return 0;
