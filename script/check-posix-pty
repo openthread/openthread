@@ -146,6 +146,11 @@ check_daemon_netif_down()
     "${OT_CTL[@]}" -I "${NETIF_NAME}" ifconfig | grep 'down' || die 'ot-daemon does not respond after ifconfig down'
 
     check_daemon_multicast_group Removed
+
+    if [[ ${OSTYPE} == linux* ]]; then
+        timeout_run 10 kernel_addrlabel_none_for_dev || die 'address labels were not removed on ifconfig down'
+        check_no_addrlabel_netlink_errors
+    fi
 }
 
 # Lists a route to the prefix through the Thread interface. On Linux only the daemon's (proto boot) counts, since the
@@ -242,7 +247,6 @@ sys.exit(1)
 
 check_daemon_address_deprecation()
 {
-    local output
     local mleid
 
     [[ ${OT_DAEMON} == 'on' ]] || return 0
@@ -253,8 +257,7 @@ check_daemon_address_deprecation()
     timeout_run 10 kernel_address_state_is "${LEADER_ALOC}" deprecated \
         || die 'the leader ALOC is not deprecated on the Thread interface'
 
-    output=$("${OT_CTL[@]}" -I "${NETIF_NAME}" ipaddr mleid) || die 'failed to read the ML-EID'
-    mleid=$(head -n 1 <<<"${output//$'\r'/}")
+    mleid=$(ot_mleid) || die 'failed to read the ML-EID'
     if [[ ${OSTYPE} == linux* ]]; then
         timeout_run 10 kernel_address_state_is "${mleid}" preferred \
             || die 'the ML-EID is deprecated on Linux'
@@ -262,6 +265,269 @@ check_daemon_address_deprecation()
         timeout_run 10 kernel_address_state_is "${mleid}" deprecated \
             || die 'the ML-EID is not deprecated on BSD'
     fi
+}
+
+# Checks whether the Linux addrlabel table has an entry for ($1) on ${NETIF_NAME} with label ($2).
+kernel_addrlabel_has()
+{
+    local output
+
+    output=$(ip -6 addrlabel list) || return 1
+    python3 -c '
+import ipaddress, sys
+
+want_prefix = ipaddress.IPv6Network(sys.argv[1], strict=False)
+want_dev = sys.argv[2]
+want_label = sys.argv[3]
+
+for line in sys.stdin:
+    tokens = line.split()
+    if "prefix" not in tokens or "dev" not in tokens or "label" not in tokens:
+        continue
+    p_idx = tokens.index("prefix")
+    d_idx = tokens.index("dev")
+    l_idx = tokens.index("label")
+    if max(p_idx, d_idx, l_idx) + 1 >= len(tokens):
+        continue
+    try:
+        prefix = ipaddress.IPv6Network(tokens[p_idx + 1], strict=False)
+    except ValueError:
+        continue
+    if prefix == want_prefix and tokens[d_idx + 1] == want_dev and tokens[l_idx + 1] == want_label:
+        sys.exit(0)
+
+sys.exit(1)
+' "$1" "${NETIF_NAME}" "$2" <<<"${output}"
+}
+
+# Passes when the entry is absent (also if listing fails, so pair with a prior kernel_addrlabel_has).
+kernel_addrlabel_gone()
+{
+    ! kernel_addrlabel_has "$1" "$2"
+}
+
+# Checks that the Linux addrlabel table has no entries scoped to interface ($1, defaulting to ${NETIF_NAME}).
+kernel_addrlabel_none_for_dev()
+{
+    local dev="${1:-${NETIF_NAME}}"
+    local output
+
+    output=$(ip -6 addrlabel list) || return 1
+    python3 -c '
+import sys
+
+dev = sys.argv[1]
+for line in sys.stdin:
+    tokens = line.split()
+    if "dev" in tokens:
+        d_idx = tokens.index("dev")
+        if d_idx + 1 < len(tokens) and tokens[d_idx + 1] == dev:
+            sys.exit(1)
+
+sys.exit(0)
+' "${dev}" <<<"${output}"
+}
+
+# Checks that Linux selects IPv6 source address ($2) for destination ($1).
+kernel_route_src_is()
+{
+    local output
+
+    output=$(ip -6 route get "$1") || return 1
+    python3 -c '
+import ipaddress, sys
+
+want = ipaddress.IPv6Address(sys.argv[1])
+tokens = sys.stdin.read().split()
+if "src" in tokens:
+    idx = tokens.index("src")
+    if idx + 1 < len(tokens):
+        try:
+            if ipaddress.IPv6Address(tokens[idx + 1]) == want:
+                sys.exit(0)
+        except ValueError:
+            pass
+
+sys.exit(1)
+' "$2" <<<"${output}"
+}
+
+check_no_addrlabel_netlink_errors()
+{
+    if grep -qE 'Failed to (send request#[0-9]+ to (add|delete) address label|process request#[0-9]+ \(type (72|73)\))' "${OT_DAEMON_OUTPUT}"; then
+        die 'netlink address label error in the ot-daemon log'
+    fi
+}
+
+# Prints the canonical /64 prefix of IPv6 address ($1).
+ipv6_prefix_64()
+{
+    python3 -c 'import ipaddress, sys; print(ipaddress.IPv6Network((ipaddress.IPv6Address(sys.argv[1]), 64), strict=False))' "$1"
+}
+
+# Prints a peer address (<prefix>::2) within the /64 prefix ($1).
+ipv6_prefix_peer()
+{
+    python3 -c 'import ipaddress, sys; print(ipaddress.IPv6Network(sys.argv[1], strict=False).network_address + 2)' "$1"
+}
+
+# Prints OpenThread's current ML-EID.
+ot_mleid()
+{
+    local output
+
+    output=$("${OT_CTL[@]}" -I "${NETIF_NAME}" ipaddr mleid) || return 1
+    head -n 1 <<<"${output//$'\r'/}"
+}
+
+# Succeeds once OpenThread's ML-EID lies within prefix ($1) and is preferred in the kernel.
+ot_mleid_in_prefix_preferred()
+{
+    local mleid
+    local mlp
+
+    mleid=$(ot_mleid) || return 1
+    mlp=$(ipv6_prefix_64 "${mleid}") || return 1
+    [[ ${mlp} == "$1" ]] || return 1
+    kernel_address_state_is "${mleid}" preferred
+}
+
+check_daemon_address_labels()
+{
+    local initial_mleid
+    local initial_mlp
+    local initial_peer
+    local gua_prefix=2001:db8:1::/64
+    local gua_addr
+    local ula_prefix=fd00:cafe:beef::/64
+    local ula_addr
+    local new_mlp=fd12:3456:789a::/64
+    local new_mleid
+    local new_peer
+
+    [[ ${OT_DAEMON} == 'on' && ${OSTYPE} == linux* ]] || return 0
+
+    initial_mleid=$(ot_mleid) || die 'failed to read the ML-EID'
+    initial_mlp=$(ipv6_prefix_64 "${initial_mleid}") || die 'failed to derive the mesh-local prefix'
+    initial_peer=$(ipv6_prefix_peer "${initial_mlp}") || die 'failed to derive a mesh-local peer address'
+
+    if [[ ${initial_mlp} == "${new_mlp}" ]]; then
+        new_mlp=fd12:3456:789b::/64
+    fi
+    new_peer=$(ipv6_prefix_peer "${new_mlp}") || die 'failed to derive a new mesh-local peer address'
+
+    timeout_run 10 kernel_addrlabel_has "${initial_mlp}" 99 \
+        || die 'the mesh-local prefix label (99) is not installed on the Thread interface'
+    timeout_run 10 kernel_addrlabel_has fc00::/7 1 \
+        || die 'the fc00::/7 default label (1) is not installed on the Thread interface'
+
+    # GUA OMR + preferred ML-EID: a ULA NAT64 destination routed via the Thread interface must
+    # select the GUA OMR (both have label 1 on the Thread interface), while a mesh-local
+    # destination must still select the ML-EID (label 99).
+    ot_ctl_done prefix add "${gua_prefix}" paos || die 'failed to add GUA OMR prefix'
+    ot_ctl_done netdata register || die 'netdata register failed'
+    timeout_run 10 slaac_address_in_prefix "${gua_prefix}" >/dev/null \
+        || die 'no SLAAC address was configured for the GUA OMR prefix'
+    gua_addr=$(slaac_address_in_prefix "${gua_prefix}")
+    timeout_run 10 kernel_address_state_is "${gua_addr}" preferred \
+        || die 'the GUA OMR SLAAC address is not preferred on the Thread interface'
+
+    sudo ip -6 route add fd2a:1234::/96 dev "${NETIF_NAME}"
+    timeout_run 10 kernel_route_src_is fd2a:1234::c000:201 "${gua_addr}" \
+        || die 'GUA OMR was not selected as source for a ULA NAT64 destination'
+    timeout_run 10 kernel_route_src_is "${initial_peer}" "${initial_mleid}" \
+        || die 'ML-EID was not selected as source for a mesh-local destination'
+    sudo ip -6 route del fd2a:1234::/96 dev "${NETIF_NAME}"
+
+    ot_ctl_done prefix remove "${gua_prefix}" || die 'failed to remove GUA OMR prefix'
+    ot_ctl_done netdata register || die 'netdata register failed'
+    timeout_run 10 kernel_address_state_is "${gua_addr}" deprecated \
+        || die 'the removed GUA OMR SLAAC address was not deprecated'
+
+    # ULA OMR + preferred ML-EID: rotate the mesh-local prefix after installing the ULA OMR so
+    # the new ML-EID is inserted ahead of the ULA OMR in the interface address list and the old
+    # mesh-local prefix label deletion is exercised. Off-mesh GUA / 64:ff9b::/96 destinations
+    # must deterministically select the ULA OMR rather than falling back to the ML-EID.
+    ot_ctl_done prefix add "${ula_prefix}" paos || die 'failed to add ULA OMR prefix'
+    ot_ctl_done netdata register || die 'netdata register failed'
+    timeout_run 10 slaac_address_in_prefix "${ula_prefix}" >/dev/null \
+        || die 'no SLAAC address was configured for the ULA OMR prefix'
+    ula_addr=$(slaac_address_in_prefix "${ula_prefix}")
+    timeout_run 10 kernel_address_state_is "${ula_addr}" preferred \
+        || die 'the ULA OMR SLAAC address is not preferred on the Thread interface'
+
+    ot_ctl_done dataset init active || die 'failed to load active dataset'
+    ot_ctl_done dataset meshlocalprefix "${new_mlp%/*}" || die 'failed to set mesh-local prefix'
+    ot_ctl_done dataset activetimestamp 2 || die 'failed to bump active timestamp'
+    ot_ctl_done dataset commit active || die 'failed to commit active dataset'
+
+    timeout_run 10 kernel_addrlabel_has "${new_mlp}" 99 \
+        || die 'the updated mesh-local prefix label (99) was not installed'
+    timeout_run 10 kernel_addrlabel_gone "${initial_mlp}" 99 \
+        || die 'the old mesh-local prefix label was not deleted'
+    kernel_addrlabel_has fc00::/7 1 \
+        || die 'the fc00::/7 label (1) is missing after mesh-local prefix change'
+    timeout_run 10 ot_mleid_in_prefix_preferred "${new_mlp}" \
+        || die 'the updated ML-EID is not preferred on the Thread interface'
+    new_mleid=$(ot_mleid) || die 'failed to read the updated ML-EID'
+
+    sudo ip -6 route add 2001:db8:2::/64 dev "${NETIF_NAME}"
+    sudo ip -6 route add 64:ff9b::/96 dev "${NETIF_NAME}"
+    timeout_run 10 kernel_route_src_is 2001:db8:2::1 "${ula_addr}" \
+        || die 'ULA OMR was not selected as source for a GUA destination'
+    timeout_run 10 kernel_route_src_is 64:ff9b::c000:201 "${ula_addr}" \
+        || die 'ULA OMR was not selected as source for a 64:ff9b::/96 NAT64 destination'
+    timeout_run 10 kernel_route_src_is "${new_peer}" "${new_mleid}" \
+        || die 'updated ML-EID was not selected as source for a mesh-local destination'
+    sudo ip -6 route del 2001:db8:2::/64 dev "${NETIF_NAME}"
+    sudo ip -6 route del 64:ff9b::/96 dev "${NETIF_NAME}"
+
+    ot_ctl_done prefix remove "${ula_prefix}" || die 'failed to remove ULA OMR prefix'
+    ot_ctl_done netdata register || die 'netdata register failed'
+    timeout_run 10 kernel_address_state_is "${ula_addr}" deprecated \
+        || die 'the removed ULA OMR SLAAC address was not deprecated'
+
+    check_no_addrlabel_netlink_errors
+}
+
+check_daemon_address_label_teardown()
+{
+    local mleid
+    local mlp
+    local old_ifindex
+
+    [[ ${OT_DAEMON} == 'on' && ${OSTYPE} == linux* ]] || return 0
+
+    # Bringing the interface back up restores both labels.
+    ot_ctl_done ifconfig up || die 'failed to bring Thread interface up'
+    mleid=$(ot_mleid) || die 'failed to read the ML-EID'
+    mlp=$(ipv6_prefix_64 "${mleid}") || die 'failed to derive the mesh-local prefix'
+    timeout_run 10 kernel_addrlabel_has "${mlp}" 99 \
+        || die 'the mesh-local prefix label was not restored on ifconfig up'
+    timeout_run 10 kernel_addrlabel_has fc00::/7 1 \
+        || die 'the fc00::/7 label was not restored on ifconfig up'
+
+    # Resetting while the interface is up exercises platformNetifTearDown(): the labels
+    # scoped to the old ifindex must be deleted before the tunnel closes, and re-enabling
+    # IPv6 after reset must install labels on the recreated interface.
+    old_ifindex=$(python3 -c 'import socket, sys; print(socket.if_nametoindex(sys.argv[1]))' "${NETIF_NAME}")
+    "${OT_CTL[@]}" -I "${NETIF_NAME}" reset || true
+    timeout_run 15 ot_ifconfig_is down || die 'ot-daemon did not restart after reset'
+    timeout_run 10 kernel_addrlabel_none_for_dev "if${old_ifindex}" \
+        || die "address labels leaked for old ifindex if${old_ifindex} after reset"
+    timeout_run 10 kernel_addrlabel_none_for_dev \
+        || die 'unexpected address labels present after reset before ifconfig up'
+
+    ot_ctl_done ifconfig up || die 'failed to bring Thread interface up after reset'
+    timeout_run 10 kernel_addrlabel_has "${mlp}" 99 \
+        || die 'the mesh-local prefix label was not installed after reset'
+    timeout_run 10 kernel_addrlabel_has fc00::/7 1 \
+        || die 'the fc00::/7 label was not installed after reset'
+
+    ot_ctl_done ifconfig down || die 'failed to bring Thread interface down after reset'
+    timeout_run 10 kernel_addrlabel_none_for_dev \
+        || die 'address labels were not removed on ifconfig down after reset'
+    check_no_addrlabel_netlink_errors
 }
 
 check_daemon_omr_route()
@@ -438,6 +704,9 @@ die_on_host_link_state()
 
 check_host_link_state()
 {
+    local mleid
+    local mlp
+
     [[ ${OT_DAEMON} == 'on' ]] || return 0
 
     # The host's link state is passed to OpenThread on every platform. Thread is running here: the
@@ -445,8 +714,17 @@ check_host_link_state()
     # ifconfig-down check that follows starts from an interface that is up.
     set_host_link_state down
     timeout_run 10 ot_ifconfig_is down || die_on_host_link_state down
+    if [[ ${OSTYPE} == linux* ]]; then
+        timeout_run 10 kernel_addrlabel_none_for_dev || die 'address labels were not removed on host link down'
+    fi
     set_host_link_state up
     timeout_run 10 ot_ifconfig_is up || die_on_host_link_state up
+    if [[ ${OSTYPE} == linux* ]]; then
+        mleid=$(ot_mleid) || die 'failed to read the ML-EID'
+        mlp=$(ipv6_prefix_64 "${mleid}") || die 'failed to derive the mesh-local prefix'
+        timeout_run 10 kernel_addrlabel_has "${mlp}" 99 || die 'the mesh-local prefix label was not restored on host link up'
+        timeout_run 10 kernel_addrlabel_has fc00::/7 1 || die 'the fc00::/7 label was not restored on host link up'
+    fi
 }
 
 check_netif_mtu()
@@ -856,10 +1134,12 @@ EOF
         die 'Tmf is not blocked'
     fi
 
+    check_daemon_address_labels
     check_daemon_omr_route
     check_daemon_nat64
     check_host_link_state
     check_daemon_netif_down
+    check_daemon_address_label_teardown
     check_daemon_backtrace
     check_daemon_fatal_exit_ra_withdrawal
 }

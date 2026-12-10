@@ -207,14 +207,15 @@ using namespace ot::Posix::Ip6Utils;
 #endif // OPENTHREAD_POSIX_TUN_DEVICE
 
 #ifdef __linux__
+static constexpr uint32_t kDefaultAddrLabel   = 1;
 static constexpr uint32_t kMeshLocalAddrLabel = 99;
-static uint32_t           sNetlinkSequence    = 0; ///< Netlink message sequence.
-static otMeshLocalPrefix  sLabeledMeshLocalPrefix;
-static bool               sIsMeshLocalPrefixLabeled = false;
-
-static void AddAddressLabel(const uint8_t *aAddress, uint8_t aPrefixLen, uint32_t aLabel);
-static void DeleteAddressLabel(const uint8_t *aAddress, uint8_t aPrefixLen);
-static void UpdateMeshLocalPrefixLabel(otInstance *aInstance);
+static constexpr uint8_t  kUlaPrefixLength    = 7;
+static const otIp6Address kUlaPrefix          = {
+    {{0xfc, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}}};
+static uint32_t          sNetlinkSequence = 0; ///< Netlink message sequence.
+static otMeshLocalPrefix sLabeledMeshLocalPrefix;
+static bool              sIsMeshLocalPrefixLabeled = false;
+static bool              sIsUlaPrefixLabeled       = false;
 #endif
 
 #if OPENTHREAD_POSIX_CONFIG_INSTALL_OMR_ROUTES_ENABLE
@@ -1294,7 +1295,7 @@ exit:
     return error;
 }
 
-static void AddAddressLabel(const uint8_t *aAddress, uint8_t aPrefixLen, uint32_t aLabel)
+static otError SendAddressLabelRequest(const otIp6Address &aAddress, uint8_t aPrefixLen, uint32_t aLabel, bool aIsAdded)
 {
     constexpr unsigned int kBufSize = 128;
     struct
@@ -1304,18 +1305,16 @@ static void AddAddressLabel(const uint8_t *aAddress, uint8_t aPrefixLen, uint32_
         char                buf[kBufSize];
     } req{};
     unsigned int netifIdx = otSysGetThreadNetifIndex();
-    char         addrStrBuf[INET6_ADDRSTRLEN];
-    otError      error;
+    otError      error    = OT_ERROR_NONE;
 
-    VerifyOrExit(netifIdx > 0);
-    VerifyOrExit(sNetlinkFd >= 0);
+    VerifyOrExit(netifIdx > 0, error = OT_ERROR_INVALID_STATE);
+    VerifyOrExit(sNetlinkFd >= 0, error = OT_ERROR_INVALID_STATE);
 
-    req.header.nlmsg_flags = NLM_F_REQUEST | NLM_F_ACK | NLM_F_CREATE | NLM_F_EXCL;
-
-    req.header.nlmsg_len  = NLMSG_LENGTH(sizeof(ifaddrlblmsg));
-    req.header.nlmsg_type = RTM_NEWADDRLABEL;
-    req.header.nlmsg_pid  = 0;
-    req.header.nlmsg_seq  = ++sNetlinkSequence;
+    req.header.nlmsg_flags = NLM_F_REQUEST | NLM_F_ACK | (aIsAdded ? (NLM_F_CREATE | NLM_F_REPLACE) : 0);
+    req.header.nlmsg_len   = NLMSG_LENGTH(sizeof(ifaddrlblmsg));
+    req.header.nlmsg_type  = aIsAdded ? RTM_NEWADDRLABEL : RTM_DELADDRLABEL;
+    req.header.nlmsg_pid   = 0;
+    req.header.nlmsg_seq   = ++sNetlinkSequence;
 
     req.msg.ifal_family    = AF_INET6;
     req.msg.ifal_prefixlen = aPrefixLen;
@@ -1323,100 +1322,94 @@ static void AddAddressLabel(const uint8_t *aAddress, uint8_t aPrefixLen, uint32_
     req.msg.ifal_index     = netifIdx;
     req.msg.ifal_seq       = 0;
 
-    AddRtAttr(reinterpret_cast<nlmsghdr *>(&req), sizeof(req), IFAL_ADDRESS, aAddress, 16);
+    AddRtAttr(&req.header, sizeof(req), IFAL_ADDRESS, &aAddress, sizeof(aAddress));
+    // Linux `ip6addrlbl_newdel()` validates `IFAL_LABEL` before dispatching `RTM_DELADDRLABEL`.
     AddRtAttrUint32(&req.header, sizeof(req), IFAL_LABEL, aLabel);
 
-    inet_ntop(AF_INET6, aAddress, addrStrBuf, sizeof(addrStrBuf));
-
     error = SendNetlinkMessage(&req, req.header.nlmsg_len);
 
     if (error != OT_ERROR_NONE)
     {
-        LogWarn("Failed to send request#%u to add address label %s/%u: %s", sNetlinkSequence, addrStrBuf, aPrefixLen,
+        LogWarn("Failed to send request#%u to %s address label %s/%u: %s", sNetlinkSequence,
+                aIsAdded ? "add" : "delete", Ip6AddressString(&aAddress).AsCString(), aPrefixLen,
                 otThreadErrorToString(error));
     }
     else
     {
-        LogInfo("Sent request#%u to add address label %s/%u with label %u", sNetlinkSequence, addrStrBuf, aPrefixLen,
-                aLabel);
+        LogInfo("Sent request#%u to %s address label %s/%u with label %u", sNetlinkSequence,
+                aIsAdded ? "add" : "delete", Ip6AddressString(&aAddress).AsCString(), aPrefixLen, aLabel);
         RecordPendingNetlinkRequest(sNetlinkSequence, req.header.nlmsg_type, &req, req.header.nlmsg_len);
     }
+
 exit:
-    return;
+    return error;
 }
 
-static void DeleteAddressLabel(const uint8_t *aAddress, uint8_t aPrefixLen)
+static otError AddAddressLabel(const otIp6Address &aAddress, uint8_t aPrefixLen, uint32_t aLabel)
 {
-    constexpr unsigned int kBufSize = 128;
-    struct
-    {
-        struct nlmsghdr     header;
-        struct ifaddrlblmsg msg;
-        char                buf[kBufSize];
-    } req{};
-    unsigned int netifIdx = otSysGetThreadNetifIndex();
-    char         addrStrBuf[INET6_ADDRSTRLEN];
-    otError      error;
-
-    VerifyOrExit(netifIdx > 0);
-    VerifyOrExit(sNetlinkFd >= 0);
-
-    req.header.nlmsg_flags = NLM_F_REQUEST | NLM_F_ACK;
-
-    req.header.nlmsg_len  = NLMSG_LENGTH(sizeof(ifaddrlblmsg));
-    req.header.nlmsg_type = RTM_DELADDRLABEL;
-    req.header.nlmsg_pid  = 0;
-    req.header.nlmsg_seq  = ++sNetlinkSequence;
-
-    req.msg.ifal_family    = AF_INET6;
-    req.msg.ifal_prefixlen = aPrefixLen;
-    req.msg.ifal_flags     = 0;
-    req.msg.ifal_index     = netifIdx;
-    req.msg.ifal_seq       = 0;
-
-    AddRtAttr(reinterpret_cast<nlmsghdr *>(&req), sizeof(req), IFAL_ADDRESS, aAddress, 16);
-
-    inet_ntop(AF_INET6, aAddress, addrStrBuf, sizeof(addrStrBuf));
-
-    error = SendNetlinkMessage(&req, req.header.nlmsg_len);
-
-    if (error != OT_ERROR_NONE)
-    {
-        LogWarn("Failed to send request#%u to delete address label %s/%u: %s", sNetlinkSequence, addrStrBuf, aPrefixLen,
-                otThreadErrorToString(error));
-    }
-    else
-    {
-        LogInfo("Sent request#%u to delete address label %s/%u", sNetlinkSequence, addrStrBuf, aPrefixLen);
-        RecordPendingNetlinkRequest(sNetlinkSequence, req.header.nlmsg_type, &req, req.header.nlmsg_len);
-    }
-exit:
-    return;
+    return SendAddressLabelRequest(aAddress, aPrefixLen, aLabel, /* aIsAdded */ true);
 }
 
-static void UpdateMeshLocalPrefixLabel(otInstance *aInstance)
+static otError DeleteAddressLabel(const otIp6Address &aAddress, uint8_t aPrefixLen, uint32_t aLabel)
 {
-    const otMeshLocalPrefix *prefix = otIp6IsEnabled(aInstance) ? otThreadGetMeshLocalPrefix(aInstance) : nullptr;
-    otIp6Address             address;
+    return SendAddressLabelRequest(aAddress, aPrefixLen, aLabel, /* aIsAdded */ false);
+}
 
-    VerifyOrExit(prefix == nullptr || !sIsMeshLocalPrefixLabeled ||
-                 memcmp(&sLabeledMeshLocalPrefix, prefix, sizeof(otMeshLocalPrefix)) != 0);
+static void DeleteAddressLabels(void)
+{
+    if (sIsUlaPrefixLabeled)
+    {
+        IgnoreError(DeleteAddressLabel(kUlaPrefix, kUlaPrefixLength, kDefaultAddrLabel));
+        sIsUlaPrefixLabeled = false;
+    }
 
     if (sIsMeshLocalPrefixLabeled)
     {
-        memset(&address, 0, sizeof(address));
+        otIp6Address address{};
+
         memcpy(address.mFields.m8, sLabeledMeshLocalPrefix.m8, sizeof(sLabeledMeshLocalPrefix));
-        DeleteAddressLabel(address.mFields.m8, 64);
+        IgnoreError(DeleteAddressLabel(address, OT_IP6_PREFIX_BITSIZE, kMeshLocalAddrLabel));
         sIsMeshLocalPrefixLabeled = false;
     }
 
-    if (prefix != nullptr)
+    memset(&sLabeledMeshLocalPrefix, 0, sizeof(sLabeledMeshLocalPrefix));
+}
+
+static void UpdateAddressLabels(otInstance *aInstance)
+{
+    const otMeshLocalPrefix *prefix = otIp6IsEnabled(aInstance) ? otThreadGetMeshLocalPrefix(aInstance) : nullptr;
+
+    if (prefix == nullptr)
     {
-        memset(&address, 0, sizeof(address));
+        DeleteAddressLabels();
+        ExitNow();
+    }
+
+    if (!sIsMeshLocalPrefixLabeled || (memcmp(&sLabeledMeshLocalPrefix, prefix, sizeof(otMeshLocalPrefix)) != 0))
+    {
+        otIp6Address address{};
+
         memcpy(address.mFields.m8, prefix->m8, sizeof(*prefix));
-        AddAddressLabel(address.mFields.m8, 64, kMeshLocalAddrLabel);
+        SuccessOrExit(AddAddressLabel(address, OT_IP6_PREFIX_BITSIZE, kMeshLocalAddrLabel));
+
+        if (sIsMeshLocalPrefixLabeled)
+        {
+            memcpy(address.mFields.m8, sLabeledMeshLocalPrefix.m8, sizeof(sLabeledMeshLocalPrefix));
+            IgnoreError(DeleteAddressLabel(address, OT_IP6_PREFIX_BITSIZE, kMeshLocalAddrLabel));
+        }
+
         sLabeledMeshLocalPrefix   = *prefix;
         sIsMeshLocalPrefixLabeled = true;
+    }
+
+    // Override Linux's global `fc00::/7` label (5) on the Thread netif so non-mesh-local ULAs
+    // (ULA OMR, ULA NAT64 prefix, ULA external routes) share the default label (1) with GUAs.
+    if (!sIsUlaPrefixLabeled)
+    {
+        if (AddAddressLabel(kUlaPrefix, kUlaPrefixLength, kDefaultAddrLabel) == OT_ERROR_NONE)
+        {
+            sIsUlaPrefixLabeled = true;
+        }
     }
 
 exit:
@@ -2420,7 +2413,7 @@ void platformNetifStateChange(otInstance *aInstance, otChangedFlags aFlags)
 #ifdef __linux__
     if ((OT_CHANGED_THREAD_NETIF_STATE | OT_CHANGED_THREAD_ML_ADDR) & aFlags)
     {
-        UpdateMeshLocalPrefixLabel(aInstance);
+        UpdateAddressLabels(aInstance);
     }
 #endif
     if (OT_CHANGED_THREAD_NETDATA & aFlags)
@@ -4079,6 +4072,9 @@ void platformNetifSetUp(void)
 
 void platformNetifTearDown(void)
 {
+#ifdef __linux__
+    DeleteAddressLabels();
+#endif
 #if OPENTHREAD_CONFIG_NAT64_TRANSLATOR_ENABLE
     nat64Deinit();
 #endif
