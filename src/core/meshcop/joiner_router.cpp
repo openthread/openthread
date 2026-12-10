@@ -162,16 +162,14 @@ template <> void JoinerRouter::HandleTmf<kUriRelayTx>(Coap::Msg &aMsg)
 
     SuccessOrExit(Tlv::FindTlvValueOffsetRange(aMsg.mMessage, Tlv::kJoinerDtlsEncapsulation, offsetRange));
 
-    message.Reset(mSocket.NewMessage(settings));
-    VerifyOrExit(message != nullptr);
+    SuccessOrExit(mSocket.NewMessage(settings, message));
 
     SuccessOrExit(message->AppendBytesFromMessage(aMsg.mMessage, offsetRange));
 
     messageInfo.GetPeerAddr().InitAsLinkLocalAddress(joinerIid);
     messageInfo.SetPeerPort(joinerPort);
 
-    SuccessOrExit(mSocket.SendTo(*message, messageInfo));
-    message.Release();
+    SuccessOrExit(mSocket.SendTo(message.PassOwnership(), messageInfo));
 
     if (Tlv::Find<JoinerRouterKekTlv>(aMsg.mMessage, kek) == kErrorNone)
     {

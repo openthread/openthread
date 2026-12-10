@@ -46,6 +46,7 @@
 #include "common/locator.hpp"
 #include "common/message_allocator.hpp"
 #include "common/non_copyable.hpp"
+#include "common/owned_ptr.hpp"
 #include "net/ip6_headers.hpp"
 
 namespace ot {
@@ -284,6 +285,21 @@ public:
          * @retval kErrorNoBufs       Insufficient available buffer to add the UDP and IPv6 headers.
          */
         Error SendTo(Message &aMessage, const MessageInfo &aMessageInfo);
+
+        /**
+         * Sends a UDP message.
+         *
+         * This flavor of `SendTo()` accepts an `OwnedPtr<Message>` and therefore takes ownership of the passed-in
+         * message.
+         *
+         * @param[in]  aMessage      An `OwnedPtr` to the message to send.
+         * @param[in]  aMessageInfo  The message info associated with @p aMessage.
+         *
+         * @retval kErrorNone         Successfully sent the UDP message.
+         * @retval kErrorInvalidArgs  If no peer is specified in @p aMessageInfo or by Connect().
+         * @retval kErrorNoBufs       Insufficient available buffer to add the UDP and IPv6 headers.
+         */
+        Error SendTo(OwnedPtr<Message> aMessage, const MessageInfo &aMessageInfo);
 
 #if OPENTHREAD_CONFIG_BACKBONE_ROUTER_ENABLE
         /**

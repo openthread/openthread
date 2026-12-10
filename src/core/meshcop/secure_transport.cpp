@@ -916,10 +916,10 @@ int SecureTransport::Transmit(const unsigned char    *aBuf,
                               Message::SubType        aMessageSubType)
 {
     Error             error = kErrorNone;
-    OwnedPtr<Message> message(mSocket.NewMessage());
+    OwnedPtr<Message> message;
     int               rval;
 
-    VerifyOrExit(message != nullptr, error = kErrorNoBufs);
+    SuccessOrExit(error = mSocket.NewMessage(message));
     message->SetSubType(aMessageSubType);
     message->SetLinkSecurityEnabled(mLayerTwoSecurity);
 
@@ -927,14 +927,13 @@ int SecureTransport::Transmit(const unsigned char    *aBuf,
 
     if (UsesSocket())
     {
-        SuccessOrExit(error = mSocket.SendTo(*message, aMessageInfo));
+        error = mSocket.SendTo(message.PassOwnership(), aMessageInfo);
     }
     else
     {
         SuccessOrExit(error = mTransportCallback.Invoke(*message, aMessageInfo));
+        message.Release();
     }
-
-    message.Release();
 
 exit:
     switch (error)

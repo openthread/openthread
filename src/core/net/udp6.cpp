@@ -106,6 +106,19 @@ Error Udp::Socket::SendTo(Message &aMessage, const MessageInfo &aMessageInfo)
     return Get<Udp>().SendTo(*this, aMessage, aMessageInfo);
 }
 
+Error Udp::Socket::SendTo(OwnedPtr<Message> aMessage, const MessageInfo &aMessageInfo)
+{
+    Error error;
+
+    OT_ASSERT(aMessage != nullptr);
+
+    SuccessOrExit(error = SendTo(*aMessage, aMessageInfo));
+    aMessage.Release();
+
+exit:
+    return error;
+}
+
 #if OPENTHREAD_CONFIG_BACKBONE_ROUTER_ENABLE
 Error Udp::Socket::JoinNetifMulticastGroup(NetifIdentifier aNetifIdentifier, const Address &aAddress)
 {

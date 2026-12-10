@@ -1063,8 +1063,7 @@ void Client::SendUpdate(void)
     uint16_t txPayloadLength;
 #endif
 
-    info.mMessage.Reset(mSocket.NewMessage());
-    VerifyOrExit(info.mMessage != nullptr, error = kErrorNoBufs);
+    SuccessOrExit(error = mSocket.NewMessage(info.mMessage));
 
     info.mSingleServiceMode = false;
     SuccessOrExit(error = PrepareUpdateMessage(info));
@@ -1109,17 +1108,12 @@ void Client::SendUpdate(void)
     txPayloadLength = info.mMessage->GetLength();
 #endif
 
-    SuccessOrExit(error = mSocket.SendTo(*info.mMessage, Ip6::MessageInfo()));
+    SuccessOrExit(error = mSocket.SendTo(info.mMessage.PassOwnership(), Ip6::MessageInfo()));
 
 #if OPENTHREAD_CONFIG_SRP_CLIENT_COUNTERS_ENABLE
     mCounters.mTxUpdates++;
     mCounters.mTxTotalBytes += txPayloadLength;
 #endif
-
-    // Ownership of the message is transferred to the socket upon a
-    // successful `SendTo()` call.
-
-    info.mMessage.Release();
 
     LogInfo("Send update, msg-id:0x%x", mCurMessageId);
 

@@ -1188,8 +1188,7 @@ Error Client::SendQuery(Query &aQuery, QueryInfo &aInfo, bool aUpdateTimer)
     }
 #endif
 
-    message.Reset(mSocket.NewMessage());
-    VerifyOrExit(message != nullptr, error = kErrorNoBufs);
+    SuccessOrExit(error = mSocket.NewMessage(message));
 
     SuccessOrExit(error = message->Append(header));
 
@@ -1260,8 +1259,7 @@ Error Client::SendQuery(Query &aQuery, QueryInfo &aInfo, bool aUpdateTimer)
         VerifyOrExit(length <= kUdpQueryMaxSize, error = kErrorInvalidArgs);
         messageInfo.SetPeerAddr(aInfo.mConfig.GetServerSockAddr().GetAddress());
         messageInfo.SetPeerPort(aInfo.mConfig.GetServerSockAddr().GetPort());
-        SuccessOrExit(error = mSocket.SendTo(*message, messageInfo));
-        message.Release();
+        error = mSocket.SendTo(message.PassOwnership(), messageInfo);
     }
 
 exit:
@@ -2002,8 +2000,7 @@ void Client::HandleTcpReceiveAvailable(otTcpEndpoint *aEndpoint,
     SuccessOrExit(mEndpoint.ReceiveByReference(data));
     VerifyOrExit(data != nullptr);
 
-    message.Reset(mSocket.NewMessage());
-    VerifyOrExit(message != nullptr);
+    SuccessOrExit(mSocket.NewMessage(message));
 
     while (aBytesAvailable > totalRead)
     {

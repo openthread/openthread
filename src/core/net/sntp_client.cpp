@@ -89,8 +89,7 @@ Error Client::Query(const QueryInfo &aQuery, ResponseHandler aHandler, void *aCo
     // Originate timestamp is used only as a unique token.
     header.GetTxTimestamp().SetSeconds(TimerMilli::GetNow().GetValue() / 1000 + kTimeAt1970);
 
-    message.Reset(mSocket.NewMessage());
-    VerifyOrExit(message != nullptr, error = kErrorNoBufs);
+    SuccessOrExit(error = mSocket.NewMessage(message));
     SuccessOrExit(error = message->Append(header));
 
     metadata.mResponseCallback.Set(aHandler, aContext);
@@ -104,8 +103,7 @@ Error Client::Query(const QueryInfo &aQuery, ResponseHandler aHandler, void *aCo
     messageCopy = CopyAndEnqueueMessage(*message, metadata);
     VerifyOrExit(messageCopy != nullptr, error = kErrorNoBufs);
 
-    SuccessOrExit(error = mSocket.SendTo(*message, aQuery.GetMessageInfo()));
-    message.Release();
+    SuccessOrExit(error = mSocket.SendTo(message.PassOwnership(), aQuery.GetMessageInfo()));
 
     mTimer.FireAtIfEarlier(metadata.mRetxTime);
     messageCopy = nullptr;
@@ -136,12 +134,10 @@ exit:
 
 void Client::SendCopy(const Message &aMessage, const Ip6::MessageInfo &aMessageInfo)
 {
-    OwnedPtr<Message> messageCopy(mSocket.CloneMessageWithout<QueryMetadata>(aMessage));
+    OwnedPtr<Message> messageCopy;
 
-    VerifyOrExit(messageCopy != nullptr);
-
-    SuccessOrExit(mSocket.SendTo(*messageCopy, aMessageInfo));
-    messageCopy.Release();
+    SuccessOrExit(mSocket.CloneMessageWithout<QueryMetadata>(aMessage, messageCopy));
+    IgnoreError(mSocket.SendTo(messageCopy.PassOwnership(), aMessageInfo));
 
 exit:
     return;
