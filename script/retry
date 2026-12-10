@@ -231,8 +231,7 @@ EOF
 
 resolve_attempt_timeout()
 {
-    local long_pattern='docker[[:space:]]+build|build_otbr_docker|install-llvm\.sh|install-pretty-tools\.sh'
-    local toranj_pattern='toranj/start\.sh[[:space:]]+bootstrap'
+    local long_pattern='docker[[:space:]]+build|build_otbr_docker|install-llvm\.sh|install-pretty-tools\.sh|toranj/start\.sh[[:space:]]+bootstrap'
 
     if [[ -n ${OT_RETRY_TIMEOUT+x} ]]; then
         printf '%s\n' "${OT_RETRY_TIMEOUT}"
@@ -248,12 +247,6 @@ resolve_attempt_timeout()
             [[ -f $1 ]] && grep -IqE "${long_pattern}" -- "$1" 2>/dev/null
         }; then
             printf '%s\n' "420"
-            return 0
-        fi
-        if [[ $* =~ ${toranj_pattern} ]] || {
-            [[ -f $1 ]] && grep -IqE "${toranj_pattern}" -- "$1" 2>/dev/null
-        }; then
-            printf '%s\n' "270"
             return 0
         fi
     fi
