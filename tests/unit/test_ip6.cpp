@@ -157,6 +157,25 @@ public:
                 // Re-allocating into a non-null `OwnedPtr` frees its existing buffer first.
                 SuccessOrQuit(socket.NewMessage(message));
                 VerifyOrQuit(message != nullptr);
+                VerifyOrQuit(message->GetReserved() == ReservedHeaderSize::kUdpMessage);
+                VerifyOrQuit(message->GetPriority() == Message::kPriorityNormal);
+                VerifyOrQuit(message->IsLinkSecurityEnabled());
+
+                ExhaustMessagePool(*instance, poolExhaustionQueue);
+
+                SuccessOrQuit(socket.NewMessage(settings, message));
+                VerifyOrQuit(message != nullptr);
+                VerifyOrQuit(message->GetReserved() == ReservedHeaderSize::kUdpMessage);
+                VerifyOrQuit(message->GetPriority() == Message::kPriorityHigh);
+                VerifyOrQuit(!message->IsLinkSecurityEnabled());
+
+                ExhaustMessagePool(*instance, poolExhaustionQueue);
+
+                SuccessOrQuit(socket.NewNetPriorityMessage(message));
+                VerifyOrQuit(message != nullptr);
+                VerifyOrQuit(message->GetReserved() == ReservedHeaderSize::kUdpMessage);
+                VerifyOrQuit(message->GetPriority() == Message::kPriorityNet);
+                VerifyOrQuit(message->IsLinkSecurityEnabled());
 
                 ExhaustMessagePool(*instance, poolExhaustionQueue);
 
