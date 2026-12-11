@@ -103,6 +103,43 @@ public:
      */
     Prng &GetPrng(void) { return mPrng; }
 
+    /**
+     * Starts capturing radio frames and infrastructure packets to a PCAPNG file.
+     *
+     * If @p aFilename is non-null and non-empty, any previously open PCAPNG file is closed first and the captured
+     * frame counter is reset to zero.
+     *
+     * @param[in] aFilename  The PCAPNG file path to open for writing.
+     *
+     * @retval kErrorNone            Successfully opened the file and wrote the header blocks.
+     * @retval kErrorInvalidArgs     @p aFilename is `nullptr` or empty.
+     * @retval kErrorFailed          Failed to open the file or write the header blocks.
+     * @retval kErrorNotImplemented  PCAPNG capture is not supported on this platform.
+     */
+    Error StartPcap(const char *aFilename) { return mPcap.Open(aFilename); }
+
+    /**
+     * Stops PCAPNG capture and closes the current capture file, if open.
+     *
+     * The captured frame counter is preserved after closing.
+     */
+    void StopPcap(void) { mPcap.Close(); }
+
+    /**
+     * Indicates whether PCAPNG capture is currently active.
+     *
+     * @retval TRUE   A PCAPNG capture file is open.
+     * @retval FALSE  No PCAPNG capture file is open.
+     */
+    bool IsPcapOpen(void) const { return mPcap.IsOpen(); }
+
+    /**
+     * Returns the number of frames and packets written to the current or most recent PCAPNG capture.
+     *
+     * @returns The captured frame count.
+     */
+    uint64_t GetPcapFrameCount(void) const { return mPcap.GetFrameCount(); }
+
     //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
     // Test specific helper methods
 

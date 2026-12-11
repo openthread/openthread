@@ -95,7 +95,7 @@ Core::Core(void)
 
     if ((pcapFile != nullptr) && (pcapFile[0] != '\0'))
     {
-        mPcap.Open(pcapFile);
+        IgnoreError(mPcap.Open(pcapFile));
     }
 
     saveLogs = getenv("OT_NEXUS_SAVE_LOGS");

@@ -38,27 +38,33 @@ namespace Nexus {
 
 Pcap::Pcap(void)
     : mFile(nullptr)
+    , mFrameCount(0)
 {
 }
 
 Pcap::~Pcap(void) { Close(); }
 
-void Pcap::Open(const char *aFilename)
+Error Pcap::Open(const char *aFilename)
 {
+    Error           error = kErrorNone;
     Pcapng::Encoder encoder(mBlock, sizeof(mBlock));
 
+    VerifyOrExit((aFilename != nullptr) && (aFilename[0] != '\0'), error = kErrorInvalidArgs);
+
     Close();
+    mFrameCount = 0;
 
     mFile = fopen(aFilename, "wb");
-    VerifyOrExit(mFile != nullptr);
+    VerifyOrExit(mFile != nullptr, error = kErrorFailed);
 
     SuccessOrQuit(encoder.AppendSectionHeader());
     SuccessOrQuit(encoder.AppendInterfaceDescription(Pcapng::kLinkTypeIeee802154Tap));
     SuccessOrQuit(encoder.AppendInterfaceDescription(Pcapng::kLinkTypeEthernet));
-    Write(encoder);
+
+    error = Write(encoder);
 
 exit:
-    return;
+    return error;
 }
 
 void Pcap::Close(void)
@@ -72,6 +78,10 @@ exit:
     return;
 }
 
+bool Pcap::IsOpen(void) const { return (mFile != nullptr); }
+
+uint64_t Pcap::GetFrameCount(void) const { return mFrameCount; }
+
 void Pcap::WriteFrame(const otRadioFrame &aFrame, uint64_t aTimeUs, int8_t aRssi, uint8_t aLqi)
 {
     Pcapng::Encoder encoder(mBlock, sizeof(mBlock));
@@ -81,7 +91,8 @@ void Pcap::WriteFrame(const otRadioFrame &aFrame, uint64_t aTimeUs, int8_t aRssi
     // Nexus updates the FCS of every frame it transmits, so it is written as is.
     SuccessOrQuit(
         encoder.AppendIeee802154Frame(kInterfaceIdIeee802154, aTimeUs, aFrame, aRssi, aLqi, Pcapng::kFcsAsIs));
-    Write(encoder);
+    SuccessOrExit(Write(encoder));
+    mFrameCount++;
 
 exit:
     return;
@@ -106,18 +117,27 @@ void Pcap::WritePacket(const InfraIf::LinkLayerAddress &aSrcAddr,
     ethHeader.mEtherType = kEtherTypeIp6;
 
     SuccessOrQuit(encoder.AppendEthernetFrame(kInterfaceIdEthernet, aTimeUs, ethHeader, aBuffer, aLength));
-    Write(encoder);
+    SuccessOrExit(Write(encoder));
+    mFrameCount++;
 
 exit:
     return;
 }
 
-void Pcap::Write(const Pcapng::Encoder &aEncoder)
+Error Pcap::Write(const Pcapng::Encoder &aEncoder)
 {
-    VerifyOrExit(fwrite(mBlock, 1, aEncoder.GetLength(), mFile) == aEncoder.GetLength() && fflush(mFile) == 0, Close());
+    Error error = kErrorNone;
+
+    VerifyOrExit((fwrite(mBlock, 1, aEncoder.GetLength(), mFile) == aEncoder.GetLength()) && (fflush(mFile) == 0),
+                 error = kErrorFailed);
 
 exit:
-    return;
+    if (error != kErrorNone)
+    {
+        Close();
+    }
+
+    return error;
 }
 
 #else // __EMSCRIPTEN__
@@ -126,9 +146,13 @@ Pcap::Pcap(void) {}
 
 Pcap::~Pcap(void) {}
 
-void Pcap::Open(const char *) {}
+Error Pcap::Open(const char *) { return kErrorNotImplemented; }
 
 void Pcap::Close(void) {}
+
+bool Pcap::IsOpen(void) const { return false; }
+
+uint64_t Pcap::GetFrameCount(void) const { return 0; }
 
 void Pcap::WriteFrame(const otRadioFrame &, uint64_t, int8_t, uint8_t) {}
 

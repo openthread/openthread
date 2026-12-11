@@ -34,6 +34,7 @@
 
 #include "nexus_infra_if.hpp"
 #include "nexus_radio.hpp"
+#include "common/error.hpp"
 #include "lib/pcapng/pcapng.hpp"
 
 namespace ot {
@@ -48,17 +49,42 @@ public:
     /**
      * Opens a pcapng file.
      *
+     * If @p aFilename is non-null and non-empty, any previously open pcapng file is closed first and the captured
+     * frame counter is reset to zero.
+     *
      * The file describes two interfaces: IEEE 802.15.4 (for radio frames) and Ethernet (for infrastructure interface
      * packets).
      *
      * @param[in] aFilename  The filename to open.
+     *
+     * @retval kErrorNone            Successfully opened the file and wrote the header blocks.
+     * @retval kErrorInvalidArgs     @p aFilename is `nullptr` or empty.
+     * @retval kErrorFailed          Failed to open the file or write the header blocks.
+     * @retval kErrorNotImplemented  PCAPNG capture is not supported on this platform.
      */
-    void Open(const char *aFilename);
+    Error Open(const char *aFilename);
 
     /**
      * Closes the pcapng file.
+     *
+     * The captured frame counter is preserved after closing.
      */
     void Close(void);
+
+    /**
+     * Indicates whether a pcapng file is currently open.
+     *
+     * @retval TRUE   A pcapng file is currently open.
+     * @retval FALSE  No pcapng file is currently open.
+     */
+    bool IsOpen(void) const;
+
+    /**
+     * Returns the number of frames and packets written to the current or most recent PCAPNG capture.
+     *
+     * @returns The captured frame count.
+     */
+    uint64_t GetFrameCount(void) const;
 
     /**
      * Writes a radio frame to the pcapng file.
@@ -93,10 +119,11 @@ private:
 
     static constexpr uint16_t kEtherTypeIp6 = 0x86dd;
 
-    void Write(const Pcapng::Encoder &aEncoder);
+    Error Write(const Pcapng::Encoder &aEncoder);
 
-    FILE   *mFile;
-    uint8_t mBlock[Pcapng::Encoder::kMaxEthernetFrameBlockSize];
+    FILE    *mFile;
+    uint64_t mFrameCount;
+    uint8_t  mBlock[Pcapng::Encoder::kMaxEthernetFrameBlockSize];
 #endif
 };
 
