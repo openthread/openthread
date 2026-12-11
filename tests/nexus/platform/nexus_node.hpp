@@ -130,11 +130,29 @@ public:
     void        SetName(const char *aName) { mName.Clear().Append("%s", aName); }
     void        SetName(const char *aPrefix, uint16_t aIndex);
     const char *GetName(void) const { return mName.AsCString(); }
-    void        SetPosition(float aX, float aY) { mX = aX, mY = aY; }
+    void        SetPosition(float aX, float aY, float aZ = 0.0f);
     float       GetPositionX(void) const { return mX; }
     float       GetPositionY(void) const { return mY; }
-    uint32_t    GetLastParentId(void) const { return mLastParentId; }
-    void        SetLastParentId(uint32_t aId) { mLastParentId = aId; }
+    float       GetPositionZ(void) const { return mZ; }
+
+    /**
+     * Sets the hard radio range limit for transmissions from this node.
+     *
+     * Setting a non-positive or non-finite value disables the hard range cutoff (stored as `0.0f`), so
+     * receiver sensitivity alone determines packet delivery.
+     *
+     * @param[in] aRadioRange  The maximum transmission range, or `<= 0.0f` for unbounded range.
+     */
+    void SetRadioRange(float aRadioRange);
+
+    /**
+     * Returns the configured hard radio range limit (`0.0f` means unbounded).
+     *
+     * @returns The radio range limit.
+     */
+    float    GetRadioRange(void) const { return mRadioRange; }
+    uint32_t GetLastParentId(void) const { return mLastParentId; }
+    void     SetLastParentId(uint32_t aId) { mLastParentId = aId; }
 
     //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
     // Helper methods - Access OpenThread Core components
@@ -224,6 +242,8 @@ private:
     String<32> mName;
     float      mX;
     float      mY;
+    float      mZ;
+    float      mRadioRange;
     uint32_t   mLastParentId;
 #if OPENTHREAD_CONFIG_RADIO_LINK_IEEE_802_15_4_ENABLE
     uint64_t mIndexedExtAddr;

@@ -33,12 +33,14 @@
 
 #include <stdio.h>
 #include <unordered_map>
+#include <vector>
 
 #include "nexus_alarm.hpp"
 #include "nexus_observer.hpp"
 #include "nexus_pcap.hpp"
 #include "nexus_prng.hpp"
 #include "nexus_radio.hpp"
+#include "nexus_spatial_index.hpp"
 #include "nexus_utils.hpp"
 #include "common/array.hpp"
 #include "common/owning_list.hpp"
@@ -140,6 +142,13 @@ public:
      */
     uint64_t GetPcapFrameCount(void) const { return mPcap.GetFrameCount(); }
 
+    /**
+     * Returns the spatial index owned by the simulation core.
+     *
+     * @returns A const reference to the `SpatialIndex` instance.
+     */
+    const SpatialIndex &GetSpatialIndex(void) const { return mSpatialIndex; }
+
     //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
     // Test specific helper methods
 
@@ -182,6 +191,13 @@ public:
     void UpdateNextAlarmMicro(const Alarm &aAlarm);
     void UpdateNextScheduledTx(const Radio &aRadio);
     void MarkPendingAction(void) { mPendingAction = true; }
+
+    /**
+     * Updates the spatial index entry for a node.
+     *
+     * @param[in] aNode  The node whose position changed.
+     */
+    void UpdateNodePosition(const Node &aNode);
 #if OPENTHREAD_CONFIG_RADIO_LINK_IEEE_802_15_4_ENABLE
     /**
      * Updates the extended address index entry for a node.
@@ -265,6 +281,8 @@ private:
 #if OPENTHREAD_CONFIG_RADIO_LINK_IEEE_802_15_4_ENABLE
     std::unordered_multimap<uint64_t, Node *> mNodesByExtAddr;
 #endif
+    SpatialIndex          mSpatialIndex;
+    std::vector<uint32_t> mTxCandidates;
     Pcap                  mPcap;
     Prng                  mPrng;
     Array<NetworkKey, 16> mNetworkKeys;

@@ -106,6 +106,7 @@ set(NEXUS_PLATFORM_SOURCES
     platform/nexus_radio_model.cpp
     platform/nexus_settings.cpp
     platform/nexus_sim.cpp
+    platform/nexus_spatial_index.cpp
     platform/nexus_trel.cpp
     platform/nexus_udp.cpp
     ../../examples/platforms/utils/mac_frame.cpp
@@ -477,6 +478,7 @@ ot_nexus_test(router_reboot_multiple_link_request "core;nexus")
 ot_nexus_test(scan_servers "core;nexus")
 ot_nexus_test(scheduled_tx "core;nexus")
 ot_nexus_test(service "core;nexus")
+ot_nexus_test(spatial_index "core;nexus")
 ot_nexus_test(srp_auto_start "core;nexus")
 ot_nexus_test(srp_client_change_lease "core;nexus")
 ot_nexus_test(srp_client_counters "core;nexus")

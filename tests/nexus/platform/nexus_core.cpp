@@ -32,6 +32,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
+#include <utility>
 
 #include "mac_frame.h"
 #include "nexus_node.hpp"
@@ -447,6 +448,8 @@ Core::~Core(void)
 #if OPENTHREAD_CONFIG_RADIO_LINK_IEEE_802_15_4_ENABLE
     mNodesByExtAddr.clear();
 #endif
+    mSpatialIndex.Clear();
+    mTxCandidates.clear();
 
     while (!mNodes.IsEmpty())
     {
@@ -556,6 +559,13 @@ exit:
 }
 #endif // OPENTHREAD_CONFIG_RADIO_LINK_IEEE_802_15_4_ENABLE
 
+void Core::UpdateNodePosition(const Node &aNode)
+{
+    mSpatialIndex.Upsert(aNode.GetId(),
+                         Position{static_cast<double>(aNode.GetPositionX()), static_cast<double>(aNode.GetPositionY()),
+                                  static_cast<double>(aNode.GetPositionZ())});
+}
+
 Node &Core::CreateNode(void)
 {
     Node *node;
@@ -579,6 +589,7 @@ Node &Core::CreateNode(void)
 
     mNodes.Push(*node);
     mNodesById[node->GetId()] = node;
+    UpdateNodePosition(*node);
 
     node->GetInstance().AfterInit();
 
@@ -846,6 +857,8 @@ void Core::Reset(void)
 #if OPENTHREAD_CONFIG_RADIO_LINK_IEEE_802_15_4_ENABLE
     mNodesByExtAddr.clear();
 #endif
+    mSpatialIndex.Clear();
+    mTxCandidates.clear();
     mNodes.Clear();
     ClearAllBytes(mLowpanContexts);
     mCurNodeId     = 0;
@@ -982,9 +995,13 @@ void Core::ProcessRadioTx(Node &aNode, Radio::Frame &aTxFrame, TxType aTxType)
     Radio::Frame           *ackFramePtr = nullptr;
     Error                   txError;
     const Neighbor         *dstNeighbor = nullptr;
+    Position                txPos;
+    std::vector<uint32_t>   txCandidates;
 #if OPENTHREAD_CONFIG_MLE_LINK_METRICS_SUBJECT_ENABLE
     int8_t ackRxRssi = OT_RADIO_RSSI_INVALID;
 #endif
+
+    txCandidates.swap(mTxCandidates);
 
     IgnoreError(txFrameInfo.ParseFrom(aTxFrame, Mac::Frame::kParseFully));
 
@@ -1048,43 +1065,44 @@ void Core::ProcessRadioTx(Node &aNode, Radio::Frame &aTxFrame, TxType aTxType)
         otPlatRadioTxStarted(&aNode.GetInstance(), &aTxFrame);
     }
 
-    for (Node &rxNode : mNodes)
-    {
-        bool matchesDst;
+    txPos = Position{static_cast<double>(aNode.GetPositionX()), static_cast<double>(aNode.GetPositionY()),
+                     static_cast<double>(aNode.GetPositionZ())};
+    mSpatialIndex.QueryRadius(txPos, RadioModel::GetMaxReachableDistance(aNode), txCandidates);
 
-        if ((&rxNode == &aNode) || !rxNode.mRadio.CanReceiveOnChannel(aTxFrame.GetChannel()))
+    for (uint32_t rxNodeId : txCandidates)
+    {
+        Node *rxNode = FindNodeById(rxNodeId);
+        bool  matchesDst;
+
+        if ((rxNode == nullptr) || (rxNode == &aNode) || !rxNode->mRadio.CanReceiveOnChannel(aTxFrame.GetChannel()))
         {
             continue;
         }
 
-        matchesDst = rxNode.mRadio.Matches(dstAddr, dstPanId);
+        matchesDst = rxNode->mRadio.Matches(dstAddr, dstPanId);
 
-        if (matchesDst || rxNode.mRadio.mPromiscuous)
+        if (matchesDst || rxNode->mRadio.mPromiscuous)
         {
-            // `rxNode` should receive this frame.
-
             Radio::Frame rxFrame(aTxFrame);
-            int16_t      localRssi = RadioModel::CalculateRssi(aNode, rxNode);
+            int16_t      localRssi = RadioModel::CalculateRssi(aNode, *rxNode);
 
             rxFrame.mInfo.mRxInfo.mTimestamp = mNow;
 
-            // Completely intercept and drop packets that dip below target receiver sensitivity
             if (RadioModel::ShouldDropPacket(localRssi))
             {
                 continue;
             }
 
             rxFrame.mInfo.mRxInfo.mRssi = ClampToInt8(localRssi);
-
-            rxFrame.mInfo.mRxInfo.mLqi = kDefaultRxLqi;
+            rxFrame.mInfo.mRxInfo.mLqi  = kDefaultRxLqi;
 
             if (matchesDst && !dstAddr.IsNone() && !dstAddr.IsBroadcast() && ackRequested)
             {
-                AckPriority priority = DetermineAckPriority(aNode, rxNode, dstNeighbor);
+                AckPriority priority = DetermineAckPriority(aNode, *rxNode, dstNeighbor);
 
                 if (priority > kAckPriorityNone)
                 {
-                    bool framePending = rxNode.mRadio.HasFramePendingFor(txFrameInfo.mAddrs.mSource);
+                    bool framePending = rxNode->mRadio.HasFramePendingFor(txFrameInfo.mAddrs.mSource);
 
                     rxFrame.mInfo.mRxInfo.mAckedWithFramePending = framePending;
 
@@ -1092,7 +1110,7 @@ void Core::ProcessRadioTx(Node &aNode, Radio::Frame &aTxFrame, TxType aTxType)
                     {
                         ackPriority     = priority;
                         ackFramePending = framePending;
-                        ackNode         = &rxNode;
+                        ackNode         = rxNode;
 #if OPENTHREAD_CONFIG_MLE_LINK_METRICS_SUBJECT_ENABLE
                         ackRxRssi = rxFrame.mInfo.mRxInfo.mRssi;
 #endif
@@ -1100,7 +1118,7 @@ void Core::ProcessRadioTx(Node &aNode, Radio::Frame &aTxFrame, TxType aTxType)
                 }
             }
 
-            otPlatRadioReceiveDone(&rxNode.GetInstance(), &rxFrame, kErrorNone);
+            otPlatRadioReceiveDone(&rxNode->GetInstance(), &rxFrame, kErrorNone);
         }
     }
 
@@ -1182,6 +1200,13 @@ void Core::ProcessRadioTx(Node &aNode, Radio::Frame &aTxFrame, TxType aTxType)
     }
 
 exit:
+    txCandidates.clear();
+
+    if (txCandidates.capacity() > mTxCandidates.capacity())
+    {
+        mTxCandidates.swap(txCandidates);
+    }
+
     return;
 }
 
