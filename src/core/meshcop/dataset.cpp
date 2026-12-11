@@ -126,6 +126,10 @@ bool Dataset::IsTlvValid(const Tlv &aTlv)
     bool    isValid   = true;
     uint8_t minLength = 0;
 
+#if OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE
+    VerifyOrExit(aTlv.GetType() != kSettingsKeySlotsTlvType, isValid = false);
+#endif
+
     // Validate the TLV format, i.e., that the value is long enough for
     // the TLV type. TLV types whose `IsValid()` does its own length
     // checking are not included here.
@@ -142,10 +146,10 @@ bool Dataset::IsTlvValid(const Tlv &aTlv)
         minLength = sizeof(DelayTimerTlv::UintValueType);
         break;
     case Tlv::kPskc:
-        minLength = sizeof(PskcTlv::ValueType);
+        VerifyOrExit(aTlv.GetLength() == sizeof(PskcTlv::ValueType), isValid = false);
         break;
     case Tlv::kNetworkKey:
-        minLength = sizeof(NetworkKeyTlv::ValueType);
+        VerifyOrExit(aTlv.GetLength() == sizeof(NetworkKeyTlv::ValueType), isValid = false);
         break;
     case Tlv::kPanId:
         minLength = sizeof(PanIdTlv::UintValueType);

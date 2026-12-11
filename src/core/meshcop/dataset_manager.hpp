@@ -40,6 +40,7 @@
 #include "common/locator.hpp"
 #include "common/non_copyable.hpp"
 #include "common/timer.hpp"
+#include "crypto/storage.hpp"
 #include "mac/channel_mask.hpp"
 #include "meshcop/dataset.hpp"
 #include "net/udp6.hpp"
@@ -242,19 +243,44 @@ private:
     using KeyRefManager = Crypto::Storage::KeyRefManager;
     using KeyRefType    = Crypto::Storage::KeyRefManager::Type;
 
-    struct SecurelyStoredTlv
+    enum KeySlot : uint8_t
     {
-        KeyRefType GetKeyRefType(Dataset::Type aType) const
-        {
-            return (aType == Dataset::kActive) ? mActiveKeyRefType : mPendingKeyRefType;
-        }
-
-        Tlv::Type  mTlvType;
-        KeyRefType mActiveKeyRefType;
-        KeyRefType mPendingKeyRefType;
+        kNoSlot,
+        kSlotA,
+        kSlotB,
     };
 
-    static const SecurelyStoredTlv kSecurelyStoredTlvs[];
+    using SettingsKeySlotsTlv = UintTlvInfo<Dataset::kSettingsKeySlotsTlvType, uint8_t>;
+
+    class KeySlots
+    {
+    public:
+        KeySlot Get(uint8_t aShift) const { return static_cast<KeySlot>((mValue >> aShift) & kSlotMask); }
+        void    Set(uint8_t aShift, KeySlot aSlot);
+        bool    IsEmpty(void) const { return mValue == 0; }
+        Error   ReadFrom(const Dataset &aDataset);
+        Error   WriteTo(Dataset &aDataset) const;
+        void    ReserveLegacySlots(void);
+
+        static constexpr uint8_t kNetworkKeyShift = 0;
+        static constexpr uint8_t kPskcShift       = 2;
+
+    private:
+        static constexpr uint8_t kSlotMask = 3;
+
+        uint8_t mValue = 0;
+    };
+
+    struct KeyStorage
+    {
+        Tlv::Type  mTlvType;
+        uint8_t    mShift;
+        KeyRefType mActiveRefs[2];
+        KeyRefType mPendingRefs[2];
+    };
+
+    static const KeyStorage kNetworkKeyStorage;
+    static const KeyStorage kPskcStorage;
 #endif
 
 #if OPENTHREAD_FTD
@@ -283,18 +309,30 @@ private:
     void  HandleTimer(void);
     Error Save(const Dataset &aDataset, bool aAllowOlderTimestamp);
     void  LocalSave(const Dataset &aDataset);
+    void  DeleteStoredDataset(void) const;
     void  SignalDatasetChange(void) const;
     void  SyncLocalWithLeader(const Dataset &aDataset);
     Error SendSetRequest(const Dataset &aDataset);
 
     DeclareTmfResponseHandlerIn(DatasetManager, HandleMgmtSetResponse);
 
+    Error ReadDatasetRecord(Dataset &aDataset) const;
+    void  UpdateReadDataset(Dataset &aDataset) const;
+
 #if OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE
-    void  MoveKeysToSecureStorage(Dataset &aDataset) const;
-    void  DestroySecurelyStoredKeys(void) const;
-    void  EmplaceSecurelyStoredKeys(Dataset &aDataset) const;
-    void  SaveTlvInSecureStorageAndClearValue(Dataset &aDataset, Tlv::Type aTlvType, KeyRef aKeyRef) const;
-    Error ReadTlvFromSecureStorage(Dataset &aDataset, Tlv::Type aTlvType, KeyRef aKeyRef) const;
+    Error StoreDataset(const Dataset &aDataset) const;
+    Error StoreDataset(Dataset &aDataset, const KeySlots &aOldSlots) const;
+    Error RestoreLegacyDatasetKeys(Dataset &aDataset) const;
+    void  CleanupKeySlots(void) const;
+    void  CleanupKeySlots(const KeySlots &aSlotsToKeep) const;
+
+    KeyRef GetKeyRef(const KeyStorage &aStorage, KeySlot aSlot) const;
+
+    Error StageDatasetKey(Dataset          &aDataset,
+                          const KeyStorage &aStorage,
+                          const KeySlots   &aOldSlots,
+                          KeySlots         &aSlots) const;
+    Error RestoreDatasetKey(Dataset &aDataset, const KeyStorage &aStorage, const KeySlots &aSlots) const;
 #endif
 
 #if OPENTHREAD_FTD

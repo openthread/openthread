@@ -692,6 +692,11 @@ public:
     static const char *TypeToString(Type aType);
 
 private:
+#if OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE
+    // Reserved for Dataset records in Settings.
+    static constexpr Tlv::Type kSettingsKeySlotsTlvType = static_cast<Tlv::Type>(0xff);
+#endif
+
     void RemoveTlv(Tlv *aTlv);
 
     static Tlv::Type TimestampTlvFor(Type aType)
