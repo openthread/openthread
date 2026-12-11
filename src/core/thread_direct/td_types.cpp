@@ -120,64 +120,20 @@ uint32_t Key::UpdateSavedFrameCounter(void)
 }
 
 //---------------------------------------------------------------------------------------------------------------------
-
-uint32_t SlotDurationToUsec(SlotDuration aSlotDuration)
-{
-    uint32_t dur = 625;
-
-    switch (aSlotDuration)
-    {
-    case kSlotDuration625Usec:
-        break;
-    case kSlotDuration1250Usec:
-        dur = 1250;
-        break;
-    }
-
-    return dur;
-}
-
-bool IsSlotDurationValid(uint32_t aRawSlotDuration)
-{
-    bool valid = true;
-
-    switch (aRawSlotDuration)
-    {
-    case kSlotDuration625Usec:
-    case kSlotDuration1250Usec:
-        break;
-    default:
-        valid = false;
-    }
-
-    return valid;
-}
-
-//---------------------------------------------------------------------------------------------------------------------
 // SlotGrid
 
-uint32_t SlotGrid::SlotsToUsec(uint16_t aNumSlots) const
-{
-    // `aNumSlots` is `uint16_t` (max 65535) and slot duration is at most
-    // 1250 usec, so the product (~81.9M usec) fits safely in `uint32_t`.
-
-    uint32_t dur = GetSlotDurationInUsec();
-
-    dur *= aNumSlots;
-    return dur;
-}
-
-Error SlotGrid::SyncToSlotBoundary(Radio::Time64 aSlotBoundary, uint32_t aMaxDrift)
+Error SlotGrid::SyncToStrideBoundary(Radio::Time64 aStrideBoundary, uint32_t aMaxDrift)
 {
     Error    error = kErrorInvalidArgs;
     SlotInfo slotInfo;
     uint32_t distToNext;
     uint32_t distToPrev;
 
-    DetermineSlot(kSlotContaining, aSlotBoundary, 1, slotInfo);
+    DetermineSlot(kSlotContaining, aStrideBoundary, kStrideSlots, slotInfo);
 
-    distToNext = slotInfo.mWindow.GetDuration();
-    distToPrev = GetSlotDurationInUsec() - distToNext;
+    distToNext =
+        slotInfo.mWindow.GetDuration() + SlotsToUsec(kStrideSlots - 1 - static_cast<uint16_t>(slotInfo.mIndex));
+    distToPrev = kStrideDuration - distToNext;
 
     if (distToPrev <= distToNext)
     {
@@ -200,21 +156,14 @@ exit:
 
 bool SlotGrid::IsSlotGridAlignedWith(const SlotGrid &aOther) const
 {
-    bool aligned = false;
-
-    VerifyOrExit(mSlotDuration == aOther.mSlotDuration);
-
-    aligned = ((AbsDiff(mStartTime, aOther.mStartTime) % GetSlotDurationInUsec()) == 0);
-
-exit:
-    return aligned;
+    return (AbsDiff(mStartTime, aOther.mStartTime) % kSlotDuration) == 0;
 }
 
-void SlotGrid::DetermineSlot(SlotMode aMode, Radio::Time64 aTime, uint16_t aPeriod, SlotInfo &aSlotInfo) const
+void SlotGrid::DetermineSlot(SlotMode aMode, Radio::Time64 aTime, uint32_t aPeriod, SlotInfo &aSlotInfo) const
 {
     // Determines the slot within the time-slot grid relative to `aTime` for a
-    // repeating period of `aPeriod` slots, and populates `aSlotInfo` with the
-    // slot index (always modulo `aPeriod`, in `[0, aPeriod - 1]`) and its
+    // repeating period of `aPeriod` base slots, and populates `aSlotInfo` with
+    // the slot index (always modulo `aPeriod`, in `[0, aPeriod - 1]`) and its
     // `mWindow`:
     //
     // - `kSlotContaining`: Finds the slot containing `aTime`, with
@@ -227,19 +176,18 @@ void SlotGrid::DetermineSlot(SlotMode aMode, Radio::Time64 aTime, uint16_t aPeri
     // Caller MUST ensure `aPeriod > 0`.
 
     bool     isBeforeStartTime = (aTime < mStartTime);
-    uint32_t slotDurInUsec     = GetSlotDurationInUsec();
     uint64_t diff;
     uint32_t offsetInSlot;
 
-    // Each slot is a half-open interval `[start, start + slotDuration)`.
+    // Each slot is a half-open interval `[start, start + kSlotDuration)`.
     // When `aTime < mStartTime`, the slot immediately before `mStartTime`
-    // covers `[mStartTime - slotDuration, mStartTime - 1]`, so we measure
+    // covers `[mStartTime - kSlotDuration, mStartTime - 1]`, so we measure
     // backwards from `mStartTime - 1`.
 
     diff = isBeforeStartTime ? (mStartTime - 1 - aTime) : (aTime - mStartTime);
 
-    aSlotInfo.mIndex = static_cast<uint16_t>((diff / slotDurInUsec) % aPeriod);
-    offsetInSlot     = static_cast<uint32_t>(diff % slotDurInUsec);
+    aSlotInfo.mIndex = static_cast<uint32_t>((diff / kSlotDuration) % aPeriod);
+    offsetInSlot     = static_cast<uint32_t>(diff % kSlotDuration);
 
     if (isBeforeStartTime)
     {
@@ -251,16 +199,16 @@ void SlotGrid::DetermineSlot(SlotMode aMode, Radio::Time64 aTime, uint16_t aPeri
     }
     else
     {
-        aSlotInfo.mWindow.Init(aTime, slotDurInUsec - offsetInSlot);
+        aSlotInfo.mWindow.Init(aTime, kSlotDuration - offsetInSlot);
     }
 
-    if ((aMode == kNextSlotAtOrAfter) && (aSlotInfo.mWindow.GetDuration() < slotDurInUsec))
+    if ((aMode == kNextSlotAtOrAfter) && (aSlotInfo.mWindow.GetDuration() < kSlotDuration))
     {
         AdvanceToNextSlot(aPeriod, aSlotInfo);
     }
 }
 
-void SlotGrid::AdvanceToNextSlot(uint16_t aPeriod, SlotInfo &aSlotInfo) const
+void SlotGrid::AdvanceToNextSlot(uint32_t aPeriod, SlotInfo &aSlotInfo) const
 {
     aSlotInfo.mIndex++;
 
@@ -269,11 +217,74 @@ void SlotGrid::AdvanceToNextSlot(uint16_t aPeriod, SlotInfo &aSlotInfo) const
         aSlotInfo.mIndex = 0;
     }
 
-    aSlotInfo.mWindow.Init(aSlotInfo.mWindow.GetEndTime(), GetSlotDurationInUsec());
+    aSlotInfo.mWindow.Init(aSlotInfo.mWindow.GetEndTime(), kSlotDuration);
+}
+
+uint16_t SlotGrid::RebaseToStride(Radio::Time64 aTime, uint16_t aPeriod)
+{
+    // Rebases `mStartTime` to the closest stride boundary (an exact multiple
+    // of `kStrideDuration` from the current `mStartTime`) at or after `aTime`,
+    // and returns the corresponding base slot index modulo `aPeriod`.
+    //
+    // Caller MUST ensure `aPeriod > 0`.
+
+    SlotInfo slotInfo;
+    uint16_t strideRem;
+
+    // Using `aPeriod * kStrideSlots` as the combined period lets a single
+    // `DetermineSlot()` call yield an index that is exact modulo both
+    // `kStrideSlots` (16) and `aPeriod`.
+
+    DetermineSlot(kNextSlotAtOrAfter, aTime, static_cast<uint32_t>(aPeriod) * kStrideSlots, slotInfo);
+
+    mStartTime = slotInfo.mWindow.GetStartTime();
+    strideRem  = static_cast<uint16_t>(slotInfo.mIndex % kStrideSlots);
+
+    if (strideRem != 0)
+    {
+        uint16_t extraSlots = kStrideSlots - strideRem;
+
+        mStartTime += SlotsToUsec(extraSlots);
+        slotInfo.mIndex += extraSlots;
+    }
+
+    return static_cast<uint16_t>(slotInfo.mIndex % aPeriod);
 }
 
 //---------------------------------------------------------------------------------------------------------------------
 // RadioAvailability
+
+uint32_t RadioAvailability::SlotDurationToUsec(SlotDuration aSlotDuration)
+{
+    uint32_t dur = kSlotDuration;
+
+    switch (aSlotDuration)
+    {
+    case kSlotDuration625Usec:
+        break;
+    case kSlotDuration1250Usec:
+        dur = 2 * kSlotDuration;
+        break;
+    }
+
+    return dur;
+}
+
+bool RadioAvailability::IsSlotDurationValid(uint32_t aRawSlotDuration)
+{
+    bool valid = true;
+
+    switch (aRawSlotDuration)
+    {
+    case kSlotDuration625Usec:
+    case kSlotDuration1250Usec:
+        break;
+    default:
+        valid = false;
+    }
+
+    return valid;
+}
 
 Error RadioAvailability::Init(Radio::Time64  aStartTime,
                               SlotDuration   aSlotDuration,
@@ -282,13 +293,20 @@ Error RadioAvailability::Init(Radio::Time64  aStartTime,
 {
     Error error = kErrorNone;
 
-    VerifyOrExit(aBitLength <= kMaxBitmapLength, error = kErrorInvalidArgs);
+    if (aBitLength == 0)
+    {
+        Clear();
+        ExitNow();
+    }
+
+    VerifyOrExit(IsSlotDurationValid(aSlotDuration), error = kErrorInvalidArgs);
+    VerifyOrExit(static_cast<uint32_t>(aBitLength) * SlotDurationToUsec(aSlotDuration) <= kMaxDuration,
+                 error = kErrorInvalidArgs);
 
     Clear();
-    VerifyOrExit(aBitLength > 0);
-
-    SlotGrid::Init(aStartTime, aSlotDuration);
-    mBitLength = aBitLength;
+    SlotGrid::Init(aStartTime);
+    mBitLength    = aBitLength;
+    mSlotDuration = aSlotDuration;
     memcpy(mBitmap, aBitmap, BytesForBitSize(aBitLength));
 
 exit:
@@ -302,15 +320,26 @@ bool RadioAvailability::GetBit(uint8_t aBitIndex, const uint8_t (&aBitmap)[kMaxB
     return (aBitmap[aBitIndex / kBitsPerByte] & bitFlag);
 }
 
-bool RadioAvailability::IsAvailableAt(Radio::Time64 aTime) const
+uint8_t RadioAvailability::BaseSlotToBitIndex(uint32_t aBaseSlotIndex) const
 {
-    bool     isAvailable = true;
+    return static_cast<uint8_t>(aBaseSlotIndex / GetSlotFactor());
+}
+
+uint8_t RadioAvailability::DetermineBitIndex(Radio::Time64 aTime) const
+{
     SlotInfo slotInfo;
 
-    VerifyOrExit(IsSpecified());
+    DetermineSlot(kSlotContaining, aTime, GetTotalBaseSlots(), slotInfo);
 
-    DetermineSlot(kSlotContaining, aTime, mBitLength, slotInfo);
-    isAvailable = IsAvailable(slotInfo.GetIndexAsUint8());
+    return BaseSlotToBitIndex(slotInfo.mIndex);
+}
+
+bool RadioAvailability::IsAvailableAt(Radio::Time64 aTime) const
+{
+    bool isAvailable = true;
+
+    VerifyOrExit(IsSpecified());
+    isAvailable = IsAvailable(DetermineBitIndex(aTime));
 
 exit:
     return isAvailable;
@@ -320,17 +349,20 @@ bool RadioAvailability::IsAvailableIn(const TimeWindow &aWindow) const
 {
     bool          isAvailable = false;
     Radio::Time64 endTime     = aWindow.GetEndTime();
+    uint16_t      totalSlots;
     SlotInfo      slotInfo;
 
     VerifyOrExit(IsSpecified(), isAvailable = true);
 
-    DetermineSlot(kSlotContaining, aWindow.GetStartTime(), mBitLength, slotInfo);
-    VerifyOrExit(IsAvailable(slotInfo.GetIndexAsUint8()));
+    totalSlots = GetTotalBaseSlots();
 
-    for (uint8_t count = 1; (count < mBitLength) && (slotInfo.mWindow.GetEndTime() < endTime); count++)
+    DetermineSlot(kSlotContaining, aWindow.GetStartTime(), totalSlots, slotInfo);
+    VerifyOrExit(IsAvailable(BaseSlotToBitIndex(slotInfo.mIndex)));
+
+    for (uint16_t count = 1; (count < totalSlots) && (slotInfo.mWindow.GetEndTime() < endTime); count++)
     {
-        AdvanceToNextSlot(mBitLength, slotInfo);
-        VerifyOrExit(IsAvailable(slotInfo.GetIndexAsUint8()));
+        AdvanceToNextSlot(totalSlots, slotInfo);
+        VerifyOrExit(IsAvailable(BaseSlotToBitIndex(slotInfo.mIndex)));
     }
 
     isAvailable = true;
@@ -342,6 +374,7 @@ exit:
 Error RadioAvailability::FindNextAvailableWindow(Radio::Time64 aTime, TimeWindow &aWindow) const
 {
     Error    error = kErrorNone;
+    uint16_t totalSlots;
     SlotInfo slotInfo;
 
     if (!IsSpecified())
@@ -350,17 +383,19 @@ Error RadioAvailability::FindNextAvailableWindow(Radio::Time64 aTime, TimeWindow
         ExitNow();
     }
 
-    DetermineSlot(kSlotContaining, aTime, mBitLength, slotInfo);
+    totalSlots = GetTotalBaseSlots();
 
-    if (!IsAvailable(slotInfo.GetIndexAsUint8()))
+    DetermineSlot(kSlotContaining, aTime, totalSlots, slotInfo);
+
+    if (!IsAvailable(BaseSlotToBitIndex(slotInfo.mIndex)))
     {
         error = kErrorNotFound;
 
-        for (uint8_t count = 1; count < mBitLength; count++)
+        for (uint16_t count = 1; count < totalSlots; count++)
         {
-            AdvanceToNextSlot(mBitLength, slotInfo);
+            AdvanceToNextSlot(totalSlots, slotInfo);
 
-            if (IsAvailable(slotInfo.GetIndexAsUint8()))
+            if (IsAvailable(BaseSlotToBitIndex(slotInfo.mIndex)))
             {
                 error = kErrorNone;
                 break;
@@ -372,10 +407,10 @@ Error RadioAvailability::FindNextAvailableWindow(Radio::Time64 aTime, TimeWindow
 
     aWindow = slotInfo.mWindow;
 
-    for (uint8_t count = 1; count < mBitLength; count++)
+    for (uint16_t count = 1; count < totalSlots; count++)
     {
-        AdvanceToNextSlot(mBitLength, slotInfo);
-        VerifyOrExit(IsAvailable(slotInfo.GetIndexAsUint8()));
+        AdvanceToNextSlot(totalSlots, slotInfo);
+        VerifyOrExit(IsAvailable(BaseSlotToBitIndex(slotInfo.mIndex)));
         aWindow.ExtendDuration(slotInfo.mWindow.GetDuration());
     }
 
@@ -388,7 +423,7 @@ exit:
 RadioAvailability::CompareResult RadioAvailability::Compare(const RadioAvailability &aOther) const
 {
     CompareResult result = kMatch;
-    SlotInfo      slotInfo;
+    uint8_t       bitIndex;
 
     if (!IsSpecified() || !aOther.IsSpecified())
     {
@@ -398,14 +433,14 @@ RadioAvailability::CompareResult RadioAvailability::Compare(const RadioAvailabil
 
     VerifyOrExit(mSlotDuration == aOther.mSlotDuration, result = kMismatchSlotDuration);
     VerifyOrExit(mBitLength == aOther.mBitLength, result = kMismatchPeriod);
-    VerifyOrExit(IsSlotGridAlignedWith(aOther), result = kMismatchAlignment);
+    VerifyOrExit((AbsDiff(mStartTime, aOther.mStartTime) % GetSlotDurationInUsec()) == 0, result = kMismatchAlignment);
 
-    DetermineSlot(kSlotContaining, aOther.mStartTime, mBitLength, slotInfo);
+    bitIndex = DetermineBitIndex(aOther.mStartTime);
 
     for (uint8_t i = 0; i < mBitLength; i++)
     {
-        VerifyOrExit(IsAvailable(slotInfo.GetIndexAsUint8()) == aOther.IsAvailable(i), result = kMismatchPattern);
-        slotInfo.mIndex = (slotInfo.mIndex + 1) % mBitLength;
+        VerifyOrExit(IsAvailable(bitIndex) == aOther.IsAvailable(i), result = kMismatchPattern);
+        bitIndex = (bitIndex + 1) % mBitLength;
     }
 
 exit:
@@ -414,17 +449,18 @@ exit:
 
 void RadioAvailability::RebaseStartTime(Radio::Time64 aTime)
 {
-    SlotInfo slotInfo;
+    uint8_t bitIndex;
 
     VerifyOrExit(IsSpecified());
 
-    DetermineSlot(kNextSlotAtOrAfter, aTime, mBitLength, slotInfo);
+    // `kStrideSlots` (16) is a multiple of both 1 and 2, so rebasing by an
+    // exact stride always lands on a full RAM slot boundary.
 
-    mStartTime = slotInfo.mWindow.GetStartTime();
+    bitIndex = BaseSlotToBitIndex(RebaseToStride(aTime, GetTotalBaseSlots()));
 
-    if (slotInfo.mIndex != 0)
+    if (bitIndex != 0)
     {
-        RotateBitmask(mBitmap, mBitLength, mBitLength - slotInfo.GetIndexAsUint8());
+        RotateBitmask(mBitmap, mBitLength, mBitLength - bitIndex);
     }
 
 exit:
@@ -435,7 +471,6 @@ exit:
 // ListenSchedule
 
 Error ListenSchedule::Init(Radio::Time64 aStartTime,
-                           SlotDuration  aSlotDuration,
                            uint16_t      aPeriod,
                            uint16_t      aPhase,
                            uint8_t       aMinDuration,
@@ -452,7 +487,7 @@ Error ListenSchedule::Init(Radio::Time64 aStartTime,
     VerifyOrExit(IsValueInRange<uint8_t>(aMinDuration, 1, kMaxMinDuration), error = kErrorInvalidArgs);
     VerifyOrExit(aExtendedDuration <= kMaxExtendedDuration, error = kErrorInvalidArgs);
 
-    SlotGrid::Init(aStartTime, aSlotDuration);
+    SlotGrid::Init(aStartTime);
     mPeriod           = aPeriod;
     mPhase            = aPhase % aPeriod;
     mMinDuration      = aMinDuration;
@@ -489,7 +524,8 @@ void ListenSchedule::FindNextListenWindow(Radio::Time64 aTime, TimeWindow &aWind
 
     DetermineSlot(kNextSlotAtOrAfter, aTime, mPeriod, slotInfo);
 
-    startTime = AddSafely<uint64_t>(slotInfo.mWindow.GetStartTime(), SlotsToUsec(SlotsUntilPhase(slotInfo.mIndex)));
+    startTime = AddSafely<uint64_t>(slotInfo.mWindow.GetStartTime(),
+                                    SlotsToUsec(SlotsUntilPhase(static_cast<uint16_t>(slotInfo.mIndex))));
     aWindow.Init(startTime, DetermineListenDuration());
 
 exit:
@@ -498,14 +534,9 @@ exit:
 
 void ListenSchedule::RebaseStartTime(Radio::Time64 aTime)
 {
-    SlotInfo slotInfo;
-
     VerifyOrExit(IsSpecified());
 
-    DetermineSlot(kNextSlotAtOrAfter, aTime, mPeriod, slotInfo);
-
-    mStartTime = slotInfo.mWindow.GetStartTime();
-    mPhase     = SlotsUntilPhase(slotInfo.mIndex);
+    mPhase = SlotsUntilPhase(RebaseToStride(aTime, mPeriod));
 
 exit:
     return;
