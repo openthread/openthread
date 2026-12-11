@@ -94,11 +94,33 @@ exit:
     return message;
 }
 
+Error MessagePool::Allocate(Message::Type            aType,
+                            uint16_t                 aReserveHeader,
+                            const Message::Settings &aSettings,
+                            OwnedPtr<Message>       &aMessage)
+{
+    // Free first so any held buffers return to `MessagePool` before allocating.
+    aMessage.Free();
+    aMessage.Reset(Allocate(aType, aReserveHeader, aSettings));
+
+    return (aMessage != nullptr) ? kErrorNone : kErrorNoBufs;
+}
+
 Message *MessagePool::Allocate(Message::Type aType) { return Allocate(aType, 0, Message::Settings::GetDefault()); }
+
+Error MessagePool::Allocate(Message::Type aType, OwnedPtr<Message> &aMessage)
+{
+    return Allocate(aType, 0, Message::Settings::GetDefault(), aMessage);
+}
 
 Message *MessagePool::Allocate(Message::Type aType, uint16_t aReserveHeader)
 {
     return Allocate(aType, aReserveHeader, Message::Settings::GetDefault());
+}
+
+Error MessagePool::Allocate(Message::Type aType, uint16_t aReserveHeader, OwnedPtr<Message> &aMessage)
+{
+    return Allocate(aType, aReserveHeader, Message::Settings::GetDefault(), aMessage);
 }
 
 void MessagePool::Free(Message *aMessage)
@@ -812,8 +834,8 @@ Message *Message::Clone(uint16_t aLength, uint16_t aReserveHeader) const
     Message          *result           = nullptr;
     LinkSecurityMode  linkSecurityMode = IsLinkSecurityEnabled() ? kWithLinkSecurity : kNoLinkSecurity;
 
-    clone.Reset(Get<MessagePool>().Allocate(GetType(), aReserveHeader, Settings(linkSecurityMode, GetPriority())));
-    VerifyOrExit(clone != nullptr);
+    SuccessOrExit(
+        Get<MessagePool>().Allocate(GetType(), aReserveHeader, Settings(linkSecurityMode, GetPriority()), clone));
 
     aLength = Min(aLength, GetLength());
 

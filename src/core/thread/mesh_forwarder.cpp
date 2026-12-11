@@ -1573,8 +1573,8 @@ Error MeshForwarder::FrameToMessage(RxInfo &aRxInfo, uint16_t aDatagramSize, Own
 
     SuccessOrExit(error = GetFramePriority(aRxInfo, priority));
 
-    message.Reset(Get<MessagePool>().Allocate(Message::kTypeIp6, /* aReserveHeader */ 0, Message::Settings(priority)));
-    VerifyOrExit(message != nullptr, error = kErrorNoBufs);
+    SuccessOrExit(error = Get<MessagePool>().Allocate(Message::kTypeIp6, /* aReserveHeader */ 0,
+                                                      Message::Settings(priority), message));
 
     SuccessOrExit(error = Get<Lowpan::Lowpan>().Decompress(*message, aRxInfo.mMacAddrs, frameData, aDatagramSize));
 
@@ -1676,8 +1676,7 @@ Error MeshForwarder::SendEmptyMessage(void)
                      Get<Mle::Mle>().GetParent().IsStateValidOrRestoring(),
                  error = kErrorInvalidState);
 
-    messagePtr.Reset(Get<MessagePool>().Allocate(Message::kTypeMacEmptyData));
-    VerifyOrExit(messagePtr != nullptr, error = kErrorNoBufs);
+    SuccessOrExit(error = Get<MessagePool>().Allocate(Message::kTypeMacEmptyData, messagePtr));
 
     SendMessage(messagePtr.PassOwnership());
 

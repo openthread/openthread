@@ -574,6 +574,110 @@ public:
         testFreeInstance(instance);
     }
 
+    static void TestMessagePoolOwnedPtr(void)
+    {
+        static constexpr uint16_t kReserveHeader = 16;
+
+        Instance *instance;
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+        uint16_t initialFreeBuffers;
+#endif
+
+        printf("TestMessagePoolOwnedPtr()\n");
+
+        instance = static_cast<Instance *>(testInitInstance());
+        VerifyOrQuit(instance != nullptr);
+
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+        initialFreeBuffers = instance->Get<MessagePool>().GetFreeBufferCount();
+#endif
+
+        {
+            MessagePool      &messagePool = instance->Get<MessagePool>();
+            OwnedPtr<Message> message;
+            Message::Settings settings(kNoLinkSecurity, Message::kPriorityHigh);
+
+            SuccessOrQuit(messagePool.Allocate(Message::kTypeOther, message));
+            VerifyOrQuit(message != nullptr);
+            VerifyOrQuit(message->GetType() == Message::kTypeOther);
+            VerifyOrQuit(message->GetReserved() == 0);
+            VerifyOrQuit(message->GetPriority() == Message::kPriorityNormal);
+            VerifyOrQuit(message->IsLinkSecurityEnabled());
+
+            SuccessOrQuit(messagePool.Allocate(Message::kTypeSupervision, kReserveHeader, message));
+            VerifyOrQuit(message != nullptr);
+            VerifyOrQuit(message->GetType() == Message::kTypeSupervision);
+            VerifyOrQuit(message->GetReserved() == kReserveHeader);
+            VerifyOrQuit(message->GetPriority() == Message::kPriorityNormal);
+            VerifyOrQuit(message->IsLinkSecurityEnabled());
+
+            SuccessOrQuit(messagePool.Allocate(Message::kTypeIp6, kReserveHeader, settings, message));
+            VerifyOrQuit(message != nullptr);
+            VerifyOrQuit(message->GetType() == Message::kTypeIp6);
+            VerifyOrQuit(message->GetReserved() == kReserveHeader);
+            VerifyOrQuit(message->GetPriority() == Message::kPriorityHigh);
+            VerifyOrQuit(!message->IsLinkSecurityEnabled());
+
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+            {
+                MessageQueue poolExhaustionQueue;
+
+                ExhaustMessagePool(*instance, poolExhaustionQueue);
+
+                // Re-allocating into a non-null `OwnedPtr` frees its held buffer(s) first.
+                SuccessOrQuit(messagePool.Allocate(Message::kTypeBle, kReserveHeader, message));
+                VerifyOrQuit(message != nullptr);
+                VerifyOrQuit(message->GetType() == Message::kTypeBle);
+                VerifyOrQuit(message->GetReserved() == kReserveHeader);
+                VerifyOrQuit(message->GetPriority() == Message::kPriorityNormal);
+                VerifyOrQuit(message->IsLinkSecurityEnabled());
+
+                SuccessOrQuit(messagePool.Allocate(Message::kType6lowpan, kReserveHeader, settings, message));
+                VerifyOrQuit(message != nullptr);
+                VerifyOrQuit(message->GetType() == Message::kType6lowpan);
+                VerifyOrQuit(message->GetReserved() == kReserveHeader);
+                VerifyOrQuit(message->GetPriority() == Message::kPriorityHigh);
+                VerifyOrQuit(!message->IsLinkSecurityEnabled());
+
+                SuccessOrQuit(messagePool.Allocate(Message::kTypeOther, message));
+                VerifyOrQuit(message != nullptr);
+                VerifyOrQuit(message->GetType() == Message::kTypeOther);
+                VerifyOrQuit(message->GetReserved() == 0);
+                VerifyOrQuit(message->GetPriority() == Message::kPriorityNormal);
+                VerifyOrQuit(message->IsLinkSecurityEnabled());
+                VerifyOrQuit(message->GetBufferCount() == 1);
+
+                ExhaustMessagePool(*instance, poolExhaustionQueue);
+
+                // Re-allocating into a non-null `OwnedPtr` that still exceeds free buffers fails and clears it.
+                VerifyOrQuit(messagePool.Allocate(Message::kTypeOther, Buffer::kSize, message) == kErrorNoBufs);
+                VerifyOrQuit(message == nullptr);
+                VerifyOrQuit(messagePool.GetFreeBufferCount() == 1);
+
+                ExhaustMessagePool(*instance, poolExhaustionQueue);
+
+                VerifyOrQuit(messagePool.Allocate(Message::kTypeOther, message) == kErrorNoBufs);
+                VerifyOrQuit(message == nullptr);
+
+                VerifyOrQuit(messagePool.Allocate(Message::kTypeOther, kReserveHeader, message) == kErrorNoBufs);
+                VerifyOrQuit(message == nullptr);
+
+                VerifyOrQuit(messagePool.Allocate(Message::kTypeIp6, kReserveHeader, settings, message) ==
+                             kErrorNoBufs);
+                VerifyOrQuit(message == nullptr);
+
+                poolExhaustionQueue.DequeueAndFreeAll();
+            }
+#endif // !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+        }
+
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+        VerifyOrQuit(instance->Get<MessagePool>().GetFreeBufferCount() == initialFreeBuffers);
+#endif
+
+        testFreeInstance(instance);
+    }
+
     static void TestUdpSocketOwnedPtr(void)
     {
         struct Footer
@@ -1055,6 +1159,7 @@ int main(void)
 
     ot::UnitTester::TestCloning();
     ot::UnitTester::TestMaxLength();
+    ot::UnitTester::TestMessagePoolOwnedPtr();
     ot::UnitTester::TestUdpSocketOwnedPtr();
     ot::TestAppender();
 #if OPENTHREAD_CONFIG_IP6_FRAGMENTATION_ENABLE

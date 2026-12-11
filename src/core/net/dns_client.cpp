@@ -1092,8 +1092,7 @@ Error Client::AllocateQuery(const QueryInfo &aInfo, const char *aLabel, const ch
 
     VerifyOrExit(aInfo.mConfig.GetResponseTimeout() <= TimerMilli::kMaxDelay, error = kErrorInvalidArgs);
 
-    query.Reset(Get<MessagePool>().Allocate(Message::kTypeOther));
-    VerifyOrExit(query != nullptr, error = kErrorNoBufs);
+    SuccessOrExit(error = Get<MessagePool>().Allocate(Message::kTypeOther, query));
 
     SuccessOrExit(error = query->Append(aInfo));
 

@@ -414,8 +414,7 @@ void PlatTcp::Connection::HandleReceive(const uint8_t *aBuffer, uint16_t aLength
 
     if (mRxMessage == nullptr)
     {
-        mRxMessage.Reset(Get<MessagePool>().Allocate(Message::kTypeOther));
-        VerifyOrExit(mRxMessage != nullptr, error = kErrorNoBufs);
+        SuccessOrExit(error = Get<MessagePool>().Allocate(Message::kTypeOther, mRxMessage));
     }
 
     mRxMessage->SetOffset(mRxMessage->GetLength());

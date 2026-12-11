@@ -3777,8 +3777,7 @@ void Core::TxMessage::Init(Type aType, uint16_t aMessageId)
     // The Authority and Addition section messages are allocated
     // the first time they are used.
 
-    mMsgPtr.Reset(Get<MessagePool>().Allocate(Message::kTypeOther));
-    OT_ASSERT(!mMsgPtr.IsNull());
+    SuccessOrAssert(Get<MessagePool>().Allocate(Message::kTypeOther, mMsgPtr));
 
     mExtraMsgPtr.Reset();
 
@@ -3835,8 +3834,7 @@ Message &Core::TxMessage::SelectMessageFor(Section aSection)
     {
         if (mExtraMsgPtr.IsNull())
         {
-            mExtraMsgPtr.Reset(Get<MessagePool>().Allocate(Message::kTypeOther));
-            OT_ASSERT(!mExtraMsgPtr.IsNull());
+            SuccessOrAssert(Get<MessagePool>().Allocate(Message::kTypeOther, mExtraMsgPtr));
         }
 
         message = mExtraMsgPtr.Get();

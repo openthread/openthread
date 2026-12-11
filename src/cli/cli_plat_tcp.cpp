@@ -233,8 +233,7 @@ template <> otError PlatTcp::Process<Cmd("send")>(Arg aArgs[])
     SuccessOrExit(error = aArgs[0].ParseAsUint16(length));
     VerifyOrExit(aArgs[1].IsEmpty(), error = OT_ERROR_INVALID_ARGS);
 
-    message.Reset(AsCoreType(GetInstancePtr()).Get<MessagePool>().Allocate(Message::kTypeOther));
-    VerifyOrExit(message != nullptr, error = OT_ERROR_NO_BUFS);
+    SuccessOrExit(error = AsCoreType(GetInstancePtr()).Get<MessagePool>().Allocate(Message::kTypeOther, message));
 
     for (uint16_t i = 0; i < length; i++)
     {

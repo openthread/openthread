@@ -1157,8 +1157,7 @@ Error ResourceRecord::DecompressRecordData(const Message &aMessage, uint16_t aOf
         ExitNow();
     }
 
-    aDataMsg.Reset(aMessage.Get<MessagePool>().Allocate(Message::kTypeOther));
-    VerifyOrExit(!aDataMsg.IsNull(), error = kErrorNoBufs);
+    SuccessOrExit(error = aMessage.Get<MessagePool>().Allocate(Message::kTypeOther, aDataMsg));
 
     startOffset = aOffset;
 
@@ -1214,8 +1213,7 @@ Error ResourceRecord::AppendTranslatedRecordDataTo(Message                      
         ExitNow();
     }
 
-    dataMsg.Reset(aMessage.Get<MessagePool>().Allocate(Message::kTypeOther));
-    VerifyOrExit(dataMsg != nullptr, error = kErrorNoBufs);
+    SuccessOrExit(error = aMessage.Get<MessagePool>().Allocate(Message::kTypeOther, dataMsg));
     SuccessOrExit(error = dataMsg->AppendData(aData));
 
     // Append the prefix bytes in the record data.

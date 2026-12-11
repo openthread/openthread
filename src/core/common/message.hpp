@@ -53,6 +53,7 @@
 #include "common/locator.hpp"
 #include "common/non_copyable.hpp"
 #include "common/offset_range.hpp"
+#include "common/owned_ptr.hpp"
 #include "common/pool.hpp"
 #include "common/timer.hpp"
 #include "common/type_traits.hpp"
@@ -2032,6 +2033,22 @@ public:
     Message *Allocate(Message::Type aType, uint16_t aReserveHeader, const Message::Settings &aSettings);
 
     /**
+     * Allocates a new message with specified settings.
+     *
+     * @param[in]  aType           The message type.
+     * @param[in]  aReserveHeader  The number of header bytes to reserve.
+     * @param[in]  aSettings       The message settings.
+     * @param[out] aMessage        An `OwnedPtr` to return the newly allocated message.
+     *
+     * @retval kErrorNone          Successfully allocated the message.
+     * @retval kErrorNoBufs        Insufficient available buffers to allocate the message.
+     */
+    Error Allocate(Message::Type            aType,
+                   uint16_t                 aReserveHeader,
+                   const Message::Settings &aSettings,
+                   OwnedPtr<Message>       &aMessage);
+
+    /**
      * Allocates a new message of a given type using default settings.
      *
      * @param[in]  aType           The message type.
@@ -2039,6 +2056,17 @@ public:
      * @returns A pointer to the message or `nullptr` if no message buffers are available.
      */
     Message *Allocate(Message::Type aType);
+
+    /**
+     * Allocates a new message of a given type using default settings.
+     *
+     * @param[in]  aType           The message type.
+     * @param[out] aMessage        An `OwnedPtr` to return the newly allocated message.
+     *
+     * @retval kErrorNone          Successfully allocated the message.
+     * @retval kErrorNoBufs        Insufficient available buffers to allocate the message.
+     */
+    Error Allocate(Message::Type aType, OwnedPtr<Message> &aMessage);
 
     /**
      * Allocates a new message with a given type and reserved length using default settings.
@@ -2049,6 +2077,18 @@ public:
      * @returns A pointer to the message or `nullptr` if no message buffers are available.
      */
     Message *Allocate(Message::Type aType, uint16_t aReserveHeader);
+
+    /**
+     * Allocates a new message with a given type and reserved length using default settings.
+     *
+     * @param[in]  aType           The message type.
+     * @param[in]  aReserveHeader  The number of header bytes to reserve.
+     * @param[out] aMessage        An `OwnedPtr` to return the newly allocated message.
+     *
+     * @retval kErrorNone          Successfully allocated the message.
+     * @retval kErrorNoBufs        Insufficient available buffers to allocate the message.
+     */
+    Error Allocate(Message::Type aType, uint16_t aReserveHeader, OwnedPtr<Message> &aMessage);
 
     /**
      * Is used to free a message and return all message buffers to the buffer pool.

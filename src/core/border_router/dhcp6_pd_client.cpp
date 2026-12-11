@@ -246,8 +246,7 @@ void Dhcp6PdClient::SendMessage(void)
 
     mTimer.Start(kRetxDelayOnFailedTx);
 
-    message.Reset(Get<MessagePool>().Allocate(Message::kTypeOther));
-    VerifyOrExit(message != nullptr);
+    SuccessOrExit(Get<MessagePool>().Allocate(Message::kTypeOther, message));
 
     header.SetMsgType(msgType);
     header.SetTransactionId(mRetxTracker.GetTransactionId());

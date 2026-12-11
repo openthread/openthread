@@ -67,8 +67,7 @@ void ChildSupervisor::SendMessage(Child &aChild)
 
     VerifyOrExit(aChild.GetIndirectMessageCount() == 0);
 
-    messagePtr.Reset(Get<MessagePool>().Allocate(Message::kTypeSupervision, sizeof(uint8_t)));
-    VerifyOrExit(messagePtr != nullptr);
+    SuccessOrExit(Get<MessagePool>().Allocate(Message::kTypeSupervision, sizeof(uint8_t), messagePtr));
 
     // Supervision message is an empty payload 15.4 data frame.
     // The child index is stored here in the message content to allow
