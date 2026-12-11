@@ -237,24 +237,6 @@ private:
 
 //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 
-/**
- * Defines the slot durations for a time-slot grid (`otRadioAvailabilitySlotDuration`).
- */
-enum SlotDuration : uint8_t
-{
-    kSlotDuration625Usec  = OT_RADIO_AVAILABILITY_SLOT_DURATION_625_US,  ///< 625 microseconds.
-    kSlotDuration1250Usec = OT_RADIO_AVAILABILITY_SLOT_DURATION_1250_US, ///< 1250 microseconds (1.25 msec).
-};
-
-/**
- * Converts a `SlotDuration` enumerator to its duration in microseconds.
- *
- * @param[in] aSlotDuration  The slot duration enumerator.
- *
- * @returns The slot duration in microseconds.
- */
-uint32_t SlotDurationToUsec(SlotDuration aSlotDuration);
-
 class RadioAvailability;
 
 /**
@@ -322,11 +304,13 @@ private:
 };
 
 /**
- * Represents a time-slot grid defined by a start (anchor) time and a `SlotDuration`.
+ * Represents a time-slot grid defined by a start (anchor) time with a fixed 625-microsecond base slot duration.
  */
 class SlotGrid
 {
 public:
+    static constexpr uint32_t kSlotDuration = 625; ///< Base slot duration in microseconds.
+
     /**
      * Gets the start (anchor) time of the slot grid.
      *
@@ -335,34 +319,23 @@ public:
     Radio::Time64 GetStartTime(void) const { return mStartTime; }
 
     /**
-     * Gets the slot duration of the slot grid.
+     * Converts a number of base slots to duration in microseconds.
      *
-     * @returns The slot duration enumerator.
-     */
-    SlotDuration GetSlotDuration(void) const { return mSlotDuration; }
-
-    /**
-     * Gets the slot duration in microseconds.
-     *
-     * @returns The slot duration in microseconds.
-     */
-    uint32_t GetSlotDurationInUsec(void) const { return SlotDurationToUsec(mSlotDuration); }
-
-    /**
-     * Converts a number of slots to duration in microseconds using this grid's slot duration.
-     *
-     * @param[in] aNumSlots  The number of slots.
+     * @param[in] aNumSlots  The number of base slots.
      *
      * @returns The duration in microseconds.
      */
-    uint32_t SlotsToUsec(uint16_t aNumSlots) const;
+    static constexpr uint32_t SlotsToUsec(uint16_t aNumSlots)
+    {
+        return static_cast<uint32_t>(aNumSlots) * kSlotDuration;
+    }
 
     /**
      * Adjusts the slot grid's start time to synchronize with a given slot boundary enforcing a maximum allowed drift.
      *
-     * Finds the closest slot boundary on this grid to @p aSlotBoundary. If the absolute difference (drift) is within
-     * @p aMaxDrift, shifts `mStartTime` by the signed drift so the grid aligns with @p aSlotBoundary while preserving
-     * slot indices. If an error is returned, `mStartTime` remains unchanged.
+     * Finds the closest base slot boundary on this grid to @p aSlotBoundary. If the absolute difference (drift) is
+     * within @p aMaxDrift, shifts `mStartTime` by the signed drift so the grid aligns with @p aSlotBoundary while
+     * preserving slot indices. If an error is returned, `mStartTime` remains unchanged.
      *
      * @param[in] aSlotBoundary  The target slot boundary time in microseconds.
      * @param[in] aMaxDrift      The maximum allowed drift in microseconds.
@@ -375,13 +348,12 @@ public:
     /**
      * Indicates whether this slot grid is aligned with another `SlotGrid`.
      *
-     * Two slot grids are aligned if they have the same `SlotDuration` and the difference between their start times
-     * is an exact multiple of the slot duration.
+     * Two slot grids are aligned if the difference between their start times is an exact multiple of `kSlotDuration`.
      *
      * @param[in] aOther  The other `SlotGrid` to check alignment against.
      *
-     * @retval TRUE   If the two slot grids have the same slot duration and aligned slot boundaries.
-     * @retval FALSE  If the two slot grids have different slot durations or unaligned slot boundaries.
+     * @retval TRUE   If the two slot grids have aligned slot boundaries.
+     * @retval FALSE  If the two slot grids do not have aligned slot boundaries.
      */
     bool IsSlotGridAlignedWith(const SlotGrid &aOther) const;
 
@@ -394,36 +366,19 @@ protected:
 
     struct SlotInfo
     {
-        uint8_t GetIndexAsUint8(void) const { return static_cast<uint8_t>(mIndex); }
-
         uint16_t   mIndex;
         TimeWindow mWindow;
     };
 
     SlotGrid(void) = default;
 
-    void Init(Radio::Time64 aStartTime, SlotDuration aSlotDuration)
-    {
-        mStartTime    = aStartTime;
-        mSlotDuration = aSlotDuration;
-    }
+    void Init(Radio::Time64 aStartTime) { mStartTime = aStartTime; }
 
     void DetermineSlot(SlotMode aMode, Radio::Time64 aTime, uint16_t aPeriod, SlotInfo &aSlotInfo) const;
     void AdvanceToNextSlot(uint16_t aPeriod, SlotInfo &aSlotInfo) const;
 
     Radio::Time64 mStartTime;
-    SlotDuration  mSlotDuration;
 };
-
-/**
- * Indicates whether a raw slot duration value corresponds to a valid `SlotDuration` enumerator.
- *
- * @param[in] aRawSlotDuration  The raw slot duration value to check.
- *
- * @retval TRUE   If @p aRawSlotDuration is a valid `SlotDuration`.
- * @retval FALSE  If @p aRawSlotDuration is not a valid `SlotDuration`.
- */
-bool IsSlotDurationValid(uint32_t aRawSlotDuration);
 
 /**
  * Represents a periodic radio availability schedule bitmap.
@@ -438,6 +393,34 @@ public:
     static constexpr uint8_t kMaxBitmapSize = OT_RADIO_AVAILABILITY_MAX_BITMAP_SIZE; ///< Max bitmap size in bytes.
 
     static constexpr uint8_t kMaxBitmapLength = kMaxBitmapSize * kBitsPerByte; ///< Max bitmap length in bits.
+
+    /**
+     * Defines the slot durations for a `RadioAvailability` schedule (`otRadioAvailabilitySlotDuration`).
+     */
+    enum SlotDuration : uint8_t
+    {
+        kSlotDuration625Usec  = OT_RADIO_AVAILABILITY_SLOT_DURATION_625_US,  ///< 625 microseconds (1 base slot).
+        kSlotDuration1250Usec = OT_RADIO_AVAILABILITY_SLOT_DURATION_1250_US, ///< 1250 microseconds (2 base slots).
+    };
+
+    /**
+     * Converts a `SlotDuration` enumerator to its duration in microseconds.
+     *
+     * @param[in] aSlotDuration  The slot duration enumerator.
+     *
+     * @returns The slot duration in microseconds.
+     */
+    static uint32_t SlotDurationToUsec(SlotDuration aSlotDuration);
+
+    /**
+     * Indicates whether a raw slot duration value corresponds to a valid `SlotDuration` enumerator.
+     *
+     * @param[in] aRawSlotDuration  The raw slot duration value to check.
+     *
+     * @retval TRUE   If @p aRawSlotDuration is a valid `SlotDuration`.
+     * @retval FALSE  If @p aRawSlotDuration is not a valid `SlotDuration`.
+     */
+    static bool IsSlotDurationValid(uint32_t aRawSlotDuration);
 
     /**
      * Represents the outcome of comparing two `RadioAvailability` schedules (see `Compare()`).
@@ -460,7 +443,12 @@ public:
     /**
      * Initializes the `RadioAvailability` schedule.
      *
-     * If an error is returned, the existing `RadioAvailability` remains unchanged.
+     * If @p aBitLength is `0`, all other parameters are ignored and the schedule is cleared (indicating always
+     * available). Otherwise, @p aSlotDuration must be valid and the total schedule duration
+     * (`aBitLength * SlotDurationToUsec(aSlotDuration)`) must not exceed `kMaxDuration`.
+     *
+     * All parameters are validated before modifying the object, so if an error is returned, the existing
+     * `RadioAvailability` remains unchanged.
      *
      * @param[in] aStartTime     The start time of the schedule.
      * @param[in] aSlotDuration  The duration of each slot.
@@ -468,7 +456,7 @@ public:
      * @param[in] aBitmap        A pointer to the MSB-first availability bitmap.
      *
      * @retval kErrorNone         Successfully initialized the schedule.
-     * @retval kErrorInvalidArgs  @p aBitLength exceeds `kMaxBitmapLength`.
+     * @retval kErrorInvalidArgs  @p aSlotDuration is invalid or the schedule duration exceeds `kMaxDuration`.
      */
     Error Init(Radio::Time64 aStartTime, SlotDuration aSlotDuration, uint8_t aBitLength, const uint8_t *aBitmap);
 
@@ -481,6 +469,20 @@ public:
      * @retval FALSE  If no schedule is specified (always available).
      */
     bool IsSpecified(void) const { return mBitLength != 0; }
+
+    /**
+     * Gets the slot duration of the `RadioAvailability` schedule.
+     *
+     * @returns The slot duration enumerator.
+     */
+    SlotDuration GetSlotDuration(void) const { return static_cast<SlotDuration>(mSlotDuration); }
+
+    /**
+     * Gets the slot duration of the `RadioAvailability` schedule in microseconds.
+     *
+     * @returns The slot duration in microseconds.
+     */
+    uint32_t GetSlotDurationInUsec(void) const { return SlotDurationToUsec(GetSlotDuration()); }
 
     /**
      * Gets the length of the bitmap in bits (number of slots in the periodic schedule).
@@ -554,11 +556,20 @@ public:
     void RebaseStartTime(Radio::Time64 aTime);
 
 private:
+    static_assert(kMaxBitmapLength <= 127, "kMaxBitmapLength must fit in 7-bit mBitLength");
+    static_assert((kSlotDuration625Usec <= 1) && (kSlotDuration1250Usec <= 1),
+                  "SlotDuration values must fit in 1-bit mSlotDuration");
+
     static bool GetBit(uint8_t aBitIndex, const uint8_t (&aBitmap)[kMaxBitmapSize]);
 
-    bool IsAvailable(uint8_t aBitIndex) const { return GetBit(aBitIndex, mBitmap); }
+    uint8_t  GetSlotFactor(void) const { return (mSlotDuration == kSlotDuration1250Usec) ? 2 : 1; }
+    uint16_t GetTotalBaseSlots(void) const { return static_cast<uint16_t>(mBitLength) * GetSlotFactor(); }
+    uint8_t  BaseSlotToBitIndex(uint16_t aBaseSlotIndex) const;
+    uint8_t  DetermineBitIndex(Radio::Time64 aTime) const;
+    bool     IsAvailable(uint8_t aBitIndex) const { return GetBit(aBitIndex, mBitmap); }
 
-    uint8_t mBitLength;
+    uint8_t mBitLength : 7;
+    uint8_t mSlotDuration : 1;
     uint8_t mBitmap[kMaxBitmapSize];
 };
 
@@ -568,8 +579,8 @@ private:
 class ListenSchedule : public SlotGrid, public Clearable<ListenSchedule>
 {
 public:
-    static constexpr uint8_t kMaxMinDuration      = 16; ///< Max minimum duration in units of slot duration (`1..16`).
-    static constexpr uint8_t kMaxExtendedDuration = 15; ///< Max extended duration in units of slot duration (`0..15`).
+    static constexpr uint8_t kMaxMinDuration      = 16; ///< Max minimum duration in base slots (`1..16`).
+    static constexpr uint8_t kMaxExtendedDuration = 15; ///< Max extended duration in base slots (`0..15`).
 
     /**
      * Initializes the `ListenSchedule` as cleared (not specified / continuous rx-on-when-idle).
@@ -583,18 +594,16 @@ public:
      * rx-on-when-idle mode). If an error is returned, the existing `ListenSchedule` remains unchanged.
      *
      * @param[in] aStartTime         The start (anchor) time of the schedule.
-     * @param[in] aSlotDuration      The duration of each slot.
-     * @param[in] aPeriod            The schedule period in units of @p aSlotDuration (`0` for rx-on-when-idle).
-     * @param[in] aPhase             The phase in units of @p aSlotDuration (reduced modulo @p aPeriod).
-     * @param[in] aMinDuration       The minimum listen duration in units of @p aSlotDuration (`1..kMaxMinDuration`).
-     * @param[in] aExtendedDuration  The extended listen duration in units of @p aSlotDuration
+     * @param[in] aPeriod            The schedule period in units of `kSlotDuration` (`0` for rx-on-when-idle).
+     * @param[in] aPhase             The phase in units of `kSlotDuration` (reduced modulo @p aPeriod).
+     * @param[in] aMinDuration       The minimum listen duration in units of `kSlotDuration` (`1..kMaxMinDuration`).
+     * @param[in] aExtendedDuration  The extended listen duration in units of `kSlotDuration`
      *                               (`0..kMaxExtendedDuration`).
      *
      * @retval kErrorNone         Successfully initialized the schedule.
      * @retval kErrorInvalidArgs  One or more parameters are out of valid range.
      */
     Error Init(Radio::Time64 aStartTime,
-               SlotDuration  aSlotDuration,
                uint16_t      aPeriod,
                uint16_t      aPhase,
                uint8_t       aMinDuration,
@@ -611,31 +620,31 @@ public:
     bool IsSpecified(void) const { return mPeriod != 0; }
 
     /**
-     * Gets the schedule period in units of the slot duration (`GetSlotDuration()`).
+     * Gets the schedule period in units of `kSlotDuration`.
      *
-     * @returns The period in units of the slot duration (`0` if not specified).
+     * @returns The period in units of `kSlotDuration` (`0` if not specified).
      */
     uint16_t GetPeriod(void) const { return mPeriod; }
 
     /**
-     * Gets the schedule phase in units of the slot duration (`GetSlotDuration()`), specifying the offset from
-     * `GetStartTime()` to the start of the active RX window.
+     * Gets the schedule phase in units of `kSlotDuration`, specifying the offset from `GetStartTime()` to the start
+     * of the active RX window.
      *
-     * @returns The phase in units of the slot duration.
+     * @returns The phase in units of `kSlotDuration`.
      */
     uint16_t GetPhase(void) const { return mPhase; }
 
     /**
-     * Gets the minimum listen window duration in units of the slot duration (`GetSlotDuration()`).
+     * Gets the minimum listen window duration in units of `kSlotDuration`.
      *
-     * @returns The minimum listen window duration in units of the slot duration (`1..16`, or `0` if not specified).
+     * @returns The minimum listen window duration in units of `kSlotDuration` (`1..16`, or `0` if not specified).
      */
     uint8_t GetMinDuration(void) const { return mMinDuration; }
 
     /**
-     * Gets the extended listen window duration in units of the slot duration (`GetSlotDuration()`).
+     * Gets the extended listen window duration in units of `kSlotDuration`.
      *
-     * @returns The extended listen window duration in units of the slot duration (`0..15`, where `0` indicates
+     * @returns The extended listen window duration in units of `kSlotDuration` (`0..15`, where `0` indicates
      *          unconstrained).
      */
     uint8_t GetExtendedDuration(void) const { return mExtendedDuration; }
@@ -686,7 +695,7 @@ private:
 
 DefineCoreType(otThreadDirectKeyId, ThreadDirect::KeyId);
 DefineCoreType(otThreadDirectKey, ThreadDirect::Key);
-DefineMapEnum(otRadioAvailabilitySlotDuration, ThreadDirect::SlotDuration);
+DefineMapEnum(otRadioAvailabilitySlotDuration, ThreadDirect::RadioAvailability::SlotDuration);
 
 } // namespace ot
 

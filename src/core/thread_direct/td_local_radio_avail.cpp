@@ -47,13 +47,10 @@ bool LocalRadioAvailability::IsPreferred(uint8_t aBitIndex) const
 
 bool LocalRadioAvailability::IsPreferredAt(Radio::Time64 aTime) const
 {
-    bool                        isPreferred = true;
-    RadioAvailability::SlotInfo slotInfo;
+    bool isPreferred = true;
 
     VerifyOrExit(mAvailability.IsSpecified());
-
-    mAvailability.DetermineSlot(RadioAvailability::kSlotContaining, aTime, mAvailability.GetBitLength(), slotInfo);
-    isPreferred = IsPreferred(slotInfo.GetIndexAsUint8());
+    isPreferred = IsPreferred(mAvailability.DetermineBitIndex(aTime));
 
 exit:
     return isPreferred;
@@ -70,10 +67,7 @@ void LocalRadioAvailability::Update(void)
         ExitNow();
     }
 
-    VerifyOrExit(IsSlotDurationValid(radioAvail.mSlotDuration));
-    VerifyOrExit(static_cast<uint32_t>(radioAvail.mNumSlots) * SlotDurationToUsec(MapEnum(radioAvail.mSlotDuration)) <=
-                 RadioAvailability::kMaxDuration);
-
+    VerifyOrExit(RadioAvailability::IsSlotDurationValid(radioAvail.mSlotDuration));
     SuccessOrExit(mAvailability.Init(radioAvail.mStartTime, MapEnum(radioAvail.mSlotDuration), radioAvail.mNumSlots,
                                      radioAvail.mAvailableSlots));
 
