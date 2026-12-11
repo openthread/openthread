@@ -64,10 +64,11 @@ add_executable(ot-extcap-test-interfaces
 
 # CMAKE_CXX_STANDARD and OT_CFLAGS are scoped to the OpenThread sub-project directory, so apply them explicitly.
 get_directory_property(OT_CFLAGS DIRECTORY "${OPENTHREAD_DIR}" DEFINITION OT_CFLAGS)
+get_directory_property(OT_CXX_STANDARD DIRECTORY "${OPENTHREAD_DIR}" DEFINITION CMAKE_CXX_STANDARD)
 
 foreach(target ot-extcap ot-extcap-test-interfaces)
     set_target_properties(${target} PROPERTIES
-        CXX_STANDARD 11
+        CXX_STANDARD ${OT_CXX_STANDARD}
         CXX_STANDARD_REQUIRED ON
         CXX_EXTENSIONS OFF
     )

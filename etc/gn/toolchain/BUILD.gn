@@ -33,6 +33,11 @@ toolchain("toolchain") {
     "-Wundef",
     "-Wformat-nonliteral",
   ]
+  cxx_flags = [
+    "-std=c++17",
+    "-fno-exceptions",
+    "-fno-rtti",
+  ]
   if (use_clang) {
     cc = "clang"
     cxx = "clang++"
@@ -41,6 +46,7 @@ toolchain("toolchain") {
     cxx = "g++"
   }
   cflags = string_join(" ", diagnostic_cflags)
+  cflags_cc = string_join(" ", cxx_flags)
 
   tool("cc") {
     depfile = "{{output}}.d"
@@ -53,7 +59,7 @@ toolchain("toolchain") {
   }
   tool("cxx") {
     depfile = "{{output}}.d"
-    command = "$cxx -MMD -MF $depfile {{defines}} {{include_dirs}} $cflags {{cflags}} {{cflags_cc}} -c {{source}} -o {{output}}"
+    command = "$cxx -MMD -MF $depfile {{defines}} {{include_dirs}} $cflags $cflags_cc {{cflags}} {{cflags_cc}} -c {{source}} -o {{output}}"
     depsformat = "gcc"
     description = "CXX {{output}}"
     outputs = [
