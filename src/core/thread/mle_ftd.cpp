@@ -453,6 +453,10 @@ void Mle::SetStateRouterOrLeader(DeviceRole aRole, uint16_t aRloc16, LeaderStart
         IgnoreError(Get<MeshCoP::PendingDatasetManager>().Restore());
     }
 
+#if OPENTHREAD_CONFIG_MESH_MONITOR_SERVER_ENABLE
+    Get<MeshMonitor::Server>().HandleRoleChange();
+#endif
+
     SetRloc16(aRloc16);
 
     SetRole(aRole);
@@ -1129,13 +1133,13 @@ void Mle::HandleLinkAcceptVariant(RxInfo &aRxInfo, MessageType aMessageType)
 
     if (neighborState != Neighbor::kStateValid)
     {
-    InitNeighbor(*router, aRxInfo);
-    router->SetRloc16(sourceAddress);
-    router->GetLinkFrameCounters().SetAll(linkFrameCounter);
-    router->SetLinkAckFrameCounter(linkFrameCounter);
-    router->SetMleFrameCounter(mleFrameCounter);
-    router->SetDeviceMode(DeviceMode(DeviceMode::kModeFullThreadDevice | DeviceMode::kModeRxOnWhenIdle |
-                                     DeviceMode::kModeFullNetworkData));
+        InitNeighbor(*router, aRxInfo);
+        router->SetRloc16(sourceAddress);
+        router->GetLinkFrameCounters().SetAll(linkFrameCounter);
+        router->SetLinkAckFrameCounter(linkFrameCounter);
+        router->SetMleFrameCounter(mleFrameCounter);
+        router->SetDeviceMode(DeviceMode(DeviceMode::kModeFullThreadDevice | DeviceMode::kModeRxOnWhenIdle |
+                                         DeviceMode::kModeFullNetworkData));
         router->SetKeySequence(aRxInfo.mKeySequence);
         router->SetState(Neighbor::kStateValid);
     }
@@ -1153,10 +1157,6 @@ void Mle::HandleLinkAcceptVariant(RxInfo &aRxInfo, MessageType aMessageType)
     {
         mNeighborTable.Signal(NeighborTable::kRouterAdded, *router);
     }
-
-#if OPENTHREAD_CONFIG_MESH_MONITOR_SERVER_ENABLE
-    Get<MeshMonitor::Server>().HandleRouterAdded(*router);
-#endif
 
     mDelayedSender.RemoveScheduledLinkRequest(*router);
 
@@ -3541,10 +3541,6 @@ void Mle::HandleAddressSolicitResponse(Coap::Msg *aMsg, Error aResult)
     VerifyOrExit(routerIdMask.IsValid());
     VerifyOrExit(routerIdMask.IsAllocated(GetLeaderId()));
     VerifyOrExit(routerIdMask.IsAllocated(routerId));
-
-#if OPENTHREAD_CONFIG_MESH_MONITOR_SERVER_ENABLE
-    Get<MeshMonitor::Server>().HandleDetach();
-#endif
 
     SetAlternateRloc16(GetRloc16());
 

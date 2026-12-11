@@ -507,10 +507,6 @@ Error Mle::BecomeDetached(AttachMode aMode)
 
     VerifyOrExit(!IsDisabled(), error = kErrorInvalidState);
 
-#if OPENTHREAD_CONFIG_MESH_MONITOR_SERVER_ENABLE
-    Get<MeshMonitor::Server>().HandleDetach();
-#endif
-
     if (IsDetached() && mAttacher.WillStartAttachSoon())
     {
         // Already detached and waiting to start an attach attempt, so
@@ -582,6 +578,11 @@ void Mle::SetStateDetached(void)
 #endif
 
     SetRole(kRoleDetached);
+
+#if OPENTHREAD_CONFIG_MESH_MONITOR_SERVER_ENABLE
+    Get<MeshMonitor::Server>().HandleRoleChange();
+#endif
+
 #if OPENTHREAD_CONFIG_MLR_ENABLE || (OPENTHREAD_FTD && OPENTHREAD_CONFIG_TMF_PROXY_MLR_ENABLE)
     Get<Mlr::Manager>().UpdateState();
 #endif

@@ -357,6 +357,10 @@ void NeighborTable::Signal(Event aEvent, const Neighbor &aNeighbor)
     Get<Utils::Otns>().EmitNeighborChange(aEvent, aNeighbor);
 #endif
 
+#if OPENTHREAD_CONFIG_MESH_MONITOR_SERVER_ENABLE && OPENTHREAD_FTD
+    Get<MeshMonitor::Server>().HandleNeighborTableEvent(aEvent, aNeighbor);
+#endif
+
     switch (aEvent)
     {
     case kChildAdded:

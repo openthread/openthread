@@ -50,18 +50,9 @@ constexpr TlvSet Server::kExtDelayTlvMask(Tlv::kLastHeard,
                                           Tlv::kMleCounters,
                                           Tlv::kLinkMarginOut);
 
+#if OPENTHREAD_FTD
 constexpr TlvSet Server::kStaticNeighborTlvMask(Tlv::kExtAddress, Tlv::kConnectionTime, Tlv::kThreadVersion);
 
-constexpr TlvSet Server::kChildAttachSkipTlvMask(Tlv::kThreadStackVersion,
-                                                 Tlv::kVendorName,
-                                                 Tlv::kVendorModel,
-                                                 Tlv::kVendorSwVersion,
-                                                 Tlv::kVendorAppUrl,
-                                                 Tlv::kEui64,
-                                                 Tlv::kMacCounters,
-                                                 Tlv::kMleCounters);
-
-#if OPENTHREAD_FTD
 void Server::ChildInfo::MarkHostProvidedTlvsChanged(TlvSet aTlvs)
 {
     if (mIsFtd)
@@ -80,6 +71,7 @@ void Server::ChildInfo::CommitCacheUpdate(void)
     mDiagCacheLocked = false;
 
     mAttachStateDirty = false;
+    mLegacyDirty      = false;
 
     mDirtySet.Clear();
     mCache.Free();
@@ -146,6 +138,29 @@ void Server::ChildInfo::ClearCache(void)
     mCacheBuffers = 0;
 }
 
+void Server::ChildInfo::MarkDiagLegacy(void)
+{
+    OT_ASSERT(!mDiagCacheLocked);
+
+    // Drop all child-provided diagnostic data, it can not be retrieved from a
+    // legacy child.
+    if (mIsFtd)
+    {
+        mDirtySet.ClearAll(mDirtySet.GetProvidedByFtdChild());
+    }
+    else
+    {
+        mDirtySet.ClearAll(mDirtySet.GetProvidedByMtdChild());
+    }
+
+    mLostSet.Clear();
+    mCache.Free();
+    mCacheBuffers = 0;
+
+    mState       = kDiagServerLegacy;
+    mLegacyDirty = true;
+}
+
 Error Server::ChildInfo::RemoveCachedTlv(uint8_t aType)
 {
     Error    error  = kErrorNone;
@@ -178,7 +193,15 @@ Error Server::ChildInfo::RemoveCachedTlv(uint8_t aType)
 
         if (tlv.GetType() == aType)
         {
-            mCache->RemoveHeader(offset, static_cast<uint16_t>(tlvSize));
+            uint16_t tailOffset = offset + static_cast<uint16_t>(tlvSize);
+            uint16_t tailLength = mCache->GetLength() - tailOffset;
+
+            if (tailLength > 0)
+            {
+                mCache->WriteBytesFromMessage(offset, *mCache, tailOffset, tailLength);
+            }
+
+            mCache->RemoveFooter(static_cast<uint16_t>(tlvSize));
             break;
         }
 
@@ -308,10 +331,11 @@ Server::Server(Instance &aInstance)
     , mSendChildBaseline(false)
     , mSendNeighborBaseline(false)
     , mUpdatePending(false)
+    , mChildBatchPending(false)
+    , mNeighborBatchPending(false)
     , mChildResumeIndex(0)
     , mNeighborResumeIndex(0)
     , mClientRloc(Mle::kInvalidRloc16)
-    , mUpdateRetryCount(0)
     , mCacheSyncEvictions(0)
     , mCachePollEvictions(0)
     , mCacheErrors(0)
@@ -333,6 +357,8 @@ Server::Server(Instance &aInstance)
     mNeighborEnabled.Clear();
 
     mClientRegistered = false;
+
+    mRemovedChildIds.Clear();
 #endif // OPENTHREAD_FTD
 }
 
@@ -409,6 +435,10 @@ exit:
 
 void Server::HandleChildAdded(Child &aChild)
 {
+    // Ensure no stale transaction from a previous child using
+    // this child-table entry can act on the new child.
+    AbortChildTransactions(aChild);
+
     aChild.ClearCache();
     aChild.SetChildIsFtd(aChild.IsFullThreadDevice());
     aChild.SetDiagServerState(Child::kDiagServerStopped);
@@ -419,24 +449,9 @@ void Server::HandleChildAdded(Child &aChild)
 
     if (!mChildEnabled.IsEmpty())
     {
-        TlvSet set;
-
-        if (aChild.IsFullThreadDevice())
-        {
-            set = mChildEnabled.GetProvidedByFtdChild();
-        }
-        else
-        {
-            set = mChildEnabled.GetProvidedByMtdChild();
-        }
-
-        set.ClearAll(static_cast<const TlvSet &>(kChildAttachSkipTlvMask));
-
-        if (!set.IsEmpty())
-        {
-            IgnoreError(SendEndDeviceRequestStart(aChild, set, true));
-        }
-
+        // Start the child server with the full set of requested child-provided
+        // TLVs and query them.
+        SyncChildDiagState(aChild, /* aQuery */ true);
         ScheduleUpdateTimer(kUpdateBaseDelay);
     }
 
@@ -446,12 +461,18 @@ exit:
 
 void Server::HandleChildRemoved(Child &aChild)
 {
+    // Abort any in-flight requests whose callback context is this child-table
+    // entry, so a late response/timeout cannot act on the removed child or on a
+    // new child reusing the entry.
+    AbortChildTransactions(aChild);
+
     aChild.ClearCache();
+    aChild.ClearAttachStateDirty();
     aChild.SetDiagServerState(Child::kDiagServerStopped);
 
     VerifyOrExit(mActive);
 
-    aChild.SetAttachStateDirty();
+    mRemovedChildIds.Add(Mle::ChildIdFromRloc16(aChild.GetRloc16()));
 
     if (!mChildEnabled.IsEmpty())
     {
@@ -462,26 +483,19 @@ exit:
     return;
 }
 
-void Server::HandleRouterAdded(Router &aRouter)
+void Server::AbortChildTransactions(Child &aChild)
 {
-    VerifyOrExit(mActive);
-
-    mRouterStateMask |= (1ULL << aRouter.GetRouterId());
-
-    if (!mNeighborEnabled.IsEmpty())
-    {
-        ScheduleUpdateTimer(kUpdateBaseDelay);
-    }
-
-exit:
-    return;
+    IgnoreError(Get<Tmf::Agent>().AbortTransaction(HandleEndDeviceRequestAck, &aChild));
+    IgnoreError(Get<Tmf::Agent>().AbortTransaction(HandleEndDeviceRecoveryAck, &aChild));
+    aChild.SetLostDiagQueryPending(false);
 }
 
-void Server::HandleRouterRemoved(Router &aRouter)
+void Server::HandleNeighborTableEvent(NeighborTable::Event aEvent, const Neighbor &aNeighbor)
 {
     VerifyOrExit(mActive);
+    VerifyOrExit(aEvent == NeighborTable::kRouterAdded || aEvent == NeighborTable::kRouterRemoved);
 
-    mRouterStateMask |= (1ULL << aRouter.GetRouterId());
+    mRouterStateMask |= (1ULL << aNeighbor.GetRouterId());
 
     if (!mNeighborEnabled.IsEmpty())
     {
@@ -519,6 +533,8 @@ Error Server::EvictCache(bool aOnlyRxOn)
                     // very large
                     continue;
                 }
+#else
+                continue;
 #endif // OPENTHREAD_CONFIG_MAC_CSL_TRANSMITTER_ENABLE
             }
 
@@ -614,7 +630,12 @@ template <> void Server::HandleTmf<kUriMeshMonEndDeviceRequest>(Coap::Msg &aMsg)
         break;
     }
 
-    if (header.GetQuery() || changed)
+    if (header.GetQuery())
+    {
+        set.FilterChildSupportedTlv();
+        SuccessOrExit(error = AppendHostTlvs(*response, set));
+    }
+    else if (changed)
     {
         SuccessOrExit(error = AppendHostTlvs(*response, mSelfEnabled));
     }
@@ -637,7 +658,7 @@ template <> void Server::HandleTmf<kUriMeshMonEndDeviceUpdate>(Coap::Msg &aMsg)
     VerifyOrExit(child != nullptr);
     VerifyOrExit(aMsg.IsPostRequest());
 
-    LogInfo("Received %s from %s", UriToString<kUriMeshMonEndDeviceRequest>(),
+    LogInfo("Received %s from %s", UriToString<kUriMeshMonEndDeviceUpdate>(),
             aMsg.mMessageInfo.GetPeerAddr().ToString().AsCString());
 
     IgnoreError(Get<Tmf::Agent>().SendAckResponse(aMsg));
@@ -672,18 +693,22 @@ exit:
 
 template <> void Server::HandleTmf<kUriMeshMonServerRequest>(Coap::Msg &aMsg)
 {
+    Error          error = kErrorNone;
     RequestHeader  header;
     RequestContext context;
     uint16_t       offset;
     uint16_t       setOffset;
+    uint32_t       contextEnd;
     TlvSet         set;
 
-    TlvSet hostSet;
-    TlvSet childSet;
-    TlvSet neighborSet;
+    TlvSet   hostSet;
+    TlvSet   childSet;
+    TlvSet   neighborSet;
+    uint16_t peerRloc;
+    bool     isMulticast;
+    uint32_t responseDelay = 0;
 
     VerifyOrExit(aMsg.IsPostRequest());
-    SuccessOrExit(aMsg.mMessage.Read(aMsg.mMessage.GetOffset(), header));
 
     LogInfo("Received %s from %s", UriToString<kUriMeshMonServerRequest>(),
             aMsg.mMessageInfo.GetPeerAddr().ToString().AsCString());
@@ -691,12 +716,21 @@ template <> void Server::HandleTmf<kUriMeshMonServerRequest>(Coap::Msg &aMsg)
     VerifyOrExit(Get<Mle::Mle>().IsRouterOrLeader());
     VerifyOrExit(aMsg.mMessageInfo.GetPeerAddr().GetIid().IsRoutingLocator());
 
-    if (header.GetRegistration() && (mClientRloc != Mle::kInvalidRloc16) &&
-        (aMsg.mMessageInfo.GetPeerAddr().GetIid().GetLocator() != mClientRloc))
+    peerRloc    = aMsg.mMessageInfo.GetPeerAddr().GetIid().GetLocator();
+    isMulticast = aMsg.mMessageInfo.GetSockAddr().IsMulticast();
+
+    SuccessOrExit(error = aMsg.mMessage.Read(aMsg.mMessage.GetOffset(), header));
+
+    if (header.GetRegistration() && (mClientRloc != Mle::kInvalidRloc16) && (peerRloc != mClientRloc))
     {
-        LogInfo("Rejecting registration from %04x, client %04x already registered",
-                aMsg.mMessageInfo.GetPeerAddr().GetIid().GetLocator(), mClientRloc);
-        IgnoreError(Get<Tmf::Agent>().SendAckResponse(aMsg, Coap::kCodeTooManyRequests));
+        LogInfo("Rejecting registration from %04x, client %04x already registered", peerRloc, mClientRloc);
+
+        // Error responses to multicast requests are suppressed
+        if (!isMulticast)
+        {
+            IgnoreError(Get<Tmf::Agent>().SendAckResponse(aMsg, Coap::kCodeTooManyRequests));
+        }
+
         ExitNow();
     }
 
@@ -707,10 +741,15 @@ template <> void Server::HandleTmf<kUriMeshMonServerRequest>(Coap::Msg &aMsg)
     offset = aMsg.mMessage.GetOffset() + sizeof(RequestHeader);
     while (offset < aMsg.mMessage.GetLength())
     {
-        SuccessOrExit(aMsg.mMessage.Read(offset, context));
+        SuccessOrExit(error = aMsg.mMessage.Read(offset, context));
+
+        contextEnd = static_cast<uint32_t>(offset) + context.GetLength();
+        VerifyOrExit(context.GetLength() >= sizeof(RequestContext) && contextEnd <= aMsg.mMessage.GetLength(),
+                     error = kErrorParse);
 
         setOffset = offset + sizeof(RequestContext);
-        SuccessOrExit(set.ReadFrom(aMsg.mMessage, setOffset, context.GetRequestSetCount()));
+        SuccessOrExit(error = set.ReadFrom(aMsg.mMessage, setOffset, context.GetRequestSetCount()));
+        VerifyOrExit(setOffset <= contextEnd, error = kErrorParse);
 
         switch (context.GetType())
         {
@@ -730,38 +769,55 @@ template <> void Server::HandleTmf<kUriMeshMonServerRequest>(Coap::Msg &aMsg)
             break;
         }
 
-        VerifyOrExit(context.GetLength() >= sizeof(RequestContext) &&
-                     static_cast<uint32_t>(offset) + context.GetLength() <= aMsg.mMessage.GetLength());
-        offset += context.GetLength();
+        offset = static_cast<uint16_t>(contextEnd);
     }
 
-    if (header.GetRegistration())
+    if (isMulticast)
     {
-        mClientRloc = aMsg.mMessageInfo.GetPeerAddr().GetIid().GetLocator();
+        responseDelay = Random::NonCrypto::GenerateFromMinUpToExcluding<uint32_t>(0, 500);
     }
 
-    SuccessOrExit(ConfigureAsRouter(hostSet, childSet, neighborSet, header.GetQuery()));
+    if (!header.GetRegistration())
+    {
+        // Query-only request: only accepted from the registered client as a
+        // state resynchronization. Ignored from any other source.
+        VerifyOrExit(header.GetQuery() && mActive && (peerRloc == mClientRloc));
+
+        IgnoreError(Get<Tmf::Agent>().SendAckResponseIfUnicastRequest(aMsg, kErrorNone));
+
+        mSendFullUpdate = true;
+        ScheduleUpdateTimer(responseDelay);
+        ExitNow();
+    }
+
+    SuccessOrExit(error = ConfigureAsRouter(hostSet, childSet, neighborSet, header.GetQuery()));
+
+    mClientRloc = peerRloc;
+
+    IgnoreError(Get<Tmf::Agent>().SendAckResponseIfUnicastRequest(aMsg, kErrorNone));
 
     if (header.GetQuery())
     {
-        uint32_t jitter = Random::NonCrypto::GenerateFromMinUpToExcluding<uint32_t>(0, 500);
-
         mSendFullUpdate = true;
-        ScheduleUpdateTimer(jitter);
+        ScheduleUpdateTimer(responseDelay);
     }
-    else if (header.GetRegistration())
+    else
     {
         IgnoreError(SendEmptyServerUpdate(aMsg.mMessageInfo.GetPeerAddr()));
     }
 
 exit:
-    return;
+    if (error != kErrorNone)
+    {
+        IgnoreError(Get<Tmf::Agent>().SendAckResponseIfUnicastRequest(aMsg, kErrorParse));
+    }
 }
 #endif // OPENTHREAD_FTD
 
 bool Server::ConfigureAsEndDevice(const TlvSet &aTypes)
 {
-    bool changed = false;
+    bool   changed = false;
+    TlvSet filtered;
 
     if (!mActive)
     {
@@ -781,18 +837,18 @@ bool Server::ConfigureAsEndDevice(const TlvSet &aTypes)
 #endif
     }
 
-    changed = mSelfEnabled != aTypes;
+    // Filter incoming requested TLVs to child-valid before comparing
+    filtered = aTypes;
+    filtered.FilterChildSupportedTlv();
 
-    // Filter incoming requested TLVs to child-valid and seed enabled set
-    mSelfEnabled = aTypes;
-    mSelfEnabled.FilterChildSupportedTlv();
+    changed      = mSelfEnabled != filtered;
+    mSelfEnabled = filtered;
 
     // Seed dirty set with existing ExtDelay policy
     mSelfDirty.SetAll(GetExtDelayTlvs(mSelfEnabled));
 
     // Mark dirty any requested TLVs that are child-provided (MTD/FTD)
     // so they are sent via EU when explicitly requested by the router/client
-#if OPENTHREAD_FTD
     {
         TlvSet childProvidedRequested;
         if (Get<Mle::Mle>().IsFullThreadDevice())
@@ -807,7 +863,6 @@ bool Server::ConfigureAsEndDevice(const TlvSet &aTypes)
         // Union requested child-provided TLVs into dirty set
         mSelfDirty.SetAll(mSelfDirty.Join(childProvidedRequested));
     }
-#endif
 
     if (!mSelfDirty.IsEmpty())
     {
@@ -819,13 +874,30 @@ bool Server::ConfigureAsEndDevice(const TlvSet &aTypes)
 
 void Server::StopServer(void)
 {
+    mActive = false;
+
+    IgnoreError(Get<Tmf::Agent>().AbortTransaction(HandleEndDeviceUpdateAck, this));
+
     mSelfEnabled.Clear();
     mSelfPendingUpdate.Clear();
+    mSelfDirty.Clear();
+    mUpdateSent = false;
 
     mUpdateTimer.Stop();
 #if OPENTHREAD_FTD
+    IgnoreError(Get<Tmf::Agent>().AbortTransaction(HandleServerUpdateAck, this));
+
     mRegistrationTimer.Stop();
-    mUpdatePending = false;
+    mUpdatePending        = false;
+    mSendFullUpdate       = false;
+    mSendChildBaseline    = false;
+    mSendNeighborBaseline = false;
+    mChildBatchPending    = false;
+    mNeighborBatchPending = false;
+    mChildResumeIndex     = 0;
+    mNeighborResumeIndex  = 0;
+    mRouterStateMask      = 0;
+    mRemovedChildIds.Clear();
 
     mChildEnabled.Clear();
     mNeighborEnabled.Clear();
@@ -836,6 +908,25 @@ void Server::StopServer(void)
     for (Child &child : Get<ChildTable>().Iterate(Child::kInStateAny))
     {
         child.ClearCache();
+        child.ClearAttachStateDirty();
+
+        // Recovery queries only fetch data for this session; always cancel them.
+        IgnoreError(Get<Tmf::Agent>().AbortTransaction(HandleEndDeviceRecoveryAck, &child));
+        child.SetLostDiagQueryPending(false);
+
+        if (!Get<Mle::Mle>().IsRouterOrLeader())
+        {
+            // No longer a parent, so no stop request will be sent. Abort any
+            // in-flight start/stop request so its response cannot act on stale state.
+            // As a router, the request is kept: a pending stop must complete, and a
+            // pending start is replaced by the stop sent from the child timer.
+            IgnoreError(Get<Tmf::Agent>().AbortTransaction(HandleEndDeviceRequestAck, &child));
+
+            if (child.IsDiagServerPending())
+            {
+                child.SetDiagServerState(Child::kDiagServerUnknown);
+            }
+        }
     }
 
     if (Get<Mle::Mle>().IsRouterOrLeader())
@@ -843,9 +934,11 @@ void Server::StopServer(void)
         // Stop child servers
         ScheduleChildTimer();
     }
+    else
+    {
+        mChildTimer.Stop();
+    }
 #endif
-
-    mActive = false;
 }
 
 Error Server::SendEndDeviceUpdate(void)
@@ -855,16 +948,18 @@ Error Server::SendEndDeviceUpdate(void)
 
     VerifyOrExit(Get<Mle::Mle>().IsChild(), error = kErrorInvalidState);
     VerifyOrExit(!mUpdateSent, error = kErrorAlready);
+    VerifyOrExit(!mSelfDirty.IsEmpty());
 
     message = Get<Tmf::Agent>().AllocateAndInitConfirmablePostMessage(kUriMeshMonEndDeviceUpdate);
     VerifyOrExit(message != nullptr, error = kErrorNoBufs);
 
     SuccessOrExit(error = AppendHostTlvs(*message, mSelfDirty));
-    mSelfPendingUpdate = mSelfDirty;
-    mSelfDirty.Clear();
 
     SuccessOrExit(error = Get<Tmf::Agent>().SendMessageToRloc(*message, Get<Mle::Mle>().GetParentRloc16(),
                                                               HandleEndDeviceUpdateAck, this));
+
+    mSelfPendingUpdate = mSelfDirty;
+    mSelfDirty.Clear();
     mUpdateSent = true;
 
 exit:
@@ -878,15 +973,19 @@ exit:
 
 void Server::HandleEndDeviceUpdateAck(Coap::Msg *aMsg, Error aResult)
 {
-    OT_UNUSED_VARIABLE(aMsg);
-
-    VerifyOrExit(mActive);
+    VerifyOrExit(aResult != kErrorAbort && mActive);
 
     mUpdateSent = false;
+
+    if (aResult == kErrorNone && aMsg->GetCode() != Coap::kCodeChanged)
+    {
+        aResult = kErrorFailed;
+    }
 
     if (aResult != kErrorNone)
     {
         mSelfDirty = mSelfDirty.Join(mSelfPendingUpdate);
+        ScheduleUpdateTimer(kUpdateBaseDelay);
     }
 
 exit:
@@ -919,19 +1018,30 @@ Error Server::SendFullServerUpdate(const Ip6::Address &aClientAddr)
         SuccessOrExit(error = AppendHostContext(*message, mSelfEnabled));
     }
 
-    if (!mChildEnabled.IsEmpty())
-    {
-        mSendChildBaseline = true;
-        ScheduleUpdateTimer(0);
-    }
+    SuccessOrExit(error = Get<Tmf::Agent>().SendMessageTo(*message, aClientAddr, HandleServerUpdateAck, this));
+    mUpdatePending = true;
 
-    if (!mNeighborEnabled.IsEmpty())
+    // Full update carries all enabled host TLVs
+    mSelfDirty.Clear();
+
+    // The full update and its baseline replace the client state, so earlier
+    // removals no longer need to be reported.
+    mRemovedChildIds.Clear();
+
+    mChildResumeIndex     = 0;
+    mChildBatchPending    = false;
+    mNeighborResumeIndex  = 0;
+    mNeighborBatchPending = false;
+
+    mSendChildBaseline    = !mChildEnabled.IsEmpty();
+    mSendNeighborBaseline = !mNeighborEnabled.IsEmpty();
+
+    if (mSendNeighborBaseline)
     {
-        mSendNeighborBaseline = true;
-        // Initialize router state mask to mark all valid routers for baseline
+        // Mark all valid routers for the baseline
         mRouterStateMask = 0;
 
-        for (uint8_t id = 0; id < Mle::kMaxRouterId; id++)
+        for (uint8_t id = 0; id <= Mle::kMaxRouterId; id++)
         {
             Router *router = Get<RouterTable>().FindRouterById(id);
 
@@ -940,12 +1050,7 @@ Error Server::SendFullServerUpdate(const Ip6::Address &aClientAddr)
                 mRouterStateMask |= (1ULL << id);
             }
         }
-
-        ScheduleUpdateTimer(0);
     }
-
-    SuccessOrExit(error = Get<Tmf::Agent>().SendMessageTo(*message, aClientAddr, HandleServerUpdateAck, this));
-    mUpdatePending = true;
 
 exit:
     if (error != kErrorNone)
@@ -995,17 +1100,24 @@ Error Server::SendServerUpdate(void)
 
     UpdateHeader header;
     TlvSet       hostSet;
-    Context      hostContext;
-    uint16_t     offset;
-    uint16_t     startIndex         = mChildResumeIndex;
-    uint8_t      neighborStartIndex = mNeighborResumeIndex;
+    uint16_t     headerEnd;
+    bool         isFirstBatch       = (!mChildBatchPending && !mNeighborBatchPending);
     bool         needsAnotherUpdate = false;
     bool         neighborNeedsMore  = false;
 
+    // State modified by the batch helpers, restored if the message is not sent
+    uint16_t savedChildResumeIndex     = mChildResumeIndex;
+    uint8_t  savedNeighborResumeIndex  = mNeighborResumeIndex;
+    bool     savedChildBatchPending    = mChildBatchPending;
+    bool     savedNeighborBatchPending = mNeighborBatchPending;
+    bool     savedSendChildBaseline    = mSendChildBaseline;
+    bool     savedSendNeighborBaseline = mSendNeighborBaseline;
+    uint64_t savedRouterStateMask      = mRouterStateMask;
+
+    BitSet<Mle::kMaxChildId + 1> savedRemovedChildIds = mRemovedChildIds;
+
     // Don't send if we have a pending update awaiting ACK
     VerifyOrExit(!mUpdatePending, error = kErrorBusy);
-
-    LockChildCaches();
 
     message = Get<Tmf::Agent>().AllocateAndInitConfirmablePostMessage(kUriMeshMonServerUpdate);
     VerifyOrExit(message != nullptr, error = kErrorNoBufs);
@@ -1015,65 +1127,64 @@ Error Server::SendServerUpdate(void)
     header.SetShortSeqNumber(mSequenceNumber + 1);
 
     SuccessOrExit(error = header.AppendTo(*message));
+    headerEnd = message->GetLength();
 
     // Host TLVs only in first batch
-    if (startIndex == 0)
+    if (isFirstBatch)
     {
         hostSet = mSelfDirty.Intersect(mSelfEnabled);
         if (!hostSet.IsEmpty())
         {
-            hostContext.Init();
-            hostContext.SetType(kTypeHost);
-
-            offset = message->GetLength();
-            SuccessOrExit(error = message->Append(hostContext));
-            SuccessOrExit(error = AppendHostTlvs(*message, hostSet));
-            hostContext.SetLength(message->GetLength() - offset);
-            message->Write(offset, hostContext);
+            SuccessOrExit(error = AppendHostContext(*message, hostSet));
         }
     }
 
     // Child updates
     if (!mChildEnabled.IsEmpty())
     {
-        VerifyOrExit(AppendChildContextBatch(*message, needsAnotherUpdate), error = kErrorFailed);
+        VerifyOrExit(AppendChildContextBatch(*message, headerEnd, needsAnotherUpdate), error = kErrorFailed);
     }
 
     // Neighbor updates only after children are done
-    if (!mNeighborEnabled.IsEmpty() && !needsAnotherUpdate && mChildResumeIndex == 0)
+    if (!mNeighborEnabled.IsEmpty() && !needsAnotherUpdate)
     {
-        VerifyOrExit(AppendNeighborContextBatch(*message, neighborNeedsMore), error = kErrorFailed);
+        VerifyOrExit(AppendNeighborContextBatch(*message, headerEnd, neighborNeedsMore), error = kErrorFailed);
+    }
+
+    if (message->GetLength() == headerEnd)
+    {
+        FreeMessage(message);
+        ExitNow();
     }
 
     SuccessOrExit(error = Get<Tmf::Agent>().SendMessageToRloc(*message, mClientRloc, HandleServerUpdateAck, this));
 
     mUpdatePending = true;
 
-    if (startIndex == 0 && neighborStartIndex == 0)
+    // The sent state is committed immediately. If the message is lost, HandleServerUpdateAck()
+    // advances the sequence number so the client detects the gap and resynchronizes.
+    CommitChildCacheUpdates();
+
+    if (isFirstBatch)
     {
         mSelfDirty.Clear();
     }
 
 exit:
-    if (error == kErrorNone)
-    {
-        CommitChildCacheUpdates();
-
-        if (!mUpdatePending && (needsAnotherUpdate || mSendChildBaseline || neighborNeedsMore || mSendNeighborBaseline))
-        {
-            ScheduleUpdateTimer(0);
-        }
-    }
-    else if (error == kErrorBusy)
-    {
-        // If busy due to pending ACK, don't treat as error
-    }
-    else
+    if (error != kErrorNone && error != kErrorBusy)
     {
         LogCrit("Failed to send router update %s", ErrorToString(error));
         UnlockChildCaches();
         FreeMessage(message);
-        mChildResumeIndex = 0;
+
+        mChildResumeIndex     = savedChildResumeIndex;
+        mNeighborResumeIndex  = savedNeighborResumeIndex;
+        mChildBatchPending    = savedChildBatchPending;
+        mNeighborBatchPending = savedNeighborBatchPending;
+        mSendChildBaseline    = savedSendChildBaseline;
+        mSendNeighborBaseline = savedSendNeighborBaseline;
+        mRouterStateMask |= savedRouterStateMask;
+        mRemovedChildIds.UnionWith(savedRemovedChildIds);
 
         ScheduleChildTimer();
     }
@@ -1097,8 +1208,9 @@ Error Server::ConfigureAsRouter(const TlvSet &aSelf, const TlvSet &aChild, const
         mSelfDirty.Clear();
 
         mChildEnabled.Clear();
-        mChildResumeIndex = 0;
-        mUpdatePending    = false;
+        mChildBatchPending = false;
+        mChildResumeIndex  = 0;
+        mUpdatePending     = false;
 
         mNeighborEnabled.Clear();
 
@@ -1107,6 +1219,7 @@ Error Server::ConfigureAsRouter(const TlvSet &aSelf, const TlvSet &aChild, const
         mActive = true;
 
         mRouterStateMask = 0;
+        mRemovedChildIds.Clear();
 
         mRegistrationTimer.Start(kRegistrationInterval);
     }
@@ -1122,8 +1235,8 @@ Error Server::ConfigureAsRouter(const TlvSet &aSelf, const TlvSet &aChild, const
     mChildEnabled = aChild;
     mChildEnabled.FilterChildSupportedTlv();
 
-    SyncAllChildDiagStates(oldFtd != mChildEnabled.GetProvidedByFtdChild(),
-                           oldMtd != mChildEnabled.GetProvidedByMtdChild(), aQuery);
+    SyncAllChildDiagStates(oldMtd != mChildEnabled.GetProvidedByMtdChild(),
+                           oldFtd != mChildEnabled.GetProvidedByFtdChild(), aQuery);
 
     mNeighborEnabled = aNeighbor;
     mNeighborEnabled.FilterNeighborSupportedTlv();
@@ -1186,6 +1299,7 @@ void Server::SyncChildDiagState(Child &aChild, bool aQuery)
 
         case Child::kDiagServerStopped:
         case Child::kDiagServerStopPending:
+        case Child::kDiagServerLegacy:
             break;
         }
     }
@@ -1213,6 +1327,9 @@ void Server::SyncChildDiagState(Child &aChild, bool aQuery)
         case Child::kDiagServerStopPending:
             IgnoreError(SendEndDeviceRequestStart(aChild, set, aQuery));
             break;
+
+        case Child::kDiagServerLegacy:
+            break;
         }
     }
 }
@@ -1226,7 +1343,11 @@ Error Server::SendEndDeviceRequestStop(Child &aChild)
 
     if (aChild.IsDiagServerPending())
     {
+        // The ack handler ignores `kErrorAbort`, so mark the state unknown here.
+        // This ensures a retry if sending the new request below fails.
         IgnoreError(Get<Tmf::Agent>().AbortTransaction(HandleEndDeviceRequestAck, &aChild));
+        aChild.SetDiagServerState(Child::kDiagServerUnknown);
+        ScheduleChildTimer();
     }
 
     message = Get<Tmf::Agent>().AllocateAndInitConfirmablePostMessage(kUriMeshMonEndDeviceRequest);
@@ -1259,7 +1380,11 @@ Error Server::SendEndDeviceRequestStart(Child &aChild, const TlvSet &aTypes, boo
 
     if (aChild.IsDiagServerPending())
     {
+        // The ack handler ignores `kErrorAbort`, so mark the state unknown here.
+        // This ensures a retry if sending the new request below fails.
         IgnoreError(Get<Tmf::Agent>().AbortTransaction(HandleEndDeviceRequestAck, &aChild));
+        aChild.SetDiagServerState(Child::kDiagServerUnknown);
+        ScheduleChildTimer();
     }
 
     message = Get<Tmf::Agent>().AllocateAndInitConfirmablePostMessage(kUriMeshMonEndDeviceRequest);
@@ -1303,7 +1428,7 @@ Error Server::SendEndDeviceRecoveryQuery(Child &aChild, const TlvSet &aTypes)
     offset = message->GetLength();
 
     header.Clear();
-    header.SetCommand(ChildRequestHeader::kStart);
+    header.SetCommand(ChildRequestHeader::kNone);
     header.SetQuery(true);
 
     SuccessOrExit(error = message->Append(header));
@@ -1323,9 +1448,49 @@ exit:
     return error;
 }
 
+Error Server::HandleEndDeviceResponseCode(Child &aChild, const Coap::Msg &aMsg)
+{
+    Error error = kErrorNone;
+
+    switch (aMsg.GetCode())
+    {
+    case Coap::kCodeChanged:
+        break;
+
+    case Coap::kCodeNotFound:
+        // A child that does not support the Mesh Monitor protocol responds with
+        // 4.04 Not Found. Stop all requests to it and report it as legacy.
+        LogInfo("Child %04x does not support Mesh Monitor", aChild.GetRloc16());
+
+        AbortChildTransactions(aChild);
+        aChild.MarkDiagLegacy();
+        ScheduleUpdateTimer(kUpdateBaseDelay);
+        error = kErrorNotFound;
+        break;
+
+    default:
+        LogWarn("Child %04x responded with CoAP code %u", aChild.GetRloc16(), aMsg.GetCode());
+        error = kErrorFailed;
+        break;
+    }
+
+    return error;
+}
+
 void Server::HandleEndDeviceRequestAck(Child &aChild, Coap::Msg *aMsg, Error aResult)
 {
     ChildInfo::DiagState state = aChild.GetDiagServerState();
+
+    // Ignore a stale response for a child that is no longer valid.
+    VerifyOrExit(aChild.IsStateValid());
+
+    if (aResult == kErrorNone)
+    {
+        OT_ASSERT(aMsg != nullptr);
+
+        aResult = HandleEndDeviceResponseCode(aChild, *aMsg);
+        VerifyOrExit(aResult != kErrorNotFound);
+    }
 
     if (aResult == kErrorNone)
     {
@@ -1347,12 +1512,7 @@ void Server::HandleEndDeviceRequestAck(Child &aChild, Coap::Msg *aMsg, Error aRe
 
         aChild.SetDiagServerState(state);
 
-        VerifyOrExit(aMsg != nullptr);
-        if (aChild.UpdateCache(aMsg->mMessage, mChildEnabled) == kErrorNone)
-        {
-            ScheduleUpdateTimer(kUpdateBaseDelay);
-        }
-        else
+        if (aChild.UpdateCache(aMsg->mMessage, mChildEnabled) != kErrorNone)
         {
             mCacheErrors++;
             // TODO: Cache allocation failure handling
@@ -1364,6 +1524,11 @@ void Server::HandleEndDeviceRequestAck(Child &aChild, Coap::Msg *aMsg, Error aRe
             //
             // Current mitigation: mCacheErrors counter tracks failures, mLostSet marks
             // missing TLVs for later re-query via SendEndDeviceRecoveryQuery().
+        }
+
+        if (aChild.ShouldSendDiagUpdate())
+        {
+            ScheduleUpdateTimer(kUpdateBaseDelay);
         }
 
         UpdateIfCacheBufferLimit();
@@ -1384,19 +1549,43 @@ void Server::HandleEndDeviceRequestAck(void *aContext, Coap::Msg *aMsg, Error aR
 
     Child *child = static_cast<Child *>(aContext);
 
+    // An aborted transaction was cancelled on purpose by the caller, which
+    // takes care of updating the child state.
+    VerifyOrExit(aResult != kErrorAbort);
+
     child->GetInstance().Get<Server>().HandleEndDeviceRequestAck(*child, aMsg, aResult);
+
+exit:
+    return;
 }
 
 void Server::HandleEndDeviceRecoveryAck(Child &aChild, Coap::Msg *aMsg, Error aResult)
 {
     aChild.SetLostDiagQueryPending(false);
 
+    // Ignore a stale response for a child that is no longer valid.
+    VerifyOrExit(aChild.IsStateValid());
+
     if (aResult == kErrorNone)
     {
         OT_ASSERT(aMsg != nullptr);
+
+        aResult = HandleEndDeviceResponseCode(aChild, *aMsg);
+        VerifyOrExit(aResult != kErrorNotFound);
+    }
+
+    if (aResult == kErrorNone)
+    {
         if (aChild.UpdateCache(aMsg->mMessage, aChild.GetLostDiag()) != kErrorNone)
         {
             mCacheErrors++;
+
+            ScheduleChildTimer();
+        }
+
+        if (aChild.ShouldSendDiagUpdate())
+        {
+            ScheduleUpdateTimer(kUpdateBaseDelay);
         }
 
         UpdateIfCacheBufferLimit();
@@ -1406,6 +1595,9 @@ void Server::HandleEndDeviceRecoveryAck(Child &aChild, Coap::Msg *aMsg, Error aR
         // Retry later
         ScheduleChildTimer();
     }
+
+exit:
+    return;
 }
 
 void Server::HandleEndDeviceRecoveryAck(void *aContext, Coap::Msg *aMsg, Error aResult)
@@ -1414,62 +1606,73 @@ void Server::HandleEndDeviceRecoveryAck(void *aContext, Coap::Msg *aMsg, Error a
 
     Child *child = static_cast<Child *>(aContext);
 
+    // An aborted transaction was cancelled on purpose by the caller, which
+    // takes care of updating the child state.
+    VerifyOrExit(aResult != kErrorAbort);
+
     child->GetInstance().Get<Server>().HandleEndDeviceRecoveryAck(*child, aMsg, aResult);
+
+exit:
+    return;
 }
 
 void Server::HandleServerUpdateAck(Coap::Msg *aMsg, Error aResult)
 {
-    OT_UNUSED_VARIABLE(aMsg);
-
     mUpdatePending = false;
+
+    VerifyOrExit(mActive);
+
+    mSequenceNumber++;
+
+    if (aResult == kErrorNone && aMsg->GetCode() != Coap::kCodeChanged)
+    {
+        aResult = kErrorFailed;
+    }
 
     if (aResult == kErrorNone)
     {
-        mSequenceNumber++;
-        mUpdateRetryCount = 0; // Reset backoff counter on success
-
         // If more batches pending, schedule next send
-        if (mSendChildBaseline || mChildResumeIndex != 0 || mSendNeighborBaseline || mNeighborResumeIndex != 0)
+        if (HasPendingBatches())
         {
             ScheduleUpdateTimer(0);
         }
     }
     else
     {
-        mUpdateRetryCount++;
+        // The update was not acknowledged. Its state was already committed when it was sent, so it
+        // cannot be retransmitted. The sequence number is still advanced:
+        //
+        // - Client received the update but the ACK was lost: both sides stay in sync.
+        // - Client never received the update: the next update reveals a sequence gap, and the client
+        //   resynchronizes with a query (Registration and Query flags set).
+        //
+        // Remaining batches of a split update are discarded, since the client resynchronizes anyway.
 
-        if (mUpdateRetryCount >= kMaxUpdateRetries)
+        bool roundAborted = HasPendingBatches();
+
+        LogWarn("Server update not acknowledged: %s", ErrorToString(aResult));
+
+        mChildResumeIndex     = 0;
+        mChildBatchPending    = false;
+        mSendChildBaseline    = false;
+        mNeighborResumeIndex  = 0;
+        mNeighborBatchPending = false;
+
+        if (mSendNeighborBaseline)
         {
-            // Give up after 5 retry attempts. Increment sequence to maintain at-most-once semantics.
-            //
-            // Case 1: Client received the message but ACK was lost
-            //   -> Incrementing keeps our sequence in sync with client (both at N+1)
-            //   -> Without increment, we would send duplicate seq=(N+1) later
-            //
-            // Case 2: Client never received the message
-            //   -> Client detects sequence gap (expected N+1, gets N+2 later)
-            //   -> Client sends error query to request resync
-            //
-            // NOTE: We clear mChildResumeIndex and mSendChildBaseline to discard any pending
-            // child updates that haven't been sent yet. The client will detect missing data
-            // and request a full resync.
-
-            mSequenceNumber++;
-            mUpdateRetryCount = 0;
-            mSelfDirty.Clear();
-            mChildResumeIndex     = 0;
-            mSendChildBaseline    = false;
-            mNeighborResumeIndex  = 0;
+            mRouterStateMask      = 0;
             mSendNeighborBaseline = false;
         }
-        else
-        {
-            uint32_t backoffDelay = kUpdateBaseDelay << (mUpdateRetryCount - 1);
-            backoffDelay          = Min(backoffDelay, kMaxUpdateBackoff);
 
-            ScheduleUpdateTimer(backoffDelay);
+        if (roundAborted)
+        {
+            RearmExtDelayTlvs();
+            ScheduleUpdateTimer(kUpdateBaseDelay);
         }
     }
+
+exit:
+    return;
 }
 
 static void SetCslTlvValue(CslTlvValue &aTlvValue, const Child &aChild)
@@ -1587,7 +1790,10 @@ Error Server::AppendHostTlvs(Message &aMessage, TlvSet aTlvs)
             MacLinkErrorRatesTlvValue tlvValue;
             Parent                   &parent = Get<Mle::Mle>().GetParent();
 
-            VerifyOrExit(Get<Mle::Mle>().IsChild());
+            if (!Get<Mle::Mle>().IsChild())
+            {
+                break;
+            }
 
             tlvValue.SetMessageErrorRate(parent.GetLinkInfo().GetMessageErrorRate());
             tlvValue.SetFrameErrorRate(parent.GetLinkInfo().GetFrameErrorRate());
@@ -1609,7 +1815,10 @@ Error Server::AppendHostTlvs(Message &aMessage, TlvSet aTlvs)
             LinkMarginTlvValue tlvValue;
             Parent            &parent = Get<Mle::Mle>().GetParent();
 
-            VerifyOrExit(Get<Mle::Mle>().IsChild());
+            if (!Get<Mle::Mle>().IsChild())
+            {
+                break;
+            }
 
             SetLinkMarginTlvValue(tlvValue, parent.GetLinkInfo());
             SuccessOrExit(error = Tlv::Append<LinkMarginOutTlv>(aMessage, tlvValue));
@@ -1659,24 +1868,19 @@ Error Server::AppendChildContext(Message &aMessage, Child &aChild)
     context.Init();
     context.SetType(kTypeChild);
     context.SetId(Mle::ChildIdFromRloc16(aChild.GetRloc16()));
+    context.SetLegacy(aChild.IsDiagLegacy());
     SuccessOrExit(error = aMessage.Append(context));
 
+    // Removed children are reported by `AppendRemovedChildContext()`, so only
+    // valid children are handled here.
     context.SetUpdateMode(kModeUpdated);
 
     if (aChild.IsAttachStateDirty())
     {
-        if (aChild.IsStateValid())
-        {
-            context.SetUpdateMode(kModeAdded);
-            allTlvs = true;
-        }
-        else
-        {
-            context.SetUpdateMode(kModeRemoved);
-        }
+        context.SetUpdateMode(kModeAdded);
+        allTlvs = true;
     }
 
-    if (aChild.IsStateValid())
     {
         TlvSet tlvs = aChild.GetDirtyHostProvided(mChildEnabled);
         if (allTlvs)
@@ -1700,6 +1904,19 @@ Error Server::AppendChildContext(Message &aMessage, Child &aChild)
 
 exit:
     return error;
+}
+
+Error Server::AppendRemovedChildContext(Message &aMessage, uint16_t aChildId)
+{
+    ChildContext context;
+
+    context.Init();
+    context.SetType(kTypeChild);
+    context.SetId(aChildId);
+    context.SetUpdateMode(kModeRemoved);
+    context.SetLength(sizeof(ChildContext));
+
+    return aMessage.Append(context);
 }
 
 Error Server::AppendChildTlvs(Message &aMessage, TlvSet aTlvs, const Child &aChild)
@@ -1830,7 +2047,7 @@ Error Server::AppendNeighborContextUpdate(Message &aMessage, uint8_t aId)
         {
             context.SetUpdateMode(kModeUpdated);
 
-            tlvs.ClearAll(static_cast<const TlvSet &>(kStaticNeighborTlvMask));
+            tlvs.ClearAll(kStaticNeighborTlvMask);
             VerifyOrExit(!tlvs.IsEmpty());
         }
     }
@@ -1865,7 +2082,8 @@ Error Server::AppendNeighborTlvs(Message &aMessage, TlvSet aTlvs, const Router &
             break;
 
         case Tlv::kLastHeard:
-            SuccessOrExit(error = Tlv::Append<LastHeardTlv>(aMessage, TimerMilli::GetNow() - aNeighbor.GetLastHeard()));
+            SuccessOrExit(error = Tlv::Append<LastHeardTlv>(
+                              aMessage, Time::MsecToSec(TimerMilli::GetNow() - aNeighbor.GetLastHeard())));
             break;
 
         case Tlv::kConnectionTime:
@@ -1904,28 +2122,68 @@ exit:
     return error;
 }
 
-bool Server::AppendChildContextBatch(Message &aMessage, bool &aNeedsMore)
+bool Server::AppendChildContextBatch(Message &aMessage, uint16_t aHeaderEnd, bool &aNeedsMore)
 {
-    bool               success        = true;
-    uint16_t           childIndex     = 0;
-    uint16_t           startIndex     = mChildResumeIndex;
-    Child::StateFilter filter         = mSendChildBaseline ? Child::kInStateValid : Child::kInStateAny;
-    bool               abortRemaining = false;
+    bool success = true;
 
     aNeedsMore = false;
 
-    for (Child &child : Get<ChildTable>().Iterate(filter))
+    for (uint16_t childId = Mle::kMinChildId; !mRemovedChildIds.IsEmpty() && childId <= Mle::kMaxChildId; childId++)
     {
-        if (abortRemaining)
+        uint16_t beforeLen;
+        Error    error;
+
+        if (!mRemovedChildIds.Has(childId))
         {
-            child.AbortCacheUpdate();
-            childIndex++;
             continue;
         }
 
-        if (childIndex < startIndex)
+        if (Get<ChildTable>().FindChild(Get<Mle::Mle>().GetRloc16() | childId, Child::kInStateValid) != nullptr)
         {
-            childIndex++;
+            // The child ID is already used by a new child, which is reported as added.
+            mRemovedChildIds.Remove(childId);
+            continue;
+        }
+
+        beforeLen = aMessage.GetLength();
+        error     = AppendRemovedChildContext(aMessage, childId);
+
+        if (error == kErrorNoBufs || aMessage.GetLength() > kMaxUpdateMessageLength)
+        {
+            IgnoreError(aMessage.SetLength(beforeLen));
+
+            if (beforeLen == aHeaderEnd)
+            {
+                // A removed child context always fits into an otherwise empty SU,
+                // so this can only be a buffer allocation failure.
+                success = false;
+            }
+            else
+            {
+                aNeedsMore         = true;
+                mChildBatchPending = true;
+            }
+
+            ExitNow();
+        }
+
+        if (error != kErrorNone)
+        {
+            success = false;
+            ExitNow();
+        }
+
+        mRemovedChildIds.Remove(childId);
+    }
+
+    for (Child &child : Get<ChildTable>().Iterate(Child::kInStateValid))
+    {
+        uint16_t childIndex = Get<ChildTable>().GetChildIndex(child);
+        uint16_t beforeLen;
+        Error    error;
+
+        if (childIndex < mChildResumeIndex)
+        {
             continue;
         }
 
@@ -1935,54 +2193,67 @@ bool Server::AppendChildContextBatch(Message &aMessage, bool &aNeedsMore)
         }
         else if (!child.ShouldSendDiagUpdate())
         {
-            childIndex++;
             continue;
         }
 
-        uint16_t beforeLen = aMessage.GetLength();
-        Error    error     = AppendChildContext(aMessage, child);
+        beforeLen = aMessage.GetLength();
+
+        child.LockCache();
+        error = AppendChildContext(aMessage, child);
 
         if (error == kErrorNoBufs || aMessage.GetLength() > kMaxUpdateMessageLength)
         {
             IgnoreError(aMessage.SetLength(beforeLen));
+
+            if (beforeLen == aHeaderEnd)
+            {
+                // The context does not fit even into an otherwise empty SU.
+                // Skip it so the remaining children are still reported.
+
+                if (error == kErrorNoBufs)
+                {
+                    child.AbortCacheUpdate();
+                    success = false;
+                    break;
+                }
+
+                child.CommitCacheUpdate();
+                LogWarn("Child %04x context exceeds max SU length, skipped", child.GetRloc16());
+                continue;
+            }
+
             child.AbortCacheUpdate();
-            aNeedsMore        = true;
-            mChildResumeIndex = childIndex;
-            abortRemaining    = true;
-            childIndex++;
-            continue;
+            aNeedsMore         = true;
+            mChildBatchPending = true;
+            mChildResumeIndex  = childIndex;
+            break;
         }
 
         if (error != kErrorNone)
         {
-            success        = false;
-            abortRemaining = true;
-            childIndex++;
-            continue;
+            success = false;
+            break;
         }
-
-        childIndex++;
     }
 
     if (!aNeedsMore)
     {
-        if (mSendChildBaseline)
-        {
-            mSendChildBaseline = false;
-        }
-        mChildResumeIndex = 0;
+        mSendChildBaseline = false;
+        mChildBatchPending = false;
+        mChildResumeIndex  = 0;
     }
 
+exit:
     return success;
 }
 
-bool Server::AppendNeighborContextBatch(Message &aMessage, bool &aNeedsMore)
+bool Server::AppendNeighborContextBatch(Message &aMessage, uint16_t aHeaderEnd, bool &aNeedsMore)
 {
     bool    success    = true;
     uint8_t startIndex = mNeighborResumeIndex;
     aNeedsMore         = false;
 
-    for (uint8_t id = startIndex; id < Mle::kMaxRouterId; id++)
+    for (uint8_t id = startIndex; id <= Mle::kMaxRouterId; id++)
     {
         Router *router = Get<RouterTable>().FindRouterById(id);
         bool    valid  = (router != nullptr) && router->IsStateValid();
@@ -2020,8 +2291,25 @@ bool Server::AppendNeighborContextBatch(Message &aMessage, bool &aNeedsMore)
         if (error == kErrorNoBufs || aMessage.GetLength() > kMaxUpdateMessageLength)
         {
             IgnoreError(aMessage.SetLength(beforeLen));
-            aNeedsMore           = true;
-            mNeighborResumeIndex = id;
+
+            if (beforeLen == aHeaderEnd)
+            {
+                // The context does not fit even into an otherwise empty SU.
+                // Skip it so the remaining neighbors are still reported.
+
+                if (error == kErrorNoBufs)
+                {
+                    success = false;
+                    break;
+                }
+
+                LogWarn("Neighbor %u context exceeds max SU length, skipped", id);
+                continue;
+            }
+
+            aNeedsMore            = true;
+            mNeighborBatchPending = true;
+            mNeighborResumeIndex  = id;
             break;
         }
 
@@ -2034,27 +2322,19 @@ bool Server::AppendNeighborContextBatch(Message &aMessage, bool &aNeedsMore)
                 break;
             }
         }
+
+        mRouterStateMask &= ~(1ULL << id);
     }
 
     if (!aNeedsMore)
     {
-        if (mSendNeighborBaseline)
-        {
-            mSendNeighborBaseline = false;
-        }
-        mNeighborResumeIndex = 0;
-        mRouterStateMask     = 0;
+        mSendNeighborBaseline = false;
+        mNeighborBatchPending = false;
+        mNeighborResumeIndex  = 0;
+        mRouterStateMask      = 0;
     }
 
     return success;
-}
-
-void Server::LockChildCaches(void)
-{
-    for (Child &child : Get<ChildTable>().Iterate(Child::kInStateAny))
-    {
-        child.LockCache();
-    }
 }
 
 void Server::CommitChildCacheUpdates(void)
@@ -2090,7 +2370,6 @@ bool Server::ShouldIncludeIp6Address(const Ip6::Address &aAddress)
     VerifyOrExit(aAddress != Ip6::Address::GetRealmLocalAllNodesMulticast());
     VerifyOrExit(aAddress != Ip6::Address::GetRealmLocalAllRoutersMulticast());
     VerifyOrExit(aAddress != Ip6::Address::GetRealmLocalAllMplForwarders());
-    VerifyOrExit(aAddress.IsMulticast() || !aAddress.GetIid().IsAnycastLocator());
 
     pass = true;
 
@@ -2102,7 +2381,7 @@ bool Server::ShouldIncludeAloc(const Ip6::Address &aAddress, uint8_t &aAloc)
 {
     bool pass = false;
 
-    VerifyOrExit(aAddress.GetIid().IsAnycastLocator());
+    VerifyOrExit(Get<Mle::Mle>().IsAnycastLocator(aAddress));
     aAloc = static_cast<uint8_t>(aAddress.GetIid().GetLocator());
 
     pass = true;
@@ -2127,55 +2406,30 @@ exit:
 
 Error Server::AppendHostIp6AddressList(Message &aMessage)
 {
-    Error    error = kErrorNone;
-    uint16_t count = 0;
+    Error         error;
+    Tlv::Bookmark tlvBookmark;
 
-    for (const Ip6::Netif::UnicastAddress &address : Get<ThreadNetif>().GetUnicastAddresses())
-    {
-        if (ShouldIncludeIp6Address(address.GetAddress()))
-        {
-            count++;
-        }
-    }
-    for (const Ip6::Netif::MulticastAddress &address : Get<ThreadNetif>().GetMulticastAddresses())
-    {
-        if (ShouldIncludeIp6Address(address.GetAddress()))
-        {
-            count++;
-        }
-    }
-
-    if (count * Ip6::Address::kSize <= Tlv::kBaseTlvMaxLength)
-    {
-        Tlv tlv;
-
-        tlv.SetType(Tlv::kIp6AddressList);
-        tlv.SetLength(static_cast<uint8_t>(count * Ip6::Address::kSize));
-        SuccessOrExit(error = aMessage.Append(tlv));
-    }
-    else
-    {
-        ExtendedTlv tlv;
-
-        tlv.SetType(Tlv::kIp6AddressList);
-        tlv.SetLength(count * Ip6::Address::kSize);
-        SuccessOrExit(error = aMessage.Append(tlv));
-    }
+    SuccessOrExit(error = Tlv::StartTlv(aMessage, Tlv::kIp6AddressList, tlvBookmark));
 
     for (const Ip6::Netif::UnicastAddress &address : Get<ThreadNetif>().GetUnicastAddresses())
     {
         if (ShouldIncludeIp6Address(address.GetAddress()))
         {
             SuccessOrExit(error = aMessage.Append(address.GetAddress()));
+            SuccessOrExit(error = Tlv::AdjustTlv(aMessage, tlvBookmark));
         }
     }
+
     for (const Ip6::Netif::MulticastAddress &address : Get<ThreadNetif>().GetMulticastAddresses())
     {
         if (ShouldIncludeIp6Address(address.GetAddress()))
         {
             SuccessOrExit(error = aMessage.Append(address.GetAddress()));
+            SuccessOrExit(error = Tlv::AdjustTlv(aMessage, tlvBookmark));
         }
     }
+
+    error = Tlv::EndTlv(aMessage, tlvBookmark);
 
 exit:
     return error;
@@ -2183,34 +2437,11 @@ exit:
 
 Error Server::AppendHostAlocList(Message &aMessage)
 {
-    Error    error = kErrorNone;
-    uint16_t count = 0;
-    uint8_t  aloc;
+    Error         error;
+    Tlv::Bookmark tlvBookmark;
+    uint8_t       aloc;
 
-    for (const Ip6::Netif::UnicastAddress &address : Get<ThreadNetif>().GetUnicastAddresses())
-    {
-        if (ShouldIncludeAloc(address.GetAddress(), aloc))
-        {
-            count++;
-        }
-    }
-
-    if (count <= Tlv::kBaseTlvMaxLength)
-    {
-        Tlv tlv;
-
-        tlv.SetType(Tlv::kAlocList);
-        tlv.SetLength(static_cast<uint8_t>(count));
-        SuccessOrExit(error = aMessage.Append(tlv));
-    }
-    else
-    {
-        ExtendedTlv tlv;
-
-        tlv.SetType(Tlv::kAlocList);
-        tlv.SetLength(count);
-        SuccessOrExit(error = aMessage.Append(tlv));
-    }
+    SuccessOrExit(error = Tlv::StartTlv(aMessage, Tlv::kAlocList, tlvBookmark));
 
     for (const Ip6::Netif::UnicastAddress &address : Get<ThreadNetif>().GetUnicastAddresses())
     {
@@ -2220,61 +2451,38 @@ Error Server::AppendHostAlocList(Message &aMessage)
         }
     }
 
+    error = Tlv::EndTlv(aMessage, tlvBookmark);
+
 exit:
     return error;
 }
 
 Error Server::AppendHostLinkLocalAddressList(Message &aMessage)
 {
-    Error    error = kErrorNone;
-    uint16_t count = 0;
+    Error         error;
+    Tlv::Bookmark tlvBookmark;
 
-    for (const Ip6::Netif::UnicastAddress &address : Get<ThreadNetif>().GetUnicastAddresses())
-    {
-        if (ShouldIncludeLinkLocalAddress(address.GetAddress()))
-        {
-            count++;
-        }
-    }
-    for (const Ip6::Netif::MulticastAddress &address : Get<ThreadNetif>().GetMulticastAddresses())
-    {
-        if (ShouldIncludeLinkLocalAddress(address.GetAddress()))
-        {
-            count++;
-        }
-    }
-
-    if (count * Ip6::Address::kSize <= Tlv::kBaseTlvMaxLength)
-    {
-        Tlv tlv;
-
-        tlv.SetType(Tlv::kIp6LinkLocalAddressList);
-        tlv.SetLength(static_cast<uint8_t>(count * Ip6::Address::kSize));
-        SuccessOrExit(error = aMessage.Append(tlv));
-    }
-    else
-    {
-        ExtendedTlv tlv;
-
-        tlv.SetType(Tlv::kIp6LinkLocalAddressList);
-        tlv.SetLength(count * Ip6::Address::kSize);
-        SuccessOrExit(error = aMessage.Append(tlv));
-    }
+    SuccessOrExit(error = Tlv::StartTlv(aMessage, Tlv::kIp6LinkLocalAddressList, tlvBookmark));
 
     for (const Ip6::Netif::UnicastAddress &address : Get<ThreadNetif>().GetUnicastAddresses())
     {
         if (ShouldIncludeLinkLocalAddress(address.GetAddress()))
         {
             SuccessOrExit(error = aMessage.Append(address.GetAddress()));
+            SuccessOrExit(error = Tlv::AdjustTlv(aMessage, tlvBookmark));
         }
     }
+
     for (const Ip6::Netif::MulticastAddress &address : Get<ThreadNetif>().GetMulticastAddresses())
     {
         if (ShouldIncludeLinkLocalAddress(address.GetAddress()))
         {
             SuccessOrExit(error = aMessage.Append(address.GetAddress()));
+            SuccessOrExit(error = Tlv::AdjustTlv(aMessage, tlvBookmark));
         }
     }
+
+    error = Tlv::EndTlv(aMessage, tlvBookmark);
 
 exit:
     return error;
@@ -2283,41 +2491,21 @@ exit:
 #if OPENTHREAD_FTD
 Error Server::AppendChildIp6AddressList(Message &aMessage, const Child &aChild)
 {
-    Error    error = kErrorNone;
-    uint16_t count = 0;
+    Error         error;
+    Tlv::Bookmark tlvBookmark;
 
-    for (const Ip6::Address &address : aChild.GetIp6Addresses())
-    {
-        if (ShouldIncludeIp6Address(address))
-        {
-            count++;
-        }
-    }
-
-    if (count * Ip6::Address::kSize <= Tlv::kBaseTlvMaxLength)
-    {
-        Tlv tlv;
-
-        tlv.SetType(Tlv::kIp6AddressList);
-        tlv.SetLength(static_cast<uint8_t>(count * Ip6::Address::kSize));
-        SuccessOrExit(error = aMessage.Append(tlv));
-    }
-    else
-    {
-        ExtendedTlv tlv;
-
-        tlv.SetType(Tlv::kIp6AddressList);
-        tlv.SetLength(count * Ip6::Address::kSize);
-        SuccessOrExit(error = aMessage.Append(tlv));
-    }
+    SuccessOrExit(error = Tlv::StartTlv(aMessage, Tlv::kIp6AddressList, tlvBookmark));
 
     for (const Ip6::Address &address : aChild.GetIp6Addresses())
     {
         if (ShouldIncludeIp6Address(address))
         {
             SuccessOrExit(error = aMessage.Append(address));
+            SuccessOrExit(error = Tlv::AdjustTlv(aMessage, tlvBookmark));
         }
     }
+
+    error = Tlv::EndTlv(aMessage, tlvBookmark);
 
 exit:
     return error;
@@ -2325,34 +2513,11 @@ exit:
 
 Error Server::AppendChildAlocList(Message &aMessage, const Child &aChild)
 {
-    Error    error = kErrorNone;
-    uint16_t count = 0;
-    uint8_t  aloc;
+    Error         error;
+    Tlv::Bookmark tlvBookmark;
+    uint8_t       aloc;
 
-    for (const Ip6::Address &address : aChild.GetIp6Addresses())
-    {
-        if (ShouldIncludeAloc(address, aloc))
-        {
-            count++;
-        }
-    }
-
-    if (count <= Tlv::kBaseTlvMaxLength)
-    {
-        Tlv tlv;
-
-        tlv.SetType(Tlv::kAlocList);
-        tlv.SetLength(static_cast<uint8_t>(count));
-        SuccessOrExit(error = aMessage.Append(tlv));
-    }
-    else
-    {
-        ExtendedTlv tlv;
-
-        tlv.SetType(Tlv::kAlocList);
-        tlv.SetLength(count);
-        SuccessOrExit(error = aMessage.Append(tlv));
-    }
+    SuccessOrExit(error = Tlv::StartTlv(aMessage, Tlv::kAlocList, tlvBookmark));
 
     for (const Ip6::Address &address : aChild.GetIp6Addresses())
     {
@@ -2362,6 +2527,8 @@ Error Server::AppendChildAlocList(Message &aMessage, const Child &aChild)
         }
     }
 
+    error = Tlv::EndTlv(aMessage, tlvBookmark);
+
 exit:
     return error;
 }
@@ -2369,7 +2536,9 @@ exit:
 
 void Server::HandleUpdateTimer(void)
 {
-    Error error = kErrorNone;
+    Error error         = kErrorNone;
+    bool  roundComplete = true;
+
     VerifyOrExit(mActive);
 
 #if OPENTHREAD_FTD
@@ -2377,16 +2546,22 @@ void Server::HandleUpdateTimer(void)
     {
         if (mSendFullUpdate)
         {
-            mSendFullUpdate = false;
-
             Ip6::Address clientAddr;
+
             clientAddr.InitAsLocator(Get<Mle::Mle>().GetMeshLocalPrefix(), mClientRloc);
             error = SendFullServerUpdate(clientAddr);
+
+            if (error == kErrorNone)
+            {
+                mSendFullUpdate = false;
+            }
         }
         else
         {
             error = SendServerUpdate();
         }
+
+        roundComplete = !HasPendingBatches();
     }
     else
 #endif // OPENTHREAD_FTD
@@ -2397,37 +2572,44 @@ void Server::HandleUpdateTimer(void)
     if (error != kErrorNone)
     {
         ScheduleUpdateTimer(kUpdateBaseDelay);
+        ExitNow();
     }
-    else
-    {
-        mSelfDirty = GetExtDelayTlvs(mSelfEnabled);
 
-#if OPENTHREAD_FTD
-        {
-            TlvSet childExtDelay = GetExtDelayTlvs(mChildEnabled);
+    // Re-arm extended-delay TLVs once per update round, after the last batch has been sent.
+    VerifyOrExit(roundComplete);
 
-            if (!childExtDelay.IsEmpty())
-            {
-                for (Child &child : Get<ChildTable>().Iterate(Child::kInStateValid))
-                {
-                    child.MarkHostProvidedTlvsChanged(childExtDelay);
-                }
-            }
-        }
-#endif
-
-        if (!mSelfDirty.IsEmpty()
-#if OPENTHREAD_FTD
-            || HasExtDelayTlvs(mChildEnabled) || HasExtDelayTlvs(mNeighborEnabled)
-#endif
-        )
-        {
-            ScheduleUpdateTimer(Random::NonCrypto::AddJitter(kUpdateExtDelay, kUpdateJitter));
-        }
-    }
+    RearmExtDelayTlvs();
 
 exit:
     return;
+}
+
+void Server::RearmExtDelayTlvs(void)
+{
+    mSelfDirty.SetAll(GetExtDelayTlvs(mSelfEnabled));
+
+#if OPENTHREAD_FTD
+    {
+        TlvSet childExtDelay = GetExtDelayTlvs(mChildEnabled);
+
+        if (!childExtDelay.IsEmpty())
+        {
+            for (Child &child : Get<ChildTable>().Iterate(Child::kInStateValid))
+            {
+                child.MarkHostProvidedTlvsChanged(childExtDelay);
+            }
+        }
+    }
+#endif
+
+    if (!mSelfDirty.IsEmpty()
+#if OPENTHREAD_FTD
+        || HasExtDelayTlvs(mChildEnabled) || HasExtDelayTlvs(mNeighborEnabled)
+#endif
+    )
+    {
+        ScheduleUpdateTimer(Random::NonCrypto::AddJitter(kUpdateExtDelay, kUpdateJitter));
+    }
 }
 
 #if OPENTHREAD_FTD

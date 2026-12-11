@@ -31,12 +31,14 @@
 
 #include "openthread-core-config.h"
 
+#include "common/bit_set.hpp"
 #include "common/locator.hpp"
 #include "common/non_copyable.hpp"
 #include "common/notifier.hpp"
 #include "common/owned_ptr.hpp"
 #include "net/ip6_address.hpp"
 #include "thread/mesh_monitor_types.hpp"
+#include "thread/neighbor_table.hpp"
 #include "thread/tmf.hpp"
 #include "thread/uri_paths.hpp"
 
@@ -55,96 +57,6 @@ namespace MeshMonitor {
  */
 class Server : public InstanceLocator, private NonCopyable
 {
-private:
-    friend class ot::TimeTicker;
-    friend class Tmf::Agent;
-
-    static constexpr uint16_t kCacheBuffersLimit    = OPENTHREAD_CONFIG_MESH_MONITOR_CACHE_BUFFERS_LIMIT;
-    static constexpr uint32_t kRegistrationInterval = OPENTHREAD_CONFIG_MESH_MONITOR_REGISTRATION_INTERVAL_MAX;
-    static constexpr uint32_t kUpdateBaseDelay      = OPENTHREAD_CONFIG_MESH_MONITOR_UPDATE_BASE_DELAY;
-    static constexpr uint32_t kUpdateExtDelay       = OPENTHREAD_CONFIG_MESH_MONITOR_UPDATE_EXT_DELAY;
-    static constexpr uint32_t kUpdateJitter         = OPENTHREAD_CONFIG_MESH_MONITOR_UPDATE_JITTER;
-
-    /**
-     * Hard limit for SU message length to avoid oversized updates when many children exist.
-     * IPv6 minimum MTU is 1280 bytes, subtracting UDP(8) + IPv6(40) headers leaves 1232 bytes for the CoAP message.
-     */
-    static constexpr uint16_t kMaxUpdateMessageLength = 1232;
-
-    /**
-     * Maximum number of consecutive SU (Server Update) retry attempts when ACKs fail.
-     * Used for exponential backoff in HandleServerUpdateAck().
-     */
-    static constexpr uint8_t kMaxUpdateRetries = 5;
-
-    /**
-     * Maximum backoff delay for SU retries (in milliseconds).
-     * Caps the exponential backoff at 320 seconds (5.3 minutes).
-     */
-    static constexpr uint32_t kMaxUpdateBackoff = 320000;
-
-    /**
-     * Delay between attempts to update child server state.
-     *
-     * In milliseconds.
-     */
-    static constexpr uint32_t kChildUpdateDelay = Time::kOneSecondInMsec;
-
-    /**
-     * Bitmask of TLVs for which the extended delay duration should be applied.
-     */
-    static const TlvSet kExtDelayTlvMask;
-
-    /**
-     * Bitmask of TLVs which are static in neighbors and therefore do not need
-     * to be sent in updates.
-     */
-    static const TlvSet kStaticNeighborTlvMask;
-
-    /**
-     * Bitmask of child-provided TLVs to skip when a child attaches/re-attaches.
-     *
-     * When a child changes parent, we avoid re-querying these TLVs immediately
-     * to reduce traffic. They will still be sent:
-     * - On initial client registration (baseline query)
-     * - Periodically via normal update cycles
-     *
-     */
-    static const TlvSet kChildAttachSkipTlvMask;
-
-    /**
-     * Determines whether the given TLV set has any TLVs that require extended delay.
-     *
-     * @param[in]  aTlvs  The TLV set to check.
-     * @returns TRUE if any TLVs in `aTlvs` require extended delay, FALSE otherwise.
-     */
-    bool HasExtDelayTlvs(const TlvSet &aTlvs)
-    {
-        return !aTlvs.Intersect(static_cast<const TlvSet &>(kExtDelayTlvMask)).IsEmpty();
-    }
-
-    /**
-     * Determines whether the given TLV set contains only TLVs that require extended delay.
-     *
-     * @param[in]  aTlvs  The TLV set to check.
-     * @returns TRUE if all TLVs in `aTlvs` require extended delay, FALSE otherwise.
-     */
-    bool IsOnlyExtDelayTlvs(const TlvSet &aTlvs)
-    {
-        return aTlvs.Cut(static_cast<const TlvSet &>(kExtDelayTlvMask)).IsEmpty();
-    }
-
-    /**
-     * Gets the intersection of the given TLV set with the extended delay TLVs.
-     *
-     * @param[in]  aTlvs  The TLV set to intersect.
-     * @returns A TLV set containing only the TLVs from `aTlvs` that require extended delay.
-     */
-    TlvSet GetExtDelayTlvs(const TlvSet &aTlvs)
-    {
-        return aTlvs.Intersect(static_cast<const TlvSet &>(kExtDelayTlvMask));
-    }
-
 public:
 #if OPENTHREAD_FTD
     /**
@@ -154,6 +66,18 @@ public:
     {
         friend class Server;
 
+    public:
+        /**
+         * Releases the resources owned by the child info (the diagnostic cache message).
+         *
+         * Must be called before the owning `Child` is cleared with `ClearAllBytes()`.
+         */
+        void Release(void)
+        {
+            mCache.Free();
+            mCacheBuffers = 0;
+        }
+
     private:
         enum DiagState : uint8_t
         {
@@ -162,6 +86,7 @@ public:
             kDiagServerStopPending,   ///< A stop command to the child is pending a response
             kDiagServerActivePending, ///< An active command to the child is pending a response
             kDiagServerUnknown,       ///< The last command to the child was not acked
+            kDiagServerLegacy,        ///< The child does not support the Mesh Monitor protocol
         };
 
         void MarkHostProvidedTlvsChanged(TlvSet aTlvs);
@@ -177,8 +102,16 @@ public:
 
         void SetDiagServerState(DiagState aState) { mState = aState; }
 
+        bool IsDiagLegacy(void) const { return (mState == kDiagServerLegacy); }
+        void MarkDiagLegacy(void);
+
         bool IsAttachStateDirty(void) const { return mAttachStateDirty; }
         void SetAttachStateDirty(void) { mAttachStateDirty = true; }
+        void ClearAttachStateDirty(void)
+        {
+            mAttachStateDirty = false;
+            mLegacyDirty      = false;
+        }
 
         uint16_t GetUsedCacheBuffers(void) const { return mCacheBuffers; }
 
@@ -192,7 +125,7 @@ public:
 
         bool IsDiagCacheLocked(void) const { return mDiagCacheLocked; }
 
-        bool ShouldSendDiagUpdate(void) const { return !mDirtySet.IsEmpty() || mAttachStateDirty; }
+        bool ShouldSendDiagUpdate(void) const { return !mDirtySet.IsEmpty() || mAttachStateDirty || mLegacyDirty; }
 
         TlvSet GetDirtyHostProvided(TlvSet aFilter) const;
 
@@ -218,6 +151,7 @@ public:
         bool mLostQueryPending : 1; ///< True if a query for lost diagnostic data is pending a response from the child
         bool mAttachStateDirty : 1; ///< True if the child state has changed since the last diagnostic update
         bool mDiagCacheLocked : 1;  ///< If true the diagnostic cache must not be evicted
+        bool mLegacyDirty : 1; ///< True if the child was detected as legacy (4.04) since the last diagnostic update
 
         uint8_t mCacheBuffers; ///< The number of buffers used for the diag cache
 
@@ -230,9 +164,13 @@ public:
     explicit Server(Instance &aInstance);
 
     /**
-     * Called when this thread device detaches. Including for router upgrades.
+     * Stops the server when the device role or attachment changes.
+     *
+     * Called from `Mle::SetStateDetached()` (detach, disable, and every attach including parent
+     * switch, downgrade and partition change) and from `Mle::SetStateRouterOrLeader()` (router
+     * upgrade and becoming leader).
      */
-    void HandleDetach(void) { StopServer(); }
+    void HandleRoleChange(void) { StopServer(); }
 
     /**
      * Signals that some diagnostic type of this thread device has changed.
@@ -269,18 +207,14 @@ public:
     void HandleChildRemoved(Child &aChild);
 
     /**
-     * Called when a router link has been added.
+     * Handles a neighbor table event.
      *
-     * @param[in]  aRouter  The router that has been added.
-     */
-    void HandleRouterAdded(Router &aRouter);
-
-    /**
-     * Called when a router link has been removed.
+     * Only router neighbor events (`kRouterAdded` and `kRouterRemoved`) are processed.
      *
-     * @param[in]  aRouter  The router that has been removed.
+     * @param[in]  aEvent     The neighbor table event.
+     * @param[in]  aNeighbor  The neighbor associated with the event.
      */
-    void HandleRouterRemoved(Router &aRouter);
+    void HandleNeighborTableEvent(NeighborTable::Event aEvent, const Neighbor &aNeighbor);
 
     /**
      * Attempts to evict diagnostic cache buffers to free up memory for messages.
@@ -314,6 +248,46 @@ public:
     void HandleNotifierEvents(Events aEvents);
 
 private:
+    friend class Tmf::Agent;
+
+    static constexpr uint16_t kCacheBuffersLimit    = OPENTHREAD_CONFIG_MESH_MONITOR_CACHE_BUFFERS_LIMIT;
+    static constexpr uint32_t kRegistrationInterval = OPENTHREAD_CONFIG_MESH_MONITOR_REGISTRATION_INTERVAL_MAX;
+    static constexpr uint32_t kUpdateBaseDelay      = OPENTHREAD_CONFIG_MESH_MONITOR_UPDATE_BASE_DELAY;
+    static constexpr uint32_t kUpdateExtDelay       = OPENTHREAD_CONFIG_MESH_MONITOR_UPDATE_EXT_DELAY;
+    static constexpr uint32_t kUpdateJitter         = OPENTHREAD_CONFIG_MESH_MONITOR_UPDATE_JITTER;
+
+    // Hard limit for SU message length to avoid oversized updates when many children exist.
+    // IPv6 minimum MTU is 1280 bytes, subtracting UDP(8) + IPv6(40) headers leaves 1232 bytes for the CoAP message.
+    static constexpr uint16_t kMaxUpdateMessageLength = 1232;
+
+    // Delay between attempts to update child server state.
+    // In milliseconds.
+    static constexpr uint32_t kChildUpdateDelay = Time::kOneSecondInMsec;
+
+    // Bitmask of TLVs for which the extended delay duration should be applied.
+    static const TlvSet kExtDelayTlvMask;
+
+#if OPENTHREAD_FTD
+    // Bitmask of TLVs which are static in neighbors and therefore do not need
+    // to be sent in updates.
+    static const TlvSet kStaticNeighborTlvMask;
+#endif
+
+    // Determines whether the given TLV set has any TLVs that require extended delay.
+    // @param[in]  aTlvs  The TLV set to check.
+    // @returns TRUE if any TLVs in `aTlvs` require extended delay, FALSE otherwise.
+    bool HasExtDelayTlvs(const TlvSet &aTlvs) { return !aTlvs.Intersect(kExtDelayTlvMask).IsEmpty(); }
+
+    // Determines whether the given TLV set contains only TLVs that require extended delay.
+    // @param[in]  aTlvs  The TLV set to check.
+    // @returns TRUE if all TLVs in `aTlvs` require extended delay, FALSE otherwise.
+    bool IsOnlyExtDelayTlvs(const TlvSet &aTlvs) { return aTlvs.Cut(kExtDelayTlvMask).IsEmpty(); }
+
+    // Gets the intersection of the given TLV set with the extended delay TLVs.
+    // @param[in]  aTlvs  The TLV set to intersect.
+    // @returns A TLV set containing only the TLVs from `aTlvs` that require extended delay.
+    TlvSet GetExtDelayTlvs(const TlvSet &aTlvs) { return aTlvs.Intersect(kExtDelayTlvMask); }
+
     template <Uri kUri> void HandleTmf(Coap::Msg &aMsg);
 
     bool ConfigureAsEndDevice(const TlvSet &aTypes);
@@ -331,6 +305,11 @@ private:
 
     Error SendServerUpdate(void);
 
+    bool HasPendingBatches(void) const
+    {
+        return mSendChildBaseline || mChildBatchPending || mSendNeighborBaseline || mNeighborBatchPending;
+    }
+
     Error ConfigureAsRouter(const TlvSet &aSelf, const TlvSet &aChild, const TlvSet &aNeighbor, bool aQuery);
 
     void SyncAllChildDiagStates(bool aMtdChanged, bool aFtdChanged, bool aQuery);
@@ -342,6 +321,10 @@ private:
     Error SendEndDeviceRequestStart(Child &aChild, const TlvSet &aTypes, bool aQuery);
 
     Error SendEndDeviceRecoveryQuery(Child &aChild, const TlvSet &aTypes);
+
+    void AbortChildTransactions(Child &aChild);
+
+    Error HandleEndDeviceResponseCode(Child &aChild, const Coap::Msg &aMsg);
 
     void        HandleEndDeviceRequestAck(Child &aChild, Coap::Msg *aMsg, Error aResult);
     static void HandleEndDeviceRequestAck(void *aContext, Coap::Msg *aMsg, Error aResult);
@@ -366,10 +349,10 @@ private:
 
     Error AppendNeighborTlvs(Message &aMessage, TlvSet aTlvs, const Router &aNeighbor);
 
-    bool AppendChildContextBatch(Message &aMessage, bool &aNeedsMore);
-    bool AppendNeighborContextBatch(Message &aMessage, bool &aNeedsMore);
+    Error AppendRemovedChildContext(Message &aMessage, uint16_t aChildId);
 
-    void LockChildCaches(void);
+    bool AppendChildContextBatch(Message &aMessage, uint16_t aHeaderEnd, bool &aNeedsMore);
+    bool AppendNeighborContextBatch(Message &aMessage, uint16_t aHeaderEnd, bool &aNeedsMore);
 
     void CommitChildCacheUpdates(void);
 
@@ -398,6 +381,8 @@ private:
 
     void HandleUpdateTimer(void);
 
+    void RearmExtDelayTlvs(void);
+
 #if OPENTHREAD_FTD
     void UpdateIfCacheBufferLimit(void);
 
@@ -422,18 +407,20 @@ private:
     bool     mSendChildBaseline : 1;    ///< When set, next SU will include baseline host-provided child TLVs
     bool     mSendNeighborBaseline : 1; ///< When set, next SU will include baseline neighbor TLVs
     bool     mUpdatePending : 1;
-    uint16_t mChildResumeIndex;    ///< Index to resume child iteration from after size-limited SU
-    uint8_t  mNeighborResumeIndex; ///< Router ID to resume neighbor iteration from after size-limited SU
+    bool     mChildBatchPending : 1;    ///< A size-limited SU left child contexts for a follow-up SU
+    bool     mNeighborBatchPending : 1; ///< A size-limited SU left neighbor contexts for a follow-up SU
+    uint16_t mChildResumeIndex;         ///< Child table index to resume from after size-limited SU
+    uint8_t  mNeighborResumeIndex;      ///< Router ID to resume neighbor iteration from after size-limited SU
 
     uint16_t mClientRloc; ///< Rloc16 of the client that last sent a registration request
-
-    uint8_t mUpdateRetryCount; ///< Number of consecutive ACK failures (for exponential backoff)
 
     uint32_t mCacheSyncEvictions;
     uint32_t mCachePollEvictions;
     uint32_t mCacheErrors;
 
     uint64_t mRouterStateMask; ///< Bitmask of router ids which have changed link state.
+
+    BitSet<Mle::kMaxChildId + 1> mRemovedChildIds; ///< Child IDs removed since the last update
 #endif
 
     TlvSet mSelfEnabled;       ///< The TLVs which are requested by clients for this device
