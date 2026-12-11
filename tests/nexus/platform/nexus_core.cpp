@@ -75,7 +75,6 @@ exit:
 
 Core::Core(void)
     : mCurNodeId(0)
-    , mPendingAction(false)
     , mSaveNodeLogs(false)
     , mRandomSeed(kDefaultRandomSeed)
     , mNow(0)
@@ -88,7 +87,6 @@ Core::Core(void)
     sInUse = true;
 
     ClearAllBytes(mLowpanContexts);
-    mNextAlarmTime = NumericLimits<uint64_t>::kMax;
 
     InitRandomSeed();
 
@@ -444,6 +442,8 @@ void Core::AddOmrPrefixTestVar(const char *aName, Node &aNode)
 
 Core::~Core(void)
 {
+    mScheduler.Clear();
+    mPendingActionNodes.clear();
     mNodesById.clear();
 #if OPENTHREAD_CONFIG_RADIO_LINK_IEEE_802_15_4_ENABLE
     mNodesByExtAddr.clear();
@@ -787,52 +787,91 @@ exit:
     return;
 }
 
-void Core::UpdateNextAlarmMilli(const Alarm &aAlarm)
+void Core::ScheduleAlarmMilli(Node &aNode)
 {
-    if (aAlarm.mScheduled)
+    Alarm   &alarm = aNode.mAlarmMilli;
+    uint64_t alarmTime;
+
+    if (alarm.mEventId != Scheduler::kInvalidEventId)
     {
-        uint64_t alarmTime;
-
-        if (GetNow() >= aAlarm.mAlarmTime)
-        {
-            alarmTime = mNow;
-        }
-        else
-        {
-            alarmTime = mNow - (mNow % 1000u) + (static_cast<uint64_t>(aAlarm.mAlarmTime - GetNow()) * 1000u);
-        }
-
-        mNextAlarmTime = Min(mNextAlarmTime, alarmTime);
+        mScheduler.Cancel(alarm.mEventId);
+        alarm.mEventId = Scheduler::kInvalidEventId;
     }
+
+    VerifyOrExit(alarm.mScheduled);
+
+    if (GetNow() >= alarm.mAlarmTime)
+    {
+        alarmTime = mNow;
+    }
+    else
+    {
+        alarmTime = ((mNow / 1000u) + static_cast<uint64_t>(alarm.mAlarmTime - GetNow())) * 1000u;
+    }
+
+    alarm.mEventId = mScheduler.ScheduleAt(alarmTime, HandleAlarmMilli, &aNode);
+
+exit:
+    return;
 }
 
-void Core::UpdateNextAlarmMicro(const Alarm &aAlarm)
+void Core::ScheduleAlarmMicro(Node &aNode)
 {
-    if (aAlarm.mScheduled)
+    Alarm   &alarm = aNode.mAlarmMicro;
+    uint64_t alarmTime;
+
+    if (alarm.mEventId != Scheduler::kInvalidEventId)
     {
-        uint64_t alarmTime;
-
-        if (GetNowMicro() >= aAlarm.mAlarmTime)
-        {
-            alarmTime = mNow;
-        }
-        else
-        {
-            alarmTime = mNow + static_cast<uint64_t>(aAlarm.mAlarmTime - GetNowMicro());
-        }
-
-        mNextAlarmTime = Min(mNextAlarmTime, alarmTime);
+        mScheduler.Cancel(alarm.mEventId);
+        alarm.mEventId = Scheduler::kInvalidEventId;
     }
+
+    VerifyOrExit(alarm.mScheduled);
+
+    if (GetNowMicro() >= alarm.mAlarmTime)
+    {
+        alarmTime = mNow;
+    }
+    else
+    {
+        alarmTime = mNow + static_cast<uint64_t>(alarm.mAlarmTime - GetNowMicro());
+    }
+
+    alarm.mEventId = mScheduler.ScheduleAt(alarmTime, HandleAlarmMicro, &aNode);
+
+exit:
+    return;
 }
 
-void Core::UpdateNextScheduledTx(const Radio &aRadio)
+void Core::ScheduleRadioTx(Node &aNode)
 {
-    if (aRadio.mScheduledTxPending)
-    {
-        uint64_t txTime = Max(aRadio.mScheduledTxTime, mNow);
+    Radio   &radio = aNode.mRadio;
+    uint64_t txTime;
 
-        mNextAlarmTime = Min(mNextAlarmTime, txTime);
+    if (radio.mScheduledTxEventId != Scheduler::kInvalidEventId)
+    {
+        mScheduler.Cancel(radio.mScheduledTxEventId);
+        radio.mScheduledTxEventId = Scheduler::kInvalidEventId;
     }
+
+    VerifyOrExit(radio.mScheduledTxPending);
+
+    txTime                    = Max(radio.mScheduledTxTime, mNow);
+    radio.mScheduledTxEventId = mScheduler.ScheduleAt(txTime, HandleScheduledTx, &aNode);
+
+exit:
+    return;
+}
+
+void Core::MarkPendingAction(Node &aNode)
+{
+    VerifyOrExit(!aNode.mHasPendingAction);
+
+    aNode.mHasPendingAction = true;
+    mPendingActionNodes.push_back(&aNode);
+
+exit:
+    return;
 }
 
 bool Core::IsUiConnected(void) const
@@ -853,6 +892,8 @@ bool Core::IsUiConnected(void) const
 
 void Core::Reset(void)
 {
+    mScheduler.Clear();
+    mPendingActionNodes.clear();
     mNodesById.clear();
 #if OPENTHREAD_CONFIG_RADIO_LINK_IEEE_802_15_4_ENABLE
     mNodesByExtAddr.clear();
@@ -861,10 +902,8 @@ void Core::Reset(void)
     mTxCandidates.clear();
     mNodes.Clear();
     ClearAllBytes(mLowpanContexts);
-    mCurNodeId     = 0;
-    mPendingAction = false;
-    mNow           = 0;
-    mNextAlarmTime = NumericLimits<uint64_t>::kMax;
+    mCurNodeId = 0;
+    mNow       = 0;
     mPrng.Seed(mRandomSeed);
 
     for (Observer &observer : mObservers)
@@ -877,29 +916,29 @@ void Core::AdvanceTime(uint32_t aDuration)
 {
     uint64_t targetTime = mNow + (static_cast<uint64_t>(aDuration) * 1000u);
 
-    while (mPendingAction || (mNextAlarmTime <= targetTime))
+    ProcessPendingActions();
+
+    while (mScheduler.DispatchNext(targetTime, mNow))
     {
-        mNextAlarmTime = NumericLimits<uint64_t>::kMax;
-        mPendingAction = false;
-
-        for (Node &node : mNodes)
-        {
-            Process(node);
-            UpdateNextAlarmMilli(node.mAlarmMilli);
-            UpdateNextAlarmMicro(node.mAlarmMicro);
-            UpdateNextScheduledTx(node.mRadio);
-        }
-
-        if (!mPendingAction)
-        {
-            mNow = Min(mNextAlarmTime, targetTime);
-        }
+        ProcessPendingActions();
     }
 
     mNow = targetTime;
 }
 
-void Core::Process(Node &aNode)
+void Core::ProcessPendingActions(void)
+{
+    while (!mPendingActionNodes.empty())
+    {
+        Node *node = mPendingActionNodes.front();
+
+        mPendingActionNodes.pop_front();
+        node->mHasPendingAction = false;
+        ProcessPendingActions(*node);
+    }
+}
+
+void Core::ProcessPendingActions(Node &aNode)
 {
     if (aNode.mPendingTasklet)
     {
@@ -907,41 +946,46 @@ void Core::Process(Node &aNode)
         otTaskletsProcess(&aNode.GetInstance());
     }
 
-    ProcessRadio(aNode);
-    ProcessInfraIf(aNode);
-
-    if (aNode.mAlarmMilli.mScheduled && (GetNow() >= aNode.mAlarmMilli.mAlarmTime))
-    {
-        aNode.mAlarmMilli.mScheduled = false;
-        otPlatAlarmMilliFired(&aNode.GetInstance());
-    }
-
-    if (aNode.mAlarmMicro.mScheduled && (GetNowMicro() >= aNode.mAlarmMicro.mAlarmTime))
-    {
-        aNode.mAlarmMicro.mScheduled = false;
-        otPlatAlarmMicroFired(&aNode.GetInstance());
-    }
-}
-
-void Core::ProcessRadio(Node &aNode)
-{
-    if (aNode.mRadio.mScheduledTxPending && (mNow >= aNode.mRadio.mScheduledTxTime))
-    {
-        aNode.mRadio.mScheduledTxPending = false;
-
-        if (mNow > aNode.mRadio.mScheduledTxTime)
-        {
-            otPlatRadioScheduledTxDone(&aNode.GetInstance(), nullptr, kErrorAbort);
-        }
-        else
-        {
-            ProcessRadioTx(aNode, aNode.mRadio.mScheduledTxFrame, kScheduledTx);
-        }
-    }
-
     if (aNode.mRadio.mState == Radio::kStateTransmit)
     {
         ProcessRadioTx(aNode, aNode.mRadio.mTxFrame, kRegularTx);
+    }
+
+    ProcessInfraIf(aNode);
+}
+
+void Core::HandleAlarmMilli(void *aContext)
+{
+    Node &node = *static_cast<Node *>(aContext);
+
+    node.mAlarmMilli.mScheduled = false;
+    node.mAlarmMilli.mEventId   = Scheduler::kInvalidEventId;
+    otPlatAlarmMilliFired(&node.GetInstance());
+}
+
+void Core::HandleAlarmMicro(void *aContext)
+{
+    Node &node = *static_cast<Node *>(aContext);
+
+    node.mAlarmMicro.mScheduled = false;
+    node.mAlarmMicro.mEventId   = Scheduler::kInvalidEventId;
+    otPlatAlarmMicroFired(&node.GetInstance());
+}
+
+void Core::HandleScheduledTx(void *aContext) { Core::Get().HandleScheduledTx(*static_cast<Node *>(aContext)); }
+
+void Core::HandleScheduledTx(Node &aNode)
+{
+    aNode.mRadio.mScheduledTxPending = false;
+    aNode.mRadio.mScheduledTxEventId = Scheduler::kInvalidEventId;
+
+    if (mNow > aNode.mRadio.mScheduledTxTime)
+    {
+        otPlatRadioScheduledTxDone(&aNode.GetInstance(), nullptr, kErrorAbort);
+    }
+    else
+    {
+        ProcessRadioTx(aNode, aNode.mRadio.mScheduledTxFrame, kScheduledTx);
     }
 }
 

@@ -31,6 +31,7 @@
 
 #include "openthread-core-config.h"
 
+#include <deque>
 #include <stdio.h>
 #include <unordered_map>
 #include <vector>
@@ -40,6 +41,7 @@
 #include "nexus_pcap.hpp"
 #include "nexus_prng.hpp"
 #include "nexus_radio.hpp"
+#include "nexus_scheduler.hpp"
 #include "nexus_spatial_index.hpp"
 #include "nexus_utils.hpp"
 #include "common/array.hpp"
@@ -149,6 +151,13 @@ public:
      */
     const SpatialIndex &GetSpatialIndex(void) const { return mSpatialIndex; }
 
+    /**
+     * Returns the discrete-event scheduler owned by the simulation core.
+     *
+     * @returns A reference to the `Scheduler` instance.
+     */
+    Scheduler &GetScheduler(void) { return mScheduler; }
+
     //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
     // Test specific helper methods
 
@@ -187,10 +196,10 @@ public:
     //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
     // Used by platform implementation
 
-    void UpdateNextAlarmMilli(const Alarm &aAlarm);
-    void UpdateNextAlarmMicro(const Alarm &aAlarm);
-    void UpdateNextScheduledTx(const Radio &aRadio);
-    void MarkPendingAction(void) { mPendingAction = true; }
+    void ScheduleAlarmMilli(Node &aNode);
+    void ScheduleAlarmMicro(Node &aNode);
+    void ScheduleRadioTx(Node &aNode);
+    void MarkPendingAction(Node &aNode);
 
     /**
      * Updates the spatial index entry for a node.
@@ -261,10 +270,15 @@ private:
     TestVar &NewTestVar(const char *aName);
     void     UpdateLowpanContexts(Node &aNode);
 
-    void Process(Node &aNode);
-    void ProcessRadio(Node &aNode);
+    void ProcessPendingActions(void);
+    void ProcessPendingActions(Node &aNode);
     void ProcessRadioTx(Node &aNode, Radio::Frame &aTxFrame, TxType aTxType);
     void ProcessInfraIf(Node &aNode);
+    void HandleScheduledTx(Node &aNode);
+
+    static void HandleAlarmMilli(void *aContext);
+    static void HandleAlarmMicro(void *aContext);
+    static void HandleScheduledTx(void *aContext);
 
     static AckPriority DetermineAckPriority(const Node &aTxNode, const Node &aRxNode, const Neighbor *aDstNeighbor);
 
@@ -285,15 +299,15 @@ private:
     std::vector<uint32_t> mTxCandidates;
     Pcap                  mPcap;
     Prng                  mPrng;
+    Scheduler             mScheduler;
+    std::deque<Node *>    mPendingActionNodes;
     Array<NetworkKey, 16> mNetworkKeys;
     Array<TestVar, 128>   mTestVars;
     Ip6::Prefix           mLowpanContexts[16];
     uint16_t              mCurNodeId;
-    bool                  mPendingAction;
     bool                  mSaveNodeLogs;
     uint64_t              mRandomSeed;
     uint64_t              mNow;
-    uint64_t              mNextAlarmTime;
 
     LinkedList<Observer> mObservers;
 };

@@ -186,7 +186,7 @@ void InfraIf::SendIcmp6Nd(const Ip6::Address &aDestAddress, const uint8_t *aBuff
 void InfraIf::EnqueueTxPacket(Message &aMessage)
 {
     mPendingTxQueue.Enqueue(aMessage);
-    Core::Get().MarkPendingAction();
+    Core::Get().MarkPendingAction(Get<Node>());
 }
 
 void InfraIf::SendRouterAdvertisement(const Ip6::Address &aDestination,

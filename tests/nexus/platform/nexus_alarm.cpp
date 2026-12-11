@@ -37,6 +37,17 @@
 namespace ot {
 namespace Nexus {
 
+void Alarm::Reset(void)
+{
+    if (mEventId != Scheduler::kInvalidEventId)
+    {
+        Core::Get().GetScheduler().Cancel(mEventId);
+        mEventId = Scheduler::kInvalidEventId;
+    }
+
+    mScheduled = false;
+}
+
 //---------------------------------------------------------------------------------------------------------------------
 // otPlatAlarm Milli and Micro APIs
 
@@ -46,29 +57,29 @@ uint32_t otPlatAlarmMilliGetNow(void) { return Core::Get().GetNow().GetValue(); 
 
 void otPlatAlarmMilliStartAt(otInstance *aInstance, uint32_t aT0, uint32_t aDt)
 {
-    Alarm &alarm = AsNode(aInstance).mAlarmMilli;
+    Node &node = AsNode(aInstance);
 
-    alarm.mScheduled = true;
-    alarm.mAlarmTime.SetValue(aT0 + aDt);
+    node.mAlarmMilli.mScheduled = true;
+    node.mAlarmMilli.mAlarmTime.SetValue(aT0 + aDt);
 
-    Core::Get().UpdateNextAlarmMilli(alarm);
+    Core::Get().ScheduleAlarmMilli(node);
 }
 
-void otPlatAlarmMilliStop(otInstance *aInstance) { AsNode(aInstance).mAlarmMilli.mScheduled = false; }
+void otPlatAlarmMilliStop(otInstance *aInstance) { AsNode(aInstance).mAlarmMilli.Reset(); }
 
 uint32_t otPlatAlarmMicroGetNow(void) { return Core::Get().GetNowMicro().GetValue(); }
 
 void otPlatAlarmMicroStartAt(otInstance *aInstance, uint32_t aT0, uint32_t aDt)
 {
-    Alarm &alarm = AsNode(aInstance).mAlarmMicro;
+    Node &node = AsNode(aInstance);
 
-    alarm.mScheduled = true;
-    alarm.mAlarmTime.SetValue(aT0 + aDt);
+    node.mAlarmMicro.mScheduled = true;
+    node.mAlarmMicro.mAlarmTime.SetValue(aT0 + aDt);
 
-    Core::Get().UpdateNextAlarmMicro(alarm);
+    Core::Get().ScheduleAlarmMicro(node);
 }
 
-void otPlatAlarmMicroStop(otInstance *aInstance) { AsNode(aInstance).mAlarmMicro.mScheduled = false; }
+void otPlatAlarmMicroStop(otInstance *aInstance) { AsNode(aInstance).mAlarmMicro.Reset(); }
 
 uint64_t otPlatTimeGet(void) { return Core::Get().GetNowMicro64(); }
 

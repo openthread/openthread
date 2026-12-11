@@ -29,6 +29,7 @@
 #ifndef OT_NEXUS_PLATFORM_NEXUS_ALARM_HPP_
 #define OT_NEXUS_PLATFORM_NEXUS_ALARM_HPP_
 
+#include "nexus_scheduler.hpp"
 #include "instance/instance.hpp"
 
 namespace ot {
@@ -36,11 +37,17 @@ namespace Nexus {
 
 struct Alarm
 {
-    Alarm(void) { Reset(); }
-    void Reset(void) { mScheduled = false; }
+    Alarm(void)
+        : mScheduled(false)
+        , mEventId(Scheduler::kInvalidEventId)
+    {
+    }
 
-    bool mScheduled;
-    Time mAlarmTime;
+    void Reset(void);
+
+    bool               mScheduled;
+    Time               mAlarmTime;
+    Scheduler::EventId mEventId;
 };
 
 } // namespace Nexus
