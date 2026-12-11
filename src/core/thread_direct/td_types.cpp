@@ -158,7 +158,7 @@ bool SlotGrid::IsSlotGridAlignedWith(const SlotGrid &aOther) const
     return (AbsDiff(mStartTime, aOther.mStartTime) % kSlotDuration) == 0;
 }
 
-void SlotGrid::DetermineSlot(SlotMode aMode, Radio::Time64 aTime, uint16_t aPeriod, SlotInfo &aSlotInfo) const
+void SlotGrid::DetermineSlot(SlotMode aMode, Radio::Time64 aTime, uint32_t aPeriod, SlotInfo &aSlotInfo) const
 {
     // Determines the slot within the time-slot grid relative to `aTime` for a
     // repeating period of `aPeriod` base slots, and populates `aSlotInfo` with
@@ -185,7 +185,7 @@ void SlotGrid::DetermineSlot(SlotMode aMode, Radio::Time64 aTime, uint16_t aPeri
 
     diff = isBeforeStartTime ? (mStartTime - 1 - aTime) : (aTime - mStartTime);
 
-    aSlotInfo.mIndex = static_cast<uint16_t>((diff / kSlotDuration) % aPeriod);
+    aSlotInfo.mIndex = static_cast<uint32_t>((diff / kSlotDuration) % aPeriod);
     offsetInSlot     = static_cast<uint32_t>(diff % kSlotDuration);
 
     if (isBeforeStartTime)
@@ -207,7 +207,7 @@ void SlotGrid::DetermineSlot(SlotMode aMode, Radio::Time64 aTime, uint16_t aPeri
     }
 }
 
-void SlotGrid::AdvanceToNextSlot(uint16_t aPeriod, SlotInfo &aSlotInfo) const
+void SlotGrid::AdvanceToNextSlot(uint32_t aPeriod, SlotInfo &aSlotInfo) const
 {
     aSlotInfo.mIndex++;
 
@@ -217,6 +217,37 @@ void SlotGrid::AdvanceToNextSlot(uint16_t aPeriod, SlotInfo &aSlotInfo) const
     }
 
     aSlotInfo.mWindow.Init(aSlotInfo.mWindow.GetEndTime(), kSlotDuration);
+}
+
+uint16_t SlotGrid::RebaseToStride(Radio::Time64 aTime, uint16_t aPeriod)
+{
+    // Rebases `mStartTime` to the closest stride boundary (an exact multiple
+    // of `kStrideDuration` from the current `mStartTime`) at or after `aTime`,
+    // and returns the corresponding base slot index modulo `aPeriod`.
+    //
+    // Caller MUST ensure `aPeriod > 0`.
+
+    SlotInfo slotInfo;
+    uint16_t strideRem;
+
+    // Using `aPeriod * kStrideSlots` as the combined period lets a single
+    // `DetermineSlot()` call yield an index that is exact modulo both
+    // `kStrideSlots` (16) and `aPeriod`.
+
+    DetermineSlot(kNextSlotAtOrAfter, aTime, static_cast<uint32_t>(aPeriod) * kStrideSlots, slotInfo);
+
+    mStartTime = slotInfo.mWindow.GetStartTime();
+    strideRem  = static_cast<uint16_t>(slotInfo.mIndex % kStrideSlots);
+
+    if (strideRem != 0)
+    {
+        uint16_t extraSlots = kStrideSlots - strideRem;
+
+        mStartTime += SlotsToUsec(extraSlots);
+        slotInfo.mIndex += extraSlots;
+    }
+
+    return static_cast<uint16_t>(slotInfo.mIndex % aPeriod);
 }
 
 //---------------------------------------------------------------------------------------------------------------------
@@ -288,7 +319,7 @@ bool RadioAvailability::GetBit(uint8_t aBitIndex, const uint8_t (&aBitmap)[kMaxB
     return (aBitmap[aBitIndex / kBitsPerByte] & bitFlag);
 }
 
-uint8_t RadioAvailability::BaseSlotToBitIndex(uint16_t aBaseSlotIndex) const
+uint8_t RadioAvailability::BaseSlotToBitIndex(uint32_t aBaseSlotIndex) const
 {
     return static_cast<uint8_t>(aBaseSlotIndex / GetSlotFactor());
 }
@@ -417,27 +448,14 @@ exit:
 
 void RadioAvailability::RebaseStartTime(Radio::Time64 aTime)
 {
-    SlotInfo slotInfo;
-    uint16_t totalSlots;
-    uint8_t  bitIndex;
+    uint8_t bitIndex;
 
     VerifyOrExit(IsSpecified());
 
-    totalSlots = GetTotalBaseSlots();
+    // `kStrideSlots` (16) is a multiple of both 1 and 2, so rebasing by an
+    // exact stride always lands on a full RAM slot boundary.
 
-    DetermineSlot(kNextSlotAtOrAfter, aTime, totalSlots, slotInfo);
-
-    // Ensure the rebased start time lands on a full RAM slot boundary
-    // (multiple of `GetSlotFactor()` base slots) so the bitmap can be
-    // rotated by an integer number of bits.
-
-    if ((slotInfo.mIndex % GetSlotFactor()) != 0)
-    {
-        AdvanceToNextSlot(totalSlots, slotInfo);
-    }
-
-    mStartTime = slotInfo.mWindow.GetStartTime();
-    bitIndex   = BaseSlotToBitIndex(slotInfo.mIndex);
+    bitIndex = BaseSlotToBitIndex(RebaseToStride(aTime, GetTotalBaseSlots()));
 
     if (bitIndex != 0)
     {
@@ -505,7 +523,8 @@ void ListenSchedule::FindNextListenWindow(Radio::Time64 aTime, TimeWindow &aWind
 
     DetermineSlot(kNextSlotAtOrAfter, aTime, mPeriod, slotInfo);
 
-    startTime = AddSafely<uint64_t>(slotInfo.mWindow.GetStartTime(), SlotsToUsec(SlotsUntilPhase(slotInfo.mIndex)));
+    startTime = AddSafely<uint64_t>(slotInfo.mWindow.GetStartTime(),
+                                    SlotsToUsec(SlotsUntilPhase(static_cast<uint16_t>(slotInfo.mIndex))));
     aWindow.Init(startTime, DetermineListenDuration());
 
 exit:
@@ -514,14 +533,9 @@ exit:
 
 void ListenSchedule::RebaseStartTime(Radio::Time64 aTime)
 {
-    SlotInfo slotInfo;
-
     VerifyOrExit(IsSpecified());
 
-    DetermineSlot(kNextSlotAtOrAfter, aTime, mPeriod, slotInfo);
-
-    mStartTime = slotInfo.mWindow.GetStartTime();
-    mPhase     = SlotsUntilPhase(slotInfo.mIndex);
+    mPhase = SlotsUntilPhase(RebaseToStride(aTime, mPeriod));
 
 exit:
     return;
