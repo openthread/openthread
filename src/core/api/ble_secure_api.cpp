@@ -210,4 +210,30 @@ bool otBleSecureGetInstallCodeVerifyStatus(otInstance *aInstance)
     return AsCoreType(aInstance).Get<Ble::BleSecure>().GetInstallCodeVerifyStatus();
 }
 
+otError otBleSecureGetTcatCommissionerCertificate(otInstance *aInstance, uint8_t *aCert, uint16_t *aCertLength)
+{
+    AssertPointerIsNotNull(aCert);
+    AssertPointerIsNotNull(aCertLength);
+
+    return AsCoreType(aInstance).Get<Ble::BleSecure>().GetTcatCommissionerCertificate(aCert, *aCertLength);
+}
+
+otError otBleSecureGetThreadAttributeFromTcatCommissionerCertificate(otInstance *aInstance,
+                                                                     int         aThreadOidDescriptor,
+                                                                     uint8_t    *aAttributeBuffer,
+                                                                     size_t     *aAttributeLength)
+{
+    AssertPointerIsNotNull(aAttributeLength);
+
+    return AsCoreType(aInstance).Get<Ble::BleSecure>().GetThreadAttributeFromTcatCommissionerCertificate(
+        aThreadOidDescriptor, aAttributeBuffer, *aAttributeLength);
+}
+
+otError otBleSecureGetTcatCommissionerAuthorizationField(otInstance *aInstance, otTcatAuthorizationField *aField)
+{
+    AssertPointerIsNotNull(aField);
+
+    return AsCoreType(aInstance).Get<Ble::BleSecure>().GetTcatCommissionerAuthorizationField(*aField);
+}
+
 #endif // OPENTHREAD_CONFIG_BLE_TCAT_ENABLE

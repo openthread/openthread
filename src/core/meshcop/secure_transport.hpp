@@ -557,6 +557,34 @@ public:
                                                    bool     aAllowTruncation = false);
 
         /**
+         * Returns an attribute value for the OID 1.3.6.1.4.1.44970.x from the v3 extensions of a given
+         * x509 certificate, where the last digit x is set to aThreadOidDescriptor.
+         * The attribute length is set if the attribute was successfully read or zero if unsuccessful.
+         *
+         * @param[in]      aCert                 A pointer to the parsed certificate.
+         * @param[in]      aThreadOidDescriptor  The last digit of the Thread attribute OID.
+         * @param[out]     aAttributeBuffer      A pointer to the attribute buffer.
+         * @param[in,out]  aAttributeLength      On input, the size the max size of @p aAttributeBuffer.
+         *                                       On output, the length of the attribute written to the buffer.
+         * @param[in]      aAllowTruncation      TRUE to write only the first bytes of an attribute that is longer
+         *                                       than @p aAttributeBuffer, as many as fit. FALSE to fail in this case.
+         *
+         * @retval kErrorNone             Successfully read attribute.
+         * @retval kErrorInvalidArgs      Invalid attribute length.
+         * @retval kErrorNotFound         The requested attribute was not found.
+         * @retval kErrorNoBufs           Insufficient memory for storing the attribute value, and
+         *                                @p aAllowTruncation is FALSE.
+         * @retval kErrorInvalidState     @p aCert is null or has no v3 extensions.
+         * @retval kErrorNotImplemented   The value of aThreadOidDescriptor is >127.
+         * @retval kErrorParse            The certificate extensions could not be parsed.
+         */
+        static Error GetThreadAttributeFromCertificate(const mbedtls_x509_crt *aCert,
+                                                       int                     aThreadOidDescriptor,
+                                                       uint8_t                *aAttributeBuffer,
+                                                       size_t                 *aAttributeLength,
+                                                       bool                    aAllowTruncation = false);
+
+        /**
          * Set the authentication mode for a connection.
          *
          * Disable or enable the verification of peer certificate.
@@ -609,12 +637,7 @@ public:
         };
 #endif
 
-        int   SetApplicationSecureKeys(mbedtls_ssl_config &aConfig);
-        Error GetThreadAttributeFromCertificate(const mbedtls_x509_crt *aCert,
-                                                int                     aThreadOidDescriptor,
-                                                uint8_t                *aAttributeBuffer,
-                                                size_t                 *aAttributeLength,
-                                                bool                    aAllowTruncation);
+        int SetApplicationSecureKeys(mbedtls_ssl_config &aConfig);
 
         SecureTransport &mSecureTransport;
 #if defined(MBEDTLS_KEY_EXCHANGE_ECDHE_ECDSA_ENABLED)

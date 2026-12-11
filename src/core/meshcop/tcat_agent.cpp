@@ -666,6 +666,70 @@ exit:
     return error;
 }
 
+Error TcatAgent::GetCommissionerCertificate(uint8_t *aCert, uint16_t &aCertLength) const
+{
+    uint16_t maxLength = aCertLength;
+    Error    error;
+
+    SuccessOrExit(error = Get<Settings>().ReadTcatCommissionerCertificate(aCert, aCertLength));
+    VerifyOrExit(aCertLength <= maxLength, error = kErrorNoBufs);
+
+exit:
+    return error;
+}
+
+Error TcatAgent::GetCommissionerCertificateAttribute(int      aThreadOidDescriptor,
+                                                     uint8_t *aAttributeBuffer,
+                                                     size_t  &aAttributeLength,
+                                                     bool     aAllowTruncation) const
+{
+    Error            error;
+    uint8_t          cert[kCommissionerCertMaxLength];
+    uint16_t         certLength = sizeof(cert);
+    mbedtls_x509_crt crt;
+
+    mbedtls_x509_crt_init(&crt);
+
+    SuccessOrExit(error = GetCommissionerCertificate(cert, certLength));
+    VerifyOrExit(mbedtls_x509_crt_parse_der_nocopy(&crt, cert, certLength) == 0, error = kErrorParse);
+
+    error = Tls::Extension::GetThreadAttributeFromCertificate(&crt, aThreadOidDescriptor, aAttributeBuffer,
+                                                              &aAttributeLength, aAllowTruncation);
+
+    if (error == kErrorInvalidState)
+    {
+        // The certificate has no v3 extensions at all.
+        error = kErrorNotFound;
+    }
+
+exit:
+    mbedtls_x509_crt_free(&crt);
+    return error;
+}
+
+Error TcatAgent::GetCommissionerAuthorizationField(otTcatAuthorizationField &aField) const
+{
+    Error                         error;
+    CertificateAuthorizationField authField;
+    size_t                        length = sizeof(authField);
+
+    // Same decoding as in `Connected()`: bytes beyond `CertificateAuthorizationField` are ignored.
+    SuccessOrExit(error = GetCommissionerCertificateAttribute(kCertificateAuthorizationField,
+                                                              reinterpret_cast<uint8_t *>(&authField), length,
+                                                              /* aAllowTruncation */ true));
+    VerifyOrExit(length == sizeof(authField), error = kErrorParse);
+    VerifyOrExit(authField.IsHeaderValid(/* aIsCommissioner */ true), error = kErrorParse);
+
+    aField.mVersion              = authField.GetVersion();
+    aField.mCommissioningFlags   = authField.mCommissioningFlags;
+    aField.mExtractionFlags      = authField.mExtractionFlags;
+    aField.mDecommissioningFlags = authField.mDecommissioningFlags;
+    aField.mApplicationFlags     = authField.mApplicationFlags;
+
+exit:
+    return error;
+}
+
 Error TcatAgent::HandleGetDiagnosticTlvs(const Message     &aIncomingMessage,
                                          Message           &aOutgoingMessage,
                                          const OffsetRange &aOffsetRange,
