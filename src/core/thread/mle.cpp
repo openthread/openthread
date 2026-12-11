@@ -2704,15 +2704,13 @@ void Mle::InformPreviousParent(void)
 
     VerifyOrExit(mPreviousParentRloc != mParent.GetRloc16());
 
-    message.Reset(Get<Ip6::Ip6>().NewMessage());
-    VerifyOrExit(message != nullptr, error = kErrorNoBufs);
+    SuccessOrExit(error = Get<Ip6::Ip6>().NewMessage(message));
     SuccessOrExit(error = message->SetLength(0));
 
     messageInfo.SetSockAddr(GetMeshLocalEid());
     ComposeRloc(mPreviousParentRloc, messageInfo.GetPeerAddr());
 
-    SuccessOrExit(error = Get<Ip6::Ip6>().SendDatagram(*message, messageInfo, Ip6::kProtoNone));
-    message.Release();
+    SuccessOrExit(error = Get<Ip6::Ip6>().SendDatagram(message.PassOwnership(), messageInfo, Ip6::kProtoNone));
 
     LogNote("Sending message to inform previous parent 0x%04x", mPreviousParentRloc);
 

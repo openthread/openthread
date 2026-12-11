@@ -1036,13 +1036,13 @@ void tcplp_sys_free_message(otInstance *aInstance, otMessage *aMessage)
 
 void tcplp_sys_send_message(otInstance *aInstance, otMessage *aMessage, otMessageInfo *aMessageInfo)
 {
-    Instance    &instance = AsCoreType(aInstance);
-    Message     &message  = AsCoreType(aMessage);
-    MessageInfo &info     = AsCoreType(aMessageInfo);
+    Instance         &instance = AsCoreType(aInstance);
+    OwnedPtr<Message> message(&AsCoreType(aMessage));
+    MessageInfo      &info = AsCoreType(aMessageInfo);
 
-    LogDebg("Sending TCP segment: payload_size = %d", static_cast<int>(message.GetLength()));
+    LogDebg("Sending TCP segment: payload_size = %d", static_cast<int>(message->GetLength()));
 
-    IgnoreError(instance.Get<ot::Ip6::Ip6>().SendDatagram(message, info, kProtoTcp));
+    IgnoreError(instance.Get<ot::Ip6::Ip6>().SendDatagram(message.PassOwnership(), info, kProtoTcp));
 }
 
 uint32_t tcplp_sys_get_ticks(void) { return TimerMilli::GetNow().GetValue(); }

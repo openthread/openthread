@@ -820,8 +820,7 @@ void Manager::CoapDtlsSession::HandleLeaderResponseToFwdTmf(const ForwardContext
 
     SuccessOrExit(error = aResult);
 
-    forwardMessage.Reset(NewNetPriorityMessage());
-    VerifyOrExit(forwardMessage != nullptr, error = kErrorNoBufs);
+    SuccessOrExit(error = NewNetPriorityMessage(forwardMessage));
 
     if (aResponse->GetCode() == Coap::kCodeChanged)
     {
@@ -974,8 +973,7 @@ void Manager::CoapDtlsSession::SendErrorMessage(Error aError, const Coap::Token 
     OwnedPtr<Coap::Message> message;
     Coap::Message::Code     code;
 
-    message.Reset(NewNetPriorityMessage());
-    VerifyOrExit(message != nullptr, error = kErrorNoBufs);
+    SuccessOrExit(error = NewNetPriorityMessage(message));
 
     code = (aError == kErrorParse) ? Coap::kCodeBadRequest : Coap::kCodeInternalError;
 
@@ -1017,8 +1015,7 @@ void Manager::CoapDtlsSession::HandleTmfProxyTx(Coap::Msg &aMsg)
 
     VerifyOrExit(udpEncapHeader.GetSourcePort() > 0 && udpEncapHeader.GetDestinationPort() > 0, error = kErrorDrop);
 
-    message.Reset(Get<Ip6::Udp>().NewMessage());
-    VerifyOrExit(message != nullptr, error = kErrorNoBufs);
+    SuccessOrExit(error = Get<Ip6::Udp>().NewMessage(message));
 
     SuccessOrExit(error = message->AppendBytesFromMessage(aMsg.mMessage, offsetRange));
 
@@ -1027,9 +1024,7 @@ void Manager::CoapDtlsSession::HandleTmfProxyTx(Coap::Msg &aMsg)
 
     SuccessOrExit(error = Tlv::Find<Ip6AddressTlv>(aMsg.mMessage, messageInfo.GetPeerAddr()));
 
-    // On success the message ownership is transferred.
-    SuccessOrExit(error = Get<Ip6::Udp>().SendDatagram(*message, messageInfo));
-    message.Release();
+    SuccessOrExit(error = Get<Ip6::Udp>().SendDatagram(message.PassOwnership(), messageInfo));
 
     LogInfo("Sent proxy UDP to %s", messageInfo.GetPeerAddr().ToString().AsCString());
 

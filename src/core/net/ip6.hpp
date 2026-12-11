@@ -161,6 +161,23 @@ public:
     Error SendDatagram(Message &aMessage, MessageInfo &aMessageInfo, uint8_t aIpProto);
 
     /**
+     * Sends an IPv6 datagram.
+     *
+     * This flavor of `SendDatagram()` accepts an `OwnedPtr<Message>` and therefore takes ownership of the passed-in
+     * message.
+     *
+     * @param[in]  aMessage      An `OwnedPtr` to the message to send.
+     * @param[in]  aMessageInfo  A reference to the message info associated with @p aMessage.
+     * @param[in]  aIpProto      The Internet Protocol value.
+     *
+     * @retval kErrorNone     Successfully enqueued the message into an output interface.
+     * @retval kErrorNoBufs   Insufficient available buffer to add the IPv6 headers.
+     * @retval kErrorDrop     The message is a disallowed ICMPv6 message, an mDNS message, or a TMF message from an
+     *                        untrusted origin and was not sent.
+     */
+    Error SendDatagram(OwnedPtr<Message> aMessage, MessageInfo &aMessageInfo, uint8_t aIpProto);
+
+    /**
      * Sends a raw IPv6 datagram with a fully formed IPv6 header.
      *
      * @param[in]  aMessage   An owned pointer to a message (ownership is transferred to the method).

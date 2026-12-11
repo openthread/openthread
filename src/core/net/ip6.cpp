@@ -456,6 +456,19 @@ exit:
     return error;
 }
 
+Error Ip6::SendDatagram(OwnedPtr<Message> aMessage, MessageInfo &aMessageInfo, uint8_t aIpProto)
+{
+    Error error;
+
+    OT_ASSERT(aMessage != nullptr);
+
+    SuccessOrExit(error = SendDatagram(*aMessage, aMessageInfo, aIpProto));
+    aMessage.Release();
+
+exit:
+    return error;
+}
+
 void Ip6::HandleSendQueue(void)
 {
     Message *message;
@@ -604,8 +617,7 @@ Error Ip6::FragmentDatagram(Message &aMessage, uint8_t aIpProto)
         offset = fragmentCnt * FragmentHeader::BytesToFragmentOffset(maxPayloadFragment);
         fragmentHeader.SetOffset(offset);
 
-        fragment.Reset(NewMessage());
-        VerifyOrExit(fragment != nullptr, error = kErrorNoBufs);
+        SuccessOrExit(error = NewMessage(fragment));
         IgnoreError(fragment->SetPriority(aMessage.GetPriority()));
         fragment->SetLoopbackToHostAllowed(aMessage.IsLoopbackToHostAllowed());
         fragment->SetOrigin(aMessage.GetOrigin());
@@ -693,17 +705,18 @@ Error Ip6::HandleFragment(Message &aMessage, bool &aReceive, bool &aForwardHost)
 
     if (message == nullptr)
     {
+        OwnedPtr<Message> newMessage;
+
         LogDebg("start reassembly");
         VerifyOrExit(offset == 0, error = kErrorDrop);
-        VerifyOrExit((message = NewMessage()) != nullptr, error = kErrorNoBufs);
-        mReassemblyList.Enqueue(*message);
+        SuccessOrExit(error = NewMessage(newMessage));
 
-        message->SetTimestampToNow();
-        message->SetOffset(0);
-        message->SetDatagramTag(fragmentHeader.GetIdentification());
-        message->SetOrigin(aMessage.GetOrigin());
-        message->SetLinkSecurityEnabled(aMessage.IsLinkSecurityEnabled());
-        message->SetMulticastLoop(aMessage.GetMulticastLoop());
+        newMessage->SetTimestampToNow();
+        newMessage->SetOffset(0);
+        newMessage->SetDatagramTag(fragmentHeader.GetIdentification());
+        newMessage->SetOrigin(aMessage.GetOrigin());
+        newMessage->SetLinkSecurityEnabled(aMessage.IsLinkSecurityEnabled());
+        newMessage->SetMulticastLoop(aMessage.GetMulticastLoop());
 
         // The link info (PAN ID, channel, RSS, radio type) of the first
         // fragment, when received over Thread radio, is copied to the
@@ -711,11 +724,14 @@ Error Ip6::HandleFragment(Message &aMessage, bool &aReceive, bool &aForwardHost)
 
         if (aMessage.GetLinkInfo(linkInfo) == kErrorNone)
         {
-            message->UpdateLinkInfoFrom(linkInfo);
+            newMessage->UpdateLinkInfoFrom(linkInfo);
         }
 
         header.SetNextHeader(fragmentHeader.GetNextHeader());
-        SuccessOrExit(error = message->Append(header));
+        SuccessOrExit(error = newMessage->Append(header));
+
+        message = newMessage.Release();
+        mReassemblyList.Enqueue(*message);
 
         Get<TimeTicker>().RegisterReceiver(TimeTicker::kIp6FragmentReassembler);
     }
