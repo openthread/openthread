@@ -185,10 +185,10 @@ exit:
 void JoinerRouter::DelaySendingJoinerEntrust(const Ip6::MessageInfo &aMessageInfo, const Kek &aKek)
 {
     Error                 error = kErrorNone;
-    OwnedPtr<Message>     message(Get<MessagePool>().Allocate(Message::kTypeOther));
+    OwnedPtr<Message>     message;
     JoinerEntrustMetadata metadata;
 
-    VerifyOrExit(message != nullptr, error = kErrorNoBufs);
+    SuccessOrExit(error = Get<MessagePool>().Allocate(Message::kTypeOther, message));
 
     metadata.mMessageInfo = aMessageInfo;
     metadata.mMessageInfo.SetPeerPort(Tmf::kUdpPort);

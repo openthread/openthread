@@ -101,8 +101,7 @@ Error DatasetUpdater::RequestUpdate(Dataset &aDataset, UpdaterCallback aCallback
     // Store the dataset in an allocated message to track update
     // status and report the outcome via the callback.
 
-    message.Reset(Get<MessagePool>().Allocate(Message::kTypeOther));
-    VerifyOrExit(message != nullptr, error = kErrorNoBufs);
+    SuccessOrExit(error = Get<MessagePool>().Allocate(Message::kTypeOther, message));
 
     SuccessOrExit(error = message->AppendBytes(aDataset.GetBytes(), aDataset.GetLength()));
 

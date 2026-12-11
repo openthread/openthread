@@ -645,8 +645,7 @@ int SecureSession::ReadRxMessage(OwnedPtr<Message> &aMessage)
 
         if ((aMessage == nullptr) && !dropped)
         {
-            aMessage.Reset(mTransport.mTimer.Get<MessagePool>().Allocate(Message::kTypeOther));
-            dropped = (aMessage == nullptr);
+            dropped = (mTransport.mTimer.Get<MessagePool>().Allocate(Message::kTypeOther, aMessage) != kErrorNone);
         }
 
         if (!dropped && (aMessage->AppendBytes(buf, static_cast<uint16_t>(rval)) != kErrorNone))

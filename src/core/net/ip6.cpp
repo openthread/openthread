@@ -79,8 +79,7 @@ Message *Ip6::NewMessageFromData(const uint8_t *aData, uint16_t aDataLength, con
     VerifyOrExit(sizeof(Header) + header->GetPayloadLength() == aDataLength);
     settings.mPriority = DscpToPriority(header->GetDscp());
 
-    message.Reset(Get<MessagePool>().Allocate(Message::kTypeIp6, /* aReserveHeader */ 0, settings));
-    VerifyOrExit(message != nullptr);
+    SuccessOrExit(Get<MessagePool>().Allocate(Message::kTypeIp6, /* aReserveHeader */ 0, settings, message));
 
     SuccessOrExit(message->AppendBytes(aData, aDataLength));
     result = message.Release();

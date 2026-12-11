@@ -230,8 +230,7 @@ public:
 
         if (mMessage == nullptr)
         {
-            mMessage.Reset(Get<MessagePool>().Allocate(Message::kTypeOther));
-            VerifyOrExit(mMessage != nullptr);
+            SuccessOrExit(Get<MessagePool>().Allocate(Message::kTypeOther, mMessage));
         }
 
         msgLen = mMessage->GetLength();

@@ -304,8 +304,7 @@ Error BleSecure::Send(uint8_t *aBuf, uint16_t aLength)
     VerifyOrExit(IsConnected(), error = kErrorInvalidState);
     if (mSendMessage == nullptr)
     {
-        mSendMessage.Reset(Get<MessagePool>().Allocate(Message::kTypeBle));
-        VerifyOrExit(mSendMessage != nullptr, error = kErrorNoBufs);
+        SuccessOrExit(error = Get<MessagePool>().Allocate(Message::kTypeBle, mSendMessage));
     }
     SuccessOrExit(error = mSendMessage->AppendBytes(aBuf, aLength));
 
@@ -367,8 +366,7 @@ Error BleSecure::Flush(void)
     // Split send buffer in chunks which can later be processed by mTls.Send(..)
     while (length > kTlsDataMaxSize)
     {
-        message.Reset(Get<MessagePool>().Allocate(Message::kTypeBle, 0));
-        VerifyOrExit(message != nullptr, error = kErrorNoBufs);
+        SuccessOrExit(error = Get<MessagePool>().Allocate(Message::kTypeBle, message));
         SuccessOrExit(error = message->AppendBytesFromMessage(*mSendMessage, 0, kTlsDataMaxSize));
 
         // We accept an expensive copy operation in favor of optimal buffer usage for long messages
@@ -396,8 +394,7 @@ void BleSecure::HandleBleReceive(uint8_t *aBuf, uint16_t aLength)
     Ip6::MessageInfo      messageInfo;
     Error                 error = kErrorNone;
 
-    message.Reset(Get<MessagePool>().Allocate(Message::kTypeBle, 0));
-    VerifyOrExit(message != nullptr, error = kErrorNoBufs);
+    SuccessOrExit(error = Get<MessagePool>().Allocate(Message::kTypeBle, message));
     SuccessOrExit(error = message->AppendBytes(aBuf, aLength));
 
     // Cannot call Receive(..) directly because Setup(..) and mState are private
@@ -459,18 +456,14 @@ void BleSecure::HandleTlsConnectEvent(MeshCoP::Tls::ConnectEvent aEvent)
 {
     if (aEvent == MeshCoP::Tls::kConnected)
     {
-        Error err;
+        Error err = kErrorNone;
 
         if (mReceivedMessage == nullptr)
         {
-            mReceivedMessage.Reset(Get<MessagePool>().Allocate(Message::kTypeBle));
+            err = Get<MessagePool>().Allocate(Message::kTypeBle, mReceivedMessage);
         }
 
-        if (mReceivedMessage == nullptr)
-        {
-            err = kErrorNoBufs;
-        }
-        else
+        if (err == kErrorNone)
         {
             err = Get<MeshCoP::TcatAgent>().Connected(*this);
         }
@@ -578,8 +571,7 @@ void BleSecure::HandleTlsReceive(uint8_t *aBuf, uint16_t aLength)
 
             if (mSendMessage == nullptr)
             {
-                mSendMessage.Reset(Get<MessagePool>().Allocate(Message::kTypeBle));
-                VerifyOrExit(mSendMessage != nullptr, error = kErrorNoBufs);
+                SuccessOrExit(error = Get<MessagePool>().Allocate(Message::kTypeBle, mSendMessage));
             }
 
             errorTcatAgent = Get<MeshCoP::TcatAgent>().HandleSingleTlv(*mReceivedMessage, *mSendMessage);

@@ -3340,10 +3340,10 @@ void Mle::DelayedSender::AddSchedule(MessageType         aMessageType,
                                      const void         *aInfo,
                                      uint16_t            aInfoSize)
 {
-    OwnedPtr<Schedule> schedule(Get<MessagePool>().Allocate(Message::kTypeOther));
+    OwnedPtr<Schedule> schedule;
     Header             header;
 
-    VerifyOrExit(schedule != nullptr);
+    SuccessOrExit(Get<MessagePool>().Allocate(Message::kTypeOther, schedule));
 
     header.mSendTime    = TimerMilli::GetNow() + aDelay;
     header.mDestination = aDestination;

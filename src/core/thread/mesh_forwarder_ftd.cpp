@@ -502,9 +502,8 @@ void MeshForwarder::HandleMesh(RxInfo &aRxInfo)
         meshHeader.DecrementHopsLeft();
 
         GetForwardFramePriority(aRxInfo, priority);
-        messagePtr.Reset(
-            Get<MessagePool>().Allocate(Message::kType6lowpan, /* aReserveHeader */ 0, Message::Settings(priority)));
-        VerifyOrExit(messagePtr != nullptr, error = kErrorNoBufs);
+        SuccessOrExit(error = Get<MessagePool>().Allocate(Message::kType6lowpan, /* aReserveHeader */ 0,
+                                                          Message::Settings(priority), messagePtr));
 
         SuccessOrExit(error = meshHeader.AppendTo(*messagePtr));
         SuccessOrExit(error = messagePtr->AppendData(aRxInfo.mFrameData));
