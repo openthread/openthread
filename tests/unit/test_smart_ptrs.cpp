@@ -44,17 +44,73 @@ class TestObject : public RetainCountable
 public:
     TestObject(void)
         : mWasFreed(false)
+        , mIncrementCount(0)
+        , mDecrementCount(0)
     {
     }
 
-    void     Free(void) { mWasFreed = true; }
-    void     ResetTestFlags(void) { mWasFreed = false; }
+    void Free(void) { mWasFreed = true; }
+
+    void ResetTestFlags(void)
+    {
+        mWasFreed       = false;
+        mIncrementCount = 0;
+        mDecrementCount = 0;
+    }
+
     uint16_t GetRetainCount(void) const { return RetainCountable::GetRetainCount(); }
     bool     WasFreed(void) const { return mWasFreed && (GetRetainCount() == 0); }
 
+    void IncrementRetainCount(void)
+    {
+        RetainCountable::IncrementRetainCount();
+        mIncrementCount++;
+    }
+
+    uint16_t DecrementRetainCount(void)
+    {
+        mDecrementCount++;
+        return RetainCountable::DecrementRetainCount();
+    }
+
+    uint16_t GetIncrementCount(void) const { return mIncrementCount; }
+    uint16_t GetDecrementCount(void) const { return mDecrementCount; }
+
 private:
-    bool mWasFreed;
+    bool     mWasFreed;
+    uint16_t mIncrementCount;
+    uint16_t mDecrementCount;
 };
+
+class TestNode : public RetainCountable
+{
+public:
+    TestNode(void)
+        : mWasFreed(false)
+    {
+    }
+
+    void Free(void)
+    {
+        mWasFreed = true;
+        mChild.Reset();
+    }
+
+    uint16_t             GetRetainCount(void) const { return RetainCountable::GetRetainCount(); }
+    bool                 WasFreed(void) const { return mWasFreed && (GetRetainCount() == 0); }
+    RetainPtr<TestNode> &GetChild(void) { return mChild; }
+
+private:
+    RetainPtr<TestNode> mChild;
+    bool                mWasFreed;
+};
+
+RetainPtr<TestObject> CreateRetainPtr(TestObject *aObject)
+{
+    RetainPtr<TestObject> ptr(aObject);
+
+    return ptr;
+}
 
 static constexpr uint16_t kSkipRetainCountCheck = 0xffff;
 
@@ -335,6 +391,61 @@ void TestRetainPtr(void)
 
     VerifyOrQuit(obj1.WasFreed());
 
+    printf("\n - Move constructor");
+    obj1.ResetTestFlags();
+
+    {
+        RetainPtr<TestObject> ptr1(&obj1);
+        RetainPtr<TestObject> ptr2(ptr1.PassOwnership());
+        RetainPtr<TestObject> ptr3(ptr1.PassOwnership());
+
+        VerifyPointer(ptr1, nullptr);
+        VerifyPointer(ptr2, &obj1, 1);
+        VerifyPointer(ptr3, nullptr);
+        VerifyOrQuit(obj1.GetIncrementCount() == 1);
+        VerifyOrQuit(obj1.GetDecrementCount() == 0);
+    }
+
+    VerifyOrQuit(obj1.WasFreed());
+
+    {
+        RetainPtr<TestObject> ptr1;
+        RetainPtr<TestObject> ptr2(ptr1.PassOwnership());
+
+        VerifyPointer(ptr1, nullptr);
+        VerifyPointer(ptr2, nullptr);
+    }
+
+    obj1.ResetTestFlags();
+
+    {
+        RetainPtr<TestObject> ptr1(&obj1);
+        RetainPtr<TestObject> ptr2(ptr1);
+        RetainPtr<TestObject> ptr3(ptr2.PassOwnership());
+
+        VerifyPointer(ptr1, &obj1, 2);
+        VerifyPointer(ptr2, nullptr);
+        VerifyPointer(ptr3, &obj1, 2);
+        VerifyOrQuit(obj1.GetIncrementCount() == 2);
+        VerifyOrQuit(obj1.GetDecrementCount() == 0);
+    }
+
+    VerifyOrQuit(obj1.WasFreed());
+
+    obj1.ResetTestFlags();
+
+    {
+        RetainPtr<TestObject> ptr1(CreateRetainPtr(&obj1));
+        RetainPtr<TestObject> ptr2(CreateRetainPtr(nullptr));
+
+        VerifyPointer(ptr1, &obj1, 1);
+        VerifyPointer(ptr2, nullptr);
+        VerifyOrQuit(obj1.GetIncrementCount() == 1);
+        VerifyOrQuit(obj1.GetDecrementCount() == 0);
+    }
+
+    VerifyOrQuit(obj1.WasFreed());
+
     printf("\n - `Reset()` method");
     obj1.ResetTestFlags();
     obj2.ResetTestFlags();
@@ -449,6 +560,198 @@ void TestRetainPtr(void)
     }
 
     VerifyOrQuit(obj1.WasFreed());
+
+    printf("\n - Move assignment (operator `=`)");
+    obj1.ResetTestFlags();
+    obj2.ResetTestFlags();
+    obj3.ResetTestFlags();
+
+    {
+        RetainPtr<TestObject> ptr1(&obj1);
+        RetainPtr<TestObject> ptr2(&obj2);
+        RetainPtr<TestObject> ptr3(&obj3);
+
+        VerifyPointer(ptr1, &obj1, 1);
+        VerifyPointer(ptr2, &obj2, 1);
+        VerifyPointer(ptr3, &obj3, 1);
+
+        ptr2 = ptr1.PassOwnership();
+        VerifyPointer(ptr1, nullptr);
+        VerifyPointer(ptr2, &obj1, 1);
+        VerifyOrQuit(obj1.GetIncrementCount() == 1);
+        VerifyOrQuit(obj1.GetDecrementCount() == 0);
+        VerifyOrQuit(obj2.WasFreed());
+
+        ptr3 = ptr1.PassOwnership();
+        VerifyPointer(ptr1, nullptr);
+        VerifyPointer(ptr3, nullptr);
+        VerifyOrQuit(obj3.WasFreed());
+
+        ptr1 = ptr2.PassOwnership();
+        VerifyPointer(ptr1, &obj1, 1);
+        VerifyPointer(ptr2, nullptr);
+        VerifyOrQuit(obj1.GetIncrementCount() == 1);
+        VerifyOrQuit(obj1.GetDecrementCount() == 0);
+
+        ptr3 = ptr2.PassOwnership();
+        VerifyPointer(ptr2, nullptr);
+        VerifyPointer(ptr3, nullptr);
+        VerifyOrQuit(!obj1.WasFreed());
+    }
+
+    VerifyOrQuit(obj1.WasFreed());
+
+    obj1.ResetTestFlags();
+    obj2.ResetTestFlags();
+
+    {
+        RetainPtr<TestObject> ptr1(&obj1);
+        RetainPtr<TestObject> ptr2(&obj2);
+        RetainPtr<TestObject> ptr3(ptr2);
+
+        VerifyPointer(ptr1, &obj1, 1);
+        VerifyPointer(ptr2, &obj2, 2);
+        VerifyPointer(ptr3, &obj2, 2);
+
+        ptr2 = ptr1.PassOwnership();
+        VerifyPointer(ptr1, nullptr);
+        VerifyPointer(ptr2, &obj1, 1);
+        VerifyPointer(ptr3, &obj2, 1);
+        VerifyOrQuit(!obj2.WasFreed());
+        VerifyOrQuit(obj1.GetIncrementCount() == 1);
+        VerifyOrQuit(obj1.GetDecrementCount() == 0);
+    }
+
+    VerifyOrQuit(obj1.WasFreed());
+    VerifyOrQuit(obj2.WasFreed());
+
+    obj1.ResetTestFlags();
+    obj2.ResetTestFlags();
+    obj3.ResetTestFlags();
+
+    {
+        RetainPtr<TestObject> ptr(&obj1);
+
+        ptr = CreateRetainPtr(&obj2);
+        VerifyPointer(ptr, &obj2, 1);
+        VerifyOrQuit(obj1.WasFreed());
+        VerifyOrQuit(obj2.GetIncrementCount() == 1);
+        VerifyOrQuit(obj2.GetDecrementCount() == 0);
+
+        ptr = CreateRetainPtr(nullptr);
+        VerifyPointer(ptr, nullptr);
+        VerifyOrQuit(obj2.WasFreed());
+
+        ptr = CreateRetainPtr(&obj3);
+        VerifyPointer(ptr, &obj3, 1);
+        VerifyOrQuit(obj3.GetIncrementCount() == 1);
+        VerifyOrQuit(obj3.GetDecrementCount() == 0);
+    }
+
+    VerifyOrQuit(obj3.WasFreed());
+
+    printf("\n - Move assignment between distinct `RetainPtr`s of the same object");
+    obj1.ResetTestFlags();
+
+    {
+        RetainPtr<TestObject> ptr1(&obj1);
+        RetainPtr<TestObject> ptr2(ptr1);
+
+        VerifyPointer(ptr1, &obj1, 2);
+        VerifyPointer(ptr2, &obj1, 2);
+
+        ptr1 = ptr2.PassOwnership();
+        VerifyPointer(ptr1, &obj1, 1);
+        VerifyPointer(ptr2, nullptr);
+        VerifyOrQuit(obj1.GetIncrementCount() == 2);
+        VerifyOrQuit(obj1.GetDecrementCount() == 1);
+    }
+
+    VerifyOrQuit(obj1.WasFreed());
+
+    obj1.ResetTestFlags();
+
+    {
+        RetainPtr<TestObject> ptr1(&obj1);
+        RetainPtr<TestObject> ptr2(ptr1);
+        RetainPtr<TestObject> ptr3(ptr1);
+
+        VerifyPointer(ptr1, &obj1, 3);
+        VerifyPointer(ptr2, &obj1, 3);
+        VerifyPointer(ptr3, &obj1, 3);
+
+        ptr1 = ptr2.PassOwnership();
+        VerifyPointer(ptr1, &obj1, 2);
+        VerifyPointer(ptr2, nullptr);
+        VerifyPointer(ptr3, &obj1, 2);
+        VerifyOrQuit(obj1.GetIncrementCount() == 3);
+        VerifyOrQuit(obj1.GetDecrementCount() == 1);
+    }
+
+    VerifyOrQuit(obj1.WasFreed());
+
+    printf("\n - Self move assignment (operator `=`)");
+    obj1.ResetTestFlags();
+
+    {
+        RetainPtr<TestObject> ptr1(&obj1);
+        RetainPtr<TestObject> ptr2;
+
+        VerifyPointer(ptr1, &obj1, 1);
+        VerifyPointer(ptr2, nullptr);
+
+        ptr1 = ptr1.PassOwnership();
+        VerifyPointer(ptr1, &obj1, 1);
+        VerifyOrQuit(obj1.GetIncrementCount() == 1);
+        VerifyOrQuit(obj1.GetDecrementCount() == 0);
+
+        ptr2 = ptr2.PassOwnership();
+        VerifyPointer(ptr2, nullptr);
+    }
+
+    VerifyOrQuit(obj1.WasFreed());
+
+    obj1.ResetTestFlags();
+
+    {
+        RetainPtr<TestObject> ptr1(&obj1);
+        RetainPtr<TestObject> ptr2(ptr1);
+
+        VerifyPointer(ptr1, &obj1, 2);
+        VerifyPointer(ptr2, &obj1, 2);
+
+        ptr1 = ptr1.PassOwnership();
+        VerifyPointer(ptr1, &obj1, 2);
+        VerifyPointer(ptr2, &obj1, 2);
+        VerifyOrQuit(obj1.GetIncrementCount() == 2);
+        VerifyOrQuit(obj1.GetDecrementCount() == 0);
+    }
+
+    VerifyOrQuit(obj1.WasFreed());
+
+    printf("\n - Move assignment from nested `RetainPtr` member");
+
+    {
+        TestNode node1;
+        TestNode node2;
+
+        {
+            RetainPtr<TestNode> root(&node1);
+
+            node1.GetChild().Reset(&node2);
+            VerifyOrQuit(node1.GetRetainCount() == 1);
+            VerifyOrQuit(node2.GetRetainCount() == 1);
+
+            root = root->GetChild().PassOwnership();
+            VerifyOrQuit(node1.WasFreed());
+            VerifyOrQuit(node1.GetChild().IsNull());
+            VerifyOrQuit(!node2.WasFreed());
+            VerifyOrQuit(root.Get() == &node2);
+            VerifyOrQuit(node2.GetRetainCount() == 1);
+        }
+
+        VerifyOrQuit(node2.WasFreed());
+    }
 
     printf("\n - `Release()` method");
     obj1.ResetTestFlags();

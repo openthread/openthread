@@ -89,6 +89,19 @@ public:
     }
 
     /**
+     * Initializes the `RetainPtr` from another `RetainPtr` using move semantics.
+     *
+     * The `RetainPtr` takes over the ownership of the object from @p aOther without changing its retain count. After
+     * this call, @p aOther will be null.
+     *
+     * @param[in] aOther   An rvalue reference to another `RetainPtr`.
+     */
+    RetainPtr(RetainPtr &&aOther)
+        : Ptr<Type>(aOther.Release())
+    {
+    }
+
+    /**
      * This is the destructor for `RetainPtr`.
      *
      * Upon destruction, the `RetainPtr` will decrement the retain count on the managed object (if not null) and
@@ -130,6 +143,13 @@ public:
     }
 
     /**
+     * Allows passing of the ownership to another `RetainPtr` using move semantics.
+     *
+     * @returns An rvalue reference of the pointer to move from.
+     */
+    RetainPtr &&PassOwnership(void) OT_LIFETIME_BOUND { return static_cast<RetainPtr &&>(*this); }
+
+    /**
      * Overloads the assignment operator `=`.
      *
      * The `RetainPtr` first frees its current managed object (if there is any and it is different from @p aOther)
@@ -143,6 +163,32 @@ public:
     RetainPtr &operator=(const RetainPtr &aOther)
     {
         Reset(aOther.mPointer);
+        return *this;
+    }
+
+    /**
+     * Overloads the assignment operator `=` to replace the object managed by `RetainPtr` with another one using move
+     * semantics.
+     *
+     * If @p aOther is not the same `RetainPtr` instance, this `RetainPtr` takes over the ownership of the object from
+     * @p aOther without incrementing its retain count (leaving @p aOther null) and decrements the retain count of its
+     * previously managed object (freeing it if the count reaches zero). This method correctly handles a self move
+     * assignment (which is a no-op) as well as moving from another `RetainPtr` managing the same object (which
+     * decrements the object's retain count by one and leaves @p aOther null).
+     *
+     * @param[in] aOther   An rvalue reference to a `RetainPtr` to move from.
+     *
+     * @returns A reference to this `RetainPtr`.
+     */
+    RetainPtr &operator=(RetainPtr &&aOther)
+    {
+        if (this != &aOther)
+        {
+            RetainPtr old(PassOwnership());
+
+            mPointer = aOther.Release();
+        }
+
         return *this;
     }
 
