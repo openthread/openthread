@@ -510,6 +510,25 @@ public:
     void SetAesKey(const Mac::KeyMaterial &aAesKey) { AsFrame().mInfo.mTxInfo.mAesKey = &aAesKey; }
 
     /**
+     * Clears the key pointer used for frame encryption and authentication (AES CCM).
+     */
+    void ClearAesKey(void) { AsFrame().mInfo.mTxInfo.mAesKey = nullptr; }
+
+    /**
+     * Returns the timestamp when the end of the SFD was present at the local antenna.
+     *
+     * @returns The timestamp in microseconds.
+     */
+    Time64 GetTimestamp(void) const { return AsFrame().mInfo.mTxInfo.mTimestamp; }
+
+    /**
+     * Sets the timestamp when the end of the SFD was present at the local antenna.
+     *
+     * @param[in] aTimestamp  The timestamp in microseconds.
+     */
+    void SetTimestamp(Time64 aTimestamp) { AsFrame().mInfo.mTxInfo.mTimestamp = aTimestamp; }
+
+    /**
      * Indicates whether or not the frame has security processed.
      *
      * @retval TRUE   The frame already has security processed.

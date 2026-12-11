@@ -51,6 +51,8 @@
 
 namespace ot {
 
+class UnitTester;
+
 /**
  * @addtogroup core-mac
  *
@@ -84,6 +86,12 @@ namespace Mac {
 #define OT_CONFIG_MAC_TARGET_TIME_RX_ENABLE                                                    \
     (OPENTHREAD_CONFIG_MAC_CSL_RECEIVER_ENABLE || OPENTHREAD_CONFIG_TD_WAKE_LISTENER_ENABLE || \
      ((OPENTHREAD_RADIO || OPENTHREAD_CONFIG_LINK_RAW_ENABLE) && OPENTHREAD_CONFIG_MAC_SOFTWARE_RX_TIMING_ENABLE))
+
+#ifdef OT_CONFIG_MAC_SCHEDULED_TX_ENABLE
+#error "OT_CONFIG_MAC_SCHEDULED_TX_ENABLE MUST NOT be defined directly. It is derived from other configs"
+#endif
+
+#define OT_CONFIG_MAC_SCHEDULED_TX_ENABLE ((OPENTHREAD_FTD || OPENTHREAD_MTD) && OT_CONFIG_THREAD_DIRECT_ENABLE)
 
 //----------------------------------------------------------------------------------------------------------------------
 // Config validity checks
@@ -128,6 +136,7 @@ class SubMac : public InstanceLocator, private NonCopyable
     friend class Radio::Callbacks;
     friend class LinkRaw;
     friend class ThreadDirect::Listener;
+    friend class ot::UnitTester;
 
 public:
     using Capability   = Radio::Capability;   ///< A radio capability.
@@ -766,6 +775,53 @@ private:
 
 #endif // OT_CONFIG_MAC_TARGET_TIME_RX_ENABLE
 
+#if OT_CONFIG_MAC_SCHEDULED_TX_ENABLE
+
+    class ScheduledTransmitter : public InstanceLocator
+    {
+    public:
+        typedef Error (*PrepareFrameCallback)(Radio::Time64 aTxTime, TxFrame &aFrame, void *aContext);
+        typedef void (*TxDoneCallback)(TxFrame &aTxFrame, RxFrame *aAckFrame, Error aError, void *aContext);
+
+        struct Request : public Clearable<Request>, public Unequatable<Request>
+        {
+            Request(void) { Clear(); }
+
+            bool IsSpecified(void) const { return mPrepareCallback != nullptr; }
+            bool operator==(const Request &aOther) const;
+
+            Radio::Time64        mTxTime;
+            PrepareFrameCallback mPrepareCallback;
+            TxDoneCallback       mTxDoneCallback;
+            void                *mContext;
+        };
+
+        explicit ScheduledTransmitter(Instance &aInstance);
+
+        void          Reset(void);
+        bool          IsActive(void) const { return (mState == kScheduled) || (mState == kCancelingAndPending); }
+        Radio::Time64 GetTxTime(void) const { return mRequest.mTxTime; }
+        void          Schedule(const Request &aRequest);
+        void          Cancel(void);
+        void          HandleTxDone(RxFrame *aAckFrame, Error aError);
+
+    private:
+        enum State : uint8_t
+        {
+            kIdle,
+            kScheduled,
+            kCanceling,
+            kCancelingAndPending,
+        };
+
+        void PrepareAndSchedule(const Request &aRequest);
+
+        State   mState;
+        Request mRequest;
+    };
+
+#endif // OT_CONFIG_MAC_SCHEDULED_TX_ENABLE
+
     //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 
 #if OPENTHREAD_CONFIG_MAC_CSL_RECEIVER_ENABLE
@@ -883,6 +939,9 @@ private:
     TimedRx         mActiveTimedRx;
     TimedRx         mPendingTimedRx;
     ListenScheduler mListenScheduler;
+#endif
+#if OT_CONFIG_MAC_SCHEDULED_TX_ENABLE
+    ScheduledTransmitter mScheduledTransmitter;
 #endif
     SubMacTimer mTimer;
 #if OPENTHREAD_CONFIG_MAC_CSL_RECEIVER_ENABLE
