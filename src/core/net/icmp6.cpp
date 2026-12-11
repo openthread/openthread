@@ -74,6 +74,19 @@ exit:
     return error;
 }
 
+Error Icmp::SendEchoRequest(OwnedPtr<Message> aMessage, const MessageInfo &aMessageInfo, uint16_t aIdentifier)
+{
+    Error error;
+
+    OT_ASSERT(aMessage != nullptr);
+
+    SuccessOrExit(error = SendEchoRequest(*aMessage, aMessageInfo, aIdentifier));
+    aMessage.Release();
+
+exit:
+    return error;
+}
+
 Error Icmp::SendError(Icmp6Header::Type  aType,
                       Icmp6Header::Code  aCode,
                       const MessageInfo &aMessageInfo,
@@ -98,7 +111,6 @@ Error Icmp::SendError(Icmp6Header::Type  aType,
     MessageInfo       messageInfoLocal;
     OwnedPtr<Message> message;
     Header            icmp6Header;
-    Message::Settings settings(kWithLinkSecurity, Message::kPriorityNet);
 
     if (aHeaders.GetIpProto() == kProtoIcmp6)
     {
@@ -107,8 +119,7 @@ Error Icmp::SendError(Icmp6Header::Type  aType,
 
     messageInfoLocal = aMessageInfo;
 
-    message.Reset(Get<Ip6>().NewMessage(settings));
-    VerifyOrExit(message != nullptr, error = kErrorNoBufs);
+    SuccessOrExit(error = Get<Ip6>().NewNetPriorityMessage(message));
 
     message->SetLoopbackToHostAllowed(true);
 
@@ -121,8 +132,7 @@ Error Icmp::SendError(Icmp6Header::Type  aType,
     SuccessOrExit(error = message->Append(icmp6Header));
     SuccessOrExit(error = message->Append(aHeaders.GetIp6Header()));
 
-    SuccessOrExit(error = Get<Ip6>().SendDatagram(*message, messageInfoLocal, kProtoIcmp6));
-    message.Release();
+    SuccessOrExit(error = Get<Ip6>().SendDatagram(message.PassOwnership(), messageInfoLocal, kProtoIcmp6));
 
     LogInfo("Sent ICMPv6 Error");
 
@@ -198,9 +208,7 @@ Error Icmp::HandleEchoRequest(Message &aRequestMessage, const MessageInfo &aMess
     replyHeader.Clear();
     replyHeader.SetType(Header::kTypeEchoReply);
 
-    replyMessage.Reset(Get<Ip6>().NewMessage());
-
-    if (replyMessage == nullptr)
+    if (Get<Ip6>().NewMessage(replyMessage) != kErrorNone)
     {
         LogDebg("Failed to allocate a new message");
         ExitNow();
@@ -221,8 +229,7 @@ Error Icmp::HandleEchoRequest(Message &aRequestMessage, const MessageInfo &aMess
         replyMessageInfo.SetSockAddr(aMessageInfo.GetSockAddr());
     }
 
-    SuccessOrExit(error = Get<Ip6>().SendDatagram(*replyMessage, replyMessageInfo, kProtoIcmp6));
-    replyMessage.Release();
+    SuccessOrExit(error = Get<Ip6>().SendDatagram(replyMessage.PassOwnership(), replyMessageInfo, kProtoIcmp6));
 
     LogInfo("Sent Echo Reply (seq = %d)", aRequestHeader.GetSequence());
 

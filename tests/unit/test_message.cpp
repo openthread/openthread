@@ -856,12 +856,178 @@ public:
         testFreeInstance(instance);
     }
 
+    static void TestIp6SendOwnedPtr(void)
+    {
+        static constexpr uint16_t kTestPort   = 12345;
+        static constexpr uint16_t kTestIcmpId = 0x1234;
+        static const uint8_t      kPayload[]  = {0xca, 0xfe, 0xba, 0xbe, 0x55, 0x66, 0x77, 0x88};
+
+        Instance      *instance;
+        otNetifAddress netifAddress;
+        UdpRxContext   udpRxContext  = {kPayload, sizeof(kPayload), 0};
+        IcmpRxContext  icmpRxContext = {kPayload, sizeof(kPayload), kTestIcmpId, 0, 0};
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+        uint16_t initialFreeBuffers;
+#endif
+
+        printf("TestIp6SendOwnedPtr()\n");
+
+        instance = static_cast<Instance *>(testInitInstance());
+        VerifyOrQuit(instance != nullptr);
+
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+        initialFreeBuffers = instance->Get<MessagePool>().GetFreeBufferCount();
+#endif
+
+        {
+            Ip6::Udp::Socket   socket(*instance, HandleTestUdpReceive, &udpRxContext);
+            Ip6::Icmp::Handler icmpHandler(HandleTestIcmpReceive, &icmpRxContext);
+            OwnedPtr<Message>  message;
+            Ip6::MessageInfo   messageInfo;
+            Ip6::UdpHeader     udpHeader;
+
+            ClearAllBytes(netifAddress);
+            SuccessOrQuit(AsCoreType(&netifAddress.mAddress).FromString("2001:db8::1"));
+            netifAddress.mPrefixLength = OT_IP6_PREFIX_BITSIZE;
+            netifAddress.mPreferred    = true;
+            netifAddress.mValid        = true;
+
+            messageInfo.SetPeerAddr(AsCoreType(&netifAddress.mAddress));
+
+            SuccessOrQuit(instance->Get<Ip6::Ip6>().NewMessage(message));
+            VerifyOrQuit(message != nullptr);
+            VerifyOrQuit(message->GetReserved() == ReservedHeaderSize::kIp6Message);
+            SuccessOrQuit(message->Append(kPayload));
+            VerifyOrQuit(instance->Get<Ip6::Ip6>().SendDatagram(message.PassOwnership(), messageInfo,
+                                                                Ip6::kProtoNone) == kErrorInvalidSourceAddress);
+            VerifyOrQuit(message == nullptr);
+
+            SuccessOrQuit(instance->Get<Ip6::Icmp>().NewMessage(message));
+            VerifyOrQuit(message != nullptr);
+            VerifyOrQuit(message->GetReserved() == ReservedHeaderSize::kIcmp6Message);
+            SuccessOrQuit(message->Append(kPayload));
+            VerifyOrQuit(instance->Get<Ip6::Icmp>().SendEchoRequest(message.PassOwnership(), messageInfo,
+                                                                    kTestIcmpId) == kErrorInvalidSourceAddress);
+            VerifyOrQuit(message == nullptr);
+
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+            VerifyOrQuit(instance->Get<MessagePool>().GetFreeBufferCount() == initialFreeBuffers);
+#endif
+
+            SuccessOrQuit(otIp6AddUnicastAddress(instance, &netifAddress));
+            SuccessOrQuit(socket.Open(Ip6::kNetifThreadInternal));
+            SuccessOrQuit(socket.Bind(kTestPort));
+            SuccessOrQuit(instance->Get<Ip6::Icmp>().RegisterHandler(icmpHandler));
+
+            messageInfo.SetSockAddr(AsCoreType(&netifAddress.mAddress));
+            messageInfo.SetSockPort(kTestPort);
+            messageInfo.SetPeerPort(Dns::kMdnsPort);
+
+            SuccessOrQuit(instance->Get<Ip6::Udp>().NewMessage(message));
+            VerifyOrQuit(message != nullptr);
+            VerifyOrQuit(message->GetReserved() == ReservedHeaderSize::kUdpMessage);
+            SuccessOrQuit(message->Append(kPayload));
+            VerifyOrQuit(instance->Get<Ip6::Udp>().SendDatagram(message.PassOwnership(), messageInfo) == kErrorDrop);
+            VerifyOrQuit(message == nullptr);
+
+            udpHeader.SetSourcePort(kTestPort);
+            udpHeader.SetDestinationPort(Dns::kMdnsPort);
+            udpHeader.SetLength(sizeof(udpHeader) + sizeof(kPayload));
+            udpHeader.SetChecksum(0);
+
+            SuccessOrQuit(instance->Get<Ip6::Ip6>().NewMessage(message));
+            SuccessOrQuit(message->Append(udpHeader));
+            SuccessOrQuit(message->Append(kPayload));
+            VerifyOrQuit(instance->Get<Ip6::Ip6>().SendDatagram(message.PassOwnership(), messageInfo, Ip6::kProtoUdp) ==
+                         kErrorDrop);
+            VerifyOrQuit(message == nullptr);
+
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+            VerifyOrQuit(instance->Get<MessagePool>().GetFreeBufferCount() == initialFreeBuffers);
+#endif
+
+#if !OPENTHREAD_CONFIG_IP6_FRAGMENTATION_ENABLE
+            SuccessOrQuit(instance->Get<Ip6::Ip6>().NewMessage(message));
+            SuccessOrQuit(message->SetLength(Ip6::kMaxDatagramLength));
+            SuccessOrQuit(
+                instance->Get<Ip6::Ip6>().SendDatagram(message.PassOwnership(), messageInfo, Ip6::kProtoNone));
+            VerifyOrQuit(message == nullptr);
+
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+            VerifyOrQuit(instance->Get<MessagePool>().GetFreeBufferCount() == initialFreeBuffers);
+#endif
+#elif !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+            {
+                MessageQueue poolExhaustionQueue;
+
+                SuccessOrQuit(instance->Get<Ip6::Ip6>().NewMessage(message));
+                SuccessOrQuit(message->SetLength(Ip6::kMaxDatagramLength));
+                ExhaustMessagePool(*instance, poolExhaustionQueue);
+
+                VerifyOrQuit(instance->Get<Ip6::Ip6>().SendDatagram(message.PassOwnership(), messageInfo,
+                                                                    Ip6::kProtoNone) == kErrorNoBufs);
+                VerifyOrQuit(message == nullptr);
+
+                poolExhaustionQueue.DequeueAndFreeAll();
+                VerifyOrQuit(instance->Get<MessagePool>().GetFreeBufferCount() == initialFreeBuffers);
+            }
+#endif
+
+            messageInfo.SetPeerPort(kTestPort);
+            udpHeader.SetDestinationPort(kTestPort);
+
+            SuccessOrQuit(instance->Get<Ip6::Ip6>().NewMessage(message));
+            SuccessOrQuit(message->Append(udpHeader));
+            SuccessOrQuit(message->Append(kPayload));
+            SuccessOrQuit(instance->Get<Ip6::Ip6>().SendDatagram(message.PassOwnership(), messageInfo, Ip6::kProtoUdp));
+            VerifyOrQuit(message == nullptr);
+
+            SuccessOrQuit(instance->Get<Ip6::Udp>().NewMessage(message));
+            SuccessOrQuit(message->Append(kPayload));
+            SuccessOrQuit(instance->Get<Ip6::Udp>().SendDatagram(message.PassOwnership(), messageInfo));
+            VerifyOrQuit(message == nullptr);
+
+            SuccessOrQuit(instance->Get<Ip6::Icmp>().NewMessage(message));
+            SuccessOrQuit(message->Append(kPayload));
+            SuccessOrQuit(
+                instance->Get<Ip6::Icmp>().SendEchoRequest(message.PassOwnership(), messageInfo, kTestIcmpId));
+            VerifyOrQuit(message == nullptr);
+
+            while (otTaskletsArePending(instance))
+            {
+                otTaskletsProcess(instance);
+            }
+
+            VerifyOrQuit(udpRxContext.mCount == 2);
+            VerifyOrQuit(icmpRxContext.mRequestCount == 1);
+            VerifyOrQuit(icmpRxContext.mReplyCount == 1);
+
+            SuccessOrQuit(instance->Get<Ip6::Icmp>().UnregisterHandler(icmpHandler));
+            SuccessOrQuit(socket.Close());
+        }
+
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+        VerifyOrQuit(instance->Get<MessagePool>().GetFreeBufferCount() == initialFreeBuffers);
+#endif
+
+        testFreeInstance(instance);
+    }
+
 private:
     struct UdpRxContext
     {
         const uint8_t *mPayload;
         uint16_t       mLength;
         uint16_t       mCount;
+    };
+
+    struct IcmpRxContext
+    {
+        const uint8_t *mPayload;
+        uint16_t       mLength;
+        uint16_t       mId;
+        uint16_t       mRequestCount;
+        uint16_t       mReplyCount;
     };
 
 #if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
@@ -887,6 +1053,34 @@ private:
         VerifyOrQuit(AsCoreType(aMessage).GetLength() == context->mLength);
         VerifyOrQuit(AsCoreType(aMessage).CompareBytes(0, context->mPayload, context->mLength));
         context->mCount++;
+    }
+
+    static void HandleTestIcmpReceive(void                *aContext,
+                                      otMessage           *aMessage,
+                                      const otMessageInfo *aMessageInfo,
+                                      const otIcmp6Header *aIcmpHeader)
+    {
+        OT_UNUSED_VARIABLE(aMessageInfo);
+
+        IcmpRxContext          *context = static_cast<IcmpRxContext *>(aContext);
+        const Message          &message = AsCoreType(aMessage);
+        const Ip6::Icmp6Header &header  = AsCoreType(aIcmpHeader);
+
+        VerifyOrQuit(header.GetId() == context->mId);
+        VerifyOrQuit(message.DetermineLengthAfterOffset() == context->mLength);
+        VerifyOrQuit(message.CompareBytes(message.GetOffset(), context->mPayload, context->mLength));
+
+        switch (header.GetType())
+        {
+        case Ip6::Icmp6Header::kTypeEchoRequest:
+            context->mRequestCount++;
+            break;
+        case Ip6::Icmp6Header::kTypeEchoReply:
+            context->mReplyCount++;
+            break;
+        default:
+            VerifyOrQuit(false);
+        }
     }
 };
 
@@ -1023,13 +1217,12 @@ void TestFragmentLoopbackToHost(void)
 
     for (bool allowLoopbackToHost : kAllowLoopbackToHost)
     {
-        Message         *message;
-        Ip6::MessageInfo messageInfo;
+        OwnedPtr<Message> message;
+        Ip6::MessageInfo  messageInfo;
 
         printf(" - LoopbackToHostAllowed: %s\n", allowLoopbackToHost ? "true" : "false");
 
-        message = instance->Get<Ip6::Ip6>().NewMessage();
-        VerifyOrQuit(message != nullptr);
+        SuccessOrQuit(instance->Get<Ip6::Ip6>().NewMessage(message));
         SuccessOrQuit(message->AppendBytes(kPayload, sizeof(kPayload)));
         message->SetLoopbackToHostAllowed(allowLoopbackToHost);
 
@@ -1038,7 +1231,8 @@ void TestFragmentLoopbackToHost(void)
 
         sNumFragmentsPassedToHost = 0;
 
-        SuccessOrQuit(instance->Get<Ip6::Ip6>().SendDatagram(*message, messageInfo, Ip6::kProtoUdp));
+        SuccessOrQuit(instance->Get<Ip6::Ip6>().SendDatagram(message.PassOwnership(), messageInfo, Ip6::kProtoUdp));
+        VerifyOrQuit(message == nullptr);
 
         while (otTaskletsArePending(instance))
         {
@@ -1161,6 +1355,7 @@ int main(void)
     ot::UnitTester::TestMaxLength();
     ot::UnitTester::TestMessagePoolOwnedPtr();
     ot::UnitTester::TestUdpSocketOwnedPtr();
+    ot::UnitTester::TestIp6SendOwnedPtr();
     ot::TestAppender();
 #if OPENTHREAD_CONFIG_IP6_FRAGMENTATION_ENABLE
     ot::TestFragmentLoopbackToHost();

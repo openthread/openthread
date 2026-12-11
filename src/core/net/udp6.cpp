@@ -443,6 +443,19 @@ exit:
     return error;
 }
 
+Error Udp::SendDatagram(OwnedPtr<Message> aMessage, MessageInfo &aMessageInfo)
+{
+    Error error;
+
+    OT_ASSERT(aMessage != nullptr);
+
+    SuccessOrExit(error = SendDatagram(*aMessage, aMessageInfo));
+    aMessage.Release();
+
+exit:
+    return error;
+}
+
 Error Udp::HandleMessage(Message &aMessage, MessageInfo &aMessageInfo)
 {
     Error  error = kErrorNone;

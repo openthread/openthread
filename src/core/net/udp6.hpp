@@ -496,6 +496,20 @@ public:
     Error SendDatagram(Message &aMessage, MessageInfo &aMessageInfo);
 
     /**
+     * Sends an IPv6 datagram.
+     *
+     * This flavor of `SendDatagram()` accepts an `OwnedPtr<Message>` and therefore takes ownership of the passed-in
+     * message.
+     *
+     * @param[in]  aMessage      An `OwnedPtr` to the message to send.
+     * @param[in]  aMessageInfo  A reference to the message info associated with @p aMessage.
+     *
+     * @retval kErrorNone    Successfully enqueued the message into an output interface.
+     * @retval kErrorNoBufs  Insufficient available buffer to add the IPv6 headers.
+     */
+    Error SendDatagram(OwnedPtr<Message> aMessage, MessageInfo &aMessageInfo);
+
+    /**
      * Handles a received UDP message.
      *
      * @param[in]  aMessage      A reference to the UDP message to process.

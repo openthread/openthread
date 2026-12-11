@@ -130,8 +130,7 @@ void PingSender::SendPing(void)
     messageInfo.mAllowZeroHopLimit = mConfig.mAllowZeroHopLimit;
     messageInfo.mMulticastLoop     = mConfig.mMulticastLoop;
 
-    message.Reset(Get<Ip6::Icmp>().NewMessage());
-    VerifyOrExit(message != nullptr);
+    SuccessOrExit(Get<Ip6::Icmp>().NewMessage(message));
 
     message->SetLoopbackToHostAllowed(true);
 
@@ -143,8 +142,7 @@ void PingSender::SendPing(void)
     }
 
     mTargetEchoSequence = Get<Ip6::Icmp>().GetEchoSequence();
-    SuccessOrExit(Get<Ip6::Icmp>().SendEchoRequest(*message, messageInfo, mIdentifier));
-    message.Release();
+    SuccessOrExit(Get<Ip6::Icmp>().SendEchoRequest(message.PassOwnership(), messageInfo, mIdentifier));
     mStatistics.mSentCount++;
 
 #if OPENTHREAD_CONFIG_OTNS_ENABLE
