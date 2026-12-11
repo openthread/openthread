@@ -28,6 +28,8 @@
 
 #include "nexus_node.hpp"
 
+#include <cmath>
+
 #include "nexus_utils.hpp"
 
 namespace ot {
@@ -40,6 +42,8 @@ Node::Node(void)
     , mCliInterpreter(static_cast<Instance *>(this), HandleCliOutput, this)
     , mX(0.0f)
     , mY(0.0f)
+    , mZ(0.0f)
+    , mRadioRange(0.0f)
     , mLastParentId(0xffff)
 #if OPENTHREAD_CONFIG_RADIO_LINK_IEEE_802_15_4_ENABLE
     , mIndexedExtAddr(0)
@@ -158,6 +162,20 @@ void Node::SendEchoRequest(const Ip6::Address &aDestination,
 }
 
 void Node::SetName(const char *aPrefix, uint16_t aIndex) { mName.Clear().Append("%s_%u", aPrefix, aIndex); }
+
+void Node::SetPosition(float aX, float aY, float aZ)
+{
+    mX = aX;
+    mY = aY;
+    mZ = aZ;
+
+    Core::Get().UpdateNodePosition(*this);
+}
+
+void Node::SetRadioRange(float aRadioRange)
+{
+    mRadioRange = (std::isfinite(aRadioRange) && (aRadioRange > 0.0f)) ? aRadioRange : 0.0f;
+}
 
 void Node::HandleIp6Receive(otMessage *aMessage, void *aContext)
 {

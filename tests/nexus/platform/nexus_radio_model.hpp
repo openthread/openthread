@@ -29,7 +29,11 @@
 #ifndef OT_NEXUS_PLATFORM_NEXUS_RADIO_MODEL_HPP_
 #define OT_NEXUS_PLATFORM_NEXUS_RADIO_MODEL_HPP_
 
+#include "openthread-core-config.h"
+
 #include <stdint.h>
+
+#include "common/numeric_limits.hpp"
 
 namespace ot {
 namespace Nexus {
@@ -43,18 +47,22 @@ class Node;
 class RadioModel
 {
 public:
-    static constexpr double kPathLossConstant = 40.0;
-    static constexpr double kPathLossExponent = 20.0;
+    static constexpr double  kPathLossConstant = 40.0;
+    static constexpr double  kPathLossExponent = 20.0;
+    static constexpr int16_t kRssiOutOfRange   = NumericLimits<int16_t>::kMin;
 
     RadioModel(void) = delete;
 
     /**
-     * This static method calculates the RSSI between two nodes based on transmit power and distance.
+     * This static method calculates the RSSI between two nodes based on transmit power and 3D distance.
+     *
+     * If @p aTxNode has a positive hard radio range limit configured and the 3D distance to @p aRxNode
+     * exceeds that range, `kRssiOutOfRange` is returned.
      *
      * @param[in] aTxNode  The transmitter node.
      * @param[in] aRxNode  The receiver node.
      *
-     * @returns The calculated RSSI in dBm.
+     * @returns The calculated RSSI in dBm, or `kRssiOutOfRange` if outside range.
      */
     static int16_t CalculateRssi(const Node &aTxNode, const Node &aRxNode);
 
@@ -67,6 +75,19 @@ public:
      * @retval false if the packet should not be dropped.
      */
     static bool ShouldDropPacket(int16_t aRssi);
+
+    /**
+     * This static method returns a conservative upper bound on the maximum distance at which a receiver
+     * can receive a transmission from @p aTxNode.
+     *
+     * Accounts for transmit power, path loss, receiver sensitivity rounding, and any positive hard radio
+     * range limit configured on @p aTxNode.
+     *
+     * @param[in] aTxNode  The transmitter node.
+     *
+     * @returns A non-negative upper-bound reachable distance, or a negative value if unbounded.
+     */
+    static double GetMaxReachableDistance(const Node &aTxNode);
 };
 
 } // namespace Nexus
