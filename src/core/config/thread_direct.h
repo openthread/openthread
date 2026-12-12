@@ -141,6 +141,45 @@
 #define OPENTHREAD_CONFIG_TD_PEER_LIST_SIZE_PER_KEY 6
 #endif
 
+/**
+ * @def OPENTHREAD_CONFIG_TD_WAKE_INITIATOR_USE_HEAP_ENABLE
+ *
+ * Define to 1 to allow Thread Direct `InitiatorManager` to allocate active `Initiator` entries from the heap.
+ *
+ * When disabled (set to 0), a fixed-size `Pool` with `OPENTHREAD_CONFIG_TD_WAKE_INITIATOR_MAX_CONCURRENT` entries is
+ * used.
+ *
+ * By default, this is enabled (set to 1) when both `OPENTHREAD_CONFIG_BORDER_ROUTING_ENABLE` and
+ * `OPENTHREAD_CONFIG_BORDER_ROUTING_USE_HEAP_ENABLE` are enabled, and disabled (set to 0) otherwise.
+ */
+#ifndef OPENTHREAD_CONFIG_TD_WAKE_INITIATOR_USE_HEAP_ENABLE
+#if OPENTHREAD_CONFIG_BORDER_ROUTING_ENABLE && OPENTHREAD_CONFIG_BORDER_ROUTING_USE_HEAP_ENABLE
+#define OPENTHREAD_CONFIG_TD_WAKE_INITIATOR_USE_HEAP_ENABLE 1
+#else
+#define OPENTHREAD_CONFIG_TD_WAKE_INITIATOR_USE_HEAP_ENABLE 0
+#endif
+#endif
+
+/**
+ * @def OPENTHREAD_CONFIG_TD_WAKE_INITIATOR_MAX_CONCURRENT
+ *
+ * Specifies the maximum number of concurrent active Thread Direct Wake Initiators.
+ *
+ * When `OPENTHREAD_CONFIG_TD_WAKE_INITIATOR_USE_HEAP_ENABLE` is enabled, this limits the maximum number of
+ * heap-allocated initiator entries, and can be set to 0 to allow an unlimited number of concurrent initiators. When
+ * heap allocation is disabled, this specifies the size of the internal `Pool` used for allocating initiator entries.
+ *
+ * By default, this is set to 0 (unlimited) when `OPENTHREAD_CONFIG_TD_WAKE_INITIATOR_USE_HEAP_ENABLE` is enabled, and
+ * 4 otherwise.
+ */
+#ifndef OPENTHREAD_CONFIG_TD_WAKE_INITIATOR_MAX_CONCURRENT
+#if OPENTHREAD_CONFIG_TD_WAKE_INITIATOR_USE_HEAP_ENABLE
+#define OPENTHREAD_CONFIG_TD_WAKE_INITIATOR_MAX_CONCURRENT 0
+#else
+#define OPENTHREAD_CONFIG_TD_WAKE_INITIATOR_MAX_CONCURRENT 4
+#endif
+#endif
+
 //----------------------------------------------------------------------------------------------------------------------
 // Derived configs
 

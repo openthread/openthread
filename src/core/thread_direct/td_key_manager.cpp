@@ -104,6 +104,9 @@ Key *KeyManager::AllocateKey(void)
 
 void KeyManager::FreeKey(Key &aKey)
 {
+#if OPENTHREAD_CONFIG_TD_WAKE_INITIATOR_ENABLE
+    Get<InitiatorManager>().HandleKeyUnregistered(aKey);
+#endif
 #if OPENTHREAD_CONFIG_TD_WAKE_LISTENER_ENABLE
     Get<Listener>().HandleKeyUnregistered(aKey);
 #endif
