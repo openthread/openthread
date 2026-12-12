@@ -77,7 +77,13 @@ void TestEcdsaVector(void)
 
     Instance *instance = testInitInstance();
 
-    Ecdsa::P256::KeyPair   keyPair;
+#if OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE
+    Ecdsa::P256::KeyPairAsRef keyPair;
+    Storage::KeyRef           keyRef = Storage::kInvalidKeyRef;
+#else
+    Ecdsa::P256::KeyPair keyPair;
+#endif
+
     Ecdsa::P256::PublicKey publicKey;
     Ecdsa::P256::Signature signature;
     Sha256                 sha256;
@@ -89,6 +95,13 @@ void TestEcdsaVector(void)
     printf("Test ECDA with test vector from RFC 6979 (A.2.5)\n");
 
     printf("\nLoading key-pair ----------------------------------------------------------\n");
+
+#if OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE
+    SuccessOrQuit(Storage::SaveKey(keyRef, Storage::kKeyTypeEcdsa, Storage::kKeyAlgorithmEcdsa,
+                                   (Storage::kUsageSignHash | Storage::kUsageVerifyHash), Storage::kTypeVolatile,
+                                   kKeyPairInfo, sizeof(kKeyPairInfo)));
+    keyPair.SetKeyRef(keyRef);
+#else
     VerifyOrQuit(keyPair.GetPublicKey(publicKey) == kErrorParse, "GetPublicKey() passed for empty key-pair");
 
     memcpy(keyPair.GetDerBytes(), kKeyPairInfo, sizeof(kKeyPairInfo));
@@ -98,6 +111,7 @@ void TestEcdsaVector(void)
     keyPair.GetDerBytes()[0] ^= 0xff;
 
     DumpBuffer("KeyPair", keyPair.GetDerBytes(), keyPair.GetDerLength());
+#endif
 
     SuccessOrQuit(keyPair.GetPublicKey(publicKey));
     DumpBuffer("PublicKey", publicKey.GetBytes(), Ecdsa::P256::PublicKey::kSize);
@@ -131,6 +145,10 @@ void TestEcdsaVector(void)
     SuccessOrQuit(publicKey.Verify(hash, signature));
     printf("\nSignature was verified successfully.\n\n");
 
+#if OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE
+    Storage::DestroyKey(keyRef);
+#endif
+
     testFreeInstance(instance);
 }
 
@@ -140,7 +158,12 @@ void TestEcdsaKeyGenerationSignAndVerify(void)
 
     const char kMessage[] = "You are not a drop in the ocean. You are the entire ocean in a drop.";
 
-    Ecdsa::P256::KeyPair   keyPair;
+#if OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE
+    Ecdsa::P256::KeyPairAsRef keyPair;
+#else
+    Ecdsa::P256::KeyPair keyPair;
+#endif
+
     Ecdsa::P256::PublicKey publicKey;
     Ecdsa::P256::Signature signature;
     Sha256                 sha256;
@@ -151,10 +174,17 @@ void TestEcdsaKeyGenerationSignAndVerify(void)
     printf("\n===========================================================================\n");
     printf("Test ECDA key generation, signing and verification\n");
 
+#if OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE
+    keyPair.SetKeyRef(instance->Get<Storage::KeyRefManager>().KeyRefFor(Storage::KeyRefManager::kEcdsa));
+    Storage::DestroyKey(keyPair.GetKeyRef());
+#endif
+
     printf("\nGenerating key-pair -------------------------------------------------------\n");
     SuccessOrQuit(keyPair.Generate());
 
+#if !OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE
     DumpBuffer("KeyPair", keyPair.GetDerBytes(), keyPair.GetDerLength());
+#endif
 
     SuccessOrQuit(keyPair.GetPublicKey(publicKey));
     DumpBuffer("PublicKey", publicKey.GetBytes(), Ecdsa::P256::PublicKey::kSize);
@@ -179,6 +209,10 @@ void TestEcdsaKeyGenerationSignAndVerify(void)
     sha256.Finish(hash);
     VerifyOrQuit(publicKey.Verify(hash, signature) != kErrorNone, "PublicKey::Verify() passed for invalid signature");
     printf("\nSignature verification correctly failed with incorrect hash/signature.\n\n");
+
+#if OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE
+    Storage::DestroyKey(keyPair.GetKeyRef());
+#endif
 
     testFreeInstance(instance);
 }
