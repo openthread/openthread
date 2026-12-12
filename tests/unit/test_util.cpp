@@ -66,3 +66,37 @@ void DumpBuffer(const char *aTextMessage, const uint8_t *aBuffer, uint16_t aBuff
 
     printf("    %s\n", charBuff);
 }
+
+namespace ot {
+
+TestCryptoKey::TestCryptoKey(otCryptoKeyType      aType,
+                             otCryptoKeyAlgorithm aAlgorithm,
+                             int                  aUsage,
+                             const uint8_t       *aKey,
+                             uint16_t             aKeyLength)
+{
+#if OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE
+    Crypto::Storage::KeyRef keyRef = Crypto::Storage::kInvalidKeyRef;
+
+    SuccessOrQuit(Crypto::Storage::SaveKey(keyRef, static_cast<Crypto::Storage::KeyType>(aType),
+                                           static_cast<Crypto::Storage::KeyAlgorithm>(aAlgorithm), aUsage,
+                                           Crypto::Storage::kTypeVolatile, aKey, aKeyLength));
+    SetAsKeyRef(keyRef);
+#else
+    OT_UNUSED_VARIABLE(aType);
+    OT_UNUSED_VARIABLE(aAlgorithm);
+    OT_UNUSED_VARIABLE(aUsage);
+
+    Clear();
+    Set(aKey, aKeyLength);
+#endif
+}
+
+TestCryptoKey::~TestCryptoKey(void)
+{
+#if OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE
+    Crypto::Storage::DestroyKey(GetKeyRef());
+#endif
+}
+
+} // namespace ot

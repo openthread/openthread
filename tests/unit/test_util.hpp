@@ -33,6 +33,9 @@
 
 #include "test_util.h"
 
+#include "common/non_copyable.hpp"
+#include "crypto/storage.hpp"
+
 /**
  * Prints the content of a given buffer to screen as a hex dump along with ASCII text translation.
  *
@@ -41,5 +44,36 @@
  * @param[in] aBufferLength  Number of bytes in the buffer.
  */
 void DumpBuffer(const char *aTextMessage, const uint8_t *aBuffer, uint16_t aBufferLength);
+
+namespace ot {
+
+/**
+ * Represents a `Crypto::Key` created from raw key bytes for use in unit tests.
+ *
+ * When platform key references are enabled, the key bytes are imported as a volatile key which is destroyed when the
+ * object goes out of scope. Otherwise, the key directly refers to the given key bytes.
+ */
+class TestCryptoKey : public Crypto::Key, private NonCopyable
+{
+public:
+    /**
+     * Initializes the `TestCryptoKey`.
+     *
+     * @param[in] aType        The key type (used only with platform key references).
+     * @param[in] aAlgorithm   The key algorithm (used only with platform key references).
+     * @param[in] aUsage       The key usage flags `OT_CRYPTO_KEY_USAGE_*` (used only with platform key references).
+     * @param[in] aKey         A pointer to the key bytes.
+     * @param[in] aKeyLength   The key length in bytes.
+     */
+    TestCryptoKey(otCryptoKeyType      aType,
+                  otCryptoKeyAlgorithm aAlgorithm,
+                  int                  aUsage,
+                  const uint8_t       *aKey,
+                  uint16_t             aKeyLength);
+
+    ~TestCryptoKey(void);
+};
+
+} // namespace ot
 
 #endif // OT_UNIT_TEST_UTIL_HPP_
