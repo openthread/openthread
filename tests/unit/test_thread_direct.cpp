@@ -679,9 +679,13 @@ void TestRadioAvailabilityRebaseStartTime(void)
         RadioAvailability::kSlotDuration625Usec,
         RadioAvailability::kSlotDuration1250Usec,
     };
-    static const uint64_t kBaseStartTime = 500000;
+    static const uint64_t kStrideDur     = SlotGrid::kStrideDuration;
+    static const uint64_t kBaseStartTime = 500123;
 
     uint8_t bitmap[RadioAvailability::kMaxBitmapSize];
+
+    VerifyOrQuit(SlotGrid::kStrideSlots == 16);
+    VerifyOrQuit(SlotGrid::kStrideDuration == 10000);
 
     for (uint8_t i = 0; i < sizeof(bitmap); i++)
     {
@@ -702,7 +706,7 @@ void TestRadioAvailabilityRebaseStartTime(void)
     {
         uint64_t      slotDur      = RadioAvailability::SlotDurationToUsec(slotDuration);
         uint8_t       maxBitLen    = static_cast<uint8_t>(RadioAvailability::kMaxDuration / slotDur);
-        const uint8_t bitLengths[] = {1, 5, 8, 13, 16, maxBitLen};
+        const uint8_t bitLengths[] = {1, 5, 8, 12, 13, 16, maxBitLen};
 
         for (uint8_t bitLength : bitLengths)
         {
@@ -712,11 +716,16 @@ void TestRadioAvailabilityRebaseStartTime(void)
                 kBaseStartTime + 1,
                 kBaseStartTime + slotDur - 1,
                 kBaseStartTime + slotDur,
-                kBaseStartTime + 3 * slotDur + 200,
+                kBaseStartTime + kStrideDur - 1,
+                kBaseStartTime + kStrideDur,
+                kBaseStartTime + 3 * kStrideDur + 200,
                 kBaseStartTime + (bitLength + 5) * slotDur,
                 kBaseStartTime + (2 * bitLength + 7) * slotDur + slotDur / 2,
                 kBaseStartTime - 1,
                 kBaseStartTime - slotDur,
+                kBaseStartTime - kStrideDur + 1,
+                kBaseStartTime - kStrideDur,
+                kBaseStartTime - 3 * kStrideDur - 100,
                 kBaseStartTime - (bitLength + 3) * slotDur + 100,
             };
 
@@ -731,7 +740,8 @@ void TestRadioAvailabilityRebaseStartTime(void)
                 rebased.RebaseStartTime(queryTime);
 
                 VerifyOrQuit(rebased.GetStartTime() >= queryTime);
-                VerifyOrQuit((rebased.GetStartTime() - queryTime) < slotDur);
+                VerifyOrQuit((rebased.GetStartTime() - queryTime) < kStrideDur);
+                VerifyOrQuit((AbsDiff(rebased.GetStartTime(), orig.GetStartTime()) % kStrideDur) == 0);
                 VerifyOrQuit(rebased.Compare(orig) == RadioAvailability::kMatch);
                 VerifyOrQuit(orig.Compare(rebased) == RadioAvailability::kMatch);
             }
@@ -1431,9 +1441,10 @@ void TestListenScheduleFindNextListenWindow(void)
 
 void TestListenScheduleRebaseStartTime(void)
 {
-    static const uint16_t kPeriods[]     = {1, 5, 16, 100};
+    static const uint16_t kPeriods[]     = {1, 5, 16, 100, NumericLimits<uint16_t>::kMax};
     static const uint64_t kSlotDur       = SlotGrid::kSlotDuration;
-    static const uint64_t kBaseStartTime = 500000;
+    static const uint64_t kStrideDur     = SlotGrid::kStrideDuration;
+    static const uint64_t kBaseStartTime = 50000123ULL;
 
     // Rebase on unspecified schedule is a no-op.
     {
@@ -1461,11 +1472,16 @@ void TestListenScheduleRebaseStartTime(void)
             kBaseStartTime + 1,
             kBaseStartTime + kSlotDur - 1,
             kBaseStartTime + kSlotDur,
-            kBaseStartTime + 3 * kSlotDur + 200,
+            kBaseStartTime + kStrideDur - 1,
+            kBaseStartTime + kStrideDur,
+            kBaseStartTime + 3 * kStrideDur + 200,
             kBaseStartTime + (period + 5) * kSlotDur,
             kBaseStartTime + (2 * period + 7) * kSlotDur + kSlotDur / 2,
             kBaseStartTime - 1,
             kBaseStartTime - kSlotDur,
+            kBaseStartTime - kStrideDur + 1,
+            kBaseStartTime - kStrideDur,
+            kBaseStartTime - 3 * kStrideDur - 100,
             kBaseStartTime - (period + 3) * kSlotDur + 100,
         };
 
@@ -1483,7 +1499,8 @@ void TestListenScheduleRebaseStartTime(void)
 
                 VerifyOrQuit(rebased.IsSpecified());
                 VerifyOrQuit(rebased.GetStartTime() >= queryTime);
-                VerifyOrQuit((rebased.GetStartTime() - queryTime) < kSlotDur);
+                VerifyOrQuit((rebased.GetStartTime() - queryTime) < kStrideDur);
+                VerifyOrQuit((AbsDiff(rebased.GetStartTime(), orig.GetStartTime()) % kStrideDur) == 0);
                 VerifyOrQuit(rebased.GetPeriod() == orig.GetPeriod());
                 VerifyOrQuit(rebased.GetPhase() < rebased.GetPeriod());
                 VerifyOrQuit(rebased.GetMinDuration() == orig.GetMinDuration());

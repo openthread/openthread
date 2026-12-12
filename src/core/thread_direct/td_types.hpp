@@ -309,7 +309,9 @@ private:
 class SlotGrid
 {
 public:
-    static constexpr uint32_t kSlotDuration = 625; ///< Base slot duration in microseconds.
+    static constexpr uint32_t kSlotDuration   = 625; ///< Base slot duration in microseconds.
+    static constexpr uint16_t kStrideSlots    = 16;  ///< Anchor stride in base slots (10 msec).
+    static constexpr uint32_t kStrideDuration = kStrideSlots * kSlotDuration; ///< Anchor stride in usec (10000 us).
 
     /**
      * Gets the start (anchor) time of the slot grid.
@@ -366,7 +368,7 @@ protected:
 
     struct SlotInfo
     {
-        uint16_t   mIndex;
+        uint32_t   mIndex;
         TimeWindow mWindow;
     };
 
@@ -374,8 +376,9 @@ protected:
 
     void Init(Radio::Time64 aStartTime) { mStartTime = aStartTime; }
 
-    void DetermineSlot(SlotMode aMode, Radio::Time64 aTime, uint16_t aPeriod, SlotInfo &aSlotInfo) const;
-    void AdvanceToNextSlot(uint16_t aPeriod, SlotInfo &aSlotInfo) const;
+    void     DetermineSlot(SlotMode aMode, Radio::Time64 aTime, uint32_t aPeriod, SlotInfo &aSlotInfo) const;
+    void     AdvanceToNextSlot(uint32_t aPeriod, SlotInfo &aSlotInfo) const;
+    uint16_t RebaseToStride(Radio::Time64 aTime, uint16_t aPeriod);
 
     Radio::Time64 mStartTime;
 };
@@ -546,8 +549,8 @@ public:
     CompareResult Compare(const RadioAvailability &aOther) const;
 
     /**
-     * Rebases the schedule's start time and rotates its bitmap so the new start time is the closest slot boundary
-     * at or after @p aTime.
+     * Rebases the schedule's start time and rotates its bitmap so the new start time is the closest stride boundary
+     * (an exact multiple of `kStrideDuration` from the current start time) at or after @p aTime.
      *
      * Does nothing if the schedule is unspecified (`!IsSpecified()`).
      *
@@ -564,7 +567,7 @@ private:
 
     uint8_t  GetSlotFactor(void) const { return (mSlotDuration == kSlotDuration1250Usec) ? 2 : 1; }
     uint16_t GetTotalBaseSlots(void) const { return static_cast<uint16_t>(mBitLength) * GetSlotFactor(); }
-    uint8_t  BaseSlotToBitIndex(uint16_t aBaseSlotIndex) const;
+    uint8_t  BaseSlotToBitIndex(uint32_t aBaseSlotIndex) const;
     uint8_t  DetermineBitIndex(Radio::Time64 aTime) const;
     bool     IsAvailable(uint8_t aBitIndex) const { return GetBit(aBitIndex, mBitmap); }
 
@@ -673,8 +676,8 @@ public:
     void FindNextListenWindow(Radio::Time64 aTime, TimeWindow &aWindow) const;
 
     /**
-     * Rebases the schedule's start time and adjusts its phase so the new start time is the closest slot boundary
-     * at or after @p aTime.
+     * Rebases the schedule's start time and adjusts its phase so the new start time is the closest stride boundary
+     * (an exact multiple of `kStrideDuration` from the current start time) at or after @p aTime.
      *
      * Does nothing if the schedule is unspecified (`!IsSpecified()`).
      *
