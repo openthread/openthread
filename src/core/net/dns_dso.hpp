@@ -503,20 +503,21 @@ public:
          * Also there is no need to append the "Encryption Padding TLV" to the message as it will be added by the DSO
          * module before sending the message to the transport layer.
          *
-         * On success (when this method returns `kErrorNone`) it takes the ownership of the @p aMessage. On failure the
-         * caller still owns the message and may need to free it.
+         * Takes ownership of @p aMessage. On success (`kErrorNone`), the message is passed to the DSO transport layer;
+         * on failure, it is automatically freed.
          *
-         * @param[in]  aMessage          The DSO request message to send.
+         * @param[in]  aMessage          An `OwnedPtr` to the DSO request message to send (MUST NOT be null).
          * @param[out] aMessageId        A reference to output the message ID used for the transmission (may be used by
          *                               the caller to track the response from `Callbacks::ProcessResponseMessage()`).
-         * @param[in]  aResponseTimeout  The response timeout in msec (default value is `kResponseTimeout`)
+         * @param[in]  aResponseTimeout  The response timeout in msec (default value is `kResponseTimeout`).
          *
          * @retval  kErrorNone      Successfully sent the DSO request message and updated @p aMessageId.
-         * @retval  kErrorNoBufs    Failed to allocate new buffer to prepare the message (append header or padding).
+         * @retval  kErrorNoBufs    Failed to allocate new buffer to prepare the message (append header or padding) or
+         *                          the pending requests table is full.
          */
-        Error SendRequestMessage(Message   &aMessage,
-                                 MessageId &aMessageId,
-                                 uint32_t   aResponseTimeout = kResponseTimeout);
+        Error SendRequestMessage(OwnedPtr<Message> aMessage,
+                                 MessageId        &aMessageId,
+                                 uint32_t          aResponseTimeout = kResponseTimeout);
 
         /**
          * Sends a DSO unidirectional message.
@@ -526,15 +527,15 @@ public:
          * Similar to `SendRequestMessage()` method, only TLV(s) need to be included in the message. The DNS header and
          * Encryption Padding TLV will be added by the DSO module.
          *
-         * On success (when this method returns `kErrorNone`) it takes the ownership of the @p aMessage. On failure the
-         * caller still owns the message and may need to free it.
+         * Takes ownership of @p aMessage. On success (`kErrorNone`), the message is passed to the DSO transport layer;
+         * on failure, it is automatically freed.
          *
-         * @param[in] aMessage      The DSO unidirectional message to send.
+         * @param[in] aMessage      An `OwnedPtr` to the DSO unidirectional message to send (MUST NOT be null).
          *
          * @retval  kErrorNone      Successfully sent the DSO message.
          * @retval  kErrorNoBufs    Failed to allocate new buffer to prepare the message (append header or padding).
          */
-        Error SendUnidirectionalMessage(Message &aMessage);
+        Error SendUnidirectionalMessage(OwnedPtr<Message> aMessage);
 
         /**
          * Sends a DSO response message for a received request message.
@@ -542,16 +543,16 @@ public:
          * Similar to `SendRequestMessage()` method, only TLV(s) need to be included in the message. The DNS header and
          * Encryption Padding TLV will be added by DSO module.
          *
-         * On success (when this method returns `kErrorNone`) it takes the ownership of the @p aMessage. On failure the
-         * caller still owns the message and may need to free it.
+         * Takes ownership of @p aMessage. On success (`kErrorNone`), the message is passed to the DSO transport layer;
+         * on failure, it is automatically freed.
          *
-         * @param[in] aMessage      The DSO response message to send.
+         * @param[in] aMessage      An `OwnedPtr` to the DSO response message to send (MUST NOT be null).
          * @param[in] aResponseId   The message ID to use for the response.
          *
          * @retval  kErrorNone      Successfully sent the DSO response message.
          * @retval  kErrorNoBufs    Failed to allocate new buffer to prepare the message (append header or padding).
          */
-        Error SendResponseMessage(Message &aMessage, MessageId aResponseId);
+        Error SendResponseMessage(OwnedPtr<Message> aMessage, MessageId aResponseId);
 
         /**
          * Returns the Keep Alive timeout interval (in msec).
@@ -748,7 +749,7 @@ public:
         void MarkAsDisconnected(void);
 
         Error SendKeepAliveMessage(MessageType aMessageType, MessageId aResponseId);
-        Error SendMessage(Message              &aMessage,
+        Error SendMessage(OwnedPtr<Message>    &aMessage,
                           MessageType           aMessageType,
                           MessageId            &aMessageId,
                           Dns::Header::Response aResponseCode    = Dns::Header::kResponseSuccess,
