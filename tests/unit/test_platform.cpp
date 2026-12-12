@@ -32,6 +32,7 @@
 #include <vector>
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <sys/time.h>
 #include <openthread/platform/flash.h>
 
@@ -1103,5 +1104,10 @@ OT_TOOL_WEAK void otPlatDnssdStopRecordQuerier(otInstance *aInstance, const otPl
 OT_TOOL_WEAK otError otPlatLogCrashDump(void) { return OT_ERROR_NONE; }
 #endif
 
-OT_TOOL_WEAK void otPlatAssertFail(const char *, int) {}
+OT_TOOL_WEAK void otPlatAssertFail(const char *aFilename, int aLineNumber)
+{
+    // Report the failed assert and abort, instead of returning into the endless loop of `OT_ASSERT`.
+    fprintf(stderr, "Assert failed at %s:%d\n", aFilename, aLineNumber);
+    abort();
+}
 } // extern "C"
