@@ -50,7 +50,7 @@ namespace Heap {
  *
  * @returns A pointer to the allocated buffer or `nullptr` if fails to allocate.
  */
-void *CAlloc(size_t aCount, size_t aSize);
+[[nodiscard]] void *CAlloc(size_t aCount, size_t aSize);
 
 /**
  * Frees a previously heap allocated buffer.

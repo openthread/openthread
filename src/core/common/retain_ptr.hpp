@@ -147,7 +147,7 @@ public:
      *
      * @returns An rvalue reference of the pointer to move from.
      */
-    RetainPtr &&PassOwnership(void) OT_LIFETIME_BOUND { return static_cast<RetainPtr &&>(*this); }
+    [[nodiscard]] RetainPtr &&PassOwnership(void) OT_LIFETIME_BOUND { return static_cast<RetainPtr &&>(*this); }
 
     /**
      * Overloads the assignment operator `=`.
