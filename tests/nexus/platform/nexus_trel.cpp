@@ -102,7 +102,7 @@ void Trel::Send(const uint8_t *aUdpPayload, uint16_t aUdpPayloadLen, const Ip6::
     Message *message;
 
     VerifyOrQuit(mNode != nullptr);
-    VerifyOrExit(mEnabled);
+    VerifyOrExit(mEnabled && mNode->IsPowered());
 
     message = mNode->Get<MessagePool>().Allocate(Message::kTypeIp6);
     VerifyOrQuit(message != nullptr);

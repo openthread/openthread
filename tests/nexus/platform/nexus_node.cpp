@@ -59,28 +59,64 @@ void Node::Reset(void)
     Instance *instance = &GetInstance();
     uint32_t  id       = GetId();
 
+    mPowered = false;
+
 #if OPENTHREAD_CONFIG_RADIO_LINK_IEEE_802_15_4_ENABLE
     Core::Get().RemoveNodeExtAddress(*this);
 #endif
+    mInfraIf.Reset();
     mRadio.Reset();
     mAlarmMilli.Reset();
     mAlarmMicro.Reset();
     mMdns.Reset();
     mUpstreamDns.Reset();
-    mInfraIf.Reset();
     mPendingTasklet = false;
+    mLastParentId   = 0xffff;
+    Core::Get().ClearPendingAction(*this);
 
 #if OPENTHREAD_CONFIG_RADIO_LINK_TREL_ENABLE
     mTrel.Reset();
 #endif
 
+    UpdateActiveInstance(instance);
     instance->~Instance();
 
+    mPowered = true;
     instance = new (instance) Instance();
     instance->SetId(id);
     instance->AfterInit();
 
     instance->Get<Ip6::Ip6>().SetReceiveCallback(Node::HandleIp6Receive, this);
+
+    instance->Get<NeighborTable>().RegisterCallback(&Core::HandleNeighborTableChanged);
+    SuccessOrQuit(instance->Get<Notifier>().RegisterCallback(&Core::HandleStateChanged, this));
+
+    Core::Get().NotifyNodeStateChanged(*this);
+}
+
+void Node::SetPowered(bool aPowered)
+{
+    VerifyOrExit(mPowered != aPowered);
+
+    if (aPowered)
+    {
+        Reset();
+    }
+    else
+    {
+        mPowered = false;
+        mInfraIf.Reset();
+        mAlarmMilli.Reset();
+        mAlarmMicro.Reset();
+        mRadio.CancelScheduledTx();
+        mRadio.mState   = Radio::kStateDisabled;
+        mPendingTasklet = false;
+        Core::Get().ClearPendingAction(*this);
+        Core::Get().NotifyNodeStateChanged(*this);
+    }
+
+exit:
+    return;
 }
 
 void Node::Form(void)

@@ -59,10 +59,15 @@ void otPlatAlarmMilliStartAt(otInstance *aInstance, uint32_t aT0, uint32_t aDt)
 {
     Node &node = AsNode(aInstance);
 
+    VerifyOrExit(node.IsPowered());
+
     node.mAlarmMilli.mScheduled = true;
     node.mAlarmMilli.mAlarmTime.SetValue(aT0 + aDt);
 
     Core::Get().ScheduleAlarmMilli(node);
+
+exit:
+    return;
 }
 
 void otPlatAlarmMilliStop(otInstance *aInstance) { AsNode(aInstance).mAlarmMilli.Reset(); }
@@ -73,10 +78,15 @@ void otPlatAlarmMicroStartAt(otInstance *aInstance, uint32_t aT0, uint32_t aDt)
 {
     Node &node = AsNode(aInstance);
 
+    VerifyOrExit(node.IsPowered());
+
     node.mAlarmMicro.mScheduled = true;
     node.mAlarmMicro.mAlarmTime.SetValue(aT0 + aDt);
 
     Core::Get().ScheduleAlarmMicro(node);
+
+exit:
+    return;
 }
 
 void otPlatAlarmMicroStop(otInstance *aInstance) { AsNode(aInstance).mAlarmMicro.Reset(); }

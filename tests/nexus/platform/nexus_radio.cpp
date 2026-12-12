@@ -131,8 +131,10 @@ otRadioState otPlatRadioGetState(otInstance *aInstance) { return AsNode(aInstanc
 otError otPlatRadioEnable(otInstance *aInstance)
 {
     Error  error = kErrorNone;
-    Radio &radio = AsNode(aInstance).mRadio;
+    Node  &node  = AsNode(aInstance);
+    Radio &radio = node.mRadio;
 
+    VerifyOrExit(node.IsPowered(), error = kErrorFailed);
     VerifyOrExit(radio.mState == Radio::kStateDisabled, error = kErrorFailed);
     radio.mState = Radio::kStateSleep;
 
@@ -188,6 +190,7 @@ otError otPlatRadioTransmit(otInstance *aInstance, otRadioFrame *aFrame)
     Node  &node  = AsNode(aInstance);
     Radio &radio = node.mRadio;
 
+    VerifyOrExit(node.IsPowered(), error = kErrorInvalidState);
     VerifyOrExit(radio.mState == Radio::kStateReceive, error = kErrorInvalidState);
     OT_ASSERT(aFrame == &radio.mTxFrame);
 
@@ -210,6 +213,7 @@ otError otPlatRadioScheduleTx(otInstance *aInstance, otRadioTime64 aTxTime)
     Node  &node  = AsNode(aInstance);
     Radio &radio = node.mRadio;
 
+    VerifyOrExit(node.IsPowered(), error = kErrorInvalidState);
     VerifyOrExit(radio.mState != Radio::kStateDisabled, error = kErrorInvalidState);
     VerifyOrExit(!radio.mScheduledTxPending, error = kErrorBusy);
 
