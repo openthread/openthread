@@ -47,6 +47,8 @@
 
 #include <stdint.h>
 
+#include "common/type_traits.hpp"
+
 namespace ot {
 
 inline constexpr uint16_t Swap16(uint16_t v)
@@ -102,18 +104,36 @@ inline constexpr uint64_t HostSwap64(uint64_t v) { return Swap64(v); }
 /**
  * This template function performs host swap on a given unsigned integer value assuming big-endian encoding.
  *
- * @tparam  UintType   The unsigned int type.
+ * @tparam  UintType   The unsigned int type (MUST be `uint8_t`, `uint16_t`, `uint32_t`, or `uint64_t`).
  *
  * @param   aValue     The value to host swap.
  *
  * @returns The host swapped value.
  */
-template <typename UintType> UintType HostSwap(UintType aValue);
-
-template <> inline uint8_t  HostSwap(uint8_t aValue) { return aValue; }
-template <> inline uint16_t HostSwap(uint16_t aValue) { return HostSwap16(aValue); }
-template <> inline uint32_t HostSwap(uint32_t aValue) { return HostSwap32(aValue); }
-template <> inline uint64_t HostSwap(uint64_t aValue) { return HostSwap64(aValue); }
+template <typename UintType> inline constexpr UintType HostSwap(UintType aValue)
+{
+    if constexpr (TypeTraits::IsSame<UintType, uint8_t>::kValue)
+    {
+        return aValue;
+    }
+    else if constexpr (TypeTraits::IsSame<UintType, uint16_t>::kValue)
+    {
+        return HostSwap16(aValue);
+    }
+    else if constexpr (TypeTraits::IsSame<UintType, uint32_t>::kValue)
+    {
+        return HostSwap32(aValue);
+    }
+    else if constexpr (TypeTraits::IsSame<UintType, uint64_t>::kValue)
+    {
+        return HostSwap64(aValue);
+    }
+    else
+    {
+        static_assert(TypeTraits::IsUint<UintType>::kValue,
+                      "UintType must be an unsigned int (8, 16, 32, or 64 bit len)");
+    }
+}
 
 /**
  * Reads a `uint16_t` value from a given buffer assuming big-endian encoding.
@@ -168,18 +188,36 @@ inline uint64_t ReadUint64(const uint8_t *aBuffer)
 /**
  * Reads a `UintType` integer value from a given buffer assuming big-endian encoding.
  *
- * @tparam  UintType   The unsigned int type.
+ * @tparam  UintType   The unsigned int type (MUST be `uint8_t`, `uint16_t`, `uint32_t`, or `uint64_t`).
  *
  * @param[in] aBuffer   Pointer to the buffer to read from.
  *
  * @returns The `UintType` value read from the buffer.
  */
-template <typename UintType> UintType Read(const uint8_t *aBuffer);
-
-template <> inline uint8_t  Read(const uint8_t *aBuffer) { return *aBuffer; }
-template <> inline uint16_t Read(const uint8_t *aBuffer) { return ReadUint16(aBuffer); }
-template <> inline uint32_t Read(const uint8_t *aBuffer) { return ReadUint32(aBuffer); }
-template <> inline uint64_t Read(const uint8_t *aBuffer) { return ReadUint64(aBuffer); }
+template <typename UintType> inline UintType Read(const uint8_t *aBuffer)
+{
+    if constexpr (TypeTraits::IsSame<UintType, uint8_t>::kValue)
+    {
+        return *aBuffer;
+    }
+    else if constexpr (TypeTraits::IsSame<UintType, uint16_t>::kValue)
+    {
+        return ReadUint16(aBuffer);
+    }
+    else if constexpr (TypeTraits::IsSame<UintType, uint32_t>::kValue)
+    {
+        return ReadUint32(aBuffer);
+    }
+    else if constexpr (TypeTraits::IsSame<UintType, uint64_t>::kValue)
+    {
+        return ReadUint64(aBuffer);
+    }
+    else
+    {
+        static_assert(TypeTraits::IsUint<UintType>::kValue,
+                      "UintType must be an unsigned int (8, 16, 32, or 64 bit len)");
+    }
+}
 
 /**
  * Writes a `uint16_t` value to a given buffer using big-endian encoding.
@@ -241,17 +279,35 @@ inline void WriteUint64(uint64_t aValue, uint8_t *aBuffer)
 /**
  * Writes a `UintType` integer value to a given buffer assuming big-endian encoding.
  *
- * @tparam  UintType   The unsigned int type.
+ * @tparam  UintType   The unsigned int type (MUST be `uint8_t`, `uint16_t`, `uint32_t`, or `uint64_t`).
  *
- * @param[in] aValue    The value to write to buffer.
- * @param[in] aBuffer   Pointer to the buffer to write to.
+ * @param[in]  aValue   The value to write to buffer.
+ * @param[out] aBuffer  Pointer to the buffer to write to.
  */
-template <typename UintType> void Write(UintType aValue, uint8_t *aBuffer);
-
-template <> inline void Write(uint8_t aValue, uint8_t *aBuffer) { *aBuffer = aValue; }
-template <> inline void Write(uint16_t aValue, uint8_t *aBuffer) { WriteUint16(aValue, aBuffer); }
-template <> inline void Write(uint32_t aValue, uint8_t *aBuffer) { WriteUint32(aValue, aBuffer); }
-template <> inline void Write(uint64_t aValue, uint8_t *aBuffer) { WriteUint64(aValue, aBuffer); }
+template <typename UintType> inline void Write(UintType aValue, uint8_t *aBuffer)
+{
+    if constexpr (TypeTraits::IsSame<UintType, uint8_t>::kValue)
+    {
+        *aBuffer = aValue;
+    }
+    else if constexpr (TypeTraits::IsSame<UintType, uint16_t>::kValue)
+    {
+        WriteUint16(aValue, aBuffer);
+    }
+    else if constexpr (TypeTraits::IsSame<UintType, uint32_t>::kValue)
+    {
+        WriteUint32(aValue, aBuffer);
+    }
+    else if constexpr (TypeTraits::IsSame<UintType, uint64_t>::kValue)
+    {
+        WriteUint64(aValue, aBuffer);
+    }
+    else
+    {
+        static_assert(TypeTraits::IsUint<UintType>::kValue,
+                      "UintType must be an unsigned int (8, 16, 32, or 64 bit len)");
+    }
+}
 
 } // namespace BigEndian
 
@@ -274,18 +330,36 @@ inline constexpr uint64_t HostSwap64(uint64_t v) { return v; }
 /**
  * This template function performs host swap on a given unsigned integer value assuming little-endian encoding.
  *
- * @tparam  UintType   The unsigned int type.
+ * @tparam  UintType   The unsigned int type (MUST be `uint8_t`, `uint16_t`, `uint32_t`, or `uint64_t`).
  *
  * @param   aValue     The value to host swap.
  *
  * @returns The host swapped value.
  */
-template <typename UintType> UintType HostSwap(UintType aValue);
-
-template <> inline uint8_t  HostSwap(uint8_t aValue) { return aValue; }
-template <> inline uint16_t HostSwap(uint16_t aValue) { return HostSwap16(aValue); }
-template <> inline uint32_t HostSwap(uint32_t aValue) { return HostSwap32(aValue); }
-template <> inline uint64_t HostSwap(uint64_t aValue) { return HostSwap64(aValue); }
+template <typename UintType> inline constexpr UintType HostSwap(UintType aValue)
+{
+    if constexpr (TypeTraits::IsSame<UintType, uint8_t>::kValue)
+    {
+        return aValue;
+    }
+    else if constexpr (TypeTraits::IsSame<UintType, uint16_t>::kValue)
+    {
+        return HostSwap16(aValue);
+    }
+    else if constexpr (TypeTraits::IsSame<UintType, uint32_t>::kValue)
+    {
+        return HostSwap32(aValue);
+    }
+    else if constexpr (TypeTraits::IsSame<UintType, uint64_t>::kValue)
+    {
+        return HostSwap64(aValue);
+    }
+    else
+    {
+        static_assert(TypeTraits::IsUint<UintType>::kValue,
+                      "UintType must be an unsigned int (8, 16, 32, or 64 bit len)");
+    }
+}
 
 /**
  * Reads a `uint16_t` value from a given buffer assuming little-endian encoding.
@@ -340,18 +414,36 @@ inline uint64_t ReadUint64(const uint8_t *aBuffer)
 /**
  * Reads a `UintType` integer value from a given buffer assuming little-endian encoding.
  *
- * @tparam  UintType   The unsigned int type.
+ * @tparam  UintType   The unsigned int type (MUST be `uint8_t`, `uint16_t`, `uint32_t`, or `uint64_t`).
  *
  * @param[in] aBuffer   Pointer to the buffer to read from.
  *
  * @returns The `UintType` value read from the buffer.
  */
-template <typename UintType> UintType Read(const uint8_t *aBuffer);
-
-template <> inline uint8_t  Read(const uint8_t *aBuffer) { return *aBuffer; }
-template <> inline uint16_t Read(const uint8_t *aBuffer) { return ReadUint16(aBuffer); }
-template <> inline uint32_t Read(const uint8_t *aBuffer) { return ReadUint32(aBuffer); }
-template <> inline uint64_t Read(const uint8_t *aBuffer) { return ReadUint64(aBuffer); }
+template <typename UintType> inline UintType Read(const uint8_t *aBuffer)
+{
+    if constexpr (TypeTraits::IsSame<UintType, uint8_t>::kValue)
+    {
+        return *aBuffer;
+    }
+    else if constexpr (TypeTraits::IsSame<UintType, uint16_t>::kValue)
+    {
+        return ReadUint16(aBuffer);
+    }
+    else if constexpr (TypeTraits::IsSame<UintType, uint32_t>::kValue)
+    {
+        return ReadUint32(aBuffer);
+    }
+    else if constexpr (TypeTraits::IsSame<UintType, uint64_t>::kValue)
+    {
+        return ReadUint64(aBuffer);
+    }
+    else
+    {
+        static_assert(TypeTraits::IsUint<UintType>::kValue,
+                      "UintType must be an unsigned int (8, 16, 32, or 64 bit len)");
+    }
+}
 
 /**
  * Writes a `uint16_t` value to a given buffer using little-endian encoding.
@@ -413,17 +505,35 @@ inline void WriteUint64(uint64_t aValue, uint8_t *aBuffer)
 /**
  * Writes a `UintType` integer value to a given buffer assuming little-endian encoding.
  *
- * @tparam  UintType   The unsigned int type.
+ * @tparam  UintType   The unsigned int type (MUST be `uint8_t`, `uint16_t`, `uint32_t`, or `uint64_t`).
  *
- * @param[in] aValue    The value to write to buffer.
- * @param[in] aBuffer   Pointer to the buffer to write to.
+ * @param[in]  aValue   The value to write to buffer.
+ * @param[out] aBuffer  Pointer to the buffer to write to.
  */
-template <typename UintType> void Write(UintType aValue, uint8_t *aBuffer);
-
-template <> inline void Write(uint8_t aValue, uint8_t *aBuffer) { *aBuffer = aValue; }
-template <> inline void Write(uint16_t aValue, uint8_t *aBuffer) { WriteUint16(aValue, aBuffer); }
-template <> inline void Write(uint32_t aValue, uint8_t *aBuffer) { WriteUint32(aValue, aBuffer); }
-template <> inline void Write(uint64_t aValue, uint8_t *aBuffer) { WriteUint64(aValue, aBuffer); }
+template <typename UintType> inline void Write(UintType aValue, uint8_t *aBuffer)
+{
+    if constexpr (TypeTraits::IsSame<UintType, uint8_t>::kValue)
+    {
+        *aBuffer = aValue;
+    }
+    else if constexpr (TypeTraits::IsSame<UintType, uint16_t>::kValue)
+    {
+        WriteUint16(aValue, aBuffer);
+    }
+    else if constexpr (TypeTraits::IsSame<UintType, uint32_t>::kValue)
+    {
+        WriteUint32(aValue, aBuffer);
+    }
+    else if constexpr (TypeTraits::IsSame<UintType, uint64_t>::kValue)
+    {
+        WriteUint64(aValue, aBuffer);
+    }
+    else
+    {
+        static_assert(TypeTraits::IsUint<UintType>::kValue,
+                      "UintType must be an unsigned int (8, 16, 32, or 64 bit len)");
+    }
+}
 
 } // namespace LittleEndian
 
@@ -441,23 +551,27 @@ enum Encoding : uint8_t
  * or vice-versa.
  *
  * @tparam  kEncoding  The target encoding (big or little endian).
- * @tparam  UintType   The unsigned integer type.
+ * @tparam  UintType   The unsigned integer type (MUST be `uint8_t`, `uint16_t`, `uint32_t`, or `uint64_t`).
  *
  * @param[in]  aValue  The value to swap.
  *
  * @returns The swapped value.
  */
-template <Encoding kEncoding, typename UintType> UintType HostSwap(UintType aValue);
-
-template <> inline uint8_t  HostSwap<kBigEndian>(uint8_t aValue) { return aValue; }
-template <> inline uint16_t HostSwap<kBigEndian>(uint16_t aValue) { return BigEndian::HostSwap16(aValue); }
-template <> inline uint32_t HostSwap<kBigEndian>(uint32_t aValue) { return BigEndian::HostSwap32(aValue); }
-template <> inline uint64_t HostSwap<kBigEndian>(uint64_t aValue) { return BigEndian::HostSwap64(aValue); }
-
-template <> inline uint8_t  HostSwap<kLittleEndian>(uint8_t aValue) { return aValue; }
-template <> inline uint16_t HostSwap<kLittleEndian>(uint16_t aValue) { return LittleEndian::HostSwap16(aValue); }
-template <> inline uint32_t HostSwap<kLittleEndian>(uint32_t aValue) { return LittleEndian::HostSwap32(aValue); }
-template <> inline uint64_t HostSwap<kLittleEndian>(uint64_t aValue) { return LittleEndian::HostSwap64(aValue); }
+template <Encoding kEncoding, typename UintType> inline constexpr UintType HostSwap(UintType aValue)
+{
+    if constexpr (kEncoding == kBigEndian)
+    {
+        return BigEndian::HostSwap<UintType>(aValue);
+    }
+    else if constexpr (kEncoding == kLittleEndian)
+    {
+        return LittleEndian::HostSwap<UintType>(aValue);
+    }
+    else
+    {
+        static_assert((kEncoding == kBigEndian) || (kEncoding == kLittleEndian), "kEncoding is invalid");
+    }
+}
 
 } // namespace ot
 
