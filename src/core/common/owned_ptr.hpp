@@ -141,7 +141,7 @@ public:
      *
      * @returns An rvalue reference of the pointer to move from.
      */
-    OwnedPtr &&PassOwnership(void) OT_LIFETIME_BOUND { return static_cast<OwnedPtr &&>(*this); }
+    [[nodiscard]] OwnedPtr &&PassOwnership(void) OT_LIFETIME_BOUND { return static_cast<OwnedPtr &&>(*this); }
 
     /**
      * Overload the assignment operator `=` to replace the object owned by the `OwnedPtr` with another one

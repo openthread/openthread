@@ -1115,7 +1115,7 @@ public:
      *
      * @returns A pointer to the message or `nullptr` if insufficient message buffers are available.
      */
-    Message *Clone(uint16_t aLength, uint16_t aReserveHeader) const;
+    [[nodiscard]] Message *Clone(uint16_t aLength, uint16_t aReserveHeader) const;
 
     /**
      * Creates a copy of the message.
@@ -1126,7 +1126,7 @@ public:
      *
      * @returns A pointer to the message or `nullptr` if insufficient message buffers are available.
      */
-    template <CloneMode kMode> Message *Clone(void) const;
+    template <CloneMode kMode> [[nodiscard]] Message *Clone(void) const;
 
     /**
      * Creates a copy of the message.
@@ -1139,7 +1139,7 @@ public:
      *
      * @returns A pointer to the message or `nullptr` if insufficient message buffers are available.
      */
-    template <CloneMode kMode> Message *Clone(uint16_t aLength) const;
+    template <CloneMode kMode> [[nodiscard]] Message *Clone(uint16_t aLength) const;
 
     /**
      * Returns the datagram tag used for 6LoWPAN fragmentation or the identification used for IPv6
@@ -2030,7 +2030,7 @@ public:
      *
      * @returns A pointer to the message or `nullptr` if no message buffers are available.
      */
-    Message *Allocate(Message::Type aType, uint16_t aReserveHeader, const Message::Settings &aSettings);
+    [[nodiscard]] Message *Allocate(Message::Type aType, uint16_t aReserveHeader, const Message::Settings &aSettings);
 
     /**
      * Allocates a new message with specified settings.
@@ -2055,7 +2055,7 @@ public:
      *
      * @returns A pointer to the message or `nullptr` if no message buffers are available.
      */
-    Message *Allocate(Message::Type aType);
+    [[nodiscard]] Message *Allocate(Message::Type aType);
 
     /**
      * Allocates a new message of a given type using default settings.
@@ -2076,7 +2076,7 @@ public:
      *
      * @returns A pointer to the message or `nullptr` if no message buffers are available.
      */
-    Message *Allocate(Message::Type aType, uint16_t aReserveHeader);
+    [[nodiscard]] Message *Allocate(Message::Type aType, uint16_t aReserveHeader);
 
     /**
      * Allocates a new message with a given type and reserved length using default settings.
@@ -2141,10 +2141,10 @@ private:
 };
 
 // Declare specializations of `Message::Clone<CloneMode>()` (implemented in `message.cpp`).
-template <> Message *Message::Clone<kNoReservedHeader>(void) const;
-template <> Message *Message::Clone<kSameReservedHeader>(void) const;
-template <> Message *Message::Clone<kNoReservedHeader>(uint16_t aLength) const;
-template <> Message *Message::Clone<kSameReservedHeader>(uint16_t aLength) const;
+template <> [[nodiscard]] Message *Message::Clone<kNoReservedHeader>(void) const;
+template <> [[nodiscard]] Message *Message::Clone<kSameReservedHeader>(void) const;
+template <> [[nodiscard]] Message *Message::Clone<kNoReservedHeader>(uint16_t aLength) const;
+template <> [[nodiscard]] Message *Message::Clone<kSameReservedHeader>(uint16_t aLength) const;
 
 /**
  * @}
