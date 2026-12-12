@@ -100,6 +100,7 @@ set(NEXUS_PLATFORM_SOURCES
     platform/nexus_prng.cpp
     platform/nexus_radio.cpp
     platform/nexus_radio_model.cpp
+    platform/nexus_scheduler.cpp
     platform/nexus_settings.cpp
     platform/nexus_sim.cpp
     platform/nexus_spatial_index.cpp
@@ -484,6 +485,7 @@ ot_nexus_test(router_reattach "core;nexus")
 ot_nexus_test(router_reboot_multiple_link_request "core;nexus")
 ot_nexus_test(scan_servers "core;nexus")
 ot_nexus_test(scheduled_tx "core;nexus")
+ot_nexus_test(scheduler "core;nexus")
 ot_nexus_test(service "core;nexus")
 ot_nexus_test(spatial_index "core;nexus")
 ot_nexus_test(srp_auto_start "core;nexus")

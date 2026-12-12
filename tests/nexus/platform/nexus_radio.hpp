@@ -30,6 +30,7 @@
 #define OT_NEXUS_PLATFORM_NEXUS_RADIO_HPP_
 
 #include "mac_frame.h"
+#include "nexus_scheduler.hpp"
 #include "instance/instance.hpp"
 
 namespace ot {
@@ -83,6 +84,7 @@ struct Radio
 
     Radio(void);
     void Reset(void);
+    void CancelScheduledTx(void);
     bool CanReceiveOnChannel(uint8_t aChannel) const;
     bool Matches(const Mac::Address &aAddress, Mac::PanId aPanId) const;
     bool HasFramePendingFor(const Mac::Address &aAddress) const;
@@ -102,6 +104,7 @@ struct Radio
     int8_t                                  mCcaEnergyDetectThreshold;
     Mac::PanId                              mPanId;
     uint64_t                                mScheduledTxTime;
+    Scheduler::EventId                      mScheduledTxEventId;
     Frame                                   mTxFrame;
     Frame                                   mScheduledTxFrame;
     otRadioIeInfo                           mTxIeInfo;

@@ -144,8 +144,8 @@ otError otPlatRadioDisable(otInstance *aInstance)
 {
     Radio &radio = AsNode(aInstance).mRadio;
 
-    radio.mState              = Radio::kStateDisabled;
-    radio.mScheduledTxPending = false;
+    radio.mState = Radio::kStateDisabled;
+    radio.CancelScheduledTx();
 
     return kErrorNone;
 }
@@ -185,14 +185,15 @@ otError otPlatRadioTransmit(otInstance *aInstance, otRadioFrame *aFrame)
     OT_UNUSED_VARIABLE(aFrame);
 
     Error  error = kErrorNone;
-    Radio &radio = AsNode(aInstance).mRadio;
+    Node  &node  = AsNode(aInstance);
+    Radio &radio = node.mRadio;
 
     VerifyOrExit(radio.mState == Radio::kStateReceive, error = kErrorInvalidState);
-    OT_ASSERT(aFrame == &AsNode(aInstance).mRadio.mTxFrame);
+    OT_ASSERT(aFrame == &radio.mTxFrame);
 
     radio.mState = Radio::kStateTransmit;
 
-    Core::Get().MarkPendingAction();
+    Core::Get().MarkPendingAction(node);
 
 exit:
     return error;
@@ -206,7 +207,8 @@ otRadioFrame *otPlatRadioGetScheduledTxFrame(otInstance *aInstance)
 otError otPlatRadioScheduleTx(otInstance *aInstance, otRadioTime64 aTxTime)
 {
     Error  error = kErrorNone;
-    Radio &radio = AsNode(aInstance).mRadio;
+    Node  &node  = AsNode(aInstance);
+    Radio &radio = node.mRadio;
 
     VerifyOrExit(radio.mState != Radio::kStateDisabled, error = kErrorInvalidState);
     VerifyOrExit(!radio.mScheduledTxPending, error = kErrorBusy);
@@ -214,7 +216,7 @@ otError otPlatRadioScheduleTx(otInstance *aInstance, otRadioTime64 aTxTime)
     radio.mScheduledTxPending = true;
     radio.mScheduledTxTime    = aTxTime;
 
-    Core::Get().UpdateNextScheduledTx(radio);
+    Core::Get().ScheduleRadioTx(node);
 
 exit:
     return error;
@@ -222,7 +224,7 @@ exit:
 
 otError otPlatRadioCancelScheduledTx(otInstance *aInstance)
 {
-    AsNode(aInstance).mRadio.mScheduledTxPending = false;
+    AsNode(aInstance).mRadio.CancelScheduledTx();
     return kErrorNone;
 }
 
@@ -443,15 +445,19 @@ otError otPlatRadioConfigureEnhAckProbing(otInstance         *aInstance,
 //---------------------------------------------------------------------------------------------------------------------
 // Radio
 
-Radio::Radio(void) { Reset(); }
+Radio::Radio(void)
+    : mScheduledTxEventId(Scheduler::kInvalidEventId)
+{
+    Reset();
+}
 
 void Radio::Reset(void)
 {
+    CancelScheduledTx();
     mState                    = kStateDisabled;
     mPromiscuous              = false;
     mSrcMatchEnabled          = false;
     mMacFrameCounterReset     = false;
-    mScheduledTxPending       = false;
     mChannel                  = 0;
     mTxPower                  = kDefaultTxPower;
     mCcaEnergyDetectThreshold = kDefaultCcaEnergyDetectThreshold;
@@ -466,6 +472,17 @@ void Radio::Reset(void)
     mRadioContext.mAlternateShortAddress    = Mac::kShortAddrInvalid;
     mTxFrame.mInfo.mTxInfo.mIeInfo          = &mTxIeInfo;
     mScheduledTxFrame.mInfo.mTxInfo.mIeInfo = &mScheduledTxIeInfo;
+}
+
+void Radio::CancelScheduledTx(void)
+{
+    if (mScheduledTxEventId != Scheduler::kInvalidEventId)
+    {
+        Core::Get().GetScheduler().Cancel(mScheduledTxEventId);
+        mScheduledTxEventId = Scheduler::kInvalidEventId;
+    }
+
+    mScheduledTxPending = false;
 }
 
 Error Radio::ConfigureEnhAckProbing(Mac::ShortAddress      aShortAddress,

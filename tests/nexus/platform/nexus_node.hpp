@@ -245,6 +245,7 @@ private:
     float      mZ;
     float      mRadioRange;
     uint32_t   mLastParentId;
+    bool       mHasPendingAction;
 #if OPENTHREAD_CONFIG_RADIO_LINK_IEEE_802_15_4_ENABLE
     uint64_t mIndexedExtAddr;
     bool     mHasIndexedExtAddr;
