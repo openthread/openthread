@@ -34,6 +34,8 @@
 #include "common/arg_macros.hpp"
 #include "common/array.hpp"
 #include "common/as_core_type.hpp"
+#include "common/message.hpp"
+#include "common/owned_ptr.hpp"
 #include "common/time.hpp"
 #include "instance/instance.hpp"
 #include "net/dns_dso.hpp"
@@ -153,29 +155,33 @@ public:
 
     void SendTestRequestMessage(uint8_t aValue = 0, uint32_t aResponseTimeout = Dso::kResponseTimeout)
     {
-        MessageId messageId;
+        OwnedPtr<Message> message;
+        MessageId         messageId;
 
         mLastTxTestTlvValue = aValue;
-        SuccessOrQuit(SendRequestMessage(PrepareTestMessage(aValue), messageId, aResponseTimeout));
+        PrepareTestMessage(aValue, message);
+        SuccessOrQuit(SendRequestMessage(*message, messageId, aResponseTimeout));
+        message.Release();
     }
 
     void SendTestUnidirectionalMessage(uint8_t aValue = 0)
     {
+        OwnedPtr<Message> message;
+
         mLastTxTestTlvValue = aValue;
-        SuccessOrQuit(SendUnidirectionalMessage(PrepareTestMessage(aValue)));
+        PrepareTestMessage(aValue, message);
+        SuccessOrQuit(SendUnidirectionalMessage(*message));
+        message.Release();
     }
 
 private:
-    Message &PrepareTestMessage(uint8_t aValue)
+    void PrepareTestMessage(uint8_t aValue, OwnedPtr<Message> &aMessage)
     {
-        TestTlv  testTlv;
-        Message *message = NewMessage();
+        TestTlv testTlv;
 
-        VerifyOrQuit(message != nullptr);
+        SuccessOrQuit(NewMessage(aMessage));
         testTlv.Init(aValue);
-        SuccessOrQuit(message->Append(testTlv));
-
-        return *message;
+        SuccessOrQuit(aMessage->Append(testTlv));
     }
 
     void ParseTestMessage(const Message &aMessage)
@@ -202,8 +208,12 @@ private:
 
     void SendTestResponseMessage(MessageId aResponseId, uint8_t aValue)
     {
+        OwnedPtr<Message> message;
+
         mLastTxTestTlvValue = aValue;
-        SuccessOrQuit(SendResponseMessage(PrepareTestMessage(aValue), aResponseId));
+        PrepareTestMessage(aValue, message);
+        SuccessOrQuit(SendResponseMessage(*message, aResponseId));
+        message.Release();
     }
 
     //---------------------------------------------------------------------
@@ -530,6 +540,20 @@ static void VerifyKeepAliveExchange(Connection &aClientConn,
     }
 }
 
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+static void ExhaustMessagePool(Instance &aInstance, MessageQueue &aQueue)
+{
+    Message *message;
+
+    while ((message = aInstance.Get<MessagePool>().Allocate(Message::kTypeOther)) != nullptr)
+    {
+        aQueue.Enqueue(*message);
+    }
+
+    VerifyOrQuit(aInstance.Get<MessagePool>().GetFreeBufferCount() == 0);
+}
+#endif
+
 void TestDso(void)
 {
     static constexpr uint16_t kPortA = 0xaaaa;
@@ -545,7 +569,7 @@ void TestDso(void)
     Ip6::SockAddr         clientSockAddr(kPortB);
     Connection            serverConn(instance, "serverConn", serverSockAddr, clientSockAddr);
     Connection            clientConn(instance, "clinetConn", clientSockAddr, serverSockAddr);
-    Message              *message;
+    OwnedPtr<Message>     message;
     Dso::Tlv              tlv;
     Connection::MessageId messageId;
 
@@ -1045,11 +1069,11 @@ void TestDso(void)
     clientConn.ClearTestFlags();
     serverConn.ClearTestFlags();
 
-    message = clientConn.NewMessage();
-    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(clientConn.NewMessage(message));
     tlv.Init(kUnknownTlvType, 0);
     SuccessOrQuit(message->Append(tlv));
     SuccessOrQuit(clientConn.SendRequestMessage(*message, messageId));
+    message.Release();
 
     VerifyOrQuit(!clientConn.DidProcessRequest());
     VerifyOrQuit(clientConn.DidProcessResponse());
@@ -1067,11 +1091,11 @@ void TestDso(void)
     clientConn.ClearTestFlags();
     serverConn.ClearTestFlags();
 
-    message = clientConn.NewMessage();
-    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(clientConn.NewMessage(message));
     tlv.Init(kUnknownTlvType, 0);
     SuccessOrQuit(message->Append(tlv));
     SuccessOrQuit(clientConn.SendUnidirectionalMessage(*message));
+    message.Release();
     VerifyOrQuit(serverConn.DidProcessUnidirectional());
     Log("Unknown TLV unidirectional is correctly ignored");
     VerifyOrQuit(clientConn.GetState() == Connection::kStateSessionEstablished);
@@ -1083,12 +1107,12 @@ void TestDso(void)
     clientConn.ClearTestFlags();
     serverConn.ClearTestFlags();
 
-    message = clientConn.NewMessage();
-    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(clientConn.NewMessage(message));
     tlv.Init(Dso::Tlv::kEncryptionPaddingType, 0);
     SuccessOrQuit(message->Append(tlv));
 
     SuccessOrQuit(serverConn.SendRequestMessage(*message, messageId));
+    message.Release();
     VerifyOrQuit(clientConn.GetState() == Connection::kStateDisconnected);
     VerifyOrQuit(serverConn.GetState() == Connection::kStateDisconnected);
     VerifyOrQuit(clientConn.GetDisconnectReason() == Connection::kReasonPeerMisbehavior);
@@ -1201,6 +1225,17 @@ void TestDso(void)
     VerifyOrQuit(clientConn.GetState() == Connection::kStateSessionEstablished);
     VerifyOrQuit(serverConn.GetState() == Connection::kStateSessionEstablished);
 
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+    {
+        MessageQueue poolExhaustionQueue;
+
+        ExhaustMessagePool(instance, poolExhaustionQueue);
+        VerifyOrQuit(clientConn.SendKeepAliveMessage() == kErrorNoBufs);
+        VerifyOrQuit(serverConn.SendRetryDelayMessage(kRetryDelayInterval) == kErrorNoBufs);
+        poolExhaustionQueue.DequeueAndFreeAll();
+    }
+#endif
+
     SuccessOrQuit(serverConn.SendRetryDelayMessage(kRetryDelayInterval, Dns::Header::kResponseServerFailure));
 
     VerifyOrQuit(clientConn.GetState() == Connection::kStateDisconnected);
@@ -1220,6 +1255,74 @@ void TestDso(void)
 
 } // namespace Dns
 
+class UnitTester
+{
+public:
+    static void TestDsoNewMessage(void)
+    {
+        static constexpr uint16_t kPortA = 0xaaaa;
+        static constexpr uint16_t kPortB = 0xbbbb;
+
+        Instance *instance;
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+        uint16_t initialFreeBuffers;
+#endif
+
+        printf("TestDsoNewMessage()\n");
+
+        instance = static_cast<Instance *>(testInitInstance());
+        VerifyOrQuit(instance != nullptr);
+
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+        initialFreeBuffers = instance->Get<MessagePool>().GetFreeBufferCount();
+#endif
+
+        {
+            Ip6::SockAddr     localSockAddr(kPortA);
+            Ip6::SockAddr     peerSockAddr(kPortB);
+            Dns::Connection   conn(*instance, "conn", localSockAddr, peerSockAddr);
+            OwnedPtr<Message> message;
+
+            SuccessOrQuit(conn.NewMessage(message));
+            VerifyOrQuit(message != nullptr);
+            VerifyOrQuit(message->GetType() == Message::kTypeOther);
+            VerifyOrQuit(message->GetReserved() == sizeof(Dns::Header));
+            VerifyOrQuit(message->GetPriority() == Message::kPriorityNormal);
+            VerifyOrQuit(message->IsLinkSecurityEnabled());
+
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+            {
+                MessageQueue poolExhaustionQueue;
+
+                Dns::ExhaustMessagePool(*instance, poolExhaustionQueue);
+
+                // Re-allocating into a non-null `OwnedPtr` frees its held buffer(s) first.
+                SuccessOrQuit(conn.NewMessage(message));
+                VerifyOrQuit(message != nullptr);
+                VerifyOrQuit(message->GetType() == Message::kTypeOther);
+                VerifyOrQuit(message->GetReserved() == sizeof(Dns::Header));
+                VerifyOrQuit(message->GetPriority() == Message::kPriorityNormal);
+                VerifyOrQuit(message->IsLinkSecurityEnabled());
+
+                message.Free();
+                Dns::ExhaustMessagePool(*instance, poolExhaustionQueue);
+
+                VerifyOrQuit(conn.NewMessage(message) == kErrorNoBufs);
+                VerifyOrQuit(message == nullptr);
+
+                poolExhaustionQueue.DequeueAndFreeAll();
+            }
+#endif // !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+        }
+
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+        VerifyOrQuit(instance->Get<MessagePool>().GetFreeBufferCount() == initialFreeBuffers);
+#endif
+
+        testFreeInstance(instance);
+    }
+};
+
 #endif // OPENTHREAD_CONFIG_DNS_DSO_ENABLE
 
 } // namespace ot
@@ -1228,6 +1331,7 @@ int main(void)
 {
 #if OPENTHREAD_CONFIG_DNS_DSO_ENABLE
     ot::Dns::TestDso();
+    ot::UnitTester::TestDsoNewMessage();
     printf("All tests passed\n");
 #else
     printf("DSO feature is not enabled\n");

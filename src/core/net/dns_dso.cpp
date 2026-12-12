@@ -144,10 +144,9 @@ exit:
     return;
 }
 
-Message *Dso::Connection::NewMessage(void)
+Error Dso::Connection::NewMessage(OwnedPtr<Message> &aMessage)
 {
-    return Get<MessagePool>().Allocate(Message::kTypeOther, sizeof(Dns::Header),
-                                       Message::Settings(Message::kPriorityNormal));
+    return Get<MessagePool>().Allocate(Message::kTypeOther, sizeof(Dns::Header), aMessage);
 }
 
 void Dso::Connection::Connect(void)
@@ -326,8 +325,7 @@ Error Dso::Connection::SendRetryDelayMessage(uint32_t aDelay, Dns::Header::Respo
         OT_ASSERT(false);
     }
 
-    message.Reset(NewMessage());
-    VerifyOrExit(message != nullptr, error = kErrorNoBufs);
+    SuccessOrExit(error = NewMessage(message));
 
     retryDelayTlv.Init();
     retryDelayTlv.SetRetryDelay(aDelay);
@@ -442,8 +440,7 @@ Error Dso::Connection::SendKeepAliveMessage(MessageType aMessageType, MessageId 
         OT_ASSERT(aMessageType == kRequestMessage);
     }
 
-    message.Reset(NewMessage());
-    VerifyOrExit(message != nullptr, error = kErrorNoBufs);
+    SuccessOrExit(error = NewMessage(message));
 
     keepAliveTlv.Init();
 
@@ -1021,10 +1018,10 @@ exit:
 
 void Dso::Connection::SendErrorResponse(const Dns::Header &aHeader, Dns::Header::Response aResponseCode)
 {
-    OwnedPtr<Message> response(NewMessage());
+    OwnedPtr<Message> response;
     Dns::Header       header;
 
-    VerifyOrExit(response != nullptr);
+    SuccessOrExit(NewMessage(response));
 
     header.SetMessageId(aHeader.GetMessageId());
     header.SetType(Dns::Header::kTypeResponse);

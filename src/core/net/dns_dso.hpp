@@ -428,9 +428,12 @@ public:
         /**
          * Allocates a new DSO message.
          *
-         * @returns A pointer to the allocated message or `nullptr` if out of message buffers.
+         * @param[out] aMessage  An `OwnedPtr` to return the newly allocated message.
+         *
+         * @retval kErrorNone    Successfully allocated the message.
+         * @retval kErrorNoBufs  Insufficient available buffers to allocate the message.
          */
-        Message *NewMessage(void);
+        Error NewMessage(OwnedPtr<Message> &aMessage);
 
         /**
          * Requests the device to initiate a connection (connect as a client) to the peer (acting as a
