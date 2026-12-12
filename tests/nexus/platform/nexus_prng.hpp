@@ -80,10 +80,33 @@ public:
      */
     void Fill(uint8_t *aBuffer, uint16_t aLength);
 
+    /**
+     * Generates a uniformly distributed double-precision value in `[0.0, 1.0)` with 53-bit precision.
+     *
+     * @returns A deterministic pseudo-random value in `[0.0, 1.0)`.
+     */
+    double NextUnitDouble(void);
+
+    /**
+     * Generates a standard normal (Gaussian, mean 0, variance 1) sample using the Box-Muller transform.
+     *
+     * @returns A deterministic standard normal sample.
+     */
+    double NextGaussian(void);
+
+    /**
+     * Generates a standard exponential (rate 1, mean 1) sample.
+     *
+     * @returns A deterministic positive exponential sample.
+     */
+    double NextExponential(void);
+
 private:
     static constexpr uint8_t kStateWordCount = 4;
 
     uint64_t mState[kStateWordCount];
+    double   mSpareGauss;
+    bool     mHasSpare;
 };
 
 } // namespace Nexus

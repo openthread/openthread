@@ -36,7 +36,6 @@
 
 #include "mac_frame.h"
 #include "nexus_node.hpp"
-#include "nexus_radio_model.hpp"
 #include "common/encoding.hpp"
 #include "thread/child_table.hpp"
 #include "thread/mle.hpp"
@@ -139,12 +138,15 @@ void Core::InitRandomSeed(void)
     }
 
     mPrng.Seed(mRandomSeed);
+    mRadioModel.Reset(mRandomSeed);
 }
 
 void Core::SetRandomSeed(uint64_t aSeed)
 {
     mRandomSeed = aSeed;
     mPrng.Seed(aSeed);
+    mRadioModel.Reset(aSeed);
+    mRadioModel.AdvanceTime(mNow);
 }
 
 void Core::SaveTestInfo(const char *aFilename, Node *aLeaderNode)
@@ -905,6 +907,7 @@ void Core::Reset(void)
     mCurNodeId = 0;
     mNow       = 0;
     mPrng.Seed(mRandomSeed);
+    mRadioModel.Reset(mRandomSeed);
 
     for (Observer &observer : mObservers)
     {
@@ -915,15 +918,20 @@ void Core::Reset(void)
 void Core::AdvanceTime(uint32_t aDuration)
 {
     uint64_t targetTime = mNow + (static_cast<uint64_t>(aDuration) * 1000u);
+    uint64_t nextEventTime;
 
+    mRadioModel.AdvanceTime(mNow);
     ProcessPendingActions();
 
-    while (mScheduler.DispatchNext(targetTime, mNow))
+    while (mScheduler.GetNextEventTimeUs(nextEventTime) && (nextEventTime <= targetTime))
     {
+        mRadioModel.AdvanceTime(Max(mNow, nextEventTime));
+        VerifyOrQuit(mScheduler.DispatchNext(targetTime, mNow));
         ProcessPendingActions();
     }
 
     mNow = targetTime;
+    mRadioModel.AdvanceTime(mNow);
 }
 
 void Core::ProcessPendingActions(void)
@@ -1111,7 +1119,7 @@ void Core::ProcessRadioTx(Node &aNode, Radio::Frame &aTxFrame, TxType aTxType)
 
     txPos = Position{static_cast<double>(aNode.GetPositionX()), static_cast<double>(aNode.GetPositionY()),
                      static_cast<double>(aNode.GetPositionZ())};
-    mSpatialIndex.QueryRadius(txPos, RadioModel::GetMaxReachableDistance(aNode), txCandidates);
+    mSpatialIndex.QueryRadius(txPos, mRadioModel.GetMaxSearchRadius(aNode), txCandidates);
 
     for (uint32_t rxNodeId : txCandidates)
     {
@@ -1128,11 +1136,11 @@ void Core::ProcessRadioTx(Node &aNode, Radio::Frame &aTxFrame, TxType aTxType)
         if (matchesDst || rxNode->mRadio.mPromiscuous)
         {
             Radio::Frame rxFrame(aTxFrame);
-            int16_t      localRssi = RadioModel::CalculateRssi(aNode, *rxNode);
+            int16_t      localRssi = mRadioModel.ComputeRssi(aNode, *rxNode);
 
             rxFrame.mInfo.mRxInfo.mTimestamp = mNow;
 
-            if (RadioModel::ShouldDropPacket(localRssi))
+            if (mRadioModel.ShouldDropPacket(aNode, *rxNode, localRssi))
             {
                 continue;
             }
@@ -1218,7 +1226,7 @@ void Core::ProcessRadioTx(Node &aNode, Radio::Frame &aTxFrame, TxType aTxType)
 
         ackFrame.UpdateFcs();
 
-        ackRssi = RadioModel::CalculateRssi(*ackNode, aNode);
+        ackRssi = mRadioModel.ComputeRssi(*ackNode, aNode);
 
         ackFrame.mInfo.mRxInfo.mRssi      = ClampToInt8(ackRssi);
         ackFrame.mInfo.mRxInfo.mLqi       = kDefaultRxLqi;
@@ -1226,7 +1234,7 @@ void Core::ProcessRadioTx(Node &aNode, Radio::Frame &aTxFrame, TxType aTxType)
 
         mPcap.WriteFrame(ackFrame, mNow, ackFrame.mInfo.mRxInfo.mRssi, ackFrame.mInfo.mRxInfo.mLqi);
 
-        if (!RadioModel::ShouldDropPacket(ackRssi))
+        if (!mRadioModel.ShouldDropPacket(*ackNode, aNode, ackRssi))
         {
             ackFramePtr = &ackFrame;
             txError     = kErrorNone;
