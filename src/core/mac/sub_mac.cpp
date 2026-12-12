@@ -1398,6 +1398,21 @@ void SubMac::TimedRx::Init(Radio::Time64 aStartTime, uint32_t aDuration, uint8_t
     mIsSpecified = true;
 }
 
+void SubMac::TimedRx::ApplyTimeAhead(void)
+{
+    // Applies `kTimedRxTimeAhead` by shifting `mStartTime` earlier and
+    // extending `mDuration` by the same amount (keeping `GetEndTime()`
+    // unchanged), clamping to prevent `mStartTime` underflow or
+    // `mDuration` overflow.
+
+    uint32_t ahead = static_cast<uint32_t>(Min<Radio::Time64>(kTimedRxTimeAhead, mStartTime));
+
+    ahead = Min(ahead, NumericLimits<uint32_t>::kMax - mDuration);
+
+    mStartTime -= ahead;
+    mDuration += ahead;
+}
+
 void SubMac::TimedRx::ScheduleOnRadio(Radio::Radio &aRadio) const
 {
     Error error = aRadio.ReceiveAt(mChannel, Radio::ConvertTime64To32(mStartTime), mDuration);
@@ -1492,8 +1507,11 @@ exit:
 
 void SubMac::ListenScheduler::ScheduleTdListener(SchedInfo &aInfo)
 {
+    TimedRx timedRx;
+
     VerifyOrExit(Get<ThreadDirect::Listener>().IsRunning());
-    aInfo.Update(Get<ThreadDirect::Listener>().DetermineCurWindow(aInfo.GetNow()), kTdListenerPriority);
+    Get<ThreadDirect::Listener>().DetermineCurWindow(aInfo.GetNow(), timedRx);
+    aInfo.Update(timedRx, kTdListenerPriority);
 
 exit:
     return;

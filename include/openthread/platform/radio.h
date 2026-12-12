@@ -1088,7 +1088,9 @@ otError otPlatRadioReceive(otInstance *aInstance, uint8_t aChannel);
  *
  * Because OpenThread's built-in `SubMac` software implementation is comprehensive, robust, and fully tested, it is
  * strongly recommended that radio platform implementers rely on the default software-driven mode and do NOT implement
- * `otPlatRadioReceiveAt()`, unless there is a clear justification for offloading timed reception to the radio platform.
+ * `otPlatRadioReceiveAt()`, unless there is a clear justification for offloading timed reception to the radio platform
+ * (for example, avoiding RTOS task-scheduling latency to keep SSED receive windows tight for power efficiency, or
+ * coordinating with platform radio coexistence).
  *
  * If the radio platform implements this function, the following rules and behaviors are expected:
  *
@@ -1110,12 +1112,32 @@ otError otPlatRadioReceive(otInstance *aInstance, uint8_t aChannel);
  *     reception.
  *
  * - Starting the Reception Window:
- *   - At the scheduled start time @p aStart, the radio receiver MUST enter Receive mode on channel @p aChannel,
- *     provided the radio is not busy with another operation. This MUST behave the same as if `otPlatRadioReceive()`
- *     were called at that time.
- *   - The OpenThread stack already accounts for and includes any necessary radio ramp-up and receiver settling time
- *     when computing @p aStart. Therefore, the radio platform driver does not need to adjust @p aStart or schedule
- *     ramp-up ahead of time.
+ *   - Consistently with RX/TX frame timestamps (`mTimestamp`) and `otPlatRadioScheduleTx()`, OpenThread uses the end
+ *     of the Start of Frame Delimiter (SFD) at the local antenna as the common frame time reference.
+ *   - When computing @p aStart for a timed reception (such as CSL or Thread Direct), OpenThread starts from the
+ *     earliest expected end-of-SFD time of an incoming frame (after accounting for any clock drift and uncertainty
+ *     guard intervals) and subtracts `OPENTHREAD_CONFIG_MAC_TIMED_RX_TIME_AHEAD` (extending @p aDuration by the same
+ *     amount).
+ *   - Provided the radio is not busy with another operation, the radio platform MUST transition to Receive mode on
+ *     channel @p aChannel early enough to detect an incoming frame whose SFD ends at or after
+ *     `aStart + OPENTHREAD_CONFIG_MAC_TIMED_RX_TIME_AHEAD`.
+ *   - A radio platform implementing `otPlatRadioReceiveAt()` can therefore control the meaning of @p aStart via
+ *     `OPENTHREAD_CONFIG_MAC_TIMED_RX_TIME_AHEAD`:
+ *     - Leave `OPENTHREAD_CONFIG_MAC_TIMED_RX_TIME_AHEAD` at its default (`5 * 32` microseconds, the 5-octet SHR
+ *       duration) or set it to the radio's required preamble + SFD duration so that @p aStart represents the
+ *       start-of-SHR (RX-ready) deadline, and handle RF ramp-up and settling internally before @p aStart.
+ *     - Set `OPENTHREAD_CONFIG_MAC_TIMED_RX_TIME_AHEAD` to the platform's full required lead time (radio ramp-up,
+ *       settling, and SHR preamble + SFD duration) so that @p aStart already includes the full lead time. The radio
+ *       driver can then start Receive directly at @p aStart (behaving the same as if `otPlatRadioReceive()` were
+ *       called at @p aStart).
+ *     - Set `OPENTHREAD_CONFIG_MAC_TIMED_RX_TIME_AHEAD` to `0` so that @p aStart directly represents the earliest
+ *       expected end-of-SFD time, and apply the platform's own SHR (preamble + SFD) and radio ramp-up lead time
+ *       internally before @p aStart.
+ *     - Set `OPENTHREAD_CONFIG_MAC_TIMED_RX_TIME_AHEAD` to any platform-defined value and add it back to @p aStart in
+ *       the driver to recover the earliest expected end-of-SFD time. Note that in edge cases (unlikely during normal
+ *       operation, such as excessive clock-drift compensation approaching half the CSL period), OpenThread may clamp
+ *       the applied lead time to avoid overlapping adjacent windows, in which case adding the full configured value
+ *       back can overshoot.
  *
  * - Ending the Reception Window:
  *   - At the end of the duration (@p aStart + @p aDuration), the radio MUST automatically transition back to
