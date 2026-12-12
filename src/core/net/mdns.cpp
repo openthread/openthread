@@ -1375,7 +1375,7 @@ void Core::Entry::InvokeCallbacks(void)
     {
     case kConflict:
         error = kErrorDuplicated;
-        OT_FALL_THROUGH;
+        [[fallthrough]];
 
     case kRegistered:
         mKeyCallback.InvokeAndClear(GetInstance(), error);
@@ -1674,7 +1674,7 @@ template <typename EntryType> void Core::Entry::HandleTimer(EntryContext &aConte
         SetState(kRegistered);
         thisAsEntryType->StartAnnouncing();
 
-        OT_FALL_THROUGH;
+        [[fallthrough]];
 
     case kRegistered:
         thisAsEntryType->PrepareResponse(aContext);

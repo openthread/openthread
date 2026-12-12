@@ -670,7 +670,7 @@ Error MeshDiag::TlvIterator::GetNextTlvInfo(DiagTlvInfo &aTlvInfo)
 
         case kErrorNone:
             mIter = offset;
-            OT_FALL_THROUGH;
+            [[fallthrough]];
 
         default:
             ExitNow();

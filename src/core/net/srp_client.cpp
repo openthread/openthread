@@ -918,7 +918,7 @@ void Client::SetState(State aState)
     case kStatePaused:
     case kStateUpdated:
         mTimer.Stop();
-        OT_FALL_THROUGH;
+        [[fallthrough]];
 
     case kStateToRetry:
         Get<DataPollSender>().CancelFastPolls(DataPollSender::kRequesterSrpClient);
@@ -2156,7 +2156,7 @@ void Client::UpdateState(void)
 
         mHostInfo.SetState(kToRefresh);
 
-        OT_FALL_THROUGH;
+        [[fallthrough]];
 
     case kToAdd:
     case kToRefresh:
@@ -2166,7 +2166,7 @@ void Client::UpdateState(void)
         // for empty service list.
         VerifyOrExit(!mServices.IsEmpty() && (mHostInfo.IsAutoAddressEnabled() || (mHostInfo.GetNumAddresses() > 0)));
 
-        OT_FALL_THROUGH;
+        [[fallthrough]];
 
     case kToRemove:
         shouldUpdate = true;

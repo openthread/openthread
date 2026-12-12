@@ -319,7 +319,7 @@ Error Lowpan::Compressor::Compress(uint8_t &aHeaderDepth)
             hcCtl |= kHcNextHeader;
             break;
         }
-        OT_FALL_THROUGH;
+        [[fallthrough]];
 
     default:
         SuccessOrExit(error = mFrameBuilder.AppendUint8(static_cast<uint8_t>(ip6Header.GetNextHeader())));
@@ -406,7 +406,7 @@ Error Lowpan::Compressor::Compress(uint8_t &aHeaderDepth)
 
             error = Compress();
 
-            OT_FALL_THROUGH;
+            [[fallthrough]];
 
         default:
             ExitNow();

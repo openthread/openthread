@@ -198,7 +198,7 @@ Error Name::AppendTo(Message &aMessage) const
                 // We reached the end of name successfully.
                 error = AppendTerminator(aMessage);
 
-                OT_FALL_THROUGH;
+                [[fallthrough]];
 
             default:
                 ExitNow();
@@ -345,7 +345,7 @@ Error Name::ParseName(const Message &aMessage, uint16_t &aOffset)
             aOffset = iterator.mNameEndOffset;
             error   = kErrorNone;
 
-            OT_FALL_THROUGH;
+            [[fallthrough]];
 
         default:
             ExitNow();
@@ -410,7 +410,7 @@ Error Name::ReadName(const Message &aMessage, uint16_t &aOffset, char *aNameBuff
             aOffset      = iterator.mNameEndOffset;
             error        = kErrorNone;
 
-            OT_FALL_THROUGH;
+            [[fallthrough]];
 
         default:
             ExitNow();
@@ -496,7 +496,7 @@ Error Name::CompareName(const Message &aMessage, uint16_t &aOffset, const char *
 
             aOffset = iterator.mNameEndOffset;
 
-            OT_FALL_THROUGH;
+            [[fallthrough]];
 
         default:
             ExitNow();
@@ -543,7 +543,7 @@ Error Name::CompareName(const Message &aMessage, uint16_t &aOffset, const Messag
 
             aOffset = iterator.mNameEndOffset;
 
-            OT_FALL_THROUGH;
+            [[fallthrough]];
 
         default:
             ExitNow();

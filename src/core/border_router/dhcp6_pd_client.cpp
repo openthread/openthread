@@ -61,7 +61,7 @@ void Dhcp6PdClient::Start(void)
     {
     case kStateStopped:
         Get<InfraIf>().SetDhcp6ListeningEnabled(true);
-        OT_FALL_THROUGH;
+        [[fallthrough]];
 
     case kStateReleasing:
         EnterState(kStateToSolicit);
@@ -182,7 +182,7 @@ void Dhcp6PdClient::HandleTimer(void)
             break;
         }
 
-        OT_FALL_THROUGH;
+        [[fallthrough]];
 
     case kStateRequesting:
     case kStateRenewing:

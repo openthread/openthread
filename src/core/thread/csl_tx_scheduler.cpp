@@ -331,7 +331,7 @@ void CslTxScheduler::HandleFrameTxDone(const Mac::TxFrame::ParseInfo &aFrameInfo
             mCslTxNeighbor->ResetCslTxAttempts();
         }
 
-        OT_FALL_THROUGH;
+        [[fallthrough]];
 
     case kErrorChannelAccessFailure:
     case kErrorAbort:

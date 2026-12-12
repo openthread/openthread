@@ -266,17 +266,17 @@ LinkQuality LinkQualityInfo::CalculateLinkQuality(uint8_t aLinkMargin, uint8_t a
     case 0:
         threshold1 += kHysteresisThreshold;
 
-        OT_FALL_THROUGH;
+        [[fallthrough]];
 
     case 1:
         threshold2 += kHysteresisThreshold;
 
-        OT_FALL_THROUGH;
+        [[fallthrough]];
 
     case 2:
         threshold3 += kHysteresisThreshold;
 
-        OT_FALL_THROUGH;
+        [[fallthrough]];
 
     default:
         break;

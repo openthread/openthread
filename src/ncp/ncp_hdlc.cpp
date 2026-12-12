@@ -201,7 +201,7 @@ void NcpHdlc::EncodeAndSend(void)
             {
                 mByte = txFrameBuffer.OutFrameReadByte();
 
-                OT_FALL_THROUGH;
+                [[fallthrough]];
 
             case kEncodingFrame:
 
@@ -226,7 +226,7 @@ void NcpHdlc::EncodeAndSend(void)
 
             mState = kFinalizingFrame;
 
-            OT_FALL_THROUGH;
+            [[fallthrough]];
 
         case kFinalizingFrame:
 

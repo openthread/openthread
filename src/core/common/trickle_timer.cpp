@@ -195,7 +195,7 @@ void TrickleTimer::SetIntervalMax(uint32_t aIntervalMax)
             break;
         }
 
-        OT_FALL_THROUGH;
+        [[fallthrough]];
 
     case kAfterRandomTime:
         TimerMilli::FireAt(endOfInterval);

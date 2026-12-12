@@ -687,7 +687,7 @@ void SubMac::HandleTransmitDone(TxFrame &aFrame, RxFrame *aAckFrame, Error aErro
     case kErrorChannelAccessFailure:
         ccaSuccess = false;
 
-        OT_FALL_THROUGH;
+        [[fallthrough]];
 
     case kErrorNone:
     case kErrorNoAck:
@@ -1628,7 +1628,7 @@ void SubMac::ScheduledTransmitter::Schedule(const Request &aRequest)
             break;
         }
 
-        OT_FALL_THROUGH;
+        [[fallthrough]];
 
     case kCanceling:
     case kCancelingAndPending:

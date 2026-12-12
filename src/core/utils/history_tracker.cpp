@@ -222,7 +222,7 @@ void Local::RecordNeighborEvent(NeighborTable::Event aEvent, const NeighborTable
             break;
         }
 
-        OT_FALL_THROUGH;
+        [[fallthrough]];
 
     case NeighborTable::kRouterAdded:
         entry->mEvent = kNeighborAdded;

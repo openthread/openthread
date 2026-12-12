@@ -374,7 +374,7 @@ Error Dso::Connection::SetTimeouts(uint32_t aInactivityTimeout, uint32_t aKeepAl
             break;
         }
 
-        OT_FALL_THROUGH;
+        [[fallthrough]];
 
     case kStateSessionEstablished:
         error = SendKeepAliveMessage();

@@ -1139,7 +1139,7 @@ void Mac::RecordFrameTransmitStatus(const TxFrame::ParseInfo &aFrameInfo,
         case kErrorNoAck:
             frameTxSuccess = false;
 
-            OT_FALL_THROUGH;
+            [[fallthrough]];
 
         case kErrorNone:
             neighbor->GetLinkInfo().AddFrameTxStatus(frameTxSuccess);
@@ -1971,7 +1971,7 @@ void Mac::HandleReceivedFrame(RxFrame::ParseInfo &aFrameInfo, Error aError)
 
         VerifyOrExit(mOperation == kOperationWaitingForData);
 
-        OT_FALL_THROUGH;
+        [[fallthrough]];
 
     case kErrorNone:
         break;
@@ -2039,7 +2039,7 @@ void Mac::HandleReceivedFrame(RxFrame::ParseInfo &aFrameInfo, Error aError)
             ExitNow();
         }
 
-        OT_FALL_THROUGH;
+        [[fallthrough]];
 
     case kOperationEnergyScan:
 

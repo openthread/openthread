@@ -217,7 +217,7 @@ void DataPollHandler::HandleFrameTxDone(const Mac::TxFrame::ParseInfo &aFrameInf
         LogInfo("Indirect tx to child %04x failed, attempt %d/%d", aChild.GetRloc16(), aChild.GetIndirectTxAttempts(),
                 kMaxPollTriggeredTxAttempts);
 
-        OT_FALL_THROUGH;
+        [[fallthrough]];
 
     case kErrorChannelAccessFailure:
     case kErrorAbort:

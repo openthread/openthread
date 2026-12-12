@@ -187,7 +187,7 @@ void Joiner::Finish(Error aError)
         mTimer.Stop();
         Get<KeyManager>().ClearKek();
 
-        OT_FALL_THROUGH;
+        [[fallthrough]];
 
     case kStateDiscover:
         Get<Tmf::SecureAgent>().Close();

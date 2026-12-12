@@ -226,7 +226,7 @@ void Client::HandleTrickleTimer(void)
         mStartTime                           = TimerMilli::GetNow();
         mIdentityAssociationCurrent->mStatus = kIaStatusSoliciting;
 
-        OT_FALL_THROUGH;
+        [[fallthrough]];
 
     case kIaStatusSoliciting:
         Solicit(mIdentityAssociationCurrent->mPrefixAgentRloc);

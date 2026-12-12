@@ -212,7 +212,7 @@ void AnnounceSender::HandleRoleChanged(void)
         }
 #endif
 
-        OT_FALL_THROUGH;
+        [[fallthrough]];
 
     case Mle::kRoleDisabled:
     case Mle::kRoleDetached:

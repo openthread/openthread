@@ -103,7 +103,7 @@ void Node::Join(Node &aNode, JoinMode aJoinMode)
     {
     case kAsFed:
         SuccessOrQuit(Get<Mle::Mle>().SetRouterEligible(false));
-        OT_FALL_THROUGH;
+        [[fallthrough]];
 
     case kAsFtd:
         mode = Mle::DeviceMode::kModeRxOnWhenIdle | Mle::DeviceMode::kModeFullThreadDevice |

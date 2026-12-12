@@ -174,7 +174,7 @@ void ChannelManager::StartDatasetUpdate(void)
     case kErrorInvalidState:
         LogInfo("Request to change to channel %d failed. Device is disabled", mChannel);
 
-        OT_FALL_THROUGH;
+        [[fallthrough]];
 
     default:
         mState = kStateIdle;

@@ -286,7 +286,7 @@ void Link::HandleTimer(void)
     case Mle::kRoleChild:
         HandleTimer(Get<Mle::Mle>().GetParent());
 
-        OT_FALL_THROUGH;
+        [[fallthrough]];
 
     case Mle::kRoleRouter:
     case Mle::kRoleLeader:
