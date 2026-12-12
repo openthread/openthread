@@ -547,8 +547,7 @@ Error Manager::EvictActiveCommissioner(void)
     SuccessOrExit(error = Tlv::Append<StateTlv>(*message, StateTlv::kReject));
     SuccessOrExit(error = Tlv::Append<CommissionerSessionIdTlv>(*message, sessionId));
 
-    SuccessOrExit(error = Get<Tmf::Agent>().SendMessageToLeaderAloc(*message));
-    message.Release();
+    error = Get<Tmf::Agent>().SendMessageToLeaderAloc(message.PassOwnership());
 
 exit:
     return error;
@@ -757,9 +756,8 @@ Error Manager::CoapDtlsSession::ForwardToLeader(const Coap::Msg &aMsg, Uri aUri)
     offsetRange.InitFromMessageOffsetToEnd(aMsg.mMessage);
     SuccessOrExit(error = message->AppendBytesFromMessage(aMsg.mMessage, offsetRange));
 
-    SuccessOrExit(error = Get<Tmf::Agent>().SendMessageToLeaderAloc(*message, HandleLeaderResponseToFwdTmf,
-                                                                    forwardContext.Get()));
-    message.Release();
+    SuccessOrExit(error = Get<Tmf::Agent>().SendMessageToLeaderAloc(
+                      message.PassOwnership(), HandleLeaderResponseToFwdTmf, forwardContext.Get()));
 
     // Release the ownership of `forwardContext` since `SendMessage()`
     // will own it. We take back ownership when the callback
@@ -1062,8 +1060,7 @@ void Manager::CoapDtlsSession::HandleTmfRelayTx(Coap::Msg &aMsg)
     offsetRange.InitFromMessageOffsetToEnd(aMsg.mMessage);
     SuccessOrExit(error = message->AppendBytesFromMessage(aMsg.mMessage, offsetRange));
 
-    SuccessOrExit(error = Get<Tmf::Agent>().SendMessageToRloc(*message, joinerRouterRloc));
-    message.Release();
+    SuccessOrExit(error = Get<Tmf::Agent>().SendMessageToRloc(message.PassOwnership(), joinerRouterRloc));
 
     LogInfo("Forward %s to joiner router 0x%04x", UriToString<kUriRelayTx>(), joinerRouterRloc);
 
