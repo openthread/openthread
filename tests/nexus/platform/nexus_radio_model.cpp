@@ -29,13 +29,770 @@
 #include "nexus_radio_model.hpp"
 
 #include <cmath>
+#include <utility>
 
+#include <openthread/platform/radio.h>
+
+#include "nexus_core.hpp"
 #include "nexus_node.hpp"
+#include "nexus_radio.hpp"
+#include "nexus_rf_ber.hpp"
 #include "common/code_utils.hpp"
 #include "common/num_utils.hpp"
 
 namespace ot {
 namespace Nexus {
+
+static double RoundParam2(double aValue) { return std::round(aValue * 100.0) / 100.0; }
+
+double ComputeIndoorRssiItu(double aDistUnits, double aTxPowerDbm, const RadioModel::Params &aParams)
+{
+    double rssi = RadioModel::kRssiMinusInfinityDbm;
+    double distMeters;
+    double pathloss = 0.0;
+    double computedRssi;
+
+    VerifyOrExit(std::isfinite(aDistUnits) && (aDistUnits >= 0.0) && std::isfinite(aTxPowerDbm) &&
+                 std::isfinite(aParams.mMeterPerUnit) && (aParams.mMeterPerUnit >= 0.0) &&
+                 std::isfinite(aParams.mExponentDb) && std::isfinite(aParams.mFixedLossDb));
+
+    distMeters = aDistUnits * aParams.mMeterPerUnit;
+    VerifyOrExit(std::isfinite(distMeters));
+
+    if (distMeters >= 0.01)
+    {
+        pathloss = (aParams.mExponentDb * std::log10(distMeters)) + aParams.mFixedLossDb;
+        VerifyOrExit(std::isfinite(pathloss));
+        pathloss = Max(pathloss, 0.0);
+    }
+
+    computedRssi = aTxPowerDbm - pathloss;
+    VerifyOrExit(std::isfinite(computedRssi));
+    rssi = computedRssi;
+
+exit:
+    return rssi;
+}
+
+double ComputeIndoorRssi3gpp(double aDistUnits, double aTxPowerDbm, const RadioModel::Params &aParams)
+{
+    double rssi = RadioModel::kRssiMinusInfinityDbm;
+    double distMeters;
+    double pathloss = 0.0;
+    double computedRssi;
+
+    VerifyOrExit(std::isfinite(aDistUnits) && (aDistUnits >= 0.0) && std::isfinite(aTxPowerDbm) &&
+                 std::isfinite(aParams.mMeterPerUnit) && (aParams.mMeterPerUnit >= 0.0) &&
+                 std::isfinite(aParams.mExponentDb) && std::isfinite(aParams.mFixedLossDb) &&
+                 std::isfinite(aParams.mNlosExponentDb) && std::isfinite(aParams.mNlosFixedLossDb));
+
+    distMeters = aDistUnits * aParams.mMeterPerUnit;
+    VerifyOrExit(std::isfinite(distMeters));
+
+    if (distMeters >= 0.01)
+    {
+        pathloss = (aParams.mExponentDb * std::log10(distMeters)) + aParams.mFixedLossDb;
+        VerifyOrExit(std::isfinite(pathloss));
+        pathloss = Max(pathloss, 0.0);
+
+        if (aParams.mNlosExponentDb > 0.0)
+        {
+            double pathlossNlos = (aParams.mNlosExponentDb * std::log10(distMeters)) + aParams.mNlosFixedLossDb;
+
+            VerifyOrExit(std::isfinite(pathlossNlos));
+            pathloss = Max(pathloss, pathlossNlos);
+        }
+    }
+
+    computedRssi = aTxPowerDbm - pathloss;
+    VerifyOrExit(std::isfinite(computedRssi));
+    rssi = computedRssi;
+
+exit:
+    return rssi;
+}
+
+RadioModel::Params RadioModel::Params::FromPreset(Preset aPreset)
+{
+    Params params;
+
+    params.mPreset = aPreset;
+
+    switch (aPreset)
+    {
+    case kInstantDefault:
+        params.mMeterPerUnit         = 1.0;
+        params.mIsDiscLimit          = false;
+        params.mUse3gppPathloss      = false;
+        params.mEnableInterference   = false;
+        params.mRssiMinDbm           = kRssiMinDbm;
+        params.mRssiMaxDbm           = kRssiMaxDbm;
+        params.mExponentDb           = kPathLossExponent;
+        params.mFixedLossDb          = kPathLossConstant;
+        params.mNlosExponentDb       = 0.0;
+        params.mNlosFixedLossDb      = 0.0;
+        params.mNoiseFloorDbm        = kRssiMinusInfinityDbm;
+        params.mSnrMinThresholdDb    = 0.0;
+        params.mShadowFadingSigmaDb  = 0.0;
+        params.mTimeFadingSigmaMaxDb = 0.0;
+        params.mMeanTimeFadingChange = 0.0;
+        break;
+
+    case kIdeal:
+        params.mMeterPerUnit         = kDefaultMeterPerUnit;
+        params.mIsDiscLimit          = true;
+        params.mUse3gppPathloss      = false;
+        params.mEnableInterference   = false;
+        params.mRssiMinDbm           = -60.0;
+        params.mRssiMaxDbm           = -60.0;
+        params.mExponentDb           = 0.0;
+        params.mFixedLossDb          = 0.0;
+        params.mNlosExponentDb       = 0.0;
+        params.mNlosFixedLossDb      = 0.0;
+        params.mNoiseFloorDbm        = kRssiMinusInfinityDbm;
+        params.mSnrMinThresholdDb    = 0.0;
+        params.mShadowFadingSigmaDb  = 0.0;
+        params.mTimeFadingSigmaMaxDb = 0.0;
+        params.mMeanTimeFadingChange = 0.0;
+        break;
+
+    case kIdealRssi:
+        params.mMeterPerUnit         = kDefaultMeterPerUnit;
+        params.mIsDiscLimit          = true;
+        params.mUse3gppPathloss      = false;
+        params.mEnableInterference   = false;
+        params.mRssiMinDbm           = kRssiMinDbm;
+        params.mRssiMaxDbm           = kRssiMaxDbm;
+        params.mExponentDb           = 30.0;
+        params.mFixedLossDb          = RoundParam2((20.0 * std::log10(2400.0)) - 28.0);
+        params.mNlosExponentDb       = 0.0;
+        params.mNlosFixedLossDb      = 0.0;
+        params.mNoiseFloorDbm        = kRssiMinusInfinityDbm;
+        params.mSnrMinThresholdDb    = 0.0;
+        params.mShadowFadingSigmaDb  = 0.0;
+        params.mTimeFadingSigmaMaxDb = 0.0;
+        params.mMeanTimeFadingChange = 0.0;
+        break;
+
+    case kMutualInterference:
+    case kMidisc:
+        params.mMeterPerUnit         = kDefaultMeterPerUnit;
+        params.mIsDiscLimit          = (aPreset == kMidisc);
+        params.mUse3gppPathloss      = true;
+        params.mEnableInterference   = true;
+        params.mRssiMinDbm           = kRssiMinDbm;
+        params.mRssiMaxDbm           = kRssiMaxDbm;
+        params.mExponentDb           = 17.3;
+        params.mFixedLossDb          = RoundParam2(32.4 + (20.0 * std::log10(2.4)));
+        params.mNlosExponentDb       = 38.3;
+        params.mNlosFixedLossDb      = RoundParam2(17.3 + (24.9 * std::log10(2.4)));
+        params.mNoiseFloorDbm        = kDefaultNoiseFloorDbm;
+        params.mSnrMinThresholdDb    = -4.0;
+        params.mShadowFadingSigmaDb  = 8.03;
+        params.mTimeFadingSigmaMaxDb = 4.0;
+        params.mMeanTimeFadingChange = 150.0;
+        break;
+
+    case kOutdoor:
+        params.mMeterPerUnit         = 0.5;
+        params.mIsDiscLimit          = false;
+        params.mUse3gppPathloss      = true;
+        params.mEnableInterference   = true;
+        params.mRssiMinDbm           = kRssiMinDbm;
+        params.mRssiMaxDbm           = kRssiMaxDbm;
+        params.mExponentDb           = 17.3;
+        params.mFixedLossDb          = RoundParam2(32.4 + (20.0 * std::log10(2.4)));
+        params.mNlosExponentDb       = 0.0;
+        params.mNlosFixedLossDb      = 0.0;
+        params.mNoiseFloorDbm        = kDefaultNoiseFloorDbm;
+        params.mSnrMinThresholdDb    = -4.0;
+        params.mShadowFadingSigmaDb  = 3.0;
+        params.mTimeFadingSigmaMaxDb = 1.0;
+        params.mMeanTimeFadingChange = 150.0;
+        break;
+    }
+
+    return params;
+}
+
+RadioModel::RadioModel(Preset aPreset, uint64_t aSeed)
+    : mParams(Params::FromPreset(aPreset))
+    , mRng(aSeed)
+    , mFading(aSeed)
+{
+}
+
+void RadioModel::SetPreset(Preset aPreset) { SetParams(Params::FromPreset(aPreset)); }
+
+void RadioModel::SetParams(const Params &aParams)
+{
+    bool invalidateFading = (mParams.mShadowFadingSigmaDb != aParams.mShadowFadingSigmaDb) ||
+                            (mParams.mTimeFadingSigmaMaxDb != aParams.mTimeFadingSigmaMaxDb) ||
+                            (mParams.mMeterPerUnit != aParams.mMeterPerUnit) ||
+                            (mParams.mMeanTimeFadingChange != aParams.mMeanTimeFadingChange);
+    bool wasInterferenceEnabled = IsInterferenceEnabled();
+
+    mParams = aParams;
+
+    if (invalidateFading)
+    {
+        mFading.ClearCache();
+    }
+
+    if (wasInterferenceEnabled != IsInterferenceEnabled())
+    {
+        mActiveTx.clear();
+        mActiveTxByCh.clear();
+        mActiveScans.clear();
+        mActiveScanByCh.clear();
+    }
+}
+
+void RadioModel::Reset(uint64_t aSeed)
+{
+    mActiveTx.clear();
+    mActiveTxByCh.clear();
+    mActiveScans.clear();
+    mActiveScanByCh.clear();
+    mRng.Seed(aSeed);
+    mFading.Reset(aSeed);
+}
+
+void RadioModel::AdvanceTime(uint64_t aNowUs) { mFading.AdvanceTime(aNowUs); }
+
+double RadioModel::ComputeDistance(const Node &aTxNode, const Node &aRxNode)
+{
+    double dx = static_cast<double>(aTxNode.GetPositionX()) - static_cast<double>(aRxNode.GetPositionX());
+    double dy = static_cast<double>(aTxNode.GetPositionY()) - static_cast<double>(aRxNode.GetPositionY());
+    double dz = static_cast<double>(aTxNode.GetPositionZ()) - static_cast<double>(aRxNode.GetPositionZ());
+
+    return std::hypot(dx, dy, dz);
+}
+
+bool RadioModel::ComputeRxThresholdDbm(double &aOutFloorDbm) const
+{
+    bool   valid = false;
+    double noiseThreshold;
+
+    VerifyOrExit(std::isfinite(mParams.mNoiseFloorDbm) && std::isfinite(mParams.mSnrMinThresholdDb));
+
+    noiseThreshold = mParams.mNoiseFloorDbm + mParams.mSnrMinThresholdDb;
+    VerifyOrExit(std::isfinite(noiseThreshold));
+
+    aOutFloorDbm = Max(static_cast<double>(Radio::kRadioSensitivity), noiseThreshold);
+    valid        = true;
+
+exit:
+    return valid;
+}
+
+bool RadioModel::ComputeRawRssi(const Node &aTxNode, const Node &aRxNode, int8_t aTxPowerDbm, double &aOutRssi)
+{
+    bool   inRange = false;
+    double dist    = ComputeDistance(aTxNode, aRxNode);
+    double rssi    = mParams.mRssiMaxDbm;
+
+    VerifyOrExit(std::isfinite(dist));
+    VerifyOrExit(std::isfinite(mParams.mRssiMinDbm) && std::isfinite(mParams.mRssiMaxDbm) &&
+                 (mParams.mRssiMinDbm <= mParams.mRssiMaxDbm));
+
+    if (mParams.mIsDiscLimit)
+    {
+        double radioRange = static_cast<double>(aTxNode.GetRadioRange());
+
+        if (std::isfinite(radioRange) && (radioRange > 0.0))
+        {
+            VerifyOrExit(dist <= radioRange);
+        }
+    }
+
+    if (mParams.mRssiMinDbm < mParams.mRssiMaxDbm)
+    {
+        double txPowerDbm = static_cast<double>(aTxPowerDbm);
+        double distMeters;
+
+        VerifyOrExit(std::isfinite(mParams.mMeterPerUnit) && (mParams.mMeterPerUnit >= 0.0) &&
+                     std::isfinite(mParams.mExponentDb) && std::isfinite(mParams.mFixedLossDb));
+
+        distMeters = dist * mParams.mMeterPerUnit;
+        VerifyOrExit(std::isfinite(distMeters));
+
+        if (mParams.mUse3gppPathloss)
+        {
+            VerifyOrExit(std::isfinite(mParams.mNlosExponentDb) && std::isfinite(mParams.mNlosFixedLossDb));
+            rssi = ComputeIndoorRssi3gpp(dist, txPowerDbm, mParams);
+        }
+        else
+        {
+            rssi = ComputeIndoorRssiItu(dist, txPowerDbm, mParams);
+        }
+
+        if ((mParams.mShadowFadingSigmaDb > 0.0) || (mParams.mTimeFadingSigmaMaxDb > 0.0))
+        {
+            Position srcPos{static_cast<double>(aTxNode.GetPositionX()), static_cast<double>(aTxNode.GetPositionY()),
+                            static_cast<double>(aTxNode.GetPositionZ())};
+            Position dstPos{static_cast<double>(aRxNode.GetPositionX()), static_cast<double>(aRxNode.GetPositionY()),
+                            static_cast<double>(aRxNode.GetPositionZ())};
+
+            rssi -= mFading.ComputeFadingDb(srcPos, dstPos, mParams.GetFadingParams());
+        }
+
+        VerifyOrExit(std::isfinite(rssi));
+        rssi = Clamp(rssi, mParams.mRssiMinDbm, mParams.mRssiMaxDbm);
+    }
+
+    VerifyOrExit(std::isfinite(rssi));
+    aOutRssi = rssi;
+    inRange  = true;
+
+exit:
+    return inRange;
+}
+
+int8_t RadioModel::GetActiveTxPower(const Node &aTxNode) const
+{
+    auto it = mActiveTx.find(aTxNode.GetId());
+
+    return (it != mActiveTx.end()) ? it->second.mTxPowerDbm : aTxNode.mRadio.mTxPower;
+}
+
+void RadioModel::EraseFromChannelSet(std::map<uint8_t, std::set<uint32_t>> &aByCh, uint8_t aChannel, uint32_t aNodeId)
+{
+    auto chIt = aByCh.find(aChannel);
+
+    VerifyOrExit(chIt != aByCh.end());
+
+    chIt->second.erase(aNodeId);
+
+    if (chIt->second.empty())
+    {
+        aByCh.erase(chIt);
+    }
+
+exit:
+    return;
+}
+
+int16_t RadioModel::ComputeRssi(const Node &aTxNode, const Node &aRxNode)
+{
+    int16_t rssi = kRssiOutOfRange;
+    double  rawRssi;
+
+    if (mParams.mPreset == kInstantDefault)
+    {
+        rssi = CalculateRssi(aTxNode, aRxNode);
+        ExitNow();
+    }
+
+    VerifyOrExit(ComputeRawRssi(aTxNode, aRxNode, aTxNode.mRadio.mTxPower, rawRssi));
+    rssi = static_cast<int16_t>(ClipRssiToInt8(rawRssi));
+
+exit:
+    return rssi;
+}
+
+bool RadioModel::ShouldDropPacket(const Node &aTxNode, const Node &aRxNode, int16_t aRssi) const
+{
+    bool   drop = true;
+    double floorDbm;
+
+    if (mParams.mPreset == kInstantDefault)
+    {
+        drop = ShouldDropPacket(aRssi);
+        ExitNow();
+    }
+
+    VerifyOrExit(aRssi != kRssiOutOfRange);
+
+    {
+        double dist = ComputeDistance(aTxNode, aRxNode);
+
+        VerifyOrExit(std::isfinite(dist));
+
+        if (mParams.mIsDiscLimit)
+        {
+            double radioRange = static_cast<double>(aTxNode.GetRadioRange());
+
+            if (std::isfinite(radioRange) && (radioRange > 0.0))
+            {
+                VerifyOrExit(dist <= radioRange);
+            }
+
+            if (!IsInterferenceEnabled())
+            {
+                drop = false;
+                ExitNow();
+            }
+        }
+    }
+
+    VerifyOrExit(ComputeRxThresholdDbm(floorDbm));
+
+    {
+        double rssiDbm = static_cast<double>(aRssi);
+
+        VerifyOrExit((rssiDbm >= kRssiMinDbm) && (rssiDbm <= kRssiMaxDbm) && (rssiDbm >= floorDbm));
+    }
+
+    drop = false;
+
+exit:
+    return drop;
+}
+
+double RadioModel::GetMaxSearchRadius(const Node &aTxNode) const
+{
+    static constexpr double kDistanceMargin = 1.0;
+
+    double maxDistance = -1.0;
+
+    if (mParams.mPreset == kInstantDefault)
+    {
+        maxDistance = GetMaxReachableDistance(aTxNode);
+        ExitNow();
+    }
+
+    if (mParams.mIsDiscLimit)
+    {
+        double radioRange = static_cast<double>(aTxNode.GetRadioRange());
+
+        if (std::isfinite(radioRange) && (radioRange > 0.0))
+        {
+            double bounded = radioRange + kDistanceMargin;
+
+            maxDistance = std::isfinite(bounded) ? bounded : -1.0;
+            ExitNow();
+        }
+
+        if (!IsInterferenceEnabled())
+        {
+            ExitNow();
+        }
+    }
+
+    if (std::isfinite(mParams.mRssiMinDbm) && std::isfinite(mParams.mRssiMaxDbm) &&
+        (mParams.mRssiMinDbm < mParams.mRssiMaxDbm) && (mParams.mShadowFadingSigmaDb <= 0.0) &&
+        (mParams.mTimeFadingSigmaMaxDb <= 0.0) && std::isfinite(mParams.mExponentDb) && (mParams.mExponentDb > 0.0) &&
+        std::isfinite(mParams.mMeterPerUnit) && (mParams.mMeterPerUnit > 0.0) && std::isfinite(mParams.mFixedLossDb))
+    {
+        double floorDbm;
+
+        VerifyOrExit(ComputeRxThresholdDbm(floorDbm));
+        VerifyOrExit(static_cast<double>(ClipRssiToInt8(mParams.mRssiMinDbm)) < floorDbm);
+        VerifyOrExit(kRssiMinDbm < floorDbm);
+
+        {
+            double minRssi     = floorDbm - 0.5;
+            double maxPathloss = static_cast<double>(aTxNode.mRadio.mTxPower) - minRssi;
+            double expMeters   = (maxPathloss - mParams.mFixedLossDb) / mParams.mExponentDb;
+
+            if (std::isfinite(expMeters) && (expMeters < 6.0))
+            {
+                double distMeters = (expMeters > -2.0) ? std::pow(10.0, expMeters) : 0.01;
+                double radius     = (distMeters / mParams.mMeterPerUnit) + kDistanceMargin;
+
+                if (std::isfinite(radius))
+                {
+                    maxDistance = radius;
+                }
+            }
+        }
+    }
+
+exit:
+    return maxDistance;
+}
+
+double RadioModel::SampleChannelRssi(const Node &aNode, uint8_t aChannel, Core &aCore)
+{
+    double totalDbm = kRssiMinusInfinityDbm;
+
+    VerifyOrExit(IsInterferenceEnabled());
+
+    totalDbm = std::isfinite(mParams.mNoiseFloorDbm) ? mParams.mNoiseFloorDbm : kRssiMinusInfinityDbm;
+
+    {
+        auto chIt = mActiveTxByCh.find(aChannel);
+
+        if (chIt != mActiveTxByCh.end())
+        {
+            for (uint32_t txId : chIt->second)
+            {
+                Node  *txNode;
+                double rssi;
+
+                if (txId == aNode.GetId())
+                {
+                    continue;
+                }
+
+                txNode = aCore.FindNodeById(txId);
+
+                if (txNode == nullptr)
+                {
+                    continue;
+                }
+
+                if (ComputeRawRssi(*txNode, aNode, GetActiveTxPower(*txNode), rssi) && (rssi > kRssiMinusInfinityDbm))
+                {
+                    totalDbm = AddSignalPowersDbm(rssi, totalDbm);
+                }
+            }
+        }
+    }
+
+exit:
+    return totalDbm;
+}
+
+void RadioModel::BeginTx(uint32_t aTxNodeId, uint8_t aChannel, int8_t aTxPowerDbm)
+{
+    ActiveTxInfo txInfo;
+
+    VerifyOrExit(IsInterferenceEnabled());
+
+    if (mActiveTx.find(aTxNodeId) != mActiveTx.end())
+    {
+        EndTx(aTxNodeId, aChannel);
+    }
+
+    txInfo.mChannel    = aChannel;
+    txInfo.mTxPowerDbm = aTxPowerDbm;
+
+    {
+        auto &chTx = mActiveTxByCh[aChannel];
+
+        for (uint32_t otherTxId : chTx)
+        {
+            auto otherIt = mActiveTx.find(otherTxId);
+
+            if ((otherTxId == aTxNodeId) || (otherIt == mActiveTx.end()))
+            {
+                continue;
+            }
+
+            txInfo.mInterferers[otherTxId] = otherIt->second.mTxPowerDbm;
+
+            {
+                auto existingIt = otherIt->second.mInterferers.find(aTxNodeId);
+
+                if (existingIt == otherIt->second.mInterferers.end())
+                {
+                    otherIt->second.mInterferers[aTxNodeId] = aTxPowerDbm;
+                }
+                else
+                {
+                    existingIt->second = Max(existingIt->second, aTxPowerDbm);
+                }
+            }
+        }
+
+        chTx.insert(aTxNodeId);
+    }
+
+    mActiveTx[aTxNodeId] = std::move(txInfo);
+
+exit:
+    return;
+}
+
+void RadioModel::EndTx(uint32_t aTxNodeId, uint8_t aChannel)
+{
+    auto txIt = mActiveTx.find(aTxNodeId);
+
+    if (txIt != mActiveTx.end())
+    {
+        EraseFromChannelSet(mActiveTxByCh, txIt->second.mChannel, aTxNodeId);
+        mActiveTx.erase(txIt);
+    }
+
+    EraseFromChannelSet(mActiveTxByCh, aChannel, aTxNodeId);
+}
+
+bool RadioModel::EvaluateRxSuccess(const Node &aTxNode,
+                                   const Node &aRxNode,
+                                   uint8_t     aChannel,
+                                   size_t      aPsduLenBytes,
+                                   int16_t    &aOutRssi,
+                                   Core       &aCore)
+{
+    bool   success = false;
+    auto   txIt    = mActiveTx.find(aTxNode.GetId());
+    int8_t txPowerDbm;
+    double rawRssi;
+    double powIntfMax;
+    double sirDb;
+
+    aOutRssi = kRssiOutOfRange;
+
+    VerifyOrExit(&aTxNode != &aRxNode);
+
+    if (mParams.mPreset == kInstantDefault)
+    {
+        aOutRssi = CalculateRssi(aTxNode, aRxNode);
+        success  = !ShouldDropPacket(aOutRssi);
+        ExitNow();
+    }
+
+    txPowerDbm = ((txIt != mActiveTx.end()) && (txIt->second.mChannel == aChannel)) ? txIt->second.mTxPowerDbm
+                                                                                    : aTxNode.mRadio.mTxPower;
+
+    VerifyOrExit(ComputeRawRssi(aTxNode, aRxNode, txPowerDbm, rawRssi));
+
+    aOutRssi = static_cast<int16_t>(ClipRssiToInt8(rawRssi));
+    VerifyOrExit(!ShouldDropPacket(aTxNode, aRxNode, aOutRssi));
+
+    if (!IsInterferenceEnabled())
+    {
+        success = true;
+        ExitNow();
+    }
+
+    VerifyOrExit(mActiveTx.find(aRxNode.GetId()) == mActiveTx.end());
+
+    powIntfMax = std::isfinite(mParams.mNoiseFloorDbm) ? mParams.mNoiseFloorDbm : kRssiMinusInfinityDbm;
+
+    if ((txIt != mActiveTx.end()) && (txIt->second.mChannel == aChannel))
+    {
+        for (const auto &entry : txIt->second.mInterferers)
+        {
+            uint32_t intfId = entry.first;
+            Node    *intfNode;
+            double   powIntf;
+
+            VerifyOrExit(intfId != aRxNode.GetId());
+
+            intfNode = aCore.FindNodeById(intfId);
+
+            if (intfNode == nullptr)
+            {
+                continue;
+            }
+
+            if (ComputeRawRssi(*intfNode, aRxNode, entry.second, powIntf) && (powIntf > kRssiMinusInfinityDbm))
+            {
+                powIntfMax = AddSignalPowersDbm(powIntf, powIntfMax);
+            }
+        }
+    }
+    else
+    {
+        auto chIt = mActiveTxByCh.find(aChannel);
+
+        if (chIt != mActiveTxByCh.end())
+        {
+            for (uint32_t intfId : chIt->second)
+            {
+                Node  *intfNode;
+                double powIntf;
+
+                if (intfId == aTxNode.GetId())
+                {
+                    continue;
+                }
+
+                VerifyOrExit(intfId != aRxNode.GetId());
+
+                intfNode = aCore.FindNodeById(intfId);
+
+                if (intfNode == nullptr)
+                {
+                    continue;
+                }
+
+                if (ComputeRawRssi(*intfNode, aRxNode, GetActiveTxPower(*intfNode), powIntf) &&
+                    (powIntf > kRssiMinusInfinityDbm))
+                {
+                    powIntfMax = AddSignalPowersDbm(powIntf, powIntfMax);
+                }
+            }
+        }
+    }
+
+    sirDb   = rawRssi - powIntfMax;
+    success = BerModel::EvaluateFrameSuccess(sirDb, aPsduLenBytes, mRng);
+
+exit:
+    return success;
+}
+
+bool RadioModel::BeginEnergyScan(uint32_t aNodeId, uint8_t aChannel, double aInitialRssiDbm)
+{
+    bool   started     = false;
+    double initialRssi = std::isfinite(aInitialRssiDbm) ? aInitialRssiDbm : kRssiMinusInfinityDbm;
+
+    if (!IsInterferenceEnabled())
+    {
+        started = true;
+        ExitNow();
+    }
+
+    VerifyOrExit(mActiveTx.find(aNodeId) == mActiveTx.end());
+    VerifyOrExit(mActiveScans.find(aNodeId) == mActiveScans.end());
+
+    mActiveScans[aNodeId] = ActiveScanInfo{aChannel, initialRssi};
+    mActiveScanByCh[aChannel].insert(aNodeId);
+    started = true;
+
+exit:
+    return started;
+}
+
+void RadioModel::UpdateEnergyScans(uint8_t aChannel, Core &aCore)
+{
+    auto chIt = mActiveScanByCh.find(aChannel);
+
+    VerifyOrExit(IsInterferenceEnabled());
+    VerifyOrExit(chIt != mActiveScanByCh.end());
+
+    for (uint32_t scannerId : chIt->second)
+    {
+        Node *scannerNode = aCore.FindNodeById(scannerId);
+        auto  scanIt      = mActiveScans.find(scannerId);
+
+        if ((scannerNode != nullptr) && (scanIt != mActiveScans.end()))
+        {
+            double sample = SampleChannelRssi(*scannerNode, aChannel, aCore);
+
+            if (sample > scanIt->second.mMaxRssiDbm)
+            {
+                scanIt->second.mMaxRssiDbm = sample;
+            }
+        }
+    }
+
+exit:
+    return;
+}
+
+int8_t RadioModel::EndEnergyScan(uint32_t aNodeId, uint8_t aChannel)
+{
+    int8_t result = OT_RADIO_RSSI_INVALID;
+    auto   scanIt = mActiveScans.find(aNodeId);
+
+    if (!IsInterferenceEnabled())
+    {
+        if (scanIt != mActiveScans.end())
+        {
+            EraseFromChannelSet(mActiveScanByCh, scanIt->second.mChannel, aNodeId);
+            mActiveScans.erase(scanIt);
+        }
+
+        EraseFromChannelSet(mActiveScanByCh, aChannel, aNodeId);
+        result = ClipRssiToInt8(kRssiMinusInfinityDbm);
+        ExitNow();
+    }
+
+    VerifyOrExit(scanIt != mActiveScans.end());
+
+    result = ClipRssiToInt8(scanIt->second.mMaxRssiDbm);
+    EraseFromChannelSet(mActiveScanByCh, scanIt->second.mChannel, aNodeId);
+    EraseFromChannelSet(mActiveScanByCh, aChannel, aNodeId);
+    mActiveScans.erase(scanIt);
+
+exit:
+    return result;
+}
 
 int16_t RadioModel::CalculateRssi(const Node &aTxNode, const Node &aRxNode)
 {
@@ -44,10 +801,7 @@ int16_t RadioModel::CalculateRssi(const Node &aTxNode, const Node &aRxNode)
     // PathLoss = kPathLossExponent * log10(distance) + kPathLossConstant
 
     int16_t rssi        = kRssiOutOfRange;
-    double  dx          = static_cast<double>(aTxNode.GetPositionX()) - static_cast<double>(aRxNode.GetPositionX());
-    double  dy          = static_cast<double>(aTxNode.GetPositionY()) - static_cast<double>(aRxNode.GetPositionY());
-    double  dz          = static_cast<double>(aTxNode.GetPositionZ()) - static_cast<double>(aRxNode.GetPositionZ());
-    double  rawDistance = std::hypot(dx, dy, dz);
+    double  rawDistance = ComputeDistance(aTxNode, aRxNode);
     double  radioRange  = static_cast<double>(aTxNode.GetRadioRange());
     double  distance;
     double  rssiDbm;
@@ -60,7 +814,7 @@ int16_t RadioModel::CalculateRssi(const Node &aTxNode, const Node &aRxNode)
     }
 
     distance = Max(rawDistance, 1.0);
-    rssiDbm  = aTxNode.mRadio.mTxPower - (kPathLossConstant + kPathLossExponent * std::log10(distance));
+    rssiDbm  = aTxNode.mRadio.mTxPower - (kPathLossConstant + (kPathLossExponent * std::log10(distance)));
 
     VerifyOrExit(std::isfinite(rssiDbm));
     rssi = static_cast<int16_t>(std::round(rssiDbm));

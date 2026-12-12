@@ -100,6 +100,8 @@ set(NEXUS_PLATFORM_SOURCES
     platform/nexus_prng.cpp
     platform/nexus_radio.cpp
     platform/nexus_radio_model.cpp
+    platform/nexus_rf_ber.cpp
+    platform/nexus_rf_fading.cpp
     platform/nexus_scheduler.cpp
     platform/nexus_settings.cpp
     platform/nexus_sim.cpp
@@ -474,6 +476,7 @@ ot_nexus_test(pbbr_aloc "core;nexus")
 ot_nexus_test(pcap "core;nexus")
 ot_nexus_test(ping_lla_src "core;nexus")
 ot_nexus_test(radio_filter "core;nexus")
+ot_nexus_test(radio_model "core;nexus")
 ot_nexus_test(radio_tx_power "core;nexus")
 ot_nexus_test(reed_address_solicit_rejected "core;nexus")
 ot_nexus_test(reset "core;nexus")
