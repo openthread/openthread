@@ -56,6 +56,10 @@
 #include <psa/crypto.h>
 #endif
 
+#if OPENTHREAD_PSA_CRYPTO_NATIVE_ITS_RAM
+#include "psa_its_ram.h"
+#endif
+
 using namespace ot;
 
 bool operator<(const otExtAddress &aLeft, const otExtAddress &aRight)
@@ -76,6 +80,12 @@ FakePlatform::FakePlatform(otRadioCaps aRadioCaps)
 
     fprintf(stderr, "fake platform start\r\n");
     mTransmitFrame.mPsdu = mTransmitBuffer;
+
+#if OPENTHREAD_PSA_CRYPTO_NATIVE_ITS_RAM
+    // Also drop the keys cached by PSA Crypto. It is initialized again by the new instance.
+    mbedtls_psa_crypto_free();
+    otPsaItsRamReset();
+#endif
 
 #if OPENTHREAD_CONFIG_MULTIPLE_INSTANCE_ENABLE
 #if OPENTHREAD_CONFIG_MULTIPLE_STATIC_INSTANCE_ENABLE
