@@ -309,7 +309,7 @@ private:
 class SlotGrid
 {
 public:
-    static constexpr uint32_t kSlotDuration = 625; ///< Base slot duration in microseconds.
+    static constexpr uint32_t kSlotDuration = OT_THREAD_DIRECT_SLOT_DURATION_US; ///< Base slot duration in usec.
 
     /**
      * Gets the start (anchor) time of the slot grid.
@@ -393,6 +393,11 @@ public:
     static constexpr uint8_t kMaxBitmapSize = OT_RADIO_AVAILABILITY_MAX_BITMAP_SIZE; ///< Max bitmap size in bytes.
 
     static constexpr uint8_t kMaxBitmapLength = kMaxBitmapSize * kBitsPerByte; ///< Max bitmap length in bits.
+
+    /**
+     * Represents information for a Radio Availability Mask (RAM).
+     */
+    typedef otThreadDirectRadioAvailability Info;
 
     /**
      * Defines the slot durations for a `RadioAvailability` schedule (`otRadioAvailabilitySlotDuration`).
@@ -555,6 +560,15 @@ public:
      */
     void RebaseStartTime(Radio::Time64 aTime);
 
+    /**
+     * Copies the `RadioAvailability` schedule into an `Info` structure.
+     *
+     * If `!IsSpecified()`, @p aInfo is cleared (`mNumSlots == 0`).
+     *
+     * @param[out] aInfo  A reference to an `Info` structure to populate.
+     */
+    void CopyTo(Info &aInfo) const;
+
 private:
     static_assert(kMaxBitmapLength <= 127, "kMaxBitmapLength must fit in 7-bit mBitLength");
     static_assert((kSlotDuration625Usec <= 1) && (kSlotDuration1250Usec <= 1),
@@ -579,8 +593,20 @@ private:
 class ListenSchedule : public SlotGrid, public Clearable<ListenSchedule>
 {
 public:
-    static constexpr uint8_t kMaxMinDuration      = 16; ///< Max minimum duration in base slots (`1..16`).
-    static constexpr uint8_t kMaxExtendedDuration = 15; ///< Max extended duration in base slots (`0..15`).
+    /**
+     * Max minimum duration in base slots (`1..16`).
+     */
+    static constexpr uint8_t kMaxMinDuration = OT_THREAD_DIRECT_LISTEN_SCHEDULE_MAX_MIN_DURATION;
+
+    /**
+     * Max extended duration in base slots (`0..15`).
+     */
+    static constexpr uint8_t kMaxExtendedDuration = OT_THREAD_DIRECT_LISTEN_SCHEDULE_MAX_EXTENDED_DURATION;
+
+    /**
+     * Represents information for a Scheduled Listen Window (SLW).
+     */
+    typedef otThreadDirectListenSchedule Info;
 
     /**
      * Initializes the `ListenSchedule` as cleared (not specified / continuous rx-on-when-idle).
@@ -608,6 +634,19 @@ public:
                uint16_t      aPhase,
                uint8_t       aMinDuration,
                uint8_t       aExtendedDuration);
+
+    /**
+     * Initializes the `ListenSchedule` from an `Info` structure.
+     *
+     * If `aInfo.mPeriod` is `0`, all other fields are ignored and the schedule is cleared (indicating continuous
+     * rx-on-when-idle mode). If an error is returned, the existing `ListenSchedule` remains unchanged.
+     *
+     * @param[in] aInfo  The `Info` structure to initialize from.
+     *
+     * @retval kErrorNone         Successfully initialized the schedule.
+     * @retval kErrorInvalidArgs  One or more fields in @p aInfo are out of valid range.
+     */
+    Error Init(const Info &aInfo);
 
     /**
      * Indicates whether a discrete listen schedule is specified (`GetPeriod() != 0`).
@@ -681,6 +720,15 @@ public:
      * @param[in] aTime  The reference radio time in microseconds.
      */
     void RebaseStartTime(Radio::Time64 aTime);
+
+    /**
+     * Copies the `ListenSchedule` into an `Info` structure.
+     *
+     * If `!IsSpecified()`, @p aInfo is cleared (`mPeriod == 0`).
+     *
+     * @param[out] aInfo  A reference to an `Info` structure to populate.
+     */
+    void CopyTo(Info &aInfo) const;
 
 private:
     uint16_t SlotsUntilPhase(uint16_t aSlotIndex) const;

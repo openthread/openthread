@@ -232,6 +232,36 @@ void TestRadioAvailabilityInitAndUnspecified(void)
     VerifyOrQuit(avail.GetStartTime() == 0);
     VerifyOrQuit(avail.IsAvailableAt(500));
 
+    // Verify `CopyTo()` for 625 us, 1250 us, and unspecified schedules.
+    {
+        static const uint8_t kZeroBytes[OT_RADIO_AVAILABILITY_MAX_BITMAP_SIZE] = {0};
+
+        RadioAvailability::Info info;
+
+        SuccessOrQuit(avail.Init(42000, RadioAvailability::kSlotDuration625Usec, RadioAvailability::kMaxBitmapLength,
+                                 kFullBitmap));
+        avail.CopyTo(info);
+        VerifyOrQuit(info.mStartTime == 42000);
+        VerifyOrQuit(info.mSlotDuration == OT_RADIO_AVAILABILITY_SLOT_DURATION_625_US);
+        VerifyOrQuit(info.mNumSlots == RadioAvailability::kMaxBitmapLength);
+        VerifyOrQuit(memcmp(info.mBitmap, kFullBitmap, sizeof(kFullBitmap)) == 0);
+
+        SuccessOrQuit(avail.Init(42000, RadioAvailability::kSlotDuration1250Usec, 48, kFullBitmap));
+        avail.CopyTo(info);
+        VerifyOrQuit(info.mStartTime == 42000);
+        VerifyOrQuit(info.mSlotDuration == OT_RADIO_AVAILABILITY_SLOT_DURATION_1250_US);
+        VerifyOrQuit(info.mNumSlots == 48);
+        VerifyOrQuit(memcmp(info.mBitmap, kFullBitmap, 6) == 0);
+        VerifyOrQuit(memcmp(info.mBitmap + 6, kZeroBytes, sizeof(info.mBitmap) - 6) == 0);
+
+        avail.Clear();
+        avail.CopyTo(info);
+        VerifyOrQuit(info.mStartTime == 0);
+        VerifyOrQuit(info.mSlotDuration == OT_RADIO_AVAILABILITY_SLOT_DURATION_625_US);
+        VerifyOrQuit(info.mNumSlots == 0);
+        VerifyOrQuit(memcmp(info.mBitmap, kZeroBytes, sizeof(info.mBitmap)) == 0);
+    }
+
     // Re-initialize and then `Clear()`.
     SuccessOrQuit(avail.Init(1000, RadioAvailability::kSlotDuration625Usec, 8, kFullBitmap));
     VerifyOrQuit(avail.IsSpecified());
@@ -1189,6 +1219,55 @@ void TestListenScheduleInit(void)
     VerifyOrQuit(schedule.GetMinDuration() == 0);
     VerifyOrQuit(schedule.GetExtendedDuration() == 0);
     VerifyOrQuit(schedule.DetermineListenDuration() == TimeWindow::kMaxDuration);
+
+    // Verify `Init(const Info &)` and `CopyTo(Info &)`.
+    {
+        ListenSchedule::Info info;
+        ListenSchedule::Info outInfo;
+
+        ClearAllBytes(info);
+        info.mStartTime        = 500000;
+        info.mPeriod           = 80;
+        info.mPhase            = 165;
+        info.mMinDuration      = 4;
+        info.mExtendedDuration = 6;
+
+        SuccessOrQuit(schedule.Init(info));
+        VerifyOrQuit(schedule.IsSpecified());
+        VerifyOrQuit(schedule.GetStartTime() == 500000);
+        VerifyOrQuit(schedule.GetPeriod() == 80);
+        VerifyOrQuit(schedule.GetPhase() == 5);
+        VerifyOrQuit(schedule.GetMinDuration() == 4);
+        VerifyOrQuit(schedule.GetExtendedDuration() == 6);
+
+        schedule.CopyTo(outInfo);
+        VerifyOrQuit(outInfo.mStartTime == 500000);
+        VerifyOrQuit(outInfo.mPeriod == 80);
+        VerifyOrQuit(outInfo.mPhase == 5);
+        VerifyOrQuit(outInfo.mMinDuration == 4);
+        VerifyOrQuit(outInfo.mExtendedDuration == 6);
+
+        // Invalid `Info` must return `kErrorInvalidArgs` and leave `schedule` unchanged.
+        info.mMinDuration = 0;
+        VerifyOrQuit(schedule.Init(info) == kErrorInvalidArgs);
+        VerifyOrQuit(schedule.GetStartTime() == 500000);
+        VerifyOrQuit(schedule.GetPeriod() == 80);
+        VerifyOrQuit(schedule.GetPhase() == 5);
+        VerifyOrQuit(schedule.GetMinDuration() == 4);
+        VerifyOrQuit(schedule.GetExtendedDuration() == 6);
+
+        // Zero-period `Info` clears the schedule, and `CopyTo()` clears `outInfo`.
+        info.mPeriod = 0;
+        SuccessOrQuit(schedule.Init(info));
+        VerifyOrQuit(!schedule.IsSpecified());
+
+        schedule.CopyTo(outInfo);
+        VerifyOrQuit(outInfo.mStartTime == 0);
+        VerifyOrQuit(outInfo.mPeriod == 0);
+        VerifyOrQuit(outInfo.mPhase == 0);
+        VerifyOrQuit(outInfo.mMinDuration == 0);
+        VerifyOrQuit(outInfo.mExtendedDuration == 0);
+    }
 
     // Re-initialize and then `Clear()`.
     SuccessOrQuit(schedule.Init(200000, 100, 45, 4, 6));

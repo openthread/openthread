@@ -287,6 +287,75 @@ otError otThreadDirectKeyGetNextPeerInfo(otThreadDirectKeyPeerIterator *aIterato
                                          otThreadDirectKeyPeerInfo     *aPeerInfo);
 
 //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+// Thread Direct Radio Availability Mask (RAM)
+
+/**
+ * Represents a Thread Direct Radio Availability Mask (RAM) schedule.
+ *
+ * This structure represents a radio availability schedule as communicated in Thread Direct (for example, a peer's
+ * radio availability mask received during link establishment or updates).
+ *
+ * The schedule is a periodic map of `mNumSlots` slots, each lasting `mSlotDuration`, starting at `mStartTime` and
+ * repeating every `mNumSlots` slots. The total schedule duration (`mNumSlots` multiplied by `mSlotDuration`) MUST NOT
+ * exceed `OT_RADIO_AVAILABILITY_MAX_DURATION_US`.
+ *
+ * `mBitmap` is MSB-first: slot `i` corresponds to bit `7 - (i % 8)` of byte `i / 8`, i.e.,
+ * `(mBitmap[i / 8] >> (7 - (i % 8))) & 1`. A bit value of `1` indicates that the slot is available for Thread, and `0`
+ * indicates that it is unavailable. Only the first `mNumSlots` bits are used (remaining bits are set to `0`).
+ *
+ * A value of `0` for `mNumSlots` indicates that no availability restriction is specified.
+ */
+typedef struct otThreadDirectRadioAvailability
+{
+    otRadioTime64                   mStartTime;             ///< Local radio clock time (usec) when schedule starts.
+    otRadioAvailabilitySlotDuration mSlotDuration;          ///< The duration of each slot.
+    uint8_t                         mNumSlots;              ///< Number of slots (`0` indicates always available).
+    uint8_t mBitmap[OT_RADIO_AVAILABILITY_MAX_BITMAP_SIZE]; ///< Availability bitmap (MSB-first).
+} otThreadDirectRadioAvailability;
+
+//- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+// Thread Direct Scheduled Listen Window (SLW)
+
+/**
+ * The base time-slot duration used by Thread Direct schedules, in microseconds (625 us).
+ */
+#define OT_THREAD_DIRECT_SLOT_DURATION_US 625
+
+/**
+ * The maximum minimum listen duration for a Thread Direct Listen Schedule, in base slots (`1..16`).
+ */
+#define OT_THREAD_DIRECT_LISTEN_SCHEDULE_MAX_MIN_DURATION 16
+
+/**
+ * The maximum extended listen duration for a Thread Direct Listen Schedule, in base slots (`0..15`).
+ */
+#define OT_THREAD_DIRECT_LISTEN_SCHEDULE_MAX_EXTENDED_DURATION 15
+
+/**
+ * Represents a Thread Direct Scheduled Listen Window (SLW).
+ *
+ * The schedule defines periodic listen windows anchored at `mStartTime`, repeating every `mPeriod` base slots (each
+ * `OT_THREAD_DIRECT_SLOT_DURATION_US` microseconds), with each window starting at slot offset `mPhase` (modulo
+ * `mPeriod`) from `mStartTime`.
+ *
+ * A value of `0` for `mPeriod` indicates that no discrete listen schedule is specified (continuous rx-on-when-idle
+ * mode), in which case all other fields are ignored.
+ *
+ * When `mPeriod` is non-zero:
+ * - `mMinDuration` MUST be in `[1, OT_THREAD_DIRECT_LISTEN_SCHEDULE_MAX_MIN_DURATION]`.
+ * - `mExtendedDuration` MUST be in `[0, OT_THREAD_DIRECT_LISTEN_SCHEDULE_MAX_EXTENDED_DURATION]`, where `0` indicates
+ *   an unconstrained extended listen duration.
+ */
+typedef struct otThreadDirectListenSchedule
+{
+    otRadioTime64 mStartTime;        ///< Local radio clock time (usec) when schedule starts.
+    uint16_t      mPeriod;           ///< Period in base slots (`0` indicates continuous rx-on-when-idle).
+    uint16_t      mPhase;            ///< Phase offset from `mStartTime` in base slots.
+    uint8_t       mMinDuration;      ///< Minimum listen duration in base slots (`1..16`).
+    uint8_t       mExtendedDuration; ///< Extended listen duration in base slots (`0..15`, `0` = unconstrained).
+} otThreadDirectListenSchedule;
+
+//- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 // Thread Direct Link
 
 /**
