@@ -311,7 +311,7 @@ exit:
     }
 }
 
-void Mac::ReportEnergyScanResult(int8_t aRssi)
+void Mac::ReportEnergyScanResult(int8_t aRssi) const
 {
     EnergyScanResult result;
 
