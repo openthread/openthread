@@ -76,10 +76,10 @@ public:
     }
 
     /**
-     * Indicates whether a given table array is sorted based or not.
+     * Indicates whether a given table array is sorted.
      *
-     * Is `constexpr` and is intended for use in `static_assert`s to verify that a `constexpr` lookup table
-     * array is sorted. It is not recommended for use in other situations.
+     * This method is `constexpr` and can be used both at compile time (e.g., in `static_assert` to verify that a
+     * `constexpr` lookup table array is sorted) and at runtime.
      *
      * @tparam Entry       The table entry type.
      * @tparam kLength     The array length (number of entries in the array).
@@ -88,25 +88,31 @@ public:
      *
      *    static constexpr bool Entry::AreInOrder(const Entry &aFirst, const Entry &aSecond);
      *
-     * The return value MUST be TRUE if the entries are in order, i.e. `aFirst < aSecond` and FALSE otherwise.
+     * The return value MUST be TRUE if the entries are in order, i.e., `aFirst < aSecond` and FALSE otherwise.
      *
-     * @param[in] aTable  A reference to an array of `kLength` entries on type `Entry`
+     * @param[in] aTable  A reference to an array of `kLength` entries of type `Entry`.
      *
      * @retval TRUE   If the entries in @p aTable are sorted.
      * @retval FALSE  If the entries in @p aTable are not sorted.
      */
     template <typename Entry, uint16_t kLength> static constexpr bool IsSorted(const Entry (&aTable)[kLength])
     {
-        return IsSorted(&aTable[0], kLength);
+        bool isSorted = true;
+
+        for (uint16_t i = 1; i < kLength; i++)
+        {
+            if (!Entry::AreInOrder(aTable[i - 1], aTable[i]))
+            {
+                isSorted = false;
+                break;
+            }
+        }
+
+        return isSorted;
     }
 
 private:
     typedef int (&Comparator)(const void *aKey, const void *aEntry);
-
-    template <typename Entry> static constexpr bool IsSorted(const Entry *aTable, uint16_t aLength)
-    {
-        return (aLength <= 1) ? true : Entry::AreInOrder(aTable[0], aTable[1]) && IsSorted(aTable + 1, aLength - 1);
-    }
 
     template <typename Key, typename Entry> static int Compare(const void *aKey, const void *aEntry)
     {

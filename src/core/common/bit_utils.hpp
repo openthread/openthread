@@ -218,7 +218,15 @@ template <typename UintType> inline constexpr uint8_t BitOffsetOfMask(UintType a
 {
     static_assert(TypeTraits::IsUint<UintType>::kValue, "UintType must be an unsigned int (8, 16, 32, or 64 bit len)");
 
-    return (aMask & 0x1) ? 0 : (1 + BitOffsetOfMask<UintType>(aMask >> 1));
+    uint8_t offset = 0;
+
+    while ((aMask & 0x1) == 0)
+    {
+        aMask >>= 1;
+        offset++;
+    }
+
+    return offset;
 }
 
 /**

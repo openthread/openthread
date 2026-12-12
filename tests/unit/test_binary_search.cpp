@@ -61,15 +61,43 @@ void TestBinarySearch(void)
         {"sekiro", 10},     {"tomb raider", 9},   {"uncharted", 9},
     };
 
-    constexpr Entry kUnsortedTable[]       = {{"z", 0}, {"a", 0}, {"b", 0}};
-    constexpr Entry kDuplicateEntryTable[] = {{"duplicate", 1}, {"duplicate", 2}};
+    constexpr Entry kSingleEntryTable[]      = {{"only", 1}};
+    constexpr Entry kTwoEntrySortedTable[]   = {{"a", 1}, {"b", 2}};
+    constexpr Entry kTwoEntryUnsortedTable[] = {{"b", 2}, {"a", 1}};
+    constexpr Entry kUnsortedTable[]         = {{"z", 0}, {"a", 0}, {"b", 0}};
+    constexpr Entry kUnsortedAtEndTable[]    = {{"a", 1}, {"b", 2}, {"d", 4}, {"c", 3}};
+    constexpr Entry kDuplicateEntryTable[]   = {{"duplicate", 1}, {"duplicate", 2}};
+    constexpr Entry kDuplicateAtEndTable[]   = {{"a", 1}, {"b", 2}, {"b", 3}};
 
-// gcc-4 does not support constexpr function
-#if __GNUC__ > 4
     static_assert(BinarySearch::IsSorted(kTable), "IsSorted() failed");
+    static_assert(BinarySearch::IsSorted(kSingleEntryTable), "failed for single-entry table");
+    static_assert(BinarySearch::IsSorted(kTwoEntrySortedTable), "failed for two-entry sorted table");
+    static_assert(!BinarySearch::IsSorted(kTwoEntryUnsortedTable), "failed for two-entry unsorted table");
     static_assert(!BinarySearch::IsSorted(kUnsortedTable), "failed for unsorted table");
+    static_assert(!BinarySearch::IsSorted(kUnsortedAtEndTable), "failed for table unsorted at end");
     static_assert(!BinarySearch::IsSorted(kDuplicateEntryTable), "failed for table with duplicate entries");
-#endif
+    static_assert(!BinarySearch::IsSorted(kDuplicateAtEndTable), "failed for table with duplicate entries at end");
+
+    VerifyOrQuit(BinarySearch::IsSorted(kTable));
+    VerifyOrQuit(BinarySearch::IsSorted(kSingleEntryTable));
+    VerifyOrQuit(BinarySearch::IsSorted(kTwoEntrySortedTable));
+    VerifyOrQuit(!BinarySearch::IsSorted(kTwoEntryUnsortedTable));
+    VerifyOrQuit(!BinarySearch::IsSorted(kUnsortedTable));
+    VerifyOrQuit(!BinarySearch::IsSorted(kUnsortedAtEndTable));
+    VerifyOrQuit(!BinarySearch::IsSorted(kDuplicateEntryTable));
+    VerifyOrQuit(!BinarySearch::IsSorted(kDuplicateAtEndTable));
+
+    {
+        char  firstName[]    = "alpha";
+        char  secondName[]   = "beta";
+        Entry runtimeTable[] = {{firstName, 1}, {secondName, 2}};
+
+        VerifyOrQuit(BinarySearch::IsSorted(runtimeTable));
+
+        runtimeTable[0].mName = secondName;
+        runtimeTable[1].mName = firstName;
+        VerifyOrQuit(!BinarySearch::IsSorted(runtimeTable));
+    }
 
     for (const Entry &tableEntry : kTable)
     {
