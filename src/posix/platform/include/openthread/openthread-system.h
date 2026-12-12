@@ -312,8 +312,11 @@ void otSysUpstreamDnsSetServerList(const otIp6Address *aUpstreamDnsServers, int 
 /**
  * Initializes TREL on the given interface.
  *
- * After this call, TREL is ready to be enabled on the interface. Callers need to make sure TREL is disabled prior
- * to this call.
+ * Callers must ensure TREL is disabled before this call. With `OPENTHREAD_POSIX_CONFIG_TREL_SELECT_INFRA_IF` enabled,
+ * call this function to select the interface before applying the user's preference with `otTrelSetEnabled()`.
+ * If an earlier enable request was deferred because `otPlatTrelCanEnable()` returned `false`, call
+ * `otTrelSetEnabled()` again with `true` after initialization to retry. The OpenThread stack must also request
+ * enablement before TREL starts.
  */
 void otSysTrelInit(const char *aInterfaceName);
 
