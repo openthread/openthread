@@ -18,7 +18,7 @@
 - C
   - OpenThread uses and enforces the ISO9899:1999 (aka ISO C99, C99) C language standard as the minimum.
 - C++
-  - OpenThread uses and enforces the ISO14882:2011 (aka ISO C++11, C++11) C++ language standard as the minimum.
+  - OpenThread uses and enforces the ISO14882:2017 (aka ISO C++17, C++17) C++ language standard as the minimum.
 - Extensions
   - Wherever possible, toolchain-specific (e.g GCC/GNU) extensions or the use of later standards shall be avoided or shall be leveraged through toolchain-compatibility preprocessor macros.
 
@@ -75,8 +75,9 @@
   - The symbol used for the guard should be the file name, converted to all uppercase, with any spaces (“ “) or dots (“.”) converted to underscores (“\_”).
 - Function and Method Prototypes
   - All void functions or methods shall explicitly declare and specify the void type keyword.
-- Unused parameters
-  - All unused parameters shall be declared as such using the `OT_UNUSED_VARIABLE` macro at the top of a function or method before all local variable declarations.
+- Unused Parameters and Variables
+  - In C files and headers shared with C, unused parameters and variables shall continue to use the `OT_UNUSED_VARIABLE` macro. When used for unused parameters, `OT_UNUSED_VARIABLE` shall be placed at the top of a function or method before all local variable declarations.
+  - In C++ code (for example, `src/core/`), `[[maybe_unused]]` may be used for unused or conditionally used (for example, `#if`-guarded, `OT_ASSERT`-only, or log-only) parameters and variables. Existing `OT_UNUSED_VARIABLE` usages remain valid and do not require bulk rewrites.
 
 ### C
 
@@ -100,6 +101,9 @@
   - Wherever possible and practical, C++ style casts should be used and preferred to the C style cast equivalent.
 - Avoid `using namespace` Statements in Headers
   - The C++ `using namespace` statement should not be used outside of object scope inside header files.
+- C++17 Attributes
+  - Use `[[nodiscard]]` directly on internal C++ types, functions, and methods where ignoring the return value risks resource leaks or missed errors. Continue using `OT_MUST_USE_RESULT` in public C headers (`include/openthread/`) and other headers shared with C.
+  - Use `[[fallthrough]]` in C++ `switch` statements to mark intentional case fallthrough. Continue using `OT_FALL_THROUGH` in C files (including C platform code) and headers shared with C; existing `OT_FALL_THROUGH` usages in C++ remain valid and do not require bulk rewrites.
 
 ## Tightly-constrained Systems and Shared Infrastructure
 
@@ -111,6 +115,7 @@
 - The use of the C++ templates should be avoided or minimized.
 - Code shall not use exceptions.
 - Code shall not use C++ runtime type information (RTTI), including facilities that rely upon it, such as `dynamic_cast` and `typeid`.
+- Adopting C++17 as the minimum language standard does not relax these constraints: `src/core/` remains freestanding without C++ Standard Library or STL headers, and code shall remain compatible with `-fno-exceptions` and `-fno-rtti`.
 
 ## Format and Style
 
@@ -151,6 +156,7 @@
   - All scoped (i.e. stack) variable declarations should be placed together at the top of the enclosing scope in which they are used.
   - There shall be an empty line after all such variable declarations.
   - The names of all variable declarations should be left aligned.
+  - Exception: C++17 `if` statements with an initializer (`if (init; cond)`) are permitted for localized lookup-and-check patterns (for example, `if (const Entry *entry = Find(...); entry != nullptr)`). This aligns with the Object Scope rule ("Data objects shall be declared at the smallest possible level of scope"). Multi-step `Error` flows should still preserve the single-exit `SuccessOrExit` and `VerifyOrExit` pattern with local variables declared at the top of the enclosing scope.
 - Data Member declarations
   - All data member declarations should be placed together.
   - The names of all data member declarations should be left aligned.
@@ -160,6 +166,8 @@
   - Statements should never be on the same line following a closing brace.
 - Keywords
   - There should be a single space after language-reserved keywords (for, while, if, etc).
+- Namespaces
+  - Nested namespaces shall remain non-compact (separate `namespace` blocks rather than `namespace ot::Sub`), matching `CompactNamespaces: false` in `.clang-format` for consistency across the codebase.
 
 ## Comments
 
