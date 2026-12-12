@@ -31,10 +31,6 @@ project(openthread-gtest)
 
 find_package(GTest CONFIG REQUIRED COMPONENTS GTest GMock Main)
 
-# GoogleTest requires at least C++14
-set(CMAKE_CXX_STANDARD 14)
-set(CMAKE_CXX_STANDARD_REQUIRED ON)
-
 include(GoogleTest)
 
 add_library(ot-fake-platform

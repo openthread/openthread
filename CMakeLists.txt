@@ -45,7 +45,10 @@ add_library(ot-config-ftd INTERFACE)
 add_library(ot-config-mtd INTERFACE)
 add_library(ot-config-radio INTERFACE)
 set(CMAKE_CXX_EXTENSIONS OFF)
-set(CMAKE_CXX_STANDARD 11)
+if(NOT CMAKE_CXX_STANDARD OR "${CMAKE_CXX_STANDARD}" MATCHES "^(98|11|14)$")
+    set(CMAKE_CXX_STANDARD 17)
+endif()
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
 set(CMAKE_C_STANDARD 99)
 
@@ -96,9 +99,14 @@ if(CMAKE_COMPILER_IS_GNUCC OR CMAKE_C_COMPILER_ID MATCHES "(Apple)?[Cc]lang")
         target_link_libraries(ot-config INTERFACE --coverage)
     endif()
 
+    set(OT_CXX_FLAGS -Wall -Wformat-nonliteral -Wextra -Wshadow -fno-exceptions -fno-rtti)
+    if(CMAKE_CXX_FLAGS MATCHES "-fsanitize=[^ ]*vptr")
+        list(APPEND OT_CXX_FLAGS -fno-sanitize=vptr)
+    endif()
+
     set(OT_CFLAGS
         $<$<COMPILE_LANGUAGE:C>:${OT_CFLAGS} -Wall -Wformat-nonliteral -Wextra -Wshadow>
-        $<$<COMPILE_LANGUAGE:CXX>:${OT_CFLAGS} -Wall -Wformat-nonliteral -Wextra -Wshadow -Wno-c++14-compat -fno-exceptions>
+        $<$<COMPILE_LANGUAGE:CXX>:${OT_CFLAGS} ${OT_CXX_FLAGS}>
         $<$<CXX_COMPILER_ID:Clang>:-Wc99-extensions -Wno-unknown-warning-option -Wdangling -Wdangling-gsl -Wdangling-assignment -Wdangling-field -Wreturn-stack-address -Wlifetime-safety-permissive>
     )
 endif()

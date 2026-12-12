@@ -26,10 +26,6 @@
 #  POSSIBILITY OF SUCH DAMAGE.
 #
 
-set(CMAKE_CXX_STANDARD 17)
-set(CMAKE_CXX_STANDARD_REQUIRED ON)
-set(CMAKE_CXX_EXTENSIONS OFF)
-
 set(COMMON_INCLUDES
     ${PROJECT_SOURCE_DIR}/include
     ${PROJECT_SOURCE_DIR}/src
@@ -120,10 +116,21 @@ add_library(ot-nexus-platform
     ${NEXUS_PLATFORM_SOURCES}
 )
 
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|(Apple)?[Cc]lang")
+    set(NEXUS_RTTI_COMPILE_OPTION "-frtti")
+else()
+    set(NEXUS_RTTI_COMPILE_OPTION "")
+endif()
+
 if(OT_NEXUS_GRPC)
-    set_source_files_properties(${SIMULATION_PROTO_SRCS} PROPERTIES
-        COMPILE_OPTIONS "-Wno-pedantic;-Wno-error"
+    set_property(SOURCE ${SIMULATION_PROTO_SRCS}
+        APPEND PROPERTY COMPILE_OPTIONS -Wno-pedantic -Wno-error
     )
+    if(NEXUS_RTTI_COMPILE_OPTION)
+        set_property(SOURCE ${SIMULATION_PROTO_SRCS} platform/nexus_grpc.cpp
+            APPEND PROPERTY COMPILE_OPTIONS ${NEXUS_RTTI_COMPILE_OPTION}
+        )
+    endif()
 endif()
 
 target_include_directories(ot-nexus-platform
@@ -512,7 +519,12 @@ ot_nexus_test(long_routes "long_routes;nexus")
 # Grpc
 if(OT_NEXUS_GRPC)
     ot_nexus_test(grpc "core;nexus")
-    target_compile_definitions(nexus_grpc PRIVATE OPENTHREAD_NEXUS_CONFIG_GRPC_ENABLE=1)
+    if(TARGET nexus_grpc)
+        target_compile_definitions(nexus_grpc PRIVATE OPENTHREAD_NEXUS_CONFIG_GRPC_ENABLE=1)
+        if(NEXUS_RTTI_COMPILE_OPTION)
+            target_compile_options(nexus_grpc PRIVATE $<$<COMPILE_LANGUAGE:CXX>:${NEXUS_RTTI_COMPILE_OPTION}>)
+        endif()
+    endif()
 endif()
 
 # Large network
@@ -534,7 +546,6 @@ if(EMSCRIPTEN)
         platform/nexus_wasm.cpp
     )
     target_link_options(nexus_live_demo PRIVATE ${NEXUS_WASM_LINK_OPTIONS})
-    set_target_properties(nexus_live_demo PROPERTIES CXX_STANDARD 17)
 elseif(OT_NEXUS_GRPC)
     add_executable(nexus_live_demo
         platform/nexus_native.cpp
@@ -545,6 +556,9 @@ if(TARGET nexus_live_demo)
     target_include_directories(nexus_live_demo PRIVATE ${COMMON_INCLUDES})
     target_link_libraries(nexus_live_demo PRIVATE ${COMMON_LIBS})
     target_compile_options(nexus_live_demo PRIVATE ${COMMON_COMPILE_OPTIONS} ${OT_CFLAGS})
+    if(NEXUS_RTTI_COMPILE_OPTION)
+        target_compile_options(nexus_live_demo PRIVATE $<$<COMPILE_LANGUAGE:CXX>:${NEXUS_RTTI_COMPILE_OPTION}>)
+    endif()
     if(EMSCRIPTEN)
         add_test(NAME nexus_wasm_bindings COMMAND node ${CMAKE_CURRENT_SOURCE_DIR}/test_wasm_bindings.mjs ${CMAKE_CURRENT_BINARY_DIR}/nexus_live_demo.js)
     elseif(OT_NEXUS_GRPC)

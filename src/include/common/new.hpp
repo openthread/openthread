@@ -43,7 +43,7 @@
 
 #include <openthread/platform/toolchain.h>
 
-inline void *operator new(size_t, void *p) throw() { return p; }
+inline void *operator new(size_t, void *p) noexcept { return p; }
 #endif
 
 #endif // OT_INCLUDE_COMMON_NEW_HPP_
