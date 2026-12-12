@@ -105,6 +105,7 @@ endif()
 
 target_link_libraries(openthread-simulation PRIVATE
     openthread-platform
+    ${OT_MBEDTLS}
     ot-simulation-config
     ot-config
 )
