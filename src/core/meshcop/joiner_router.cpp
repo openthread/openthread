@@ -134,8 +134,7 @@ void JoinerRouter::HandleUdpReceive(Message &aMessage, const Ip6::MessageInfo &a
     offsetRange.InitFromMessageOffsetToEnd(aMessage);
     SuccessOrExit(Tlv::AppendTlvWithValueFromMessage(*message, Tlv::kJoinerDtlsEncapsulation, aMessage, offsetRange));
 
-    SuccessOrExit(Get<Tmf::Agent>().SendMessageToRloc(*message, borderAgentRloc));
-    message.Release();
+    SuccessOrExit(Get<Tmf::Agent>().SendMessageToRloc(message.PassOwnership(), borderAgentRloc));
 
     LogInfo("Sent %s", UriToString<kUriRelayRx>());
 

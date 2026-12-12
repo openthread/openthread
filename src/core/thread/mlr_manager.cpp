@@ -533,8 +533,7 @@ Error Manager::SendMessage(const Ip6::Address         *aAddresses,
         Get<Mle::Mle>().ComposeRloc(Get<BackboneRouter::Leader>().GetServer16(), destAddr);
     }
 
-    SuccessOrExit(error = Get<Tmf::Agent>().SendMessageTo(*message, destAddr, aResponseHandler, this));
-    message.Release();
+    SuccessOrExit(error = Get<Tmf::Agent>().SendMessageTo(message.PassOwnership(), destAddr, aResponseHandler, this));
 
     LogInfo("Sent MLR.req: addressNum=%d", aAddressNum);
 

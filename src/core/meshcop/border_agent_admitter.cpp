@@ -896,16 +896,8 @@ exit:
 
 Error Admitter::CommissionerPetitioner::SendToLeader(OwnedPtr<Coap::Message> aMessage, Coap::ResponseHandler aHandler)
 {
-    Error error;
-
-    // On success the message ownership is transferred.
-
-    SuccessOrExit(
-        error = Get<Tmf::Agent>().SendMessageToLeaderAloc(*aMessage, aHandler, (aHandler != nullptr) ? this : nullptr));
-    aMessage.Release();
-
-exit:
-    return error;
+    return Get<Tmf::Agent>().SendMessageToLeaderAloc(aMessage.PassOwnership(), aHandler,
+                                                     (aHandler != nullptr) ? this : nullptr);
 }
 
 void Admitter::CommissionerPetitioner::HandleRetryTimer(void)
