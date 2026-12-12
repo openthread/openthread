@@ -68,12 +68,15 @@ extern "C" {
  * Compiler-specific indication that a class or enum must be used when it is
  * the return value of a function.
  *
- * @note This is currently only available with clang (C++17 implements it
- *       as attribute [[nodiscard]]).
+ * @note Uses standard `[[nodiscard]]` in C++17 and later, and falls back to
+ *       `__attribute__((warn_unused_result))` on Clang (3.9+) for earlier
+ *       C++ standards and C.
  * @note To suppress the 'unused-result' warning/error, please use the
  *       '-Wno-unused-result' compiler option.
  */
-#if defined(__clang__) && (__clang_major__ >= 4 || (__clang_major__ >= 3 && __clang_minor__ >= 9))
+#if defined(__cplusplus) && (__cplusplus >= 201703L)
+#define OT_MUST_USE_RESULT [[nodiscard]]
+#elif defined(__clang__) && (__clang_major__ >= 4 || (__clang_major__ >= 3 && __clang_minor__ >= 9))
 #define OT_MUST_USE_RESULT __attribute__((warn_unused_result))
 #else
 #define OT_MUST_USE_RESULT
