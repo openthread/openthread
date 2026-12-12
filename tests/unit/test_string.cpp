@@ -453,24 +453,83 @@ void TestStringCopy(void)
     printf(" -- PASS\n");
 }
 
-// gcc-4 does not support constexpr function
-#if __GNUC__ > 4
 static_assert(ot::AreStringsInOrder("a", "b"), "AreStringsInOrder() failed");
+static_assert(ot::AreStringsInOrder("a", "aa"), "AreStringsInOrder() failed");
 static_assert(ot::AreStringsInOrder("aa", "aaa"), "AreStringsInOrder() failed");
+static_assert(ot::AreStringsInOrder("abc", "abd"), "AreStringsInOrder() failed");
 static_assert(ot::AreStringsInOrder("", "a"), "AreStringsInOrder() failed");
+static_assert(ot::AreStringsInOrder("\x7f", "\x80"), "AreStringsInOrder() failed");
+static_assert(!ot::AreStringsInOrder("", ""), "AreStringsInOrder() failed");
+static_assert(!ot::AreStringsInOrder("\x80", ""), "AreStringsInOrder() failed");
 static_assert(!ot::AreStringsInOrder("cd", "cd"), "AreStringsInOrder() failed");
+static_assert(!ot::AreStringsInOrder("aaa", "aa"), "AreStringsInOrder() failed");
+static_assert(!ot::AreStringsInOrder("abd", "abc"), "AreStringsInOrder() failed");
 static_assert(!ot::AreStringsInOrder("z", "abcd"), "AreStringsInOrder() failed");
 static_assert(!ot::AreStringsInOrder("0", ""), "AreStringsInOrder() failed");
-#endif
 
+static_assert(ot::AreConstStringsEqual("", ""), "AreConstStringsEqual() failed");
+static_assert(ot::AreConstStringsEqual("a", "a"), "AreConstStringsEqual() failed");
+static_assert(ot::AreConstStringsEqual("hello", "hello"), "AreConstStringsEqual() failed");
+static_assert(!ot::AreConstStringsEqual("", "a"), "AreConstStringsEqual() failed");
+static_assert(!ot::AreConstStringsEqual("a", ""), "AreConstStringsEqual() failed");
+static_assert(!ot::AreConstStringsEqual("a", "b"), "AreConstStringsEqual() failed");
+static_assert(!ot::AreConstStringsEqual("ab", "abc"), "AreConstStringsEqual() failed");
+static_assert(!ot::AreConstStringsEqual("abc", "ab"), "AreConstStringsEqual() failed");
+static_assert(!ot::AreConstStringsEqual("abc", "abd"), "AreConstStringsEqual() failed");
+static_assert(!ot::AreConstStringsEqual("abc", "Abc"), "AreConstStringsEqual() failed");
+
+static_assert(ot::CheckConstStringPrefix("", ""), "CheckConstStringPrefix() failed");
 static_assert(ot::CheckConstStringPrefix("abc", "a"), "CheckConstStringPrefix() failed");
 static_assert(ot::CheckConstStringPrefix("abc", "ab"), "CheckConstStringPrefix() failed");
 static_assert(ot::CheckConstStringPrefix("abc", "abc"), "CheckConstStringPrefix() failed");
 static_assert(ot::CheckConstStringPrefix("abc", ""), "CheckConstStringPrefix() failed");
 
 static_assert(!ot::CheckConstStringPrefix("abc", "b"), "CheckConstStringPrefix() failed");
+static_assert(!ot::CheckConstStringPrefix("abc", "ax"), "CheckConstStringPrefix() failed");
+static_assert(!ot::CheckConstStringPrefix("abc", "abx"), "CheckConstStringPrefix() failed");
 static_assert(!ot::CheckConstStringPrefix("abc", "abcd"), "CheckConstStringPrefix() failed");
 static_assert(!ot::CheckConstStringPrefix("", "a"), "CheckConstStringPrefix() failed");
+
+void TestConstStringFunctions(void)
+{
+    char empty[]   = "";
+    char strA[]    = "a";
+    char strAb[]   = "ab";
+    char strAbc[]  = "abc";
+    char strAbc2[] = "abc";
+    char strAbd[]  = "abd";
+    char strAbcd[] = "abcd";
+
+    printf("\nTest 12: Constexpr string functions at runtime\n");
+
+    VerifyOrQuit(AreStringsInOrder(strA, strAb));
+    VerifyOrQuit(AreStringsInOrder(strAb, strAbc));
+    VerifyOrQuit(AreStringsInOrder(strAbc, strAbd));
+    VerifyOrQuit(AreStringsInOrder(empty, strA));
+    VerifyOrQuit(!AreStringsInOrder(empty, empty));
+    VerifyOrQuit(!AreStringsInOrder(strAbc, strAbc2));
+    VerifyOrQuit(!AreStringsInOrder(strAbd, strAbc));
+    VerifyOrQuit(!AreStringsInOrder(strA, empty));
+
+    VerifyOrQuit(AreConstStringsEqual(empty, empty));
+    VerifyOrQuit(AreConstStringsEqual(strAbc, strAbc2));
+    VerifyOrQuit(!AreConstStringsEqual(empty, strA));
+    VerifyOrQuit(!AreConstStringsEqual(strA, empty));
+    VerifyOrQuit(!AreConstStringsEqual(strAb, strAbc));
+    VerifyOrQuit(!AreConstStringsEqual(strAbc, strAb));
+    VerifyOrQuit(!AreConstStringsEqual(strAbc, strAbd));
+
+    VerifyOrQuit(CheckConstStringPrefix(empty, empty));
+    VerifyOrQuit(CheckConstStringPrefix(strAbc, empty));
+    VerifyOrQuit(CheckConstStringPrefix(strAbc, strA));
+    VerifyOrQuit(CheckConstStringPrefix(strAbc, strAb));
+    VerifyOrQuit(CheckConstStringPrefix(strAbc, strAbc2));
+    VerifyOrQuit(!CheckConstStringPrefix(empty, strA));
+    VerifyOrQuit(!CheckConstStringPrefix(strAbc, strAbd));
+    VerifyOrQuit(!CheckConstStringPrefix(strAbc, strAbcd));
+
+    printf(" -- PASS\n");
+}
 
 } // namespace ot
 
@@ -486,6 +545,7 @@ int main(void)
     ot::TestStringToLowercase();
     ot::TestStringParseUint8();
     ot::TestStringCopy();
+    ot::TestConstStringFunctions();
     printf("\nAll tests passed.\n");
     return 0;
 }
