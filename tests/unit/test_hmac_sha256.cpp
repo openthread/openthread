@@ -36,6 +36,7 @@
 
 #include "test_platform.h"
 #include "test_util.h"
+#include "test_util.hpp"
 
 namespace ot {
 
@@ -243,8 +244,10 @@ void TestHmacSha256(void)
     {
         Crypto::HmacSha256       hmac;
         Crypto::HmacSha256::Hash hash;
+        TestCryptoKey key(OT_CRYPTO_KEY_TYPE_HMAC, OT_CRYPTO_KEY_ALG_HMAC_SHA_256, OT_CRYPTO_KEY_USAGE_SIGN_HASH,
+                          testCase.mKey.mKey, testCase.mKey.mKeyLength);
 
-        hmac.Start(static_cast<const Crypto::Key &>(testCase.mKey));
+        hmac.Start(key);
         hmac.Update(testCase.mData, testCase.mDataLength);
         hmac.Finish(hash);
 
@@ -269,8 +272,10 @@ void TestHmacSha256(void)
     {
         Crypto::HmacSha256       hmac;
         Crypto::HmacSha256::Hash hash;
+        TestCryptoKey key(OT_CRYPTO_KEY_TYPE_HMAC, OT_CRYPTO_KEY_ALG_HMAC_SHA_256, OT_CRYPTO_KEY_USAGE_SIGN_HASH,
+                          testCase.mKey.mKey, testCase.mKey.mKeyLength);
 
-        hmac.Start(static_cast<const Crypto::Key &>(testCase.mKey));
+        hmac.Start(key);
         hmac.Update(*message, offsets[index++], testCase.mDataLength);
         hmac.Finish(hash);
 
