@@ -146,8 +146,11 @@ void TestRadioAvailabilityInitAndUnspecified(void)
     RadioAvailability avail;
     TimeWindow        window;
 
-    VerifyOrQuit(SlotDurationToUsec(kSlotDuration625Usec) == 625);
-    VerifyOrQuit(SlotDurationToUsec(kSlotDuration1250Usec) == 1250);
+    VerifyOrQuit(RadioAvailability::SlotDurationToUsec(RadioAvailability::kSlotDuration625Usec) == 625);
+    VerifyOrQuit(RadioAvailability::SlotDurationToUsec(RadioAvailability::kSlotDuration1250Usec) == 1250);
+    VerifyOrQuit(RadioAvailability::IsSlotDurationValid(RadioAvailability::kSlotDuration625Usec));
+    VerifyOrQuit(RadioAvailability::IsSlotDurationValid(RadioAvailability::kSlotDuration1250Usec));
+    VerifyOrQuit(!RadioAvailability::IsSlotDurationValid(2));
 
     // Default-constructed (unspecified) availability.
     VerifyOrQuit(!avail.IsSpecified());
@@ -176,33 +179,64 @@ void TestRadioAvailabilityInitAndUnspecified(void)
     VerifyOrQuit(window.GetStartTime() == Radio::kMaxTime64);
     VerifyOrQuit(window.IsUnbounded());
 
-    // Invalid bit lengths (> kMaxBitmapLength).
-    VerifyOrQuit(avail.Init(1000, kSlotDuration625Usec, RadioAvailability::kMaxBitmapLength + 1, kFullBitmap) ==
+    // Invalid bit lengths (> kMaxDuration / slotDur) and invalid slot durations.
+    VerifyOrQuit(avail.Init(1000, RadioAvailability::kSlotDuration625Usec, RadioAvailability::kMaxBitmapLength + 1,
+                            kFullBitmap) == kErrorInvalidArgs);
+    VerifyOrQuit(!avail.IsSpecified());
+
+    VerifyOrQuit(avail.Init(1000, RadioAvailability::kSlotDuration1250Usec, 49, kFullBitmap) == kErrorInvalidArgs);
+    VerifyOrQuit(!avail.IsSpecified());
+
+    VerifyOrQuit(avail.Init(1000, RadioAvailability::kSlotDuration1250Usec, NumericLimits<uint8_t>::kMax,
+                            kFullBitmap) == kErrorInvalidArgs);
+    VerifyOrQuit(!avail.IsSpecified());
+
+    VerifyOrQuit(avail.Init(1000, static_cast<RadioAvailability::SlotDuration>(2), 8, kFullBitmap) ==
                  kErrorInvalidArgs);
     VerifyOrQuit(!avail.IsSpecified());
 
-    VerifyOrQuit(avail.Init(1000, kSlotDuration1250Usec, NumericLimits<uint8_t>::kMax, kFullBitmap) ==
-                 kErrorInvalidArgs);
-    VerifyOrQuit(!avail.IsSpecified());
-
-    // Valid initialization at maximum bit length (96 bits = 12 bytes).
-    SuccessOrQuit(avail.Init(42000, kSlotDuration1250Usec, RadioAvailability::kMaxBitmapLength, kFullBitmap));
+    // Valid initialization at maximum bit length for 625 us (96 bits = 12 bytes) and 1250 us (48 bits = 6 bytes).
+    SuccessOrQuit(
+        avail.Init(42000, RadioAvailability::kSlotDuration625Usec, RadioAvailability::kMaxBitmapLength, kFullBitmap));
     VerifyOrQuit(avail.IsSpecified());
     VerifyOrQuit(avail.GetStartTime() == 42000);
-    VerifyOrQuit(avail.GetSlotDuration() == kSlotDuration1250Usec);
+    VerifyOrQuit(avail.GetSlotDuration() == RadioAvailability::kSlotDuration625Usec);
+    VerifyOrQuit(avail.GetSlotDurationInUsec() == 625);
     VerifyOrQuit(avail.GetBitLength() == RadioAvailability::kMaxBitmapLength);
     VerifyOrQuit(memcmp(avail.GetBitmap(), kFullBitmap, sizeof(kFullBitmap)) == 0);
 
+    SuccessOrQuit(avail.Init(42000, RadioAvailability::kSlotDuration1250Usec, 48, kFullBitmap));
+    VerifyOrQuit(avail.IsSpecified());
+    VerifyOrQuit(avail.GetStartTime() == 42000);
+    VerifyOrQuit(avail.GetSlotDuration() == RadioAvailability::kSlotDuration1250Usec);
+    VerifyOrQuit(avail.GetSlotDurationInUsec() == 1250);
+    VerifyOrQuit(avail.GetBitLength() == 48);
+    VerifyOrQuit(memcmp(avail.GetBitmap(), kFullBitmap, 6) == 0);
+
+    // Invalid `Init()` calls must leave the existing `RadioAvailability` unchanged.
+    VerifyOrQuit(avail.Init(99999, static_cast<RadioAvailability::SlotDuration>(2), 8, kFullBitmap) ==
+                 kErrorInvalidArgs);
+    VerifyOrQuit(avail.Init(99999, RadioAvailability::kSlotDuration1250Usec, 49, kFullBitmap) == kErrorInvalidArgs);
+    VerifyOrQuit(avail.Init(99999, RadioAvailability::kSlotDuration625Usec, RadioAvailability::kMaxBitmapLength + 1,
+                            kFullBitmap) == kErrorInvalidArgs);
+    VerifyOrQuit(avail.IsSpecified());
+    VerifyOrQuit(avail.GetStartTime() == 42000);
+    VerifyOrQuit(avail.GetSlotDuration() == RadioAvailability::kSlotDuration1250Usec);
+    VerifyOrQuit(avail.GetBitLength() == 48);
+    VerifyOrQuit(memcmp(avail.GetBitmap(), kFullBitmap, 6) == 0);
+
     // Re-initializing with bit length 0 (including with `nullptr` bitmap) marks it unspecified.
-    SuccessOrQuit(avail.Init(1000, kSlotDuration625Usec, 0, nullptr));
+    SuccessOrQuit(avail.Init(1000, RadioAvailability::kSlotDuration625Usec, 0, nullptr));
     VerifyOrQuit(!avail.IsSpecified());
     VerifyOrQuit(avail.GetBitLength() == 0);
     VerifyOrQuit(avail.GetStartTime() == 0);
     VerifyOrQuit(avail.IsAvailableAt(500));
 
     // Re-initialize and then `Clear()`.
-    SuccessOrQuit(avail.Init(1000, kSlotDuration625Usec, 8, kFullBitmap));
+    SuccessOrQuit(avail.Init(1000, RadioAvailability::kSlotDuration625Usec, 8, kFullBitmap));
     VerifyOrQuit(avail.IsSpecified());
+    VerifyOrQuit(avail.GetSlotDuration() == RadioAvailability::kSlotDuration625Usec);
+    VerifyOrQuit(avail.GetSlotDurationInUsec() == 625);
     avail.Clear();
     VerifyOrQuit(!avail.IsSpecified());
     VerifyOrQuit(avail.GetBitLength() == 0);
@@ -213,7 +247,10 @@ void TestRadioAvailabilityInitAndUnspecified(void)
 
 void TestRadioAvailabilityIsAvailableAt(void)
 {
-    static const SlotDuration kSlotDurations[] = {kSlotDuration625Usec, kSlotDuration1250Usec};
+    static const RadioAvailability::SlotDuration kSlotDurations[] = {
+        RadioAvailability::kSlotDuration625Usec,
+        RadioAvailability::kSlotDuration1250Usec,
+    };
 
     // 8-bit pattern 0xb2 = 0b10110010:
     // Slot 0: 1, Slot 1: 0, Slot 2: 1, Slot 3: 1, Slot 4: 0, Slot 5: 0, Slot 6: 1, Slot 7: 0
@@ -224,9 +261,9 @@ void TestRadioAvailabilityIsAvailableAt(void)
     // 16-bit pattern for testing non-byte-aligned bit lengths (1..13).
     static const uint8_t kPattern16[] = {0b10110100, 0b11010010};
 
-    for (SlotDuration slotDuration : kSlotDurations)
+    for (RadioAvailability::SlotDuration slotDuration : kSlotDurations)
     {
-        uint32_t          slotDur   = SlotDurationToUsec(slotDuration);
+        uint32_t          slotDur   = RadioAvailability::SlotDurationToUsec(slotDuration);
         Radio::Time64     startTime = 1000000ULL;
         RadioAvailability avail;
 
@@ -289,7 +326,10 @@ void TestRadioAvailabilityIsAvailableAt(void)
 
 void TestRadioAvailabilityIsAvailableIn(void)
 {
-    static const SlotDuration kSlotDurations[] = {kSlotDuration625Usec, kSlotDuration1250Usec};
+    static const RadioAvailability::SlotDuration kSlotDurations[] = {
+        RadioAvailability::kSlotDuration625Usec,
+        RadioAvailability::kSlotDuration1250Usec,
+    };
 
     // 6-bit pattern: 0b110101 (with trailing bits set to 1 in `0xd7` to ensure trailing bits are ignored).
     // Slot 0: 1, Slot 1: 1, Slot 2: 0, Slot 3: 1, Slot 4: 0, Slot 5: 1.
@@ -297,9 +337,9 @@ void TestRadioAvailabilityIsAvailableIn(void)
     static const uint8_t kBitmap6[] = {0b11010111};
     static const uint8_t kAllOnes[] = {0xff, 0xff};
 
-    for (SlotDuration slotDuration : kSlotDurations)
+    for (RadioAvailability::SlotDuration slotDuration : kSlotDurations)
     {
-        uint32_t          slotDur   = SlotDurationToUsec(slotDuration);
+        uint32_t          slotDur   = RadioAvailability::SlotDurationToUsec(slotDuration);
         Radio::Time64     startTime = 500000ULL;
         RadioAvailability avail;
 
@@ -361,11 +401,15 @@ void TestRadioAvailabilityIsAvailableIn(void)
 
 void TestRadioAvailabilityFindNextAvailableWindow(void)
 {
-    static const SlotDuration kSlotDurations[] = {kSlotDuration625Usec, kSlotDuration1250Usec};
+    static const RadioAvailability::SlotDuration kSlotDurations[] = {
+        RadioAvailability::kSlotDuration625Usec,
+        RadioAvailability::kSlotDuration1250Usec,
+    };
 
-    for (SlotDuration slotDuration : kSlotDurations)
+    for (RadioAvailability::SlotDuration slotDuration : kSlotDurations)
     {
-        uint32_t          slotDur   = SlotDurationToUsec(slotDuration);
+        uint32_t          slotDur   = RadioAvailability::SlotDurationToUsec(slotDuration);
+        uint8_t           maxBitLen = static_cast<uint8_t>(RadioAvailability::kMaxDuration / slotDur);
         Radio::Time64     startTime = 2000000ULL;
         RadioAvailability avail;
         TimeWindow        window;
@@ -381,7 +425,7 @@ void TestRadioAvailabilityFindNextAvailableWindow(void)
             VerifyOrQuit(avail.FindNextAvailableWindow(startTime, window) == kErrorNotFound);
             VerifyOrQuit(avail.FindNextAvailableWindow(startTime - 5000, window) == kErrorNotFound);
 
-            SuccessOrQuit(avail.Init(startTime, slotDuration, RadioAvailability::kMaxBitmapLength, kZeroBytes));
+            SuccessOrQuit(avail.Init(startTime, slotDuration, maxBitLen, kZeroBytes));
             VerifyOrQuit(avail.FindNextAvailableWindow(startTime, window) == kErrorNotFound);
 
             SuccessOrQuit(avail.Init(startTime, slotDuration, 1, kOneBitZeroWithTrailingOnes));
@@ -395,7 +439,7 @@ void TestRadioAvailabilityFindNextAvailableWindow(void)
             VerifyOrQuit(avail.FindNextAvailableWindow(startTime, window) == kErrorNotFound);
         }
 
-        // 2. All-ones schedules (1 bit, 5 bits with trailing 0s, and 96 bits) -> `TimeWindow::kMaxDuration`.
+        // 2. All-ones schedules (1 bit, 5 bits with trailing 0s, and max bits) -> `TimeWindow::kMaxDuration`.
         {
             static const uint8_t kOneBitOne[]                                = {0x80};
             static const uint8_t kFiveBitsOneWithTrailingZeros[]             = {0xf8};
@@ -415,7 +459,7 @@ void TestRadioAvailabilityFindNextAvailableWindow(void)
             VerifyOrQuit(window.IsUnbounded());
             VerifyWindowProperties(avail, startTime + 333, window);
 
-            SuccessOrQuit(avail.Init(startTime, slotDuration, RadioAvailability::kMaxBitmapLength, kAllOnes));
+            SuccessOrQuit(avail.Init(startTime, slotDuration, maxBitLen, kAllOnes));
             SuccessOrQuit(avail.FindNextAvailableWindow(startTime, window));
             VerifyOrQuit(window.GetStartTime() == startTime);
             VerifyOrQuit(window.IsUnbounded());
@@ -566,64 +610,76 @@ void TestRadioAvailabilityCompare(void)
     VerifyOrQuit(availA.Compare(availB) == RadioAvailability::kMatch);
 
     // One unspecified, one specified.
-    SuccessOrQuit(availA.Init(kBaseStartTime, kSlotDuration625Usec, 8, kBitmapA));
+    SuccessOrQuit(availA.Init(kBaseStartTime, RadioAvailability::kSlotDuration625Usec, 8, kBitmapA));
     VerifyOrQuit(availA.Compare(availB) == RadioAvailability::kMismatchUnspecified);
     VerifyOrQuit(availB.Compare(availA) == RadioAvailability::kMismatchUnspecified);
 
     // Different slot durations.
-    SuccessOrQuit(availB.Init(kBaseStartTime, kSlotDuration1250Usec, 8, kBitmapA));
+    SuccessOrQuit(availB.Init(kBaseStartTime, RadioAvailability::kSlotDuration1250Usec, 8, kBitmapA));
     VerifyOrQuit(availA.Compare(availB) == RadioAvailability::kMismatchSlotDuration);
     VerifyOrQuit(availB.Compare(availA) == RadioAvailability::kMismatchSlotDuration);
 
     // Different bit lengths (period), checked before alignment.
-    SuccessOrQuit(availB.Init(kBaseStartTime + 1, kSlotDuration625Usec, 16, kBitmap16));
+    SuccessOrQuit(availB.Init(kBaseStartTime + 1, RadioAvailability::kSlotDuration625Usec, 16, kBitmap16));
     VerifyOrQuit(availA.Compare(availB) == RadioAvailability::kMismatchPeriod);
     VerifyOrQuit(availB.Compare(availA) == RadioAvailability::kMismatchPeriod);
 
     // Unaligned start times.
-    SuccessOrQuit(availB.Init(kBaseStartTime + 1, kSlotDuration625Usec, 8, kBitmapA));
+    SuccessOrQuit(availB.Init(kBaseStartTime + 1, RadioAvailability::kSlotDuration625Usec, 8, kBitmapA));
     VerifyOrQuit(availA.Compare(availB) == RadioAvailability::kMismatchAlignment);
     VerifyOrQuit(availB.Compare(availA) == RadioAvailability::kMismatchAlignment);
 
-    SuccessOrQuit(availB.Init(kBaseStartTime - 624, kSlotDuration625Usec, 8, kBitmapA));
+    SuccessOrQuit(availB.Init(kBaseStartTime - 624, RadioAvailability::kSlotDuration625Usec, 8, kBitmapA));
     VerifyOrQuit(availA.Compare(availB) == RadioAvailability::kMismatchAlignment);
     VerifyOrQuit(availB.Compare(availA) == RadioAvailability::kMismatchAlignment);
 
     // Exact match.
-    SuccessOrQuit(availB.Init(kBaseStartTime, kSlotDuration625Usec, 8, kBitmapA));
+    SuccessOrQuit(availB.Init(kBaseStartTime, RadioAvailability::kSlotDuration625Usec, 8, kBitmapA));
     VerifyOrQuit(availA.Compare(availB) == RadioAvailability::kMatch);
 
     // Aligned start times, shifted by 3 slots (and 3 + 8 = 11 slots) forward and backward.
-    SuccessOrQuit(availB.Init(kBaseStartTime + 3 * 625, kSlotDuration625Usec, 8, kBitmapAShift3));
+    SuccessOrQuit(availB.Init(kBaseStartTime + 3 * 625, RadioAvailability::kSlotDuration625Usec, 8, kBitmapAShift3));
     VerifyOrQuit(availA.Compare(availB) == RadioAvailability::kMatch);
     VerifyOrQuit(availB.Compare(availA) == RadioAvailability::kMatch);
 
-    SuccessOrQuit(availB.Init(kBaseStartTime + 11 * 625, kSlotDuration625Usec, 8, kBitmapAShift3));
+    SuccessOrQuit(availB.Init(kBaseStartTime + 11 * 625, RadioAvailability::kSlotDuration625Usec, 8, kBitmapAShift3));
     VerifyOrQuit(availA.Compare(availB) == RadioAvailability::kMatch);
     VerifyOrQuit(availB.Compare(availA) == RadioAvailability::kMatch);
 
-    SuccessOrQuit(availB.Init(kBaseStartTime - 5 * 625, kSlotDuration625Usec, 8, kBitmapAShift3));
+    SuccessOrQuit(availB.Init(kBaseStartTime - 5 * 625, RadioAvailability::kSlotDuration625Usec, 8, kBitmapAShift3));
     VerifyOrQuit(availA.Compare(availB) == RadioAvailability::kMatch);
     VerifyOrQuit(availB.Compare(availA) == RadioAvailability::kMatch);
 
     // Aligned by full period (8 slots) backward.
-    SuccessOrQuit(availB.Init(kBaseStartTime - 8 * 625, kSlotDuration625Usec, 8, kBitmapA));
+    SuccessOrQuit(availB.Init(kBaseStartTime - 8 * 625, RadioAvailability::kSlotDuration625Usec, 8, kBitmapA));
     VerifyOrQuit(availA.Compare(availB) == RadioAvailability::kMatch);
     VerifyOrQuit(availB.Compare(availA) == RadioAvailability::kMatch);
 
     // Aligned start times, non-matching pattern.
-    SuccessOrQuit(availB.Init(kBaseStartTime + 3 * 625, kSlotDuration625Usec, 8, kBitmapB));
+    SuccessOrQuit(availB.Init(kBaseStartTime + 3 * 625, RadioAvailability::kSlotDuration625Usec, 8, kBitmapB));
     VerifyOrQuit(availA.Compare(availB) == RadioAvailability::kMismatchPattern);
     VerifyOrQuit(availB.Compare(availA) == RadioAvailability::kMismatchPattern);
+
+    // 1250 us slot duration: 625 us shift is misaligned for 1250 us RAM, while 3 * 1250 us matches shifted pattern.
+    SuccessOrQuit(availA.Init(kBaseStartTime, RadioAvailability::kSlotDuration1250Usec, 8, kBitmapA));
+    SuccessOrQuit(availB.Init(kBaseStartTime + 625, RadioAvailability::kSlotDuration1250Usec, 8, kBitmapA));
+    VerifyOrQuit(availA.Compare(availB) == RadioAvailability::kMismatchAlignment);
+    VerifyOrQuit(availB.Compare(availA) == RadioAvailability::kMismatchAlignment);
+
+    SuccessOrQuit(availB.Init(kBaseStartTime + 3 * 1250, RadioAvailability::kSlotDuration1250Usec, 8, kBitmapAShift3));
+    VerifyOrQuit(availA.Compare(availB) == RadioAvailability::kMatch);
+    VerifyOrQuit(availB.Compare(availA) == RadioAvailability::kMatch);
 
     printf("TestRadioAvailabilityCompare() passed\n");
 }
 
 void TestRadioAvailabilityRebaseStartTime(void)
 {
-    static const uint8_t      kBitLengths[]  = {1, 5, 8, 13, 16, RadioAvailability::kMaxBitmapLength};
-    static const SlotDuration kSlotDurs[]    = {kSlotDuration625Usec, kSlotDuration1250Usec};
-    static const uint64_t     kBaseStartTime = 500000;
+    static const RadioAvailability::SlotDuration kSlotDurs[] = {
+        RadioAvailability::kSlotDuration625Usec,
+        RadioAvailability::kSlotDuration1250Usec,
+    };
+    static const uint64_t kBaseStartTime = 500000;
 
     uint8_t bitmap[RadioAvailability::kMaxBitmapSize];
 
@@ -642,11 +698,13 @@ void TestRadioAvailabilityRebaseStartTime(void)
         VerifyOrQuit(!avail.IsSpecified());
     }
 
-    for (SlotDuration slotDuration : kSlotDurs)
+    for (RadioAvailability::SlotDuration slotDuration : kSlotDurs)
     {
-        uint64_t slotDur = SlotDurationToUsec(slotDuration);
+        uint64_t      slotDur      = RadioAvailability::SlotDurationToUsec(slotDuration);
+        uint8_t       maxBitLen    = static_cast<uint8_t>(RadioAvailability::kMaxDuration / slotDur);
+        const uint8_t bitLengths[] = {1, 5, 8, 13, 16, maxBitLen};
 
-        for (uint8_t bitLength : kBitLengths)
+        for (uint8_t bitLength : bitLengths)
         {
             const uint64_t queryTimes[] = {
                 0,
@@ -685,95 +743,109 @@ void TestRadioAvailabilityRebaseStartTime(void)
 
 void TestSlotGridSyncToSlotBoundary(void)
 {
-    static const SlotDuration kSlotDurs[]    = {kSlotDuration625Usec, kSlotDuration1250Usec};
-    static const uint8_t      kBitmap[]      = {0xa5};
-    static const uint64_t     kBaseStartTime = 500000;
-    static const uint32_t     kMaxDrift      = 100;
-    static const int64_t      kSlotShifts[]  = {-20, -1, 0, 1, 20, 1000};
-    static const uint32_t     kDrifts[]      = {0, 1, 50, kMaxDrift};
+    static const uint8_t  kBitmap[]      = {0xa5};
+    static const uint64_t kSlotDur       = SlotGrid::kSlotDuration;
+    static const uint64_t kBaseStartTime = 500000;
+    static const uint32_t kMaxDrift      = 100;
+    static const int64_t  kSlotShifts[]  = {-20, -1, 0, 1, 20, 1000};
+    static const uint32_t kDrifts[]      = {0, 1, 50, kMaxDrift};
 
-    for (SlotDuration slotDuration : kSlotDurs)
+    // Exact boundaries, positive drift, and negative drift across `RadioAvailability` (625 and 1250 us) and
+    // `ListenSchedule`.
+    for (int64_t slotShift : kSlotShifts)
     {
-        uint64_t slotDur = SlotDurationToUsec(slotDuration);
+        Radio::Time64 targetBoundary = static_cast<Radio::Time64>(static_cast<int64_t>(kBaseStartTime) +
+                                                                  slotShift * static_cast<int64_t>(kSlotDur));
 
-        // Exact boundaries, positive drift, and negative drift across `RadioAvailability` and `ListenSchedule`.
-        for (int64_t slotShift : kSlotShifts)
+        for (uint32_t drift : kDrifts)
         {
-            Radio::Time64 targetBoundary = static_cast<Radio::Time64>(static_cast<int64_t>(kBaseStartTime) +
-                                                                      slotShift * static_cast<int64_t>(slotDur));
+            RadioAvailability ram625;
+            RadioAvailability ram1250;
+            ListenSchedule    slw;
 
-            for (uint32_t drift : kDrifts)
-            {
-                RadioAvailability ram;
-                ListenSchedule    slw;
+            // Positive drift (`targetBoundary + drift`).
+            SuccessOrQuit(ram625.Init(kBaseStartTime, RadioAvailability::kSlotDuration625Usec, 8, kBitmap));
+            SuccessOrQuit(ram1250.Init(kBaseStartTime, RadioAvailability::kSlotDuration1250Usec, 8, kBitmap));
+            SuccessOrQuit(slw.Init(kBaseStartTime, 16, 3, 2, 1));
 
-                // Positive drift (`targetBoundary + drift`).
-                SuccessOrQuit(ram.Init(kBaseStartTime, slotDuration, 8, kBitmap));
-                SuccessOrQuit(slw.Init(kBaseStartTime, slotDuration, 16, 3, 2, 1));
+            SuccessOrQuit(ram625.SyncToSlotBoundary(targetBoundary + drift, (drift == 0) ? 0 : kMaxDrift));
+            VerifyOrQuit(ram625.GetStartTime() == kBaseStartTime + drift);
+            VerifyOrQuit(ram625.GetSlotDuration() == RadioAvailability::kSlotDuration625Usec);
+            VerifyOrQuit(ram625.GetBitLength() == 8);
+            VerifyOrQuit(ram625.GetBitmap()[0] == kBitmap[0]);
+            SuccessOrQuit(ram625.SyncToSlotBoundary(targetBoundary + drift, 0));
 
-                SuccessOrQuit(ram.SyncToSlotBoundary(targetBoundary + drift, (drift == 0) ? 0 : kMaxDrift));
-                VerifyOrQuit(ram.GetStartTime() == kBaseStartTime + drift);
-                VerifyOrQuit(ram.GetSlotDuration() == slotDuration);
-                VerifyOrQuit(ram.GetBitLength() == 8);
-                VerifyOrQuit(ram.GetBitmap()[0] == kBitmap[0]);
-                SuccessOrQuit(ram.SyncToSlotBoundary(targetBoundary + drift, 0));
+            SuccessOrQuit(ram1250.SyncToSlotBoundary(targetBoundary + drift, (drift == 0) ? 0 : kMaxDrift));
+            VerifyOrQuit(ram1250.GetStartTime() == kBaseStartTime + drift);
+            VerifyOrQuit(ram1250.GetSlotDuration() == RadioAvailability::kSlotDuration1250Usec);
+            VerifyOrQuit(ram1250.GetBitLength() == 8);
+            VerifyOrQuit(ram1250.GetBitmap()[0] == kBitmap[0]);
+            SuccessOrQuit(ram1250.SyncToSlotBoundary(targetBoundary + drift, 0));
 
-                SuccessOrQuit(slw.SyncToSlotBoundary(targetBoundary + drift, (drift == 0) ? 0 : kMaxDrift));
-                VerifyOrQuit(slw.GetStartTime() == kBaseStartTime + drift);
-                VerifyOrQuit(slw.GetPeriod() == 16);
-                VerifyOrQuit(slw.GetPhase() == 3);
-                SuccessOrQuit(slw.SyncToSlotBoundary(targetBoundary + drift, 0));
+            SuccessOrQuit(slw.SyncToSlotBoundary(targetBoundary + drift, (drift == 0) ? 0 : kMaxDrift));
+            VerifyOrQuit(slw.GetStartTime() == kBaseStartTime + drift);
+            VerifyOrQuit(slw.GetPeriod() == 16);
+            VerifyOrQuit(slw.GetPhase() == 3);
+            SuccessOrQuit(slw.SyncToSlotBoundary(targetBoundary + drift, 0));
 
-                // Negative drift (`targetBoundary - drift`).
-                SuccessOrQuit(ram.Init(kBaseStartTime, slotDuration, 8, kBitmap));
-                SuccessOrQuit(slw.Init(kBaseStartTime, slotDuration, 16, 3, 2, 1));
+            // Negative drift (`targetBoundary - drift`).
+            SuccessOrQuit(ram625.Init(kBaseStartTime, RadioAvailability::kSlotDuration625Usec, 8, kBitmap));
+            SuccessOrQuit(ram1250.Init(kBaseStartTime, RadioAvailability::kSlotDuration1250Usec, 8, kBitmap));
+            SuccessOrQuit(slw.Init(kBaseStartTime, 16, 3, 2, 1));
 
-                SuccessOrQuit(ram.SyncToSlotBoundary(targetBoundary - drift, (drift == 0) ? 0 : kMaxDrift));
-                VerifyOrQuit(ram.GetStartTime() == kBaseStartTime - drift);
-                SuccessOrQuit(ram.SyncToSlotBoundary(targetBoundary - drift, 0));
+            SuccessOrQuit(ram625.SyncToSlotBoundary(targetBoundary - drift, (drift == 0) ? 0 : kMaxDrift));
+            VerifyOrQuit(ram625.GetStartTime() == kBaseStartTime - drift);
+            SuccessOrQuit(ram625.SyncToSlotBoundary(targetBoundary - drift, 0));
 
-                SuccessOrQuit(slw.SyncToSlotBoundary(targetBoundary - drift, (drift == 0) ? 0 : kMaxDrift));
-                VerifyOrQuit(slw.GetStartTime() == kBaseStartTime - drift);
-                SuccessOrQuit(slw.SyncToSlotBoundary(targetBoundary - drift, 0));
-            }
+            SuccessOrQuit(ram1250.SyncToSlotBoundary(targetBoundary - drift, (drift == 0) ? 0 : kMaxDrift));
+            VerifyOrQuit(ram1250.GetStartTime() == kBaseStartTime - drift);
+            SuccessOrQuit(ram1250.SyncToSlotBoundary(targetBoundary - drift, 0));
 
-            // Drift exceeding `kMaxDrift` must fail and leave `mStartTime` unchanged.
-            {
-                RadioAvailability ram;
+            SuccessOrQuit(slw.SyncToSlotBoundary(targetBoundary - drift, (drift == 0) ? 0 : kMaxDrift));
+            VerifyOrQuit(slw.GetStartTime() == kBaseStartTime - drift);
+            SuccessOrQuit(slw.SyncToSlotBoundary(targetBoundary - drift, 0));
+        }
 
-                SuccessOrQuit(ram.Init(kBaseStartTime, slotDuration, 8, kBitmap));
-                VerifyOrQuit(ram.SyncToSlotBoundary(targetBoundary + kMaxDrift + 1, kMaxDrift) == kErrorInvalidArgs);
-                VerifyOrQuit(ram.GetStartTime() == kBaseStartTime);
+        // Drift exceeding `kMaxDrift` must fail and leave `mStartTime` unchanged.
+        {
+            RadioAvailability ram;
 
-                VerifyOrQuit(ram.SyncToSlotBoundary(targetBoundary - kMaxDrift - 1, kMaxDrift) == kErrorInvalidArgs);
-                VerifyOrQuit(ram.GetStartTime() == kBaseStartTime);
+            SuccessOrQuit(ram.Init(kBaseStartTime, RadioAvailability::kSlotDuration625Usec, 8, kBitmap));
+            VerifyOrQuit(ram.SyncToSlotBoundary(targetBoundary + kMaxDrift + 1, kMaxDrift) == kErrorInvalidArgs);
+            VerifyOrQuit(ram.GetStartTime() == kBaseStartTime);
 
-                VerifyOrQuit(ram.SyncToSlotBoundary(targetBoundary + slotDur / 2, kMaxDrift) == kErrorInvalidArgs);
-                VerifyOrQuit(ram.GetStartTime() == kBaseStartTime);
-            }
+            VerifyOrQuit(ram.SyncToSlotBoundary(targetBoundary - kMaxDrift - 1, kMaxDrift) == kErrorInvalidArgs);
+            VerifyOrQuit(ram.GetStartTime() == kBaseStartTime);
+
+            VerifyOrQuit(ram.SyncToSlotBoundary(targetBoundary + kSlotDur / 2, kMaxDrift) == kErrorInvalidArgs);
+            VerifyOrQuit(ram.GetStartTime() == kBaseStartTime);
         }
     }
 
-    // Midpoint tie-breaking for 1250 us slot (ties go to lower boundary, so positive shift by +625).
+    // Half-slot boundary check for 625 us slot (`312` snaps forward `+312`, `313` snaps backward `-312`).
     {
         RadioAvailability ram;
 
-        SuccessOrQuit(ram.Init(kBaseStartTime, kSlotDuration1250Usec, 8, kBitmap));
-        SuccessOrQuit(ram.SyncToSlotBoundary(kBaseStartTime + 625, 625));
-        VerifyOrQuit(ram.GetStartTime() == kBaseStartTime + 625);
+        SuccessOrQuit(ram.Init(kBaseStartTime, RadioAvailability::kSlotDuration625Usec, 8, kBitmap));
+        SuccessOrQuit(ram.SyncToSlotBoundary(kBaseStartTime + 312, 312));
+        VerifyOrQuit(ram.GetStartTime() == kBaseStartTime + 312);
+
+        SuccessOrQuit(ram.Init(kBaseStartTime, RadioAvailability::kSlotDuration625Usec, 8, kBitmap));
+        SuccessOrQuit(ram.SyncToSlotBoundary(kBaseStartTime + 313, 312));
+        VerifyOrQuit(ram.GetStartTime() == kBaseStartTime - 312);
     }
 
     // Near-zero underflow protection when shifting `mStartTime` backward.
     {
         RadioAvailability ram;
 
-        SuccessOrQuit(ram.Init(20, kSlotDuration625Usec, 8, kBitmap));
+        SuccessOrQuit(ram.Init(20, RadioAvailability::kSlotDuration625Usec, 8, kBitmap));
         VerifyOrQuit(ram.SyncToSlotBoundary(20 + 625 - 50, 100) == kErrorInvalidArgs);
         VerifyOrQuit(ram.GetStartTime() == 20);
 
         // `aSlotBoundary = 100` with `mStartTime = 500` has `distToPrev = 225 < distToNext = 400`,
         // so it shifts `mStartTime` forward to `725` (`725 - 625 == 100`).
-        SuccessOrQuit(ram.Init(500, kSlotDuration625Usec, 8, kBitmap));
+        SuccessOrQuit(ram.Init(500, RadioAvailability::kSlotDuration625Usec, 8, kBitmap));
         VerifyOrQuit(ram.SyncToSlotBoundary(100, 224) == kErrorInvalidArgs);
         VerifyOrQuit(ram.GetStartTime() == 500);
         SuccessOrQuit(ram.SyncToSlotBoundary(100, 225));
@@ -787,13 +859,13 @@ void TestSlotGridSyncToSlotBoundary(void)
 
         RadioAvailability ram;
 
-        SuccessOrQuit(ram.Init(kMaxTime - 10, kSlotDuration625Usec, 8, kBitmap));
+        SuccessOrQuit(ram.Init(kMaxTime - 10, RadioAvailability::kSlotDuration625Usec, 8, kBitmap));
         VerifyOrQuit(ram.SyncToSlotBoundary(kMaxTime - 10 - 625 + 50, 100) == kErrorInvalidArgs);
         VerifyOrQuit(ram.GetStartTime() == kMaxTime - 10);
 
         // `aSlotBoundary = kMaxTime - 100` with `mStartTime = kMaxTime - 500` has `distToNext = 225 < distToPrev =
         // 400`, so it shifts `mStartTime` backward to `kMaxTime - 725` (`(kMaxTime - 725) + 625 == kMaxTime - 100`).
-        SuccessOrQuit(ram.Init(kMaxTime - 500, kSlotDuration625Usec, 8, kBitmap));
+        SuccessOrQuit(ram.Init(kMaxTime - 500, RadioAvailability::kSlotDuration625Usec, 8, kBitmap));
         VerifyOrQuit(ram.SyncToSlotBoundary(kMaxTime - 100, 224) == kErrorInvalidArgs);
         VerifyOrQuit(ram.GetStartTime() == kMaxTime - 500);
         SuccessOrQuit(ram.SyncToSlotBoundary(kMaxTime - 100, 225));
@@ -806,85 +878,66 @@ void TestSlotGridSyncToSlotBoundary(void)
 
 void TestSlotGridIsAlignedWith(void)
 {
-    static const SlotDuration kSlotDurs[]    = {kSlotDuration625Usec, kSlotDuration1250Usec};
-    static const uint8_t      kBitmapA[]     = {0xaa};
-    static const uint8_t      kBitmapB[]     = {0x0f, 0xf0};
-    static const uint64_t     kBaseStartTime = 500000;
-    static const uint64_t     kFwdShifts[]   = {1, 5, 1000};
-    static const uint64_t     kBwdShifts[]   = {1, 5, 100};
+    static const uint8_t  kBitmapA[]     = {0xaa};
+    static const uint8_t  kBitmapB[]     = {0x0f, 0xf0};
+    static const uint64_t kSlotDur       = SlotGrid::kSlotDuration;
+    static const uint64_t kBaseStartTime = 500000;
+    static const uint64_t kFwdShifts[]   = {1, 5, 1000};
+    static const uint64_t kBwdShifts[]   = {1, 5, 100};
+    static const uint64_t kBadOffsets[]  = {1, kSlotDur / 2, kSlotDur - 1, 3 * kSlotDur + 1, 5 * kSlotDur - 1};
 
-    for (SlotDuration slotDuration : kSlotDurs)
+    RadioAvailability ramA;
+    RadioAvailability ramB;
+    ListenSchedule    slw;
+
+    SuccessOrQuit(ramA.Init(kBaseStartTime, RadioAvailability::kSlotDuration625Usec, 8, kBitmapA));
+
+    // Same start time (including across different subclasses, RAM slot durations, and bitmaps/periods).
+    SuccessOrQuit(ramB.Init(kBaseStartTime, RadioAvailability::kSlotDuration1250Usec, 16, kBitmapB));
+    SuccessOrQuit(slw.Init(kBaseStartTime, 20, 3, 2, 1));
+    VerifyOrQuit(ramA.IsSlotGridAlignedWith(ramA));
+    VerifyOrQuit(ramA.IsSlotGridAlignedWith(ramB));
+    VerifyOrQuit(ramB.IsSlotGridAlignedWith(ramA));
+    VerifyOrQuit(ramA.IsSlotGridAlignedWith(slw));
+    VerifyOrQuit(slw.IsSlotGridAlignedWith(ramA));
+
+    // Aligned forward shifts.
+    for (uint64_t shift : kFwdShifts)
     {
-        uint64_t          slotDur      = SlotDurationToUsec(slotDuration);
-        const uint64_t    badOffsets[] = {1, slotDur / 2, slotDur - 1, 3 * slotDur + 1, 5 * slotDur - 1};
-        RadioAvailability ramA;
-        RadioAvailability ramB;
-        ListenSchedule    slw;
-
-        SuccessOrQuit(ramA.Init(kBaseStartTime, slotDuration, 8, kBitmapA));
-
-        // Same start time and slot duration (including across different subclasses and different bitmaps/periods).
-        SuccessOrQuit(ramB.Init(kBaseStartTime, slotDuration, 16, kBitmapB));
-        SuccessOrQuit(slw.Init(kBaseStartTime, slotDuration, 20, 3, 2, 1));
-        VerifyOrQuit(ramA.IsSlotGridAlignedWith(ramA));
-        VerifyOrQuit(ramA.IsSlotGridAlignedWith(ramB));
-        VerifyOrQuit(ramB.IsSlotGridAlignedWith(ramA));
+        SuccessOrQuit(slw.Init(kBaseStartTime + shift * kSlotDur, 10, 0, 1, 0));
         VerifyOrQuit(ramA.IsSlotGridAlignedWith(slw));
         VerifyOrQuit(slw.IsSlotGridAlignedWith(ramA));
-
-        // Aligned forward shifts.
-        for (uint64_t shift : kFwdShifts)
-        {
-            SuccessOrQuit(slw.Init(kBaseStartTime + shift * slotDur, slotDuration, 10, 0, 1, 0));
-            VerifyOrQuit(ramA.IsSlotGridAlignedWith(slw));
-            VerifyOrQuit(slw.IsSlotGridAlignedWith(ramA));
-        }
-
-        // Aligned backward shifts.
-        for (uint64_t shift : kBwdShifts)
-        {
-            SuccessOrQuit(slw.Init(kBaseStartTime - shift * slotDur, slotDuration, 10, 0, 1, 0));
-            VerifyOrQuit(ramA.IsSlotGridAlignedWith(slw));
-            VerifyOrQuit(slw.IsSlotGridAlignedWith(ramA));
-        }
-
-        // Unaligned forward and backward offsets.
-        for (uint64_t offset : badOffsets)
-        {
-            SuccessOrQuit(slw.Init(kBaseStartTime + offset, slotDuration, 10, 0, 1, 0));
-            VerifyOrQuit(!ramA.IsSlotGridAlignedWith(slw));
-            VerifyOrQuit(!slw.IsSlotGridAlignedWith(ramA));
-
-            SuccessOrQuit(slw.Init(kBaseStartTime - offset, slotDuration, 10, 0, 1, 0));
-            VerifyOrQuit(!ramA.IsSlotGridAlignedWith(slw));
-            VerifyOrQuit(!slw.IsSlotGridAlignedWith(ramA));
-        }
-
-        // Start time at 0 with a large aligned offset.
-        SuccessOrQuit(ramB.Init(0, slotDuration, 8, kBitmapA));
-        SuccessOrQuit(slw.Init(1000000 * slotDur, slotDuration, 10, 0, 1, 0));
-        VerifyOrQuit(ramB.IsSlotGridAlignedWith(slw));
-        VerifyOrQuit(slw.IsSlotGridAlignedWith(ramB));
-
-        SuccessOrQuit(slw.Init(1000000 * slotDur + 1, slotDuration, 10, 0, 1, 0));
-        VerifyOrQuit(!ramB.IsSlotGridAlignedWith(slw));
-        VerifyOrQuit(!slw.IsSlotGridAlignedWith(ramB));
     }
 
-    // Different slot durations must never be considered aligned (even with identical start times or 1250 us shift).
+    // Aligned backward shifts.
+    for (uint64_t shift : kBwdShifts)
     {
-        RadioAvailability ram625;
-        ListenSchedule    slw1250;
-
-        SuccessOrQuit(ram625.Init(kBaseStartTime, kSlotDuration625Usec, 8, kBitmapA));
-        SuccessOrQuit(slw1250.Init(kBaseStartTime, kSlotDuration1250Usec, 10, 0, 1, 0));
-        VerifyOrQuit(!ram625.IsSlotGridAlignedWith(slw1250));
-        VerifyOrQuit(!slw1250.IsSlotGridAlignedWith(ram625));
-
-        SuccessOrQuit(slw1250.Init(kBaseStartTime + 1250, kSlotDuration1250Usec, 10, 0, 1, 0));
-        VerifyOrQuit(!ram625.IsSlotGridAlignedWith(slw1250));
-        VerifyOrQuit(!slw1250.IsSlotGridAlignedWith(ram625));
+        SuccessOrQuit(slw.Init(kBaseStartTime - shift * kSlotDur, 10, 0, 1, 0));
+        VerifyOrQuit(ramA.IsSlotGridAlignedWith(slw));
+        VerifyOrQuit(slw.IsSlotGridAlignedWith(ramA));
     }
+
+    // Unaligned forward and backward offsets.
+    for (uint64_t offset : kBadOffsets)
+    {
+        SuccessOrQuit(slw.Init(kBaseStartTime + offset, 10, 0, 1, 0));
+        VerifyOrQuit(!ramA.IsSlotGridAlignedWith(slw));
+        VerifyOrQuit(!slw.IsSlotGridAlignedWith(ramA));
+
+        SuccessOrQuit(slw.Init(kBaseStartTime - offset, 10, 0, 1, 0));
+        VerifyOrQuit(!ramA.IsSlotGridAlignedWith(slw));
+        VerifyOrQuit(!slw.IsSlotGridAlignedWith(ramA));
+    }
+
+    // Start time at 0 with a large aligned offset.
+    SuccessOrQuit(ramB.Init(0, RadioAvailability::kSlotDuration625Usec, 8, kBitmapA));
+    SuccessOrQuit(slw.Init(1000000 * kSlotDur, 10, 0, 1, 0));
+    VerifyOrQuit(ramB.IsSlotGridAlignedWith(slw));
+    VerifyOrQuit(slw.IsSlotGridAlignedWith(ramB));
+
+    SuccessOrQuit(slw.Init(1000000 * kSlotDur + 1, 10, 0, 1, 0));
+    VerifyOrQuit(!ramB.IsSlotGridAlignedWith(slw));
+    VerifyOrQuit(!slw.IsSlotGridAlignedWith(ramB));
 
     printf("TestSlotGridIsAlignedWith() passed\n");
 }
@@ -935,7 +988,7 @@ void TestLocalRadioAvailability(void)
 
     VerifyOrQuit(localAvail->GetAvailability().IsSpecified());
     VerifyOrQuit(localAvail->GetAvailability().GetStartTime() == 10000);
-    VerifyOrQuit(localAvail->GetAvailability().GetSlotDuration() == kSlotDuration625Usec);
+    VerifyOrQuit(localAvail->GetAvailability().GetSlotDuration() == RadioAvailability::kSlotDuration625Usec);
     VerifyOrQuit(localAvail->GetAvailability().GetBitLength() == 8);
     VerifyOrQuit(localAvail->GetAvailability().GetBitmap()[0] == 0xf0);
     VerifyOrQuit(localAvail->GetPreferredBitmap()[0] == 0xaa);
@@ -955,13 +1008,23 @@ void TestLocalRadioAvailability(void)
     VerifyOrQuit(localAvail->GetAvailability().GetBitmap()[0] == 0xf0);
     VerifyOrQuit(localAvail->GetPreferredBitmap()[0] == 0xaa);
 
-    // Invalid `mSlotDuration` should keep previous cached values.
+    // Invalid `mSlotDuration` (including out-of-`uint8_t`-range values that would alias on narrowing) should keep
+    // previous cached values.
     sRadioAvailability.mSlotDuration = static_cast<otRadioAvailabilitySlotDuration>(2);
     sRadioAvailability.mNumSlots     = 8;
     otPlatRadioAvailabilityUpdated(instance);
 
     VerifyOrQuit(localAvail->GetAvailability().IsSpecified());
-    VerifyOrQuit(localAvail->GetAvailability().GetSlotDuration() == kSlotDuration625Usec);
+    VerifyOrQuit(localAvail->GetAvailability().GetSlotDuration() == RadioAvailability::kSlotDuration625Usec);
+    VerifyOrQuit(localAvail->GetAvailability().GetBitLength() == 8);
+    VerifyOrQuit(localAvail->GetAvailability().GetBitmap()[0] == 0xf0);
+    VerifyOrQuit(localAvail->GetPreferredBitmap()[0] == 0xaa);
+
+    sRadioAvailability.mSlotDuration = static_cast<otRadioAvailabilitySlotDuration>(0x101);
+    otPlatRadioAvailabilityUpdated(instance);
+
+    VerifyOrQuit(localAvail->GetAvailability().IsSpecified());
+    VerifyOrQuit(localAvail->GetAvailability().GetSlotDuration() == RadioAvailability::kSlotDuration625Usec);
     VerifyOrQuit(localAvail->GetAvailability().GetBitLength() == 8);
     VerifyOrQuit(localAvail->GetAvailability().GetBitmap()[0] == 0xf0);
     VerifyOrQuit(localAvail->GetPreferredBitmap()[0] == 0xaa);
@@ -972,7 +1035,7 @@ void TestLocalRadioAvailability(void)
     otPlatRadioAvailabilityUpdated(instance);
 
     VerifyOrQuit(localAvail->GetAvailability().IsSpecified());
-    VerifyOrQuit(localAvail->GetAvailability().GetSlotDuration() == kSlotDuration625Usec);
+    VerifyOrQuit(localAvail->GetAvailability().GetSlotDuration() == RadioAvailability::kSlotDuration625Usec);
     VerifyOrQuit(localAvail->GetAvailability().GetBitLength() == 8);
 
     // Exact max duration (`48 * 1250 = 60000 us`) should succeed.
@@ -980,7 +1043,7 @@ void TestLocalRadioAvailability(void)
     otPlatRadioAvailabilityUpdated(instance);
 
     VerifyOrQuit(localAvail->GetAvailability().IsSpecified());
-    VerifyOrQuit(localAvail->GetAvailability().GetSlotDuration() == kSlotDuration1250Usec);
+    VerifyOrQuit(localAvail->GetAvailability().GetSlotDuration() == RadioAvailability::kSlotDuration1250Usec);
     VerifyOrQuit(localAvail->GetAvailability().GetBitLength() == 48);
 
     // `mNumSlots == 0` resets schedule and clears `mPreferredBitmap`.
@@ -1020,10 +1083,16 @@ void TestLocalRadioAvailability(void)
     localAvail = &instance->Get<LocalRadioAvailability>();
     VerifyOrQuit(localAvail->GetAvailability().IsSpecified());
     VerifyOrQuit(localAvail->GetAvailability().GetStartTime() == 20000);
-    VerifyOrQuit(localAvail->GetAvailability().GetSlotDuration() == kSlotDuration1250Usec);
+    VerifyOrQuit(localAvail->GetAvailability().GetSlotDuration() == RadioAvailability::kSlotDuration1250Usec);
     VerifyOrQuit(localAvail->GetAvailability().GetBitLength() == 8);
     VerifyOrQuit(localAvail->GetAvailability().GetBitmap()[0] == 0xf0);
     VerifyOrQuit(localAvail->GetPreferredBitmap()[0] == 0xaa);
+
+    VerifyOrQuit(localAvail->IsPreferredAt(20000));
+    VerifyOrQuit(localAvail->IsPreferredAt(20000 + 625));
+    VerifyOrQuit(!localAvail->IsPreferredAt(20000 + 1250));
+    VerifyOrQuit(localAvail->IsPreferredAt(20000 + 2 * 1250));
+    VerifyOrQuit(!localAvail->IsPreferredAt(20000 + 4 * 1250));
 
     testFreeInstance(instance);
 
@@ -1036,7 +1105,6 @@ void TestListenScheduleInit(void)
 
     VerifyOrQuit(!schedule.IsSpecified());
     VerifyOrQuit(schedule.GetStartTime() == 0);
-    VerifyOrQuit(schedule.GetSlotDuration() == kSlotDuration625Usec);
     VerifyOrQuit(schedule.GetPeriod() == 0);
     VerifyOrQuit(schedule.GetPhase() == 0);
     VerifyOrQuit(schedule.GetMinDuration() == 0);
@@ -1044,14 +1112,12 @@ void TestListenScheduleInit(void)
     VerifyOrQuit(schedule.DetermineListenDuration() == TimeWindow::kMaxDuration);
 
     // Valid initialization.
-    SuccessOrQuit(schedule.Init(100000, kSlotDuration625Usec, 320, 45, 2, 8));
+    SuccessOrQuit(schedule.Init(100000, 320, 45, 2, 8));
     VerifyOrQuit(schedule.IsSpecified());
     VerifyOrQuit(schedule.GetStartTime() == 100000);
-    VerifyOrQuit(schedule.GetSlotDuration() == kSlotDuration625Usec);
-    VerifyOrQuit(schedule.GetSlotDurationInUsec() == 625);
-    VerifyOrQuit(schedule.SlotsToUsec(0) == 0);
-    VerifyOrQuit(schedule.SlotsToUsec(10) == 6250);
-    VerifyOrQuit(schedule.SlotsToUsec(65535) == 65535U * 625U);
+    VerifyOrQuit(SlotGrid::SlotsToUsec(0) == 0);
+    VerifyOrQuit(SlotGrid::SlotsToUsec(10) == 6250);
+    VerifyOrQuit(SlotGrid::SlotsToUsec(65535) == 65535U * 625U);
     VerifyOrQuit(schedule.GetPeriod() == 320);
     VerifyOrQuit(schedule.GetPhase() == 45);
     VerifyOrQuit(schedule.GetMinDuration() == 2);
@@ -1059,76 +1125,65 @@ void TestListenScheduleInit(void)
     VerifyOrQuit(schedule.DetermineListenDuration() == (2 + 8) * 625);
 
     // Phase larger than or equal to period is reduced modulo period; extended duration 0 means unconstrained.
-    SuccessOrQuit(schedule.Init(250000, kSlotDuration625Usec, 100, 245, 1, 0));
+    SuccessOrQuit(schedule.Init(250000, 100, 245, 1, 0));
     VerifyOrQuit(schedule.IsSpecified());
     VerifyOrQuit(schedule.GetPeriod() == 100);
     VerifyOrQuit(schedule.GetPhase() == 45);
     VerifyOrQuit(schedule.DetermineListenDuration() == TimeWindow::kMaxDuration);
 
-    SuccessOrQuit(schedule.Init(250000, kSlotDuration625Usec, 100, 100, 1, 0));
+    SuccessOrQuit(schedule.Init(250000, 100, 100, 1, 0));
     VerifyOrQuit(schedule.IsSpecified());
     VerifyOrQuit(schedule.GetPeriod() == 100);
     VerifyOrQuit(schedule.GetPhase() == 0);
     VerifyOrQuit(schedule.DetermineListenDuration() == TimeWindow::kMaxDuration);
 
     // Minimum (`1`) and maximum (`65535`) non-zero period boundaries.
-    SuccessOrQuit(schedule.Init(1000, kSlotDuration625Usec, 1, 50, 1, 1));
+    SuccessOrQuit(schedule.Init(1000, 1, 50, 1, 1));
     VerifyOrQuit(schedule.IsSpecified());
     VerifyOrQuit(schedule.GetPeriod() == 1);
     VerifyOrQuit(schedule.GetPhase() == 0);
     VerifyOrQuit(schedule.DetermineListenDuration() == 2 * 625);
 
-    SuccessOrQuit(
-        schedule.Init(1000, kSlotDuration1250Usec, NumericLimits<uint16_t>::kMax, NumericLimits<uint16_t>::kMax, 1, 1));
+    SuccessOrQuit(schedule.Init(1000, NumericLimits<uint16_t>::kMax, NumericLimits<uint16_t>::kMax, 1, 1));
     VerifyOrQuit(schedule.IsSpecified());
     VerifyOrQuit(schedule.GetPeriod() == NumericLimits<uint16_t>::kMax);
     VerifyOrQuit(schedule.GetPhase() == 0);
 
-    SuccessOrQuit(schedule.Init(1000, kSlotDuration1250Usec, NumericLimits<uint16_t>::kMax,
-                                NumericLimits<uint16_t>::kMax - 1, 1, 1));
+    SuccessOrQuit(schedule.Init(1000, NumericLimits<uint16_t>::kMax, NumericLimits<uint16_t>::kMax - 1, 1, 1));
     VerifyOrQuit(schedule.IsSpecified());
     VerifyOrQuit(schedule.GetPeriod() == NumericLimits<uint16_t>::kMax);
     VerifyOrQuit(schedule.GetPhase() == NumericLimits<uint16_t>::kMax - 1);
 
     // Boundary valid values.
-    SuccessOrQuit(schedule.Init(200000, kSlotDuration1250Usec, 100, 99, ListenSchedule::kMaxMinDuration,
-                                ListenSchedule::kMaxExtendedDuration));
+    SuccessOrQuit(
+        schedule.Init(200000, 100, 99, ListenSchedule::kMaxMinDuration, ListenSchedule::kMaxExtendedDuration));
     VerifyOrQuit(schedule.IsSpecified());
     VerifyOrQuit(schedule.GetStartTime() == 200000);
-    VerifyOrQuit(schedule.GetSlotDuration() == kSlotDuration1250Usec);
-    VerifyOrQuit(schedule.GetSlotDurationInUsec() == 1250);
-    VerifyOrQuit(schedule.SlotsToUsec(65535) == 65535U * 1250U);
     VerifyOrQuit(schedule.GetPeriod() == 100);
     VerifyOrQuit(schedule.GetPhase() == 99);
     VerifyOrQuit(schedule.GetMinDuration() == ListenSchedule::kMaxMinDuration);
     VerifyOrQuit(schedule.GetExtendedDuration() == ListenSchedule::kMaxExtendedDuration);
     VerifyOrQuit(schedule.DetermineListenDuration() ==
-                 (ListenSchedule::kMaxMinDuration + ListenSchedule::kMaxExtendedDuration) * 1250);
+                 (ListenSchedule::kMaxMinDuration + ListenSchedule::kMaxExtendedDuration) * 625);
 
     // Invalid parameters must return kErrorInvalidArgs and leave `schedule` unchanged.
-    VerifyOrQuit(schedule.Init(300000, kSlotDuration625Usec, 100, 0, 0, 0) == kErrorInvalidArgs);
-    VerifyOrQuit(schedule.Init(300000, kSlotDuration625Usec, 100, 0, 0, 5) == kErrorInvalidArgs);
-    VerifyOrQuit(schedule.Init(300000, kSlotDuration625Usec, 100, 0, ListenSchedule::kMaxMinDuration + 1, 0) ==
-                 kErrorInvalidArgs);
-    VerifyOrQuit(schedule.Init(300000, kSlotDuration625Usec, 100, 0, NumericLimits<uint8_t>::kMax, 0) ==
-                 kErrorInvalidArgs);
-    VerifyOrQuit(schedule.Init(300000, kSlotDuration625Usec, 100, 0, 1, ListenSchedule::kMaxExtendedDuration + 1) ==
-                 kErrorInvalidArgs);
-    VerifyOrQuit(schedule.Init(300000, kSlotDuration625Usec, 100, 0, 1, NumericLimits<uint8_t>::kMax) ==
-                 kErrorInvalidArgs);
+    VerifyOrQuit(schedule.Init(300000, 100, 0, 0, 0) == kErrorInvalidArgs);
+    VerifyOrQuit(schedule.Init(300000, 100, 0, 0, 5) == kErrorInvalidArgs);
+    VerifyOrQuit(schedule.Init(300000, 100, 0, ListenSchedule::kMaxMinDuration + 1, 0) == kErrorInvalidArgs);
+    VerifyOrQuit(schedule.Init(300000, 100, 0, NumericLimits<uint8_t>::kMax, 0) == kErrorInvalidArgs);
+    VerifyOrQuit(schedule.Init(300000, 100, 0, 1, ListenSchedule::kMaxExtendedDuration + 1) == kErrorInvalidArgs);
+    VerifyOrQuit(schedule.Init(300000, 100, 0, 1, NumericLimits<uint8_t>::kMax) == kErrorInvalidArgs);
 
     VerifyOrQuit(schedule.GetStartTime() == 200000);
-    VerifyOrQuit(schedule.GetSlotDuration() == kSlotDuration1250Usec);
     VerifyOrQuit(schedule.GetPeriod() == 100);
     VerifyOrQuit(schedule.GetPhase() == 99);
     VerifyOrQuit(schedule.GetMinDuration() == ListenSchedule::kMaxMinDuration);
     VerifyOrQuit(schedule.GetExtendedDuration() == ListenSchedule::kMaxExtendedDuration);
 
     // Zero period clears the schedule and ignores all other parameters.
-    SuccessOrQuit(schedule.Init(300000, kSlotDuration1250Usec, 0, 500, 0, 200));
+    SuccessOrQuit(schedule.Init(300000, 0, 500, 0, 200));
     VerifyOrQuit(!schedule.IsSpecified());
     VerifyOrQuit(schedule.GetStartTime() == 0);
-    VerifyOrQuit(schedule.GetSlotDuration() == kSlotDuration625Usec);
     VerifyOrQuit(schedule.GetPeriod() == 0);
     VerifyOrQuit(schedule.GetPhase() == 0);
     VerifyOrQuit(schedule.GetMinDuration() == 0);
@@ -1136,12 +1191,11 @@ void TestListenScheduleInit(void)
     VerifyOrQuit(schedule.DetermineListenDuration() == TimeWindow::kMaxDuration);
 
     // Re-initialize and then `Clear()`.
-    SuccessOrQuit(schedule.Init(200000, kSlotDuration1250Usec, 100, 45, 4, 6));
+    SuccessOrQuit(schedule.Init(200000, 100, 45, 4, 6));
     VerifyOrQuit(schedule.IsSpecified());
     schedule.Clear();
     VerifyOrQuit(!schedule.IsSpecified());
     VerifyOrQuit(schedule.GetStartTime() == 0);
-    VerifyOrQuit(schedule.GetSlotDuration() == kSlotDuration625Usec);
     VerifyOrQuit(schedule.GetPeriod() == 0);
     VerifyOrQuit(schedule.GetPhase() == 0);
     VerifyOrQuit(schedule.GetMinDuration() == 0);
@@ -1154,10 +1208,9 @@ void TestListenScheduleInit(void)
 void TestListenScheduleFindNextListenWindow(void)
 {
     static constexpr uint64_t kStartTime = 500000ULL;
+    static constexpr uint64_t kSlotDur   = SlotGrid::kSlotDuration;
     static constexpr uint16_t kPeriod    = 10;
     static constexpr uint16_t kPhase     = 3;
-
-    static const SlotDuration kSlotDurations[] = {kSlotDuration625Usec, kSlotDuration1250Usec};
 
     // Unspecified schedule -> unbounded window starting at query time.
     {
@@ -1177,83 +1230,81 @@ void TestListenScheduleFindNextListenWindow(void)
         VerifyOrQuit(window.IsUnbounded());
     }
 
-    for (SlotDuration slotDuration : kSlotDurations)
     {
-        uint64_t       slotDur = SlotDurationToUsec(slotDuration);
         ListenSchedule bounded;
         ListenSchedule unbounded;
         TimeWindow     window;
 
-        SuccessOrQuit(bounded.Init(kStartTime, slotDuration, kPeriod, kPhase, 2, 4));
-        SuccessOrQuit(unbounded.Init(kStartTime, slotDuration, kPeriod, kPhase, 2, 0));
+        SuccessOrQuit(bounded.Init(kStartTime, kPeriod, kPhase, 2, 4));
+        SuccessOrQuit(unbounded.Init(kStartTime, kPeriod, kPhase, 2, 0));
 
         // 1. Query on exact phase slot boundary (cycle 0, cycle +2, cycle -1).
-        bounded.FindNextListenWindow(kStartTime + kPhase * slotDur, window);
-        VerifyOrQuit(window.GetStartTime() == kStartTime + kPhase * slotDur);
-        VerifyOrQuit(window.GetDuration() == 6 * slotDur);
+        bounded.FindNextListenWindow(kStartTime + kPhase * kSlotDur, window);
+        VerifyOrQuit(window.GetStartTime() == kStartTime + kPhase * kSlotDur);
+        VerifyOrQuit(window.GetDuration() == 6 * kSlotDur);
         VerifyOrQuit(!window.IsUnbounded());
 
-        unbounded.FindNextListenWindow(kStartTime + kPhase * slotDur, window);
-        VerifyOrQuit(window.GetStartTime() == kStartTime + kPhase * slotDur);
+        unbounded.FindNextListenWindow(kStartTime + kPhase * kSlotDur, window);
+        VerifyOrQuit(window.GetStartTime() == kStartTime + kPhase * kSlotDur);
         VerifyOrQuit(window.IsUnbounded());
 
-        bounded.FindNextListenWindow(kStartTime + (2 * kPeriod + kPhase) * slotDur, window);
-        VerifyOrQuit(window.GetStartTime() == kStartTime + (2 * kPeriod + kPhase) * slotDur);
-        VerifyOrQuit(window.GetDuration() == 6 * slotDur);
+        bounded.FindNextListenWindow(kStartTime + (2 * kPeriod + kPhase) * kSlotDur, window);
+        VerifyOrQuit(window.GetStartTime() == kStartTime + (2 * kPeriod + kPhase) * kSlotDur);
+        VerifyOrQuit(window.GetDuration() == 6 * kSlotDur);
 
-        bounded.FindNextListenWindow(kStartTime - (kPeriod - kPhase) * slotDur, window);
-        VerifyOrQuit(window.GetStartTime() == kStartTime - (kPeriod - kPhase) * slotDur);
-        VerifyOrQuit(window.GetDuration() == 6 * slotDur);
+        bounded.FindNextListenWindow(kStartTime - (kPeriod - kPhase) * kSlotDur, window);
+        VerifyOrQuit(window.GetStartTime() == kStartTime - (kPeriod - kPhase) * kSlotDur);
+        VerifyOrQuit(window.GetDuration() == 6 * kSlotDur);
 
         // 2. Query mid-slot inside the phase slot -> advances to next cycle's phase slot.
-        bounded.FindNextListenWindow(kStartTime + kPhase * slotDur + 1, window);
-        VerifyOrQuit(window.GetStartTime() == kStartTime + (kPeriod + kPhase) * slotDur);
-        VerifyOrQuit(window.GetDuration() == 6 * slotDur);
+        bounded.FindNextListenWindow(kStartTime + kPhase * kSlotDur + 1, window);
+        VerifyOrQuit(window.GetStartTime() == kStartTime + (kPeriod + kPhase) * kSlotDur);
+        VerifyOrQuit(window.GetDuration() == 6 * kSlotDur);
 
-        bounded.FindNextListenWindow(kStartTime + (kPhase + 1) * slotDur - 1, window);
-        VerifyOrQuit(window.GetStartTime() == kStartTime + (kPeriod + kPhase) * slotDur);
+        bounded.FindNextListenWindow(kStartTime + (kPhase + 1) * kSlotDur - 1, window);
+        VerifyOrQuit(window.GetStartTime() == kStartTime + (kPeriod + kPhase) * kSlotDur);
 
         // 3. Query before phase within cycle (on boundary and mid-slot).
         bounded.FindNextListenWindow(kStartTime, window);
-        VerifyOrQuit(window.GetStartTime() == kStartTime + kPhase * slotDur);
+        VerifyOrQuit(window.GetStartTime() == kStartTime + kPhase * kSlotDur);
 
-        bounded.FindNextListenWindow(kStartTime + (kPhase - 1) * slotDur + 100, window);
-        VerifyOrQuit(window.GetStartTime() == kStartTime + kPhase * slotDur);
+        bounded.FindNextListenWindow(kStartTime + (kPhase - 1) * kSlotDur + 100, window);
+        VerifyOrQuit(window.GetStartTime() == kStartTime + kPhase * kSlotDur);
 
         // 4. Query after phase within cycle (on boundary and mid-slot) -> wraps to next cycle.
-        bounded.FindNextListenWindow(kStartTime + (kPhase + 1) * slotDur, window);
-        VerifyOrQuit(window.GetStartTime() == kStartTime + (kPeriod + kPhase) * slotDur);
+        bounded.FindNextListenWindow(kStartTime + (kPhase + 1) * kSlotDur, window);
+        VerifyOrQuit(window.GetStartTime() == kStartTime + (kPeriod + kPhase) * kSlotDur);
 
-        bounded.FindNextListenWindow(kStartTime + (kPeriod - 1) * slotDur + 50, window);
-        VerifyOrQuit(window.GetStartTime() == kStartTime + (kPeriod + kPhase) * slotDur);
+        bounded.FindNextListenWindow(kStartTime + (kPeriod - 1) * kSlotDur + 50, window);
+        VerifyOrQuit(window.GetStartTime() == kStartTime + (kPeriod + kPhase) * kSlotDur);
 
         // 5. Query before `kStartTime` (aligned, mid-slot, at 0, and with non-slot-aligned start time).
         bounded.FindNextListenWindow(kStartTime - 1, window);
-        VerifyOrQuit(window.GetStartTime() == kStartTime + kPhase * slotDur);
+        VerifyOrQuit(window.GetStartTime() == kStartTime + kPhase * kSlotDur);
 
-        bounded.FindNextListenWindow(kStartTime - (kPeriod - kPhase + 1) * slotDur + 100, window);
-        VerifyOrQuit(window.GetStartTime() == kStartTime - (kPeriod - kPhase) * slotDur);
+        bounded.FindNextListenWindow(kStartTime - (kPeriod - kPhase + 1) * kSlotDur + 100, window);
+        VerifyOrQuit(window.GetStartTime() == kStartTime - (kPeriod - kPhase) * kSlotDur);
 
-        bounded.FindNextListenWindow(kStartTime - (kPeriod - kPhase) * slotDur + 1, window);
-        VerifyOrQuit(window.GetStartTime() == kStartTime + kPhase * slotDur);
+        bounded.FindNextListenWindow(kStartTime - (kPeriod - kPhase) * kSlotDur + 1, window);
+        VerifyOrQuit(window.GetStartTime() == kStartTime + kPhase * kSlotDur);
 
-        bounded.FindNextListenWindow(kStartTime - (kPeriod - kPhase - 1) * slotDur + 100, window);
-        VerifyOrQuit(window.GetStartTime() == kStartTime + kPhase * slotDur);
+        bounded.FindNextListenWindow(kStartTime - (kPeriod - kPhase - 1) * kSlotDur + 100, window);
+        VerifyOrQuit(window.GetStartTime() == kStartTime + kPhase * kSlotDur);
 
         bounded.FindNextListenWindow(0, window);
-        VerifyOrQuit(window.GetStartTime() < kPeriod * slotDur);
-        VerifyOrQuit(((kStartTime - window.GetStartTime()) % (kPeriod * slotDur)) == (kPeriod - kPhase) * slotDur);
-        VerifyOrQuit(window.GetDuration() == 6 * slotDur);
+        VerifyOrQuit(window.GetStartTime() < kPeriod * kSlotDur);
+        VerifyOrQuit(((kStartTime - window.GetStartTime()) % (kPeriod * kSlotDur)) == (kPeriod - kPhase) * kSlotDur);
+        VerifyOrQuit(window.GetDuration() == 6 * kSlotDur);
 
         {
             static constexpr uint64_t kUnalignedStartTime = 500123ULL;
 
             ListenSchedule unaligned;
 
-            SuccessOrQuit(unaligned.Init(kUnalignedStartTime, slotDuration, kPeriod, kPhase, 2, 4));
+            SuccessOrQuit(unaligned.Init(kUnalignedStartTime, kPeriod, kPhase, 2, 4));
             unaligned.FindNextListenWindow(0, window);
-            VerifyOrQuit(window.GetStartTime() == 123 + kPhase * slotDur);
-            VerifyOrQuit(window.GetDuration() == 6 * slotDur);
+            VerifyOrQuit(window.GetStartTime() == 123 + kPhase * kSlotDur);
+            VerifyOrQuit(window.GetDuration() == 6 * kSlotDur);
         }
 
         // 6. Phase 0 and last-slot (`kPeriod - 1`) edge cases.
@@ -1261,54 +1312,54 @@ void TestListenScheduleFindNextListenWindow(void)
             ListenSchedule phaseZero;
             ListenSchedule phaseLast;
 
-            SuccessOrQuit(phaseZero.Init(kStartTime, slotDuration, kPeriod, 0, 1, 1));
+            SuccessOrQuit(phaseZero.Init(kStartTime, kPeriod, 0, 1, 1));
 
             phaseZero.FindNextListenWindow(kStartTime, window);
             VerifyOrQuit(window.GetStartTime() == kStartTime);
-            VerifyOrQuit(window.GetDuration() == 2 * slotDur);
+            VerifyOrQuit(window.GetDuration() == 2 * kSlotDur);
 
             phaseZero.FindNextListenWindow(kStartTime + 1, window);
-            VerifyOrQuit(window.GetStartTime() == kStartTime + kPeriod * slotDur);
+            VerifyOrQuit(window.GetStartTime() == kStartTime + kPeriod * kSlotDur);
 
             phaseZero.FindNextListenWindow(kStartTime - 1, window);
             VerifyOrQuit(window.GetStartTime() == kStartTime);
 
-            SuccessOrQuit(phaseLast.Init(kStartTime, slotDuration, kPeriod, kPeriod - 1, 1, 1));
+            SuccessOrQuit(phaseLast.Init(kStartTime, kPeriod, kPeriod - 1, 1, 1));
 
-            phaseLast.FindNextListenWindow(kStartTime + (kPeriod - 1) * slotDur, window);
-            VerifyOrQuit(window.GetStartTime() == kStartTime + (kPeriod - 1) * slotDur);
-            VerifyOrQuit(window.GetDuration() == 2 * slotDur);
+            phaseLast.FindNextListenWindow(kStartTime + (kPeriod - 1) * kSlotDur, window);
+            VerifyOrQuit(window.GetStartTime() == kStartTime + (kPeriod - 1) * kSlotDur);
+            VerifyOrQuit(window.GetDuration() == 2 * kSlotDur);
 
-            phaseLast.FindNextListenWindow(kStartTime + (kPeriod - 1) * slotDur + 1, window);
-            VerifyOrQuit(window.GetStartTime() == kStartTime + (2 * kPeriod - 1) * slotDur);
+            phaseLast.FindNextListenWindow(kStartTime + (kPeriod - 1) * kSlotDur + 1, window);
+            VerifyOrQuit(window.GetStartTime() == kStartTime + (2 * kPeriod - 1) * kSlotDur);
 
             phaseLast.FindNextListenWindow(kStartTime - 1, window);
-            VerifyOrQuit(window.GetStartTime() == kStartTime + (kPeriod - 1) * slotDur);
+            VerifyOrQuit(window.GetStartTime() == kStartTime + (kPeriod - 1) * kSlotDur);
 
-            phaseLast.FindNextListenWindow(kStartTime - slotDur, window);
-            VerifyOrQuit(window.GetStartTime() == kStartTime - slotDur);
+            phaseLast.FindNextListenWindow(kStartTime - kSlotDur, window);
+            VerifyOrQuit(window.GetStartTime() == kStartTime - kSlotDur);
         }
 
         // 7. Start time 0 edge cases.
         {
             ListenSchedule zeroStart;
 
-            SuccessOrQuit(zeroStart.Init(0, slotDuration, kPeriod, 0, 1, 2));
+            SuccessOrQuit(zeroStart.Init(0, kPeriod, 0, 1, 2));
 
             zeroStart.FindNextListenWindow(0, window);
             VerifyOrQuit(window.GetStartTime() == 0);
-            VerifyOrQuit(window.GetDuration() == 3 * slotDur);
+            VerifyOrQuit(window.GetDuration() == 3 * kSlotDur);
 
             zeroStart.FindNextListenWindow(1, window);
-            VerifyOrQuit(window.GetStartTime() == kPeriod * slotDur);
+            VerifyOrQuit(window.GetStartTime() == kPeriod * kSlotDur);
 
-            SuccessOrQuit(zeroStart.Init(0, slotDuration, kPeriod, kPhase, 1, 2));
+            SuccessOrQuit(zeroStart.Init(0, kPeriod, kPhase, 1, 2));
 
             zeroStart.FindNextListenWindow(0, window);
-            VerifyOrQuit(window.GetStartTime() == kPhase * slotDur);
+            VerifyOrQuit(window.GetStartTime() == kPhase * kSlotDur);
 
             zeroStart.FindNextListenWindow(1, window);
-            VerifyOrQuit(window.GetStartTime() == kPhase * slotDur);
+            VerifyOrQuit(window.GetStartTime() == kPhase * kSlotDur);
         }
 
         // 8. Extreme period edge cases (`1` and `NumericLimits<uint16_t>::kMax`).
@@ -1318,59 +1369,59 @@ void TestListenScheduleFindNextListenWindow(void)
             ListenSchedule unitPeriod;
             ListenSchedule maxPeriod;
 
-            SuccessOrQuit(unitPeriod.Init(kStartTime, slotDuration, 1, 0, 1, 1));
+            SuccessOrQuit(unitPeriod.Init(kStartTime, 1, 0, 1, 1));
 
             unitPeriod.FindNextListenWindow(kStartTime, window);
             VerifyOrQuit(window.GetStartTime() == kStartTime);
-            VerifyOrQuit(window.GetDuration() == 2 * slotDur);
+            VerifyOrQuit(window.GetDuration() == 2 * kSlotDur);
 
             unitPeriod.FindNextListenWindow(kStartTime + 1, window);
-            VerifyOrQuit(window.GetStartTime() == kStartTime + slotDur);
+            VerifyOrQuit(window.GetStartTime() == kStartTime + kSlotDur);
 
-            unitPeriod.FindNextListenWindow(kStartTime + slotDur - 1, window);
-            VerifyOrQuit(window.GetStartTime() == kStartTime + slotDur);
+            unitPeriod.FindNextListenWindow(kStartTime + kSlotDur - 1, window);
+            VerifyOrQuit(window.GetStartTime() == kStartTime + kSlotDur);
 
             unitPeriod.FindNextListenWindow(kStartTime - 1, window);
             VerifyOrQuit(window.GetStartTime() == kStartTime);
 
-            unitPeriod.FindNextListenWindow(kStartTime - slotDur, window);
-            VerifyOrQuit(window.GetStartTime() == kStartTime - slotDur);
+            unitPeriod.FindNextListenWindow(kStartTime - kSlotDur, window);
+            VerifyOrQuit(window.GetStartTime() == kStartTime - kSlotDur);
 
             // Max period with phase 0 (index wrap `65534 -> 0` and max wrapped `slotsUntilPhase`).
-            SuccessOrQuit(maxPeriod.Init(kStartTime, slotDuration, kMaxPeriod, 0, 1, 2));
+            SuccessOrQuit(maxPeriod.Init(kStartTime, kMaxPeriod, 0, 1, 2));
 
             maxPeriod.FindNextListenWindow(kStartTime - 1, window);
             VerifyOrQuit(window.GetStartTime() == kStartTime);
-            VerifyOrQuit(window.GetDuration() == 3 * slotDur);
+            VerifyOrQuit(window.GetDuration() == 3 * kSlotDur);
 
             maxPeriod.FindNextListenWindow(kStartTime + 1, window);
-            VerifyOrQuit(window.GetStartTime() == kStartTime + kMaxPeriod * slotDur);
+            VerifyOrQuit(window.GetStartTime() == kStartTime + kMaxPeriod * kSlotDur);
 
-            maxPeriod.FindNextListenWindow(kStartTime + (kMaxPeriod - 1) * slotDur + 1, window);
-            VerifyOrQuit(window.GetStartTime() == kStartTime + kMaxPeriod * slotDur);
+            maxPeriod.FindNextListenWindow(kStartTime + (kMaxPeriod - 1) * kSlotDur + 1, window);
+            VerifyOrQuit(window.GetStartTime() == kStartTime + kMaxPeriod * kSlotDur);
 
             // Max period with phase `kMaxPeriod - 1` (max forward `slotsUntilPhase` and wrap from last slot).
-            SuccessOrQuit(maxPeriod.Init(kStartTime, slotDuration, kMaxPeriod, kMaxPeriod - 1, 1, 2));
+            SuccessOrQuit(maxPeriod.Init(kStartTime, kMaxPeriod, kMaxPeriod - 1, 1, 2));
 
             maxPeriod.FindNextListenWindow(kStartTime, window);
-            VerifyOrQuit(window.GetStartTime() == kStartTime + (kMaxPeriod - 1) * slotDur);
+            VerifyOrQuit(window.GetStartTime() == kStartTime + (kMaxPeriod - 1) * kSlotDur);
 
-            maxPeriod.FindNextListenWindow(kStartTime + (kMaxPeriod - 1) * slotDur + 1, window);
-            VerifyOrQuit(window.GetStartTime() == kStartTime + (2ULL * kMaxPeriod - 1) * slotDur);
+            maxPeriod.FindNextListenWindow(kStartTime + (kMaxPeriod - 1) * kSlotDur + 1, window);
+            VerifyOrQuit(window.GetStartTime() == kStartTime + (2ULL * kMaxPeriod - 1) * kSlotDur);
         }
 
         // 9. Step through 5 consecutive listen windows.
         {
-            Radio::Time64 queryTime     = kStartTime - 2 * kPeriod * slotDur;
-            Radio::Time64 expectedStart = kStartTime - (2 * kPeriod - kPhase) * slotDur;
+            Radio::Time64 queryTime     = kStartTime - 2 * kPeriod * kSlotDur;
+            Radio::Time64 expectedStart = kStartTime - (2 * kPeriod - kPhase) * kSlotDur;
 
             for (uint8_t iter = 0; iter < 5; iter++)
             {
                 bounded.FindNextListenWindow(queryTime, window);
                 VerifyOrQuit(window.GetStartTime() == expectedStart);
-                VerifyOrQuit(window.GetDuration() == 6 * slotDur);
+                VerifyOrQuit(window.GetDuration() == 6 * kSlotDur);
                 queryTime = window.GetStartTime() + 1;
-                expectedStart += kPeriod * slotDur;
+                expectedStart += kPeriod * kSlotDur;
             }
         }
     }
@@ -1380,9 +1431,9 @@ void TestListenScheduleFindNextListenWindow(void)
 
 void TestListenScheduleRebaseStartTime(void)
 {
-    static const uint16_t     kPeriods[]     = {1, 5, 16, 100};
-    static const SlotDuration kSlotDurs[]    = {kSlotDuration625Usec, kSlotDuration1250Usec};
-    static const uint64_t     kBaseStartTime = 500000;
+    static const uint16_t kPeriods[]     = {1, 5, 16, 100};
+    static const uint64_t kSlotDur       = SlotGrid::kSlotDuration;
+    static const uint64_t kBaseStartTime = 500000;
 
     // Rebase on unspecified schedule is a no-op.
     {
@@ -1396,64 +1447,58 @@ void TestListenScheduleRebaseStartTime(void)
         VerifyOrQuit(schedule.GetStartTime() == 0);
     }
 
-    for (SlotDuration slotDuration : kSlotDurs)
+    for (uint16_t period : kPeriods)
     {
-        uint64_t slotDur = SlotDurationToUsec(slotDuration);
+        const uint16_t phases[] = {
+            0,
+            static_cast<uint16_t>(1 % period),
+            static_cast<uint16_t>(period / 2),
+            static_cast<uint16_t>(period - 1),
+        };
+        const uint64_t queryTimes[] = {
+            0,
+            kBaseStartTime,
+            kBaseStartTime + 1,
+            kBaseStartTime + kSlotDur - 1,
+            kBaseStartTime + kSlotDur,
+            kBaseStartTime + 3 * kSlotDur + 200,
+            kBaseStartTime + (period + 5) * kSlotDur,
+            kBaseStartTime + (2 * period + 7) * kSlotDur + kSlotDur / 2,
+            kBaseStartTime - 1,
+            kBaseStartTime - kSlotDur,
+            kBaseStartTime - (period + 3) * kSlotDur + 100,
+        };
 
-        for (uint16_t period : kPeriods)
+        for (uint16_t phase : phases)
         {
-            const uint16_t phases[] = {
-                0,
-                static_cast<uint16_t>(1 % period),
-                static_cast<uint16_t>(period / 2),
-                static_cast<uint16_t>(period - 1),
-            };
-            const uint64_t queryTimes[] = {
-                0,
-                kBaseStartTime,
-                kBaseStartTime + 1,
-                kBaseStartTime + slotDur - 1,
-                kBaseStartTime + slotDur,
-                kBaseStartTime + 3 * slotDur + 200,
-                kBaseStartTime + (period + 5) * slotDur,
-                kBaseStartTime + (2 * period + 7) * slotDur + slotDur / 2,
-                kBaseStartTime - 1,
-                kBaseStartTime - slotDur,
-                kBaseStartTime - (period + 3) * slotDur + 100,
-            };
+            ListenSchedule orig;
 
-            for (uint16_t phase : phases)
+            SuccessOrQuit(orig.Init(kBaseStartTime, period, phase, 4, 6));
+
+            for (Radio::Time64 queryTime : queryTimes)
             {
-                ListenSchedule orig;
+                ListenSchedule rebased = orig;
 
-                SuccessOrQuit(orig.Init(kBaseStartTime, slotDuration, period, phase, 4, 6));
+                rebased.RebaseStartTime(queryTime);
 
-                for (Radio::Time64 queryTime : queryTimes)
+                VerifyOrQuit(rebased.IsSpecified());
+                VerifyOrQuit(rebased.GetStartTime() >= queryTime);
+                VerifyOrQuit((rebased.GetStartTime() - queryTime) < kSlotDur);
+                VerifyOrQuit(rebased.GetPeriod() == orig.GetPeriod());
+                VerifyOrQuit(rebased.GetPhase() < rebased.GetPeriod());
+                VerifyOrQuit(rebased.GetMinDuration() == orig.GetMinDuration());
+                VerifyOrQuit(rebased.GetExtendedDuration() == orig.GetExtendedDuration());
+
+                for (Radio::Time64 checkTime : queryTimes)
                 {
-                    ListenSchedule rebased = orig;
+                    TimeWindow origWin;
+                    TimeWindow rebasedWin;
 
-                    rebased.RebaseStartTime(queryTime);
+                    orig.FindNextListenWindow(checkTime, origWin);
+                    rebased.FindNextListenWindow(checkTime, rebasedWin);
 
-                    VerifyOrQuit(rebased.IsSpecified());
-                    VerifyOrQuit(rebased.GetStartTime() >= queryTime);
-                    VerifyOrQuit((rebased.GetStartTime() - queryTime) < slotDur);
-                    VerifyOrQuit(rebased.GetSlotDuration() == orig.GetSlotDuration());
-                    VerifyOrQuit(rebased.GetPeriod() == orig.GetPeriod());
-                    VerifyOrQuit(rebased.GetPhase() < rebased.GetPeriod());
-                    VerifyOrQuit(rebased.GetMinDuration() == orig.GetMinDuration());
-                    VerifyOrQuit(rebased.GetExtendedDuration() == orig.GetExtendedDuration());
-
-                    for (Radio::Time64 checkTime : queryTimes)
-                    {
-                        TimeWindow origWin;
-                        TimeWindow rebasedWin;
-
-                        orig.FindNextListenWindow(checkTime, origWin);
-                        rebased.FindNextListenWindow(checkTime, rebasedWin);
-
-                        VerifyOrQuit(rebasedWin.GetStartTime() == origWin.GetStartTime());
-                        VerifyOrQuit(rebasedWin.GetDuration() == origWin.GetDuration());
-                    }
+                    VerifyOrQuit(rebasedWin.GetStartTime() == origWin.GetStartTime());
+                    VerifyOrQuit(rebasedWin.GetDuration() == origWin.GetDuration());
                 }
             }
         }
