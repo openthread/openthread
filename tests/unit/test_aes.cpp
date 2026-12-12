@@ -71,7 +71,10 @@ void TestMacBeaconFrame(void)
 
     VerifyOrQuit(instance != nullptr);
 
-    aesCcm.SetKey(key, sizeof(key));
+    TestCryptoKey cryptoKey(OT_CRYPTO_KEY_TYPE_AES, OT_CRYPTO_KEY_ALG_AES_ECB, OT_CRYPTO_KEY_USAGE_ENCRYPT, key,
+                            sizeof(key));
+
+    aesCcm.SetKey(cryptoKey);
     aesCcm.SetNonce(nonce, sizeof(nonce));
     aesCcm.SetAuthData(test, headerLength);
     aesCcm.SetTagLength(tagLength);
@@ -79,7 +82,7 @@ void TestMacBeaconFrame(void)
     DumpBuffer("encrypted", test, sizeof(test));
     VerifyOrQuit(memcmp(test, encrypted, sizeof(encrypted)) == 0);
 
-    aesCcm.SetKey(key, sizeof(key));
+    aesCcm.SetKey(cryptoKey);
     aesCcm.SetNonce(nonce, sizeof(nonce));
     aesCcm.SetAuthData(test, headerLength);
     aesCcm.SetTagLength(tagLength);
@@ -133,14 +136,16 @@ void TestMacCommandFrame(void)
     uint8_t        plaintext[kPayloadLength] = {0xCE};
     uint8_t        ciphertext[kPayloadLength];
     uint8_t        tag[kTagLength];
-    Crypto::Key    cryptoKey;
 
     printf("TestMacBeaconCommand\n");
 
     VerifyOrQuit(instance != nullptr);
 
+    TestCryptoKey cryptoKey(OT_CRYPTO_KEY_TYPE_AES, OT_CRYPTO_KEY_ALG_AES_ECB, OT_CRYPTO_KEY_USAGE_ENCRYPT, key,
+                            sizeof(key));
+
     // Encrypt
-    aesCcm.SetKey(key, sizeof(key));
+    aesCcm.SetKey(cryptoKey);
     aesCcm.SetNonce(nonce, sizeof(nonce));
     aesCcm.SetAuthData(test, kHeaderLength);
     aesCcm.SetTagLength(kTagLength);
@@ -149,7 +154,7 @@ void TestMacCommandFrame(void)
     VerifyOrQuit(memcmp(test, encrypted, sizeof(encrypted)) == 0);
 
     // Decrypt
-    aesCcm.SetKey(key, sizeof(key));
+    aesCcm.SetKey(cryptoKey);
     aesCcm.SetNonce(nonce, sizeof(nonce));
     aesCcm.SetAuthData(test, kHeaderLength);
     aesCcm.SetTagLength(kTagLength);
@@ -164,7 +169,7 @@ void TestMacCommandFrame(void)
 
     SuccessOrQuit(message->AppendBytes(test, kHeaderLength + kPayloadLength));
 
-    aesCcm.SetKey(key, sizeof(key));
+    aesCcm.SetKey(cryptoKey);
     aesCcm.SetNonce(nonce, sizeof(nonce));
     aesCcm.SetAuthData(test, kHeaderLength);
     aesCcm.SetTagLength(kTagLength);
@@ -172,7 +177,7 @@ void TestMacCommandFrame(void)
     VerifyOrQuit(message->GetLength() == sizeof(encrypted));
     VerifyOrQuit(message->Compare(0, encrypted));
 
-    aesCcm.SetKey(key, sizeof(key));
+    aesCcm.SetKey(cryptoKey);
     aesCcm.SetNonce(nonce, sizeof(nonce));
     aesCcm.SetAuthData(test, kHeaderLength);
     aesCcm.SetTagLength(kTagLength);
@@ -183,8 +188,6 @@ void TestMacCommandFrame(void)
     message->Free();
 
     // Verify static `Perform()` with separate buffers
-    cryptoKey.Set(key, sizeof(key));
-
     // Encrypt
     Crypto::AesCcm::Perform(Crypto::AesCcm::kEncrypt, cryptoKey, kTagLength, nonce, sizeof(nonce), test, kHeaderLength,
                             plaintext, ciphertext, kPayloadLength, tag);
@@ -236,7 +239,10 @@ void TestAesCcmMessageProcessing(void)
     message = instance->Get<MessagePool>().Allocate(Message::kTypeIp6);
     VerifyOrQuit(message != nullptr);
 
-    aesCcm.SetKey(kKey, sizeof(kKey));
+    TestCryptoKey cryptoKey(OT_CRYPTO_KEY_TYPE_AES, OT_CRYPTO_KEY_ALG_AES_ECB, OT_CRYPTO_KEY_USAGE_ENCRYPT, kKey,
+                            sizeof(kKey));
+
+    aesCcm.SetKey(cryptoKey);
     aesCcm.SetNonce(kNonce, sizeof(kNonce));
     aesCcm.SetTagLength(kTagLength);
 
