@@ -71,6 +71,22 @@ public:
     void NotifyDumpState(void);
 
     Node &CreateNode(void);
+
+    /**
+     * Removes and destroys a simulated node by its ID.
+     *
+     * Cancels any pending alarms, scheduled transmissions, and queued actions for the node, removes it from all
+     * lookup and spatial indices, and frees the node instance.
+     *
+     * @note Must not be called reentrantly from simulation or observer callbacks during `AdvanceTime()`.
+     *
+     * @param[in] aNodeId  The ID of the node to remove.
+     *
+     * @retval kErrorNone      Successfully removed the node.
+     * @retval kErrorNotFound  No node with @p aNodeId exists.
+     */
+    Error RemoveNode(uint32_t aNodeId);
+
     Node *FindNodeById(uint32_t aNodeId);
     Node *FindNodeByExtAddress(const Mac::ExtAddress &aExtAddress);
 
@@ -85,6 +101,20 @@ public:
 
     void Reset(void);
     void SetNodeEnabled(uint32_t aNodeId, bool aEnabled);
+
+    /**
+     * Sets the power state of a simulated node by its ID.
+     *
+     * Powering off abruptly halts the node without graceful Thread detach. Powering back on performs a cold boot
+     * via `Node::Reset()`, preserving persisted `Settings` and node properties.
+     *
+     * @param[in] aNodeId   The ID of the node.
+     * @param[in] aPowered  `true` to power on the node, `false` to abruptly power it off.
+     *
+     * @retval kErrorNone      Successfully updated the node's power state.
+     * @retval kErrorNotFound  No node with @p aNodeId exists.
+     */
+    Error SetNodePowered(uint32_t aNodeId, bool aPowered);
 
     /**
      * Sets the simulation random seed and immediately reseeds the PRNG.
@@ -200,6 +230,8 @@ public:
     void ScheduleAlarmMicro(Node &aNode);
     void ScheduleRadioTx(Node &aNode);
     void MarkPendingAction(Node &aNode);
+    void ClearPendingAction(Node &aNode);
+    void NotifyNodeStateChanged(Node &aNode);
 
     /**
      * Updates the spatial index entry for a node.
@@ -267,6 +299,7 @@ private:
     };
 
     void     InitRandomSeed(void);
+    void     DestroyAllNodes(void);
     TestVar &NewTestVar(const char *aName);
     void     UpdateLowpanContexts(Node &aNode);
 

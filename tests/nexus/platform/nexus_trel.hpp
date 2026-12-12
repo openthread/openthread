@@ -53,6 +53,8 @@ struct Trel
     void ResetCounters(void) { ClearAllBytes(mCounters); }
     void Receive(Instance &aInstance, Heap::Data &aPayloadData, const Ip6::SockAddr &aSenderAddr);
 
+    static void ResetUdpPort(void) { sLastUsedUdpPort = kUdpPortStart; }
+
     static uint16_t sLastUsedUdpPort;
 
     Node    *mNode;
