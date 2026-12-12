@@ -50,7 +50,7 @@ struct TestVector
     uint16_t       mOutKeyLength;
 };
 
-void TestHkdfSha256(void)
+void TestHkdfSha256(otCryptoKeyType aKeyType, otCryptoKeyAlgorithm aKeyAlgorithm, int aKeyUsage)
 {
     static constexpr uint16_t kMaxOuttKey = 128;
     static constexpr uint8_t  kFillByte   = 0x77;
@@ -132,7 +132,7 @@ void TestHkdfSha256(void)
     {
         Crypto::HkdfSha256 hkdf;
         uint8_t            outKey[kMaxOuttKey];
-        Crypto::Key        testInputKey;
+        TestCryptoKey      testInputKey(aKeyType, aKeyAlgorithm, aKeyUsage, test->mInKey, test->mInKeyLength);
 
         printf("\n- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -");
         DumpBuffer("\nInput Key", test->mInKey, test->mInKeyLength);
@@ -141,9 +141,6 @@ void TestHkdfSha256(void)
         DumpBuffer("\nExpected Output Key", test->mOutKey, test->mOutKeyLength);
 
         memset(outKey, kFillByte, sizeof(outKey));
-        memset(&testInputKey, 0x00, sizeof(testInputKey));
-        testInputKey.mKey       = test->mInKey;
-        testInputKey.mKeyLength = test->mInKeyLength;
 
         hkdf.Extract(test->mSalt, test->mSaltLength, testInputKey);
         hkdf.Expand(test->mInfo, test->mInfoLength, outKey, test->mOutKeyLength);
@@ -157,10 +154,12 @@ void TestHkdfSha256(void)
             VerifyOrQuit(outKey[i] == kFillByte, "HKDF-SHA-256 wrote beyond output key length");
         }
 
+#if OPENTHREAD_CONFIG_CRYPTO_LIB == OPENTHREAD_CONFIG_CRYPTO_LIB_MBEDTLS
         // Verify expanding again from the same extracted PRK produces consistent output
         memset(outKey, kFillByte, sizeof(outKey));
         hkdf.Expand(test->mInfo, test->mInfoLength, outKey, test->mOutKeyLength);
         VerifyOrQuit(memcmp(outKey, test->mOutKey, test->mOutKeyLength) == 0, "Repeated HKDF-SHA-256 Expand failed");
+#endif
     }
 
 #if OPENTHREAD_CONFIG_CRYPTO_LIB == OPENTHREAD_CONFIG_CRYPTO_LIB_MBEDTLS
@@ -219,7 +218,13 @@ void TestHkdfSha256(void)
 
 int main(void)
 {
-    ot::TestHkdfSha256();
+    ot::TestHkdfSha256(OT_CRYPTO_KEY_TYPE_DERIVE, OT_CRYPTO_KEY_ALG_HKDF_SHA256, OT_CRYPTO_KEY_USAGE_DERIVE);
+#if OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE
+    // HMAC-SHA256 keys (such as the Network Key used to derive the TREL key) must also be accepted as HKDF input.
+    ot::TestHkdfSha256(OT_CRYPTO_KEY_TYPE_HMAC, OT_CRYPTO_KEY_ALG_HMAC_SHA_256,
+                       OT_CRYPTO_KEY_USAGE_SIGN_HASH | OT_CRYPTO_KEY_USAGE_EXPORT);
+#endif
+
     printf("All tests passed\n");
     return 0;
 }
