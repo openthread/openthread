@@ -36,7 +36,7 @@ die()
 cleanup()
 {
     # Clear logs and flash files
-    sudo rm tmp/*.flash tmp/*.data tmp/*.swap >/dev/null 2>&1
+    sudo rm tmp/*.flash tmp/*.data tmp/*.swap tmp/*.psa_its tmp/*.psa_its.tmp >/dev/null 2>&1
     sudo rm ./*.log >/dev/null 2>&1
 
     if [ "$TORANJ_CLI" != 1 ]; then

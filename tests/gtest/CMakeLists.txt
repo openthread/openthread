@@ -40,6 +40,9 @@ target_link_libraries(ot-fake-platform
     ot-config
     ${OT_MBEDTLS}
 )
+if(TARGET openthread-native-its-ram)
+    target_link_libraries(ot-fake-platform openthread-native-its-ram)
+endif()
 
 # Match the multiple-static-instance configuration of a multi-PAN radio-only build.
 if(OT_RCP AND OT_MULTIPAN_RCP AND NOT OT_FTD)

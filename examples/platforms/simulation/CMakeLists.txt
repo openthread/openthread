@@ -110,6 +110,10 @@ target_link_libraries(openthread-simulation PRIVATE
     ot-config
 )
 
+if(TARGET openthread-native-its-file)
+    target_link_libraries(openthread-simulation PRIVATE openthread-native-its-file)
+endif()
+
 target_compile_options(openthread-simulation PRIVATE
     ${OT_CFLAGS}
 )

@@ -34,6 +34,27 @@
 #include <openthread/config.h>
 #include <openthread/platform/crypto.h>
 
+#if OPENTHREAD_PSA_CRYPTO_NATIVE_ITS_FILE
+#include "psa_its_file.h"
+#include "lib/platform/exit_code.h"
+#endif
+
+void platformPsaItsInit(void)
+{
+#if OPENTHREAD_PSA_CRYPTO_NATIVE_ITS_FILE
+    const char *offset = getenv("PORT_OFFSET");
+    char        prefix[32];
+
+    snprintf(prefix, sizeof(prefix), "%s_%u_", (offset != NULL) ? offset : "0", (unsigned int)gNodeId);
+
+    if (!otPsaItsFileInit(OPENTHREAD_CONFIG_POSIX_SETTINGS_PATH, prefix))
+    {
+        fprintf(stderr, "Failed to initialize PSA ITS in %s\n", OPENTHREAD_CONFIG_POSIX_SETTINGS_PATH);
+        DieNow(OT_EXIT_FAILURE);
+    }
+#endif
+}
+
 #if OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE && \
     (OPENTHREAD_CONFIG_CRYPTO_LIB != OPENTHREAD_CONFIG_CRYPTO_LIB_PSA)
 

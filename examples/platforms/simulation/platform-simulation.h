@@ -173,6 +173,11 @@ void platformRadioProcess(otInstance *aInstance, const fd_set *aReadFdSet, const
 void platformRandomInit(void);
 
 /**
+ * Initializes the PSA ITS (Internal Trusted Storage) used for persistent keys, if the file based ITS is used.
+ */
+void platformPsaItsInit(void);
+
+/**
  * This functions set the file name to use for logging.
  *
  * @param[in] aName  The file name.

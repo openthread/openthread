@@ -39,6 +39,10 @@
 #include <psa/crypto.h>
 #endif
 
+#if OPENTHREAD_PSA_CRYPTO_NATIVE_ITS_RAM
+#include "psa_its_ram.h"
+#endif
+
 #if OPENTHREAD_CONFIG_BLE_TCAT_ENABLE && (OPENTHREAD_FTD || OPENTHREAD_MTD)
 #include <openthread/tcat.h>
 #include <openthread/platform/ble.h>
@@ -58,6 +62,12 @@ ot::Instance *testInitInstance(void)
     {
         otPlatFlashErase(nullptr, idx);
     }
+
+#if OPENTHREAD_PSA_CRYPTO_NATIVE_ITS_RAM
+    // Also drop the keys cached by PSA Crypto. It is initialized again by the new instance.
+    mbedtls_psa_crypto_free();
+    otPsaItsRamReset();
+#endif
 
 #if OPENTHREAD_CONFIG_MULTIPLE_INSTANCE_ENABLE
 #if OPENTHREAD_CONFIG_MULTIPLE_STATIC_INSTANCE_ENABLE

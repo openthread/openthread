@@ -302,6 +302,8 @@ void otSysInit(int argc, char *argv[])
         DieNow(OT_EXIT_FAILURE);
     }
 
+    platformPsaItsInit();
+
     socket_init();
 
     platformAlarmInit(1);

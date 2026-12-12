@@ -349,7 +349,8 @@ class TestCase(NcpSupportMixin, unittest.TestCase):
         """
         Clean up node files in tmp directory
         """
-        os.system(f"rm -f tmp/{PORT_OFFSET}_*.flash tmp/{PORT_OFFSET}_*.data tmp/{PORT_OFFSET}_*.swap")
+        os.system(f"rm -f tmp/{PORT_OFFSET}_*.flash tmp/{PORT_OFFSET}_*.data tmp/{PORT_OFFSET}_*.swap "
+                  f"tmp/{PORT_OFFSET}_*.psa_its tmp/{PORT_OFFSET}_*.psa_its.tmp")
 
     def _verify_packets(self, test_info_path: str):
         pv = PacketVerifier(test_info_path, self.CASE_WIRESHARK_PREFS)

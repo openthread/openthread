@@ -93,4 +93,5 @@ target_include_directories(mbedcrypto
     PRIVATE
         ${OT_PUBLIC_INCLUDES}
         $<TARGET_PROPERTY:ot-config,INTERFACE_INCLUDE_DIRECTORIES>
+        $<$<STREQUAL:${OT_CRYPTO_LIB},PSA>:${PROJECT_SOURCE_DIR}/examples/platforms/utils/psa_its/include>
 )

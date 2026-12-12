@@ -78,6 +78,9 @@ if(OT_FTD)
             ot-config
             ${OT_MBEDTLS}
     )
+    if(TARGET openthread-native-its-ram)
+        target_link_libraries(ot-test-platform-ftd PRIVATE openthread-native-its-ram)
+    endif()
 endif()
 
 if(OT_RCP)
@@ -106,6 +109,9 @@ if(OT_RCP)
             ot-config
             ${OT_MBEDTLS}
     )
+    if(TARGET openthread-native-its-ram)
+        target_link_libraries(ot-test-platform-rcp PRIVATE openthread-native-its-ram)
+    endif()
 endif()
 
 set(COMMON_LIBS
