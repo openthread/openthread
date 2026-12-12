@@ -330,7 +330,7 @@ Error GenerateNextHexDumpLine(HexDumpInfo &aInfo)
 
     case kIterFirstDataLine:
         aInfo.mIterator = 0;
-        OT_FALL_THROUGH;
+        [[fallthrough]];
 
     default:
     {

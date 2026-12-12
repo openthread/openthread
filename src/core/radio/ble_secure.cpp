@@ -588,7 +588,7 @@ void BleSecure::HandleTlsReceive(uint8_t *aBuf, uint16_t aLength)
                 LogInfo("Disconnecting TCAT client.");
                 errorTcatAgent = kErrorNone;
 
-                OT_FALL_THROUGH;
+                [[fallthrough]];
 
             default:
                 LogWarnOnError(errorTcatAgent, "HandleSingleTlv");

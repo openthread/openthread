@@ -287,7 +287,7 @@ Error CoapBase::SendMessage(Message                &aMessage,
             break;
         }
 
-        OT_FALL_THROUGH;
+        [[fallthrough]];
 
     case kTypeConfirmable:
         SuccessOrExit(error = mPendingRequests.Add(txMsg, *aTxParameters, aCallbacks, request));
@@ -647,7 +647,7 @@ void CoapBase::ProcessReceivedResponse(Msg &aRxMsg)
         // Received a confirmable response, send an Empty Ack message.
         IgnoreError(SendEmptyMessage(kTypeAck, aRxMsg));
 
-        OT_FALL_THROUGH;
+        [[fallthrough]];
 
     case kTypeNonConfirmable:
 
@@ -962,7 +962,7 @@ Error CoapBase::ProcessBlockwiseRequest(Msg &aRxMsg, const Message::UriPathStrin
                     {
                     case kErrorNone:
                         resource.HandleRequest(aRxMsg);
-                        OT_FALL_THROUGH;
+                        [[fallthrough]];
                     case kErrorBusy:
                         error = kErrorNone;
                         break;

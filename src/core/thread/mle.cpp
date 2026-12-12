@@ -1290,7 +1290,7 @@ Error Mle::SendChildUpdateRequestToParent(ChildUpdateRequestMode aMode)
         break;
     case kAppendChallengeTlv:
         mPrevRoleRestorer.GenerateRandomChallenge();
-        OT_FALL_THROUGH;
+        [[fallthrough]];
 
     case kToRestoreChildRole:
         // The challenge used for child role restoration is generated
@@ -2207,7 +2207,7 @@ Error Mle::HandleLeaderData(RxInfo &aRxInfo)
         break;
     case kErrorNotFound:
         dataRequest = true;
-        OT_FALL_THROUGH;
+        [[fallthrough]];
     default:
         ExitNow();
     }
@@ -2502,7 +2502,7 @@ void Mle::HandleChildUpdateResponseOnChild(RxInfo &aRxInfo)
         }
 #endif
 
-        OT_FALL_THROUGH;
+        [[fallthrough]];
 
     case kRoleChild:
         SuccessOrExit(error = Tlv::Find<SourceAddressTlv>(aRxInfo.mMessage, sourceAddress));
@@ -4892,7 +4892,7 @@ void Mle::Attacher::HandleTimer(void)
         mChildIdRequestsRemaining   = kMaxChildIdRequests;
         Get<MeshForwarder>().SuspendSleepyOperation(MeshForwarder::kRequesterMleAttacher);
 
-        OT_FALL_THROUGH;
+        [[fallthrough]];
 
     case kStateParentRequest:
         mParentRequestCounter++;
@@ -4933,7 +4933,7 @@ void Mle::Attacher::HandleTimer(void)
             break;
         }
 
-        OT_FALL_THROUGH;
+        [[fallthrough]];
 
     case kStateAnnounce:
         if (shouldAnnounce && (GetNextAnnounceChannel(mAnnounceChannel) == kErrorNone))
@@ -4943,7 +4943,7 @@ void Mle::Attacher::HandleTimer(void)
             break;
         }
 
-        OT_FALL_THROUGH;
+        [[fallthrough]];
 
     case kStateChildIdRequest:
         SetState(kStateIdle);

@@ -976,7 +976,7 @@ Error Client::Resolve(const char        *aInstanceLabel,
     case QueryConfig::kServiceModeSrvTxtSeparate:
         secondQueryType = kServiceQueryTxt;
 
-        OT_FALL_THROUGH;
+        [[fallthrough]];
 
     case QueryConfig::kServiceModeSrv:
         info.mQueryType = kServiceQuerySrv;
@@ -1724,7 +1724,7 @@ Error Client::ReplaceWithIp4Query(Query &aQuery, const Message &aResponseMessage
     {
     case Header::kResponseSuccess:
         VerifyOrExit(header.GetAnswerCount() == 0);
-        OT_FALL_THROUGH;
+        [[fallthrough]];
 
     default:
         break;

@@ -146,7 +146,7 @@ static void ReceiveTask(const uint8_t *aBuf, uint16_t aBufLength)
                 break;
             }
 
-            OT_FALL_THROUGH;
+            [[fallthrough]];
 
         case '\r':
             Output(CRNL, sizeof(CRNL));

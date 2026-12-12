@@ -325,7 +325,7 @@ void NcpSpi::PrepareTxFrame(void)
     case kTxStateHandlingSendDone:
         mTxState = kTxStateIdle;
 
-        OT_FALL_THROUGH;
+        [[fallthrough]];
         // to next case to prepare the next frame (if any).
 
     case kTxStateIdle:

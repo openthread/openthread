@@ -706,8 +706,6 @@ uint8_t Buffer::OutFrameReadByte(void)
     switch (mReadState)
     {
     case kReadStateNotActive:
-        OT_FALL_THROUGH;
-
     case kReadStateDone:
 
         retval = kReadByteAfterFrameHasEnded;

@@ -166,7 +166,7 @@ void Manager::HandleBackboneRouterPrimaryUpdate(BackboneRouter::PrimaryEvent aEv
 
         case kStateRegistered:
             mTimer.Stop();
-            OT_FALL_THROUGH;
+            [[fallthrough]];
 
         case kStateNewAddrToRegister:
             DetermineRenewTime();
@@ -700,12 +700,12 @@ void Manager::HandleTimer(void)
             break;
         }
 
-        OT_FALL_THROUGH;
+        [[fallthrough]];
 
     case kStateRegistered:
         EnterState(kStateToRegisterAll);
 
-        OT_FALL_THROUGH;
+        [[fallthrough]];
 
     case kStateToRegisterAll:
     case kStateRegistering:

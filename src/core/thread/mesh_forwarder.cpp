@@ -1008,7 +1008,7 @@ Mac::TxFrame *MeshForwarder::PrepareFrame(Mac::TxFrames &aTxFrames)
         // queue for it. The message would be then converted to a
         // direct tx.
 
-        OT_FALL_THROUGH;
+        [[fallthrough]];
 #endif
 
     default:

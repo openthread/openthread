@@ -103,7 +103,7 @@
   - The C++ `using namespace` statement should not be used outside of object scope inside header files.
 - C++17 Attributes
   - Use `[[nodiscard]]` directly on internal C++ types, functions, and methods where ignoring the return value risks resource leaks or missed errors. Continue using `OT_MUST_USE_RESULT` in public C headers (`include/openthread/`) and other headers shared with C.
-  - Use `[[fallthrough]]` in C++ `switch` statements to mark intentional case fallthrough. Continue using `OT_FALL_THROUGH` in C files (including C platform code) and headers shared with C; existing `OT_FALL_THROUGH` usages in C++ remain valid and do not require bulk rewrites.
+  - Use `[[fallthrough]]` in C++ `switch` statements to mark intentional case fallthrough. Continue using `OT_FALL_THROUGH` in C files (including C platform code) and headers shared with C.
 
 ## Tightly-constrained Systems and Shared Infrastructure
 

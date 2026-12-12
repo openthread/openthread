@@ -229,7 +229,7 @@ Error Mle::BecomeRouter(RouterUpgradeReason aReason)
     case kRoleDisabled:
     case kRoleDetached:
         error = kErrorInvalidState;
-        OT_FALL_THROUGH;
+        [[fallthrough]];
 
     case kRoleRouter:
     case kRoleLeader:
@@ -414,7 +414,7 @@ void Mle::HandleChildStart(void)
             RemoveChildren();
         }
 
-        OT_FALL_THROUGH;
+        [[fallthrough]];
 
     case kBetterPartition:
         if (HasChildren() && mPreviousPartitionIdRouter != mLeaderData.GetPartitionId())
@@ -1710,7 +1710,7 @@ void Mle::HandleTimeTick(void)
             break;
         }
 
-        OT_FALL_THROUGH;
+        [[fallthrough]];
 
     case kRoleRouter:
         LogDebg("Leader age %lu", ToUlong(mRouterTable.GetLeaderAge()));
@@ -2126,7 +2126,7 @@ void Mle::HandleChildIdRequest(RxInfo &aRxInfo)
             break;
         }
 
-        OT_FALL_THROUGH;
+        [[fallthrough]];
 
     case kErrorNotFound:
         tlvList.Add(Tlv::kActiveDataset);
@@ -2144,7 +2144,7 @@ void Mle::HandleChildIdRequest(RxInfo &aRxInfo)
             break;
         }
 
-        OT_FALL_THROUGH;
+        [[fallthrough]];
 
     case kErrorNotFound:
         tlvList.Add(Tlv::kPendingDataset);
@@ -2645,7 +2645,7 @@ void Mle::HandleDataRequest(RxInfo &aRxInfo)
             break;
         }
 
-        OT_FALL_THROUGH;
+        [[fallthrough]];
 
     case kErrorNotFound:
         tlvList.Add(Tlv::kActiveDataset);
@@ -2663,7 +2663,7 @@ void Mle::HandleDataRequest(RxInfo &aRxInfo)
             break;
         }
 
-        OT_FALL_THROUGH;
+        [[fallthrough]];
 
     case kErrorNotFound:
         tlvList.Add(Tlv::kPendingDataset);
@@ -4210,7 +4210,7 @@ void Mle::RoleTransitioner::HandleTimeTick(void)
             Get<Mle>().mAttacher.Attach(kDowngradeToReed);
         }
 
-        OT_FALL_THROUGH;
+        [[fallthrough]];
 
     case kRoleLeader:
         if (!IsRouterRoleAllowed())

@@ -236,7 +236,7 @@ void DiscoverScanner::HandleDiscoveryRequestFrameTxDone(Message &aMessage, Error
 
         mState = kStateScanDone;
 
-        OT_FALL_THROUGH;
+        [[fallthrough]];
 
     case kStateScanDone:
         HandleDiscoverComplete();
@@ -257,7 +257,7 @@ void DiscoverScanner::HandleDiscoverComplete(void)
         mTimer.Stop();
         Get<MeshForwarder>().ResumeMessageTransmissions();
 
-        OT_FALL_THROUGH;
+        [[fallthrough]];
 
     case kStateScanDone:
         Get<Mac::Mac>().ClearTemporaryChannel();

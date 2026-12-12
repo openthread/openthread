@@ -388,7 +388,7 @@ otError InfraNetif::SendIcmp6Nd(uint32_t            aInfraIfIndex,
                 SuccessOrDie(otPlatInfraIfStateChanged(gInstance, mInfraIfIndex, IsRunning()));
                 break;
             }
-            OT_FALL_THROUGH;
+            [[fallthrough]];
         default:
             LogWarn("failed to send ICMPv6 message: %s", strerror(errno));
             break;

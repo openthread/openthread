@@ -1060,7 +1060,7 @@ Error Client::GetNextDiagTlv(const Coap::Message &aMessage, Iterator &aIterator,
 
         case kErrorNone:
             aIterator = offset;
-            OT_FALL_THROUGH;
+            [[fallthrough]];
 
         default:
             ExitNow();

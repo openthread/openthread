@@ -392,7 +392,7 @@ Error MeshForwarder::CheckReachabilityToSendIcmpError(RxInfo &aRxInfo)
     case kErrorNotFound:
         // Frame may not contain an IPv6 header.
         error = kErrorNone;
-        OT_FALL_THROUGH;
+        [[fallthrough]];
     default:
         ExitNow();
     }

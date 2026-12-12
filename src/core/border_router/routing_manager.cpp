@@ -1641,7 +1641,7 @@ Error RoutingManager::OnLinkPrefixManager::AppendCurPrefix(RouterAdvert::TxMessa
     {
     case kToAdvertise:
         SetState(kAdvertising);
-        OT_FALL_THROUGH;
+        [[fallthrough]];
 
     case kAdvertising:
         ResetExpireTime(now);
