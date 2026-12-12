@@ -969,10 +969,10 @@ void TestDhcp6PdPrefixDelegation(bool aShortPrefix)
         Log("- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - ");
         Log("Send Reply message to %s", iter == 0 ? "Request" : "Renew");
 
-        sDhcp6RxMsgs.Clear();
-
         txMsg.PrepareReply(sDhcp6RxMsgs[0], serverMacAddr);
         txMsg.AddIaPrefix(prefixInfo);
+
+        sDhcp6RxMsgs.Clear();
 
         txMsg.Send();
 
@@ -2126,9 +2126,9 @@ void TestDhcp6PdLifetimeT1AndT2Adjustments(void)
         VerifyOrQuit(sDhcp6RxMsgs.GetLength() == 1);
         sDhcp6RxMsgs[0].ValidateAsRequest(prefix, serverMacAddr);
 
-        sDhcp6RxMsgs.Clear();
         txMsg.PrepareReply(sDhcp6RxMsgs[0], serverMacAddr);
         txMsg.AddIaPrefix(prefixInfo);
+        sDhcp6RxMsgs.Clear();
         txMsg.Send();
 
         delegatedPrefix = sInstance->Get<BorderRouter::Dhcp6PdClient>().GetDelegatedPrefix();
@@ -2206,9 +2206,9 @@ void TestDhcp6PdServerVoidingLeaseDuringRenew(bool aWithNoPrefixAvailStatus)
     VerifyOrQuit(sDhcp6RxMsgs.GetLength() == 1);
     sDhcp6RxMsgs[0].ValidateAsRequest(prefix, serverMacAddr);
 
-    sDhcp6RxMsgs.Clear();
     txMsg.PrepareReply(sDhcp6RxMsgs[0], serverMacAddr);
     txMsg.AddIaPrefix(prefixInfo);
+    sDhcp6RxMsgs.Clear();
     txMsg.Send();
 
     delegatedPrefix = sInstance->Get<BorderRouter::Dhcp6PdClient>().GetDelegatedPrefix();
@@ -2325,9 +2325,9 @@ void TestDhcp6PdServerNotExtendingLeaseDuringRenew(void)
     VerifyOrQuit(sDhcp6RxMsgs.GetLength() == 1);
     sDhcp6RxMsgs[0].ValidateAsRequest(prefix, serverMacAddr);
 
-    sDhcp6RxMsgs.Clear();
     txMsg.PrepareReply(sDhcp6RxMsgs[0], serverMacAddr);
     txMsg.AddIaPrefix(prefixInfo);
+    sDhcp6RxMsgs.Clear();
     txMsg.Send();
 
     delegatedPrefix = sInstance->Get<BorderRouter::Dhcp6PdClient>().GetDelegatedPrefix();
@@ -2418,7 +2418,7 @@ void TestDhcp6PdServerReplacingPrefix(void)
     serverMacAddr.GenerateRandom();
 
     prefix1 = PrefixFromString("2001:b2d4:1111::", 64);
-    prefix1 = PrefixFromString("2001:b2d4:2222::", 64);
+    prefix2 = PrefixFromString("2001:b2d4:2222::", 64);
 
     Log("- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - ");
     Log("Start client, interact with it to successfully delegate a prefix");
@@ -2450,9 +2450,9 @@ void TestDhcp6PdServerReplacingPrefix(void)
     VerifyOrQuit(sDhcp6RxMsgs.GetLength() == 1);
     sDhcp6RxMsgs[0].ValidateAsRequest(prefix1, serverMacAddr);
 
-    sDhcp6RxMsgs.Clear();
     txMsg.PrepareReply(sDhcp6RxMsgs[0], serverMacAddr);
     txMsg.AddIaPrefix(prefixInfo);
+    sDhcp6RxMsgs.Clear();
     txMsg.Send();
 
     delegatedPrefix = sInstance->Get<BorderRouter::Dhcp6PdClient>().GetDelegatedPrefix();
