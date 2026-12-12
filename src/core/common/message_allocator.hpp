@@ -102,10 +102,7 @@ public:
      *
      * @returns A pointer to the message or `nullptr` if no buffers are available.
      */
-    MessageType *NewMessage(void)
-    {
-        return AsMessageType(static_cast<Type *>(this)->template Get<MessagePool>().Allocate(kType, kReservedHeader));
-    }
+    MessageType *NewMessage(void) { return AsMessageType(GetMessagePool().Allocate(kType, kReservedHeader)); }
 
     /**
      * Allocates a new message with default settings (link security enabled and `kPriorityNormal`) and the
@@ -118,9 +115,20 @@ public:
      */
     Error NewMessage(OwnedPtr<MessageType> &aMessage)
     {
-        // Free first so any held buffers return to `MessagePool` before allocating.
-        aMessage.Free();
-        return SetOwnedPtr(aMessage, NewMessage());
+        Error error;
+
+        if constexpr (TypeTraits::IsSame<MessageType, Message>::kValue)
+        {
+            error = GetMessagePool().Allocate(kType, kReservedHeader, aMessage);
+        }
+        else
+        {
+            // Free first so any held buffers return to `MessagePool` before allocating.
+            aMessage.Free();
+            error = SetOwnedPtr(aMessage, NewMessage());
+        }
+
+        return error;
     }
 
     /**
@@ -132,8 +140,7 @@ public:
      */
     MessageType *NewMessage(const Message::Settings &aSettings)
     {
-        return AsMessageType(
-            static_cast<Type *>(this)->template Get<MessagePool>().Allocate(kType, kReservedHeader, aSettings));
+        return AsMessageType(GetMessagePool().Allocate(kType, kReservedHeader, aSettings));
     }
 
     /**
@@ -147,9 +154,20 @@ public:
      */
     Error NewMessage(const Message::Settings &aSettings, OwnedPtr<MessageType> &aMessage)
     {
-        // Free first so any held buffers return to `MessagePool` before allocating.
-        aMessage.Free();
-        return SetOwnedPtr(aMessage, NewMessage(aSettings));
+        Error error;
+
+        if constexpr (TypeTraits::IsSame<MessageType, Message>::kValue)
+        {
+            error = GetMessagePool().Allocate(kType, kReservedHeader, aSettings, aMessage);
+        }
+        else
+        {
+            // Free first so any held buffers return to `MessagePool` before allocating.
+            aMessage.Free();
+            error = SetOwnedPtr(aMessage, NewMessage(aSettings));
+        }
+
+        return error;
     }
 
     /**
@@ -278,6 +296,8 @@ protected:
     MessageAllocator(void) = default;
 
 private:
+    MessagePool &GetMessagePool(void) { return static_cast<Type *>(this)->template Get<MessagePool>(); }
+
     static MessageType *AsMessageType(Message *aMessage) { return static_cast<MessageType *>(aMessage); }
 
     static Error SetOwnedPtr(OwnedPtr<MessageType> &aMessagePtr, MessageType *aMessage)

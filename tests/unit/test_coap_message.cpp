@@ -418,6 +418,101 @@ public:
         testFreeInstance(instance);
     }
 
+    static void TestCoapMessageOwnedPtr(void)
+    {
+        Instance *instance;
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+        uint16_t initialFreeBuffers;
+#endif
+
+        printf("TestCoapMessageOwnedPtr()\n");
+
+        instance = static_cast<Instance *>(testInitInstance());
+        VerifyOrQuit(instance != nullptr);
+
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+        initialFreeBuffers = instance->Get<MessagePool>().GetFreeBufferCount();
+#endif
+
+        {
+            Coap::CoapBase         &coap = instance->Get<Tmf::Agent>();
+            OwnedPtr<Coap::Message> message;
+            Message::Settings       settings(kNoLinkSecurity, Message::kPriorityHigh);
+
+            SuccessOrQuit(coap.NewMessage(message));
+            VerifyOrQuit(message != nullptr);
+            VerifyOrQuit(message->GetReserved() == ReservedHeaderSize::kCoapMessage);
+            VerifyOrQuit(message->GetPriority() == Message::kPriorityNormal);
+            VerifyOrQuit(message->IsLinkSecurityEnabled());
+
+            SuccessOrQuit(coap.NewMessage(settings, message));
+            VerifyOrQuit(message != nullptr);
+            VerifyOrQuit(message->GetReserved() == ReservedHeaderSize::kCoapMessage);
+            VerifyOrQuit(message->GetPriority() == Message::kPriorityHigh);
+            VerifyOrQuit(!message->IsLinkSecurityEnabled());
+
+            SuccessOrQuit(coap.NewNetPriorityMessage(message));
+            VerifyOrQuit(message != nullptr);
+            VerifyOrQuit(message->GetReserved() == ReservedHeaderSize::kCoapMessage);
+            VerifyOrQuit(message->GetPriority() == Message::kPriorityNet);
+            VerifyOrQuit(message->IsLinkSecurityEnabled());
+
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+            {
+                MessageQueue poolExhaustionQueue;
+
+                SuccessOrQuit(message->Init(Coap::kTypeConfirmable, Coap::kCodeGet));
+                ExhaustMessagePool(*instance, poolExhaustionQueue);
+
+                SuccessOrQuit(coap.NewMessage(message));
+                VerifyOrQuit(message != nullptr);
+                VerifyOrQuit(message->GetLength() == 0);
+                VerifyOrQuit(message->GetReserved() == ReservedHeaderSize::kCoapMessage);
+                VerifyOrQuit(message->GetPriority() == Message::kPriorityNormal);
+                VerifyOrQuit(message->IsLinkSecurityEnabled());
+
+                ExhaustMessagePool(*instance, poolExhaustionQueue);
+
+                SuccessOrQuit(coap.NewMessage(settings, message));
+                VerifyOrQuit(message != nullptr);
+                VerifyOrQuit(message->GetLength() == 0);
+                VerifyOrQuit(message->GetReserved() == ReservedHeaderSize::kCoapMessage);
+                VerifyOrQuit(message->GetPriority() == Message::kPriorityHigh);
+                VerifyOrQuit(!message->IsLinkSecurityEnabled());
+
+                ExhaustMessagePool(*instance, poolExhaustionQueue);
+
+                SuccessOrQuit(coap.NewNetPriorityMessage(message));
+                VerifyOrQuit(message != nullptr);
+                VerifyOrQuit(message->GetLength() == 0);
+                VerifyOrQuit(message->GetReserved() == ReservedHeaderSize::kCoapMessage);
+                VerifyOrQuit(message->GetPriority() == Message::kPriorityNet);
+                VerifyOrQuit(message->IsLinkSecurityEnabled());
+
+                message.Free();
+                ExhaustMessagePool(*instance, poolExhaustionQueue);
+
+                VerifyOrQuit(coap.NewMessage(message) == kErrorNoBufs);
+                VerifyOrQuit(message == nullptr);
+
+                VerifyOrQuit(coap.NewMessage(settings, message) == kErrorNoBufs);
+                VerifyOrQuit(message == nullptr);
+
+                VerifyOrQuit(coap.NewNetPriorityMessage(message) == kErrorNoBufs);
+                VerifyOrQuit(message == nullptr);
+
+                poolExhaustionQueue.DequeueAndFreeAll();
+            }
+#endif // !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+        }
+
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+        VerifyOrQuit(instance->Get<MessagePool>().GetFreeBufferCount() == initialFreeBuffers);
+#endif
+
+        testFreeInstance(instance);
+    }
+
     static void TestCoapMessageErrorCleanup(void)
     {
         Instance          *instance;
@@ -525,6 +620,21 @@ public:
         VerifyOrQuit(freedCount == 1);
     }
 #endif // OPENTHREAD_CONFIG_COAP_BLOCKWISE_TRANSFER_ENABLE
+
+private:
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+    static void ExhaustMessagePool(Instance &aInstance, MessageQueue &aQueue)
+    {
+        Message *message;
+
+        while ((message = aInstance.Get<MessagePool>().Allocate(Message::kTypeOther)) != nullptr)
+        {
+            aQueue.Enqueue(*message);
+        }
+
+        VerifyOrQuit(aInstance.Get<MessagePool>().GetFreeBufferCount() == 0);
+    }
+#endif
 };
 
 } // namespace ot
@@ -532,6 +642,7 @@ public:
 int main(void)
 {
     ot::UnitTester::TestCoapMessage();
+    ot::UnitTester::TestCoapMessageOwnedPtr();
     ot::UnitTester::TestCoapMessageErrorCleanup();
 #if OPENTHREAD_CONFIG_COAP_BLOCKWISE_TRANSFER_ENABLE
     ot::UnitTester::TestCoapBlockwiseLastResponseCleanup();
