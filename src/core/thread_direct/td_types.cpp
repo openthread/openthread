@@ -468,6 +468,20 @@ exit:
     return;
 }
 
+void RadioAvailability::CopyTo(Info &aInfo) const
+{
+    ClearAllBytes(aInfo);
+    VerifyOrExit(IsSpecified());
+
+    aInfo.mStartTime    = mStartTime;
+    aInfo.mSlotDuration = MapEnum(GetSlotDuration());
+    aInfo.mNumSlots     = mBitLength;
+    memcpy(aInfo.mBitmap, mBitmap, BytesForBitSize(mBitLength));
+
+exit:
+    return;
+}
+
 //---------------------------------------------------------------------------------------------------------------------
 // ListenSchedule
 
@@ -496,6 +510,11 @@ Error ListenSchedule::Init(Radio::Time64 aStartTime,
 
 exit:
     return error;
+}
+
+Error ListenSchedule::Init(const Info &aInfo)
+{
+    return Init(aInfo.mStartTime, aInfo.mPeriod, aInfo.mPhase, aInfo.mMinDuration, aInfo.mExtendedDuration);
 }
 
 uint32_t ListenSchedule::DetermineListenDuration(void) const
@@ -538,6 +557,21 @@ void ListenSchedule::RebaseStartTime(Radio::Time64 aTime)
     VerifyOrExit(IsSpecified());
 
     mPhase = SlotsUntilPhase(RebaseToStride(aTime, mPeriod));
+
+exit:
+    return;
+}
+
+void ListenSchedule::CopyTo(Info &aInfo) const
+{
+    ClearAllBytes(aInfo);
+    VerifyOrExit(IsSpecified());
+
+    aInfo.mStartTime        = mStartTime;
+    aInfo.mPeriod           = mPeriod;
+    aInfo.mPhase            = mPhase;
+    aInfo.mMinDuration      = mMinDuration;
+    aInfo.mExtendedDuration = mExtendedDuration;
 
 exit:
     return;
