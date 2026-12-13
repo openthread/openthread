@@ -45,6 +45,7 @@
 #include "common/equatable.hpp"
 #include "common/locator.hpp"
 #include "common/non_copyable.hpp"
+#include "common/tasklet.hpp"
 #include "common/timer.hpp"
 #include "mac/mac_frame.hpp"
 #include "radio/radio.hpp"
@@ -825,6 +826,45 @@ private:
         Request mRequest;
     };
 
+    void HandleTxSchedulerTask(void) { mTxScheduler.HandleTask(); }
+
+    class TxScheduler : public InstanceLocator
+    {
+    public:
+        class SchedInfo
+        {
+        public:
+            explicit SchedInfo(Instance &aInstance);
+
+            Radio::Time64 GetNow(void) const { return mNow; }
+
+            const ScheduledTransmitter::Request &GetRequest(void) const { return mRequest; }
+
+            void Update(const ScheduledTransmitter::Request &aRequest, uint8_t aPriority);
+
+        private:
+            Radio::Time64                 mNow;
+            ScheduledTransmitter::Request mRequest;
+            uint8_t                       mPriority;
+        };
+
+        explicit TxScheduler(Instance &aInstance);
+
+        void Start(void);
+        void Stop(void);
+        void Update(void);
+        void HandleTask(void) { Schedule(); }
+        void HandleTxDone(void) { Update(); }
+
+    private:
+        void Schedule(void);
+
+        using TxTask = TaskletIn<SubMac, &SubMac::HandleTxSchedulerTask>;
+
+        TxTask mTask;
+        bool   mIsRunning;
+    };
+
 #endif // OT_CONFIG_MAC_SCHEDULED_TX_ENABLE
 
     //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -950,6 +990,7 @@ private:
 #endif
 #if OT_CONFIG_MAC_SCHEDULED_TX_ENABLE
     ScheduledTransmitter mScheduledTransmitter;
+    TxScheduler          mTxScheduler;
 #endif
     SubMacTimer mTimer;
 #if OPENTHREAD_CONFIG_MAC_CSL_RECEIVER_ENABLE

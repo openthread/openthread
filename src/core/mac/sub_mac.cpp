@@ -58,6 +58,7 @@ SubMac::SubMac(Instance &aInstance)
 #endif
 #if OT_CONFIG_MAC_SCHEDULED_TX_ENABLE
     , mScheduledTransmitter(aInstance)
+    , mTxScheduler(aInstance)
 #endif
     , mTimer(aInstance)
 #if OPENTHREAD_CONFIG_MAC_CSL_RECEIVER_ENABLE
@@ -104,6 +105,7 @@ void SubMac::Init(void)
 
 #if OT_CONFIG_MAC_SCHEDULED_TX_ENABLE
     mScheduledTransmitter.Reset();
+    mTxScheduler.Stop();
 #endif
 
 #if OPENTHREAD_CONFIG_MAC_CSL_RECEIVER_ENABLE
@@ -263,6 +265,10 @@ Error SubMac::Enable(void)
     mListenScheduler.Start();
 #endif
 
+#if OT_CONFIG_MAC_SCHEDULED_TX_ENABLE
+    mTxScheduler.Start();
+#endif
+
 exit:
     SuccessOrAssert(error);
     return error;
@@ -280,6 +286,7 @@ Error SubMac::Disable(void)
 
 #if OT_CONFIG_MAC_SCHEDULED_TX_ENABLE
     mScheduledTransmitter.Reset();
+    mTxScheduler.Stop();
 #endif
 
     ResumePanIdFiltering();
@@ -1778,6 +1785,95 @@ void SubMac::ScheduledTransmitter::HandleTxDone(RxFrame *aAckFrame, Error aError
     case kCancelingAndPending:
         PrepareAndSchedule(request);
         break;
+    }
+
+    Get<SubMac>().mTxScheduler.HandleTxDone();
+
+exit:
+    return;
+}
+
+//---------------------------------------------------------------------------------------------------------------------
+// TxScheduler
+
+SubMac::TxScheduler::TxScheduler(Instance &aInstance)
+    : InstanceLocator(aInstance)
+    , mTask(aInstance)
+    , mIsRunning(false)
+{
+}
+
+void SubMac::TxScheduler::Start(void)
+{
+    VerifyOrExit(Get<SubMac>().RadioSupports(kCapScheduledTx));
+
+    mIsRunning = true;
+    mTask.Post();
+
+exit:
+    return;
+}
+
+void SubMac::TxScheduler::Stop(void)
+{
+    VerifyOrExit(mIsRunning);
+
+    mIsRunning = false;
+    mTask.Unpost();
+
+exit:
+    return;
+}
+
+void SubMac::TxScheduler::Update(void)
+{
+    if (mIsRunning)
+    {
+        mTask.Post();
+    }
+}
+
+void SubMac::TxScheduler::Schedule(void)
+{
+    if (mIsRunning)
+    {
+        SchedInfo info(GetInstance());
+
+        // For Future: Scheduled TX users will be queried here to update `info` with
+        // their next upcoming scheduled transmission request.
+
+        Get<SubMac>().mScheduledTransmitter.Schedule(info.GetRequest());
+    }
+}
+
+//---------------------------------------------------------------------------------------------------------------------
+// TxScheduler::SchedInfo
+
+SubMac::TxScheduler::SchedInfo::SchedInfo(Instance &aInstance)
+    : mNow(aInstance.Get<Radio::Radio>().GetNow())
+    , mPriority(0)
+{
+}
+
+void SubMac::TxScheduler::SchedInfo::Update(const ScheduledTransmitter::Request &aRequest, uint8_t aPriority)
+{
+    bool shouldReplace = false;
+
+    VerifyOrExit(aRequest.IsSpecified());
+
+    if (!mRequest.IsSpecified() || (aRequest.mTxTime < mRequest.mTxTime))
+    {
+        shouldReplace = true;
+    }
+    else if (aRequest.mTxTime == mRequest.mTxTime)
+    {
+        shouldReplace = (aPriority > mPriority);
+    }
+
+    if (shouldReplace)
+    {
+        mRequest  = aRequest;
+        mPriority = aPriority;
     }
 
 exit:

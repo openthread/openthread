@@ -29,6 +29,7 @@
 #include "test_platform.h"
 
 #include <openthread/config.h>
+#include <openthread/tasklet.h>
 
 #include "instance/instance.hpp"
 
@@ -126,6 +127,8 @@ class UnitTester
 public:
     using ScheduledTransmitter = Mac::SubMac::ScheduledTransmitter;
     using Request              = ScheduledTransmitter::Request;
+    using TxScheduler          = Mac::SubMac::TxScheduler;
+    using SchedInfo            = TxScheduler::SchedInfo;
 
     struct Client
     {
@@ -228,6 +231,7 @@ public:
     };
 
     static ScheduledTransmitter &GetTransmitter(Mac::SubMac &aSubMac) { return aSubMac.mScheduledTransmitter; }
+    static TxScheduler          &GetTxScheduler(Mac::SubMac &aSubMac) { return aSubMac.mTxScheduler; }
 
     static void DirtyScheduledTxFrame(void)
     {
@@ -824,6 +828,165 @@ public:
 
         testFreeInstance(instance);
     }
+
+    static void TestTxSchedulerSchedInfo(void)
+    {
+        Instance *instance;
+        Client    client1;
+        Client    client2;
+        Client    client3;
+        Request   emptyReq;
+        Request   req1;
+        Request   req2;
+        Request   req3;
+
+        printf("TestTxSchedulerSchedInfo()\n");
+        ResetPlatformState();
+
+        instance = testInitInstance();
+
+        client1.Reset();
+        client2.Reset();
+        client3.Reset();
+
+        {
+            SchedInfo info(*instance);
+
+            VerifyOrQuit(!info.GetRequest().IsSpecified());
+            VerifyOrQuit(info.GetNow() == instance->Get<Radio::Radio>().GetNow());
+
+            // Unspecified request is ignored.
+            info.Update(emptyReq, 255);
+            VerifyOrQuit(!info.GetRequest().IsSpecified());
+
+            // First specified request is selected.
+            req1 = client1.MakeRequest(200000);
+            info.Update(req1, 10);
+            VerifyOrQuit(info.GetRequest() == req1);
+
+            // Later txTime does not replace earlier txTime even with higher priority.
+            req2 = client2.MakeRequest(300000);
+            info.Update(req2, 200);
+            VerifyOrQuit(info.GetRequest() == req1);
+
+            // Equal txTime with lower or equal priority does not replace.
+            req2 = client2.MakeRequest(200000);
+            info.Update(req2, 5);
+            VerifyOrQuit(info.GetRequest() == req1);
+            info.Update(req2, 10);
+            VerifyOrQuit(info.GetRequest() == req1);
+
+            // Equal txTime with higher priority replaces.
+            info.Update(req2, 11);
+            VerifyOrQuit(info.GetRequest() == req2);
+
+            // Earlier txTime replaces even with lower priority.
+            req3 = client3.MakeRequest(100000);
+            info.Update(req3, 0);
+            VerifyOrQuit(info.GetRequest() == req3);
+        }
+
+        testFreeInstance(instance);
+    }
+
+    static void TestTxSchedulerTaskAndLifecycle(void)
+    {
+        Instance             *instance;
+        Mac::SubMac          *subMac;
+        ScheduledTransmitter *tx;
+        TxScheduler          *scheduler;
+        Client                client1;
+
+        printf("TestTxSchedulerTaskAndLifecycle()\n");
+        ResetPlatformState();
+
+        instance  = testInitInstance();
+        subMac    = &instance->Get<Mac::SubMac>();
+        tx        = &GetTransmitter(*subMac);
+        scheduler = &GetTxScheduler(*subMac);
+
+        client1.Reset();
+
+        // Drain any initial tasklets posted during `testInitInstance()`, then start from disabled state.
+        while (otTaskletsArePending(instance))
+        {
+            otTaskletsProcess(instance);
+        }
+
+        SuccessOrQuit(subMac->Disable());
+        VerifyOrQuit(!otTaskletsArePending(instance));
+
+        // Enable posts the scheduler tasklet.
+        SuccessOrQuit(subMac->Enable());
+        VerifyOrQuit(otTaskletsArePending(instance));
+        otTaskletsProcess(instance);
+        VerifyOrQuit(!otTaskletsArePending(instance));
+        VerifyOrQuit(!tx->IsActive());
+
+        // `Update()` posts the tasklet; running it with no users cancels any active scheduled TX.
+        tx->Schedule(client1.MakeRequest(100000));
+        VerifyOrQuit(tx->IsActive());
+        VerifyOrQuit(sCancelScheduledTxCount == 0);
+
+        scheduler->Update();
+        VerifyOrQuit(otTaskletsArePending(instance));
+        otTaskletsProcess(instance);
+        VerifyOrQuit(!otTaskletsArePending(instance));
+        VerifyOrQuit(!tx->IsActive());
+        VerifyOrQuit(sCancelScheduledTxCount == 1);
+
+        // `Disable()` unposts any pending scheduler tasklet, and `Update()` while disabled does not post.
+        scheduler->Update();
+        VerifyOrQuit(otTaskletsArePending(instance));
+        SuccessOrQuit(subMac->Disable());
+        VerifyOrQuit(!otTaskletsArePending(instance));
+        scheduler->Update();
+        VerifyOrQuit(!otTaskletsArePending(instance));
+        otTaskletsProcess(instance);
+        VerifyOrQuit(!tx->IsActive());
+        VerifyOrQuit(sCancelScheduledTxCount == 1);
+
+        // Re-enable and verify `HandleTxDone()` posts the scheduler tasklet.
+        SuccessOrQuit(subMac->Enable());
+        VerifyOrQuit(otTaskletsArePending(instance));
+        otTaskletsProcess(instance);
+        VerifyOrQuit(!otTaskletsArePending(instance));
+
+        tx->Schedule(client1.MakeRequest(200000));
+        VerifyOrQuit(tx->IsActive());
+
+        otPlatRadioScheduledTxDone(instance, nullptr, OT_ERROR_NONE);
+        VerifyOrQuit(client1.mTxDoneCount == 1);
+        VerifyOrQuit(otTaskletsArePending(instance));
+        otTaskletsProcess(instance);
+        VerifyOrQuit(!otTaskletsArePending(instance));
+
+        testFreeInstance(instance);
+
+        // When radio does not support `kCapScheduledTx`, `Enable()` and `Update()` do not post the tasklet.
+        ResetPlatformState();
+        sRadioCaps = OT_RADIO_CAPS_NONE;
+
+        instance  = testInitInstance();
+        subMac    = &instance->Get<Mac::SubMac>();
+        scheduler = &GetTxScheduler(*subMac);
+
+        while (otTaskletsArePending(instance))
+        {
+            otTaskletsProcess(instance);
+        }
+
+        SuccessOrQuit(subMac->Disable());
+        VerifyOrQuit(!otTaskletsArePending(instance));
+
+        SuccessOrQuit(subMac->Enable());
+        VerifyOrQuit(!otTaskletsArePending(instance));
+
+        scheduler->Update();
+        VerifyOrQuit(!otTaskletsArePending(instance));
+
+        testFreeInstance(instance);
+    }
 };
 
 #endif // OT_CONFIG_MAC_SCHEDULED_TX_ENABLE
@@ -841,6 +1004,8 @@ int main(void)
     ot::UnitTester::TestPrepareErrorAndScheduleError();
     ot::UnitTester::TestSubMacDisableResetsState();
     ot::UnitTester::TestReentrantScheduleFromTxDone();
+    ot::UnitTester::TestTxSchedulerSchedInfo();
+    ot::UnitTester::TestTxSchedulerTaskAndLifecycle();
 
     printf("All tests passed!\n");
 #else
