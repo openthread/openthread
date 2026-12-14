@@ -122,17 +122,18 @@ uint32_t Key::UpdateSavedFrameCounter(void)
 //---------------------------------------------------------------------------------------------------------------------
 // SlotGrid
 
-Error SlotGrid::SyncToSlotBoundary(Radio::Time64 aSlotBoundary, uint32_t aMaxDrift)
+Error SlotGrid::SyncToStrideBoundary(Radio::Time64 aStrideBoundary, uint32_t aMaxDrift)
 {
     Error    error = kErrorInvalidArgs;
     SlotInfo slotInfo;
     uint32_t distToNext;
     uint32_t distToPrev;
 
-    DetermineSlot(kSlotContaining, aSlotBoundary, 1, slotInfo);
+    DetermineSlot(kSlotContaining, aStrideBoundary, kStrideSlots, slotInfo);
 
-    distToNext = slotInfo.mWindow.GetDuration();
-    distToPrev = kSlotDuration - distToNext;
+    distToNext =
+        slotInfo.mWindow.GetDuration() + SlotsToUsec(kStrideSlots - 1 - static_cast<uint16_t>(slotInfo.mIndex));
+    distToPrev = kStrideDuration - distToNext;
 
     if (distToPrev <= distToNext)
     {
