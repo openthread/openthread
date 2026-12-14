@@ -291,12 +291,11 @@ typedef struct otCoapResource
  *       must not exceed what can be represented by a uint32_t (0xffffffff). This limitation allows OpenThread to
  *       avoid 64-bit arithmetic.
  *
- * @note These parameters also set how long a non-confirmable request with a response handler waits for a response:
- *       MAX_TRANSMIT_WAIT = mAckTimeout * ((2 ** (mMaxRetransmit + 1)) - 1) *
- *       (mAckRandomFactorNumerator / mAckRandomFactorDenominator), which is 93 seconds with the RFC 7252 defaults.
- *       The handler is called with `OT_ERROR_RESPONSE_TIMEOUT` when it expires. With `mMaxRetransmit` set to 0 and an
- *       ACK random factor of 1 (`mAckRandomFactorNumerator` equal to `mAckRandomFactorDenominator`),
- *       MAX_TRANSMIT_WAIT equals `mAckTimeout`, which must not be below `OT_COAP_MIN_ACK_TIMEOUT`.
+ * @note These parameters also set MAX_TRANSMIT_WAIT (the formula above, 93 seconds with the RFC 7252 defaults), which
+ *       determines how long a non-confirmable request with a response handler stays pending (see
+ *       `otCoapResponseHandler`). With `mMaxRetransmit` set to 0 and both `mAckRandomFactorNumerator` and
+ *       `mAckRandomFactorDenominator` set to 1, MAX_TRANSMIT_WAIT equals `mAckTimeout`, which must not be below
+ *       `OT_COAP_MIN_ACK_TIMEOUT`.
  */
 typedef struct otCoapTxParameters
 {
