@@ -222,6 +222,12 @@ typedef enum otCoapBlockSzx
 /**
  * Pointer is called when a CoAP response is received or on the request timeout.
  *
+ * For a non-confirmable request, the request stays pending for up to MAX_TRANSMIT_WAIT, calculated from the
+ * transmission parameters of the request (see `otCoapTxParameters`). For a unicast destination, the first response
+ * completes the request with `OT_ERROR_NONE`. For a multicast destination, the handler is called with `OT_ERROR_NONE`
+ * for each response received until MAX_TRANSMIT_WAIT expires, and then called once more with
+ * `OT_ERROR_RESPONSE_TIMEOUT`, even if responses were received.
+ *
  * @param[in]  aContext      A pointer to application-specific context.
  * @param[in]  aMessage      A pointer to the message buffer containing the response. NULL if no response was received.
  * @param[in]  aMessageInfo  A pointer to the message info for @p aMessage. NULL if no response was received.
@@ -229,7 +235,8 @@ typedef enum otCoapBlockSzx
  *
  * @retval  OT_ERROR_NONE              A response was received successfully.
  * @retval  OT_ERROR_ABORT             A CoAP transaction was reset by peer.
- * @retval  OT_ERROR_RESPONSE_TIMEOUT  No response or acknowledgment received during timeout period.
+ * @retval  OT_ERROR_RESPONSE_TIMEOUT  No response or acknowledgment received during timeout period. For a multicast
+ *                                     request, the request is complete (responses may have been received).
  */
 typedef void (*otCoapResponseHandler)(void                *aContext,
                                       otMessage           *aMessage,
@@ -283,6 +290,13 @@ typedef struct otCoapResource
  * @note mAckTimeout * ((2 ** (mMaxRetransmit + 1)) - 1) * (mAckRandomFactorNumerator / mAckRandomFactorDenominator)
  *       must not exceed what can be represented by a uint32_t (0xffffffff). This limitation allows OpenThread to
  *       avoid 64-bit arithmetic.
+ *
+ * @note These parameters also set how long a non-confirmable request with a response handler waits for a response:
+ *       MAX_TRANSMIT_WAIT = mAckTimeout * ((2 ** (mMaxRetransmit + 1)) - 1) *
+ *       (mAckRandomFactorNumerator / mAckRandomFactorDenominator), which is 93 seconds with the RFC 7252 defaults.
+ *       The handler is called with `OT_ERROR_RESPONSE_TIMEOUT` when it expires. With `mMaxRetransmit` set to 0 and an
+ *       ACK random factor of 1 (`mAckRandomFactorNumerator` equal to `mAckRandomFactorDenominator`),
+ *       MAX_TRANSMIT_WAIT equals `mAckTimeout`, which must not be below `OT_COAP_MIN_ACK_TIMEOUT`.
  */
 typedef struct otCoapTxParameters
 {
