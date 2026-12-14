@@ -81,6 +81,10 @@ void Child::Clear(void)
     RemoveAllForwardTrackingSeriesInfo();
 #endif
 
+#if OPENTHREAD_CONFIG_MESH_MONITOR_SERVER_ENABLE
+    MeshMonitor::Server::ChildInfo::Release();
+#endif
+
     ClearAllBytes(*this);
     Init(instance);
 }
