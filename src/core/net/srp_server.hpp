@@ -881,6 +881,7 @@ private:
         const TtlConfig         &GetTtlConfig(void) const { return mTtlConfig; }
         const LeaseConfig       &GetLeaseConfig(void) const { return mLeaseConfig; }
         Host                    &GetHost(void) { return mHost; }
+        const Host              &GetHost(void) const { return mHost; }
         const Ip6::MessageInfo  &GetMessageInfo(void) const { return mMessageInfo; }
         Error                    GetError(void) const { return mError; }
         void                     SetError(Error aError) { mError = aError; }
@@ -965,7 +966,9 @@ private:
 
     void        HandleUpdate(Host &aHost, const MessageMetadata &aMetadata);
     void        RemoveHost(Host *aHost, RetainName aRetainName);
-    bool        HasNameConflictsWith(Host &aHost) const;
+    bool        HasNameConflictsWith(const Host &aHost) const;
+    bool        HasNameConflictsWithCommittedHosts(const Host &aHost) const;
+    static bool HasNameConflictsWith(const Host &aHost, const Host &aExistingHost);
     void        SendResponse(const Dns::UpdateHeader    &aHeader,
                              Dns::UpdateHeader::Response aResponseCode,
                              const Ip6::MessageInfo     &aMessageInfo);

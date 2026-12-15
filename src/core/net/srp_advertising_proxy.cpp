@@ -1269,6 +1269,22 @@ exit:
     return;
 }
 
+bool AdvertisingProxy::HasNameConflictsWith(const Host &aHost) const
+{
+    bool hasConflicts = false;
+
+    for (const AdvInfo &adv : mAdvInfoList)
+    {
+        if (adv.mError == kErrorNone)
+        {
+            VerifyOrExit(!Server::HasNameConflictsWith(aHost, adv.mHost), hasConflicts = true);
+        }
+    }
+
+exit:
+    return hasConflicts;
+}
+
 void AdvertisingProxy::HandleTasklet(void)
 {
     VerifyOrExit(mState == kStateRunning);

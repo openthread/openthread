@@ -2770,6 +2770,264 @@ void TestSrpAdvProxyFullyRemoveBeforeCommitted(void)
     Log("End of TestSrpAdvProxyFullyRemoveBeforeCommitted");
 }
 
+void HandleRawAdvProxyClientUdpReceive(void *, otMessage *, const otMessageInfo *) {}
+
+void SendRawAdvProxySrpUpdate(Ip6::Udp::Socket                   &aSocket,
+                              uint16_t                            aServerPort,
+                              const Crypto::Ecdsa::P256::KeyPair &aKeyPair,
+                              const char                         *aHostFullName,
+                              const char                         *aPtrServiceName,
+                              const char                         *aInstanceName)
+{
+    static constexpr uint32_t kTtl            = 180;
+    static constexpr uint16_t kUdpPayloadSize = 1280;
+    static uint16_t           sMessageId      = 100;
+
+    Message                       *msg;
+    Ip6::MessageInfo               serverMsgInfo;
+    Dns::UpdateHeader              header;
+    Dns::ResourceRecord            rr;
+    Dns::SrvRecord                 srv;
+    Dns::KeyRecord                 keyRecord;
+    Crypto::Ecdsa::P256::PublicKey publicKey;
+    Dns::OptRecord                 optRecord;
+    Dns::LeaseOption               leaseOption;
+    Dns::SigRecord                 sig;
+    Crypto::Sha256                 sha256;
+    Crypto::Sha256::Hash           hash;
+    Crypto::Ecdsa::P256::Signature signature;
+    uint16_t                       recordCount = 0;
+    uint16_t                       offset;
+    uint16_t                       sigOffset;
+    uint16_t                       sigRecordOffset;
+
+    msg = aSocket.NewMessage();
+    VerifyOrQuit(msg != nullptr);
+
+    header.SetMessageId(sMessageId++);
+    header.SetZoneRecordCount(1);
+    header.SetAdditionalRecordCount(1);
+    SuccessOrQuit(msg->Append(header));
+
+    SuccessOrQuit(Dns::Name::AppendName("default.service.arpa.", *msg));
+    SuccessOrQuit(msg->Append(Dns::Zone()));
+
+    // PTR record
+    SuccessOrQuit(Dns::Name::AppendName(aPtrServiceName, *msg));
+    ClearAllBytes(rr);
+    rr.Init(Dns::ResourceRecord::kTypePtr);
+    rr.SetTtl(kTtl);
+    offset = msg->GetLength();
+    SuccessOrQuit(msg->Append(rr));
+    SuccessOrQuit(Dns::Name::AppendName(aInstanceName, *msg));
+    Dns::ResourceRecord::UpdateRecordLengthInMessage(*msg, offset);
+    recordCount++;
+
+    // Service Delete-All, SRV, TXT
+    SuccessOrQuit(Dns::Name::AppendName(aInstanceName, *msg));
+    rr.Init(Dns::ResourceRecord::kTypeAny, Dns::ResourceRecord::kClassAny);
+    rr.SetTtl(0);
+    rr.SetLength(0);
+    SuccessOrQuit(msg->Append(rr));
+    recordCount++;
+
+    SuccessOrQuit(Dns::Name::AppendName(aInstanceName, *msg));
+    ClearAllBytes(srv);
+    srv.Init();
+    srv.SetTtl(kTtl);
+    srv.SetPort(999);
+    offset = msg->GetLength();
+    SuccessOrQuit(msg->Append(srv));
+    SuccessOrQuit(Dns::Name::AppendName(aHostFullName, *msg));
+    Dns::ResourceRecord::UpdateRecordLengthInMessage(*msg, offset);
+    recordCount++;
+
+    SuccessOrQuit(Dns::Name::AppendName(aInstanceName, *msg));
+    rr.Init(Dns::ResourceRecord::kTypeTxt);
+    rr.SetTtl(kTtl);
+    offset = msg->GetLength();
+    SuccessOrQuit(msg->Append(rr));
+    SuccessOrQuit(msg->Append<uint8_t>(0));
+    Dns::ResourceRecord::UpdateRecordLengthInMessage(*msg, offset);
+    recordCount++;
+
+    // Host Delete-All, AAAA, KEY
+    SuccessOrQuit(Dns::Name::AppendName(aHostFullName, *msg));
+    rr.Init(Dns::ResourceRecord::kTypeAny, Dns::ResourceRecord::kClassAny);
+    rr.SetTtl(0);
+    rr.SetLength(0);
+    SuccessOrQuit(msg->Append(rr));
+    recordCount++;
+
+    SuccessOrQuit(Dns::Name::AppendName(aHostFullName, *msg));
+    rr.Init(Dns::ResourceRecord::kTypeAaaa);
+    rr.SetTtl(kTtl);
+    rr.SetLength(sizeof(Ip6::Address));
+    SuccessOrQuit(msg->Append(rr));
+    SuccessOrQuit(msg->Append(sInstance->Get<Mle::Mle>().GetMeshLocalEid()));
+    recordCount++;
+
+    SuccessOrQuit(Dns::Name::AppendName(aHostFullName, *msg));
+    keyRecord.Init();
+    keyRecord.SetTtl(kTtl);
+    keyRecord.SetFlags(Dns::KeyRecord::kAuthConfidPermitted, Dns::KeyRecord::kOwnerNonZone,
+                       Dns::KeyRecord::kSignatoryFlagGeneral);
+    keyRecord.SetProtocol(Dns::KeyRecord::kProtocolDnsSec);
+    keyRecord.SetAlgorithm(Dns::KeyRecord::kAlgorithmEcdsaP256Sha256);
+    keyRecord.SetLength(sizeof(Dns::KeyRecord) - sizeof(Dns::ResourceRecord) + sizeof(Crypto::Ecdsa::P256::PublicKey));
+    SuccessOrQuit(msg->Append(keyRecord));
+    SuccessOrQuit(aKeyPair.GetPublicKey(publicKey));
+    SuccessOrQuit(msg->Append(publicKey));
+    recordCount++;
+
+    header.SetUpdateRecordCount(recordCount);
+    msg->Write(0, header);
+
+    // Additional section: OPT (Update Lease) + SIG(0)
+    SuccessOrQuit(Dns::Name::AppendTerminator(*msg));
+    optRecord.Init();
+    optRecord.SetUdpPayloadSize(kUdpPayloadSize);
+    optRecord.SetDnsSecurityFlag();
+    leaseOption.InitAsLongVariant(kTtl, kTtl * 2);
+    optRecord.SetLength(static_cast<uint16_t>(leaseOption.GetSize()));
+    SuccessOrQuit(msg->Append(optRecord));
+    SuccessOrQuit(msg->AppendBytes(&leaseOption, leaseOption.GetSize()));
+
+    sigOffset = msg->GetLength();
+    SuccessOrQuit(Dns::Name::AppendTerminator(*msg));
+    sigRecordOffset = msg->GetLength();
+    sig.Clear();
+    sig.Init(Dns::ResourceRecord::kClassAny);
+    sig.SetAlgorithm(Dns::KeyRecord::kAlgorithmEcdsaP256Sha256);
+    SuccessOrQuit(msg->Append(sig));
+    SuccessOrQuit(Dns::Name::AppendName(aHostFullName, *msg));
+
+    sha256.Start();
+    sha256.Update(*msg, sigRecordOffset + sizeof(Dns::ResourceRecord),
+                  msg->GetLength() - sigRecordOffset - sizeof(Dns::ResourceRecord));
+    sha256.Update(*msg, 0, sigOffset);
+    sha256.Finish(hash);
+    SuccessOrQuit(aKeyPair.Sign(hash, signature));
+
+    SuccessOrQuit(msg->Append(signature));
+    Dns::ResourceRecord::UpdateRecordLengthInMessage(*msg, sigRecordOffset);
+
+    header.SetAdditionalRecordCount(2);
+    msg->Write(0, header);
+
+    serverMsgInfo.SetPeerAddr(sInstance->Get<Mle::Mle>().GetMeshLocalEid());
+    serverMsgInfo.SetPeerPort(aServerPort);
+    SuccessOrQuit(aSocket.SendTo(*msg, serverMsgInfo));
+}
+
+void TestSrpAdvProxyPendingNameConflicts(void)
+{
+    NetworkData::OnMeshPrefixConfig prefixConfig;
+    Srp::Server                    *srpServer;
+    Srp::Client                    *srpClient;
+    Srp::AdvertisingProxy          *advProxy;
+    Srp::Client::Service            service1;
+    uint16_t                        heapAllocations;
+
+    Log("--------------------------------------------------------------------------------------------");
+    Log("TestSrpAdvProxyPendingNameConflicts");
+
+    InitTest();
+
+    srpServer       = &sInstance->Get<Srp::Server>();
+    srpClient       = &sInstance->Get<Srp::Client>();
+    advProxy        = &sInstance->Get<Srp::AdvertisingProxy>();
+    heapAllocations = sHeapAllocatedPtrs.GetLength();
+
+    PrepareService1(service1);
+
+    prefixConfig.Clear();
+    SuccessOrQuit(AsCoreType(&prefixConfig.mPrefix.mPrefix).FromString("fd00:cafe:beef::"));
+    prefixConfig.mPrefix.mLength = 64;
+    prefixConfig.mStable         = true;
+    prefixConfig.mSlaac          = true;
+    prefixConfig.mPreferred      = true;
+    prefixConfig.mOnMesh         = true;
+    prefixConfig.mPreference     = NetworkData::kRoutePreferenceMedium;
+    SuccessOrQuit(otBorderRouterAddOnMeshPrefix(sInstance, &prefixConfig));
+    SuccessOrQuit(otBorderRouterRegister(sInstance));
+
+    sDnssdRegHostRequests.Clear();
+    sDnssdRegServiceRequests.Clear();
+    sDnssdUnregHostRequests.Clear();
+    sDnssdUnregServiceRequests.Clear();
+    sDnssdRegKeyRequests.Clear();
+    sDnssdUnregKeyRequests.Clear();
+    sDnssdState                 = OT_PLAT_DNSSD_READY;
+    sDnssdShouldCheckWithClient = false;
+    sDnssdCallbackError         = kErrorPending;
+
+    SuccessOrQuit(otBorderRoutingInit(sInstance, /* aInfraIfIndex */ kInfraIfIndex, /* aInfraIfIsRunning */ true));
+    SuccessOrQuit(srpServer->SetAddressMode(Srp::Server::kAddressModeUnicast));
+    srpServer->SetServiceHandler(nullptr, sInstance);
+    srpServer->SetEnabled(true);
+    AdvanceTime(10000);
+    VerifyOrQuit(advProxy->IsRunning());
+
+    srpClient->SetCallback(HandleSrpClientCallback, sInstance);
+    srpClient->SetLeaseInterval(180);
+    srpClient->EnableAutoStartMode(nullptr, nullptr);
+    AdvanceTime(2000);
+    VerifyOrQuit(srpClient->IsRunning());
+
+    SuccessOrQuit(srpClient->SetHostName(kHostName));
+    SuccessOrQuit(srpClient->EnableAutoHostAddress());
+    SuccessOrQuit(srpClient->AddService(service1));
+    AdvanceTime(1000);
+
+    VerifyOrQuit(advProxy->GetCounters().mAdvTotal == 1);
+    VerifyOrQuit(srpServer->GetNextHost(nullptr) == nullptr);
+
+    {
+        Ip6::Udp::Socket             clientSocket(*sInstance, HandleRawAdvProxyClientUdpReceive, nullptr);
+        Crypto::Ecdsa::P256::KeyPair otherKey;
+
+        SuccessOrQuit(clientSocket.Open(Ip6::kNetifThreadInternal));
+        SuccessOrQuit(clientSocket.Bind());
+        SuccessOrQuit(otherKey.Generate());
+
+        // Racing host name with a different key is rejected while advertisement is pending.
+        SendRawAdvProxySrpUpdate(clientSocket, srpServer->GetPort(), otherKey, "awesomehost.default.service.arpa.",
+                                 "_srv1._udp.default.service.arpa.", "otherinst._srv1._udp.default.service.arpa.");
+        AdvanceTime(10);
+        VerifyOrQuit(advProxy->GetCounters().mAdvTotal == 1);
+        VerifyOrQuit(srpServer->GetResponseCounters()->mNameExists == 1);
+
+        // Racing service instance name on a different host is rejected while advertisement is pending.
+        SendRawAdvProxySrpUpdate(clientSocket, srpServer->GetPort(), otherKey, "otherhost.default.service.arpa.",
+                                 "_srv1._udp.default.service.arpa.", "service1._srv1._udp.default.service.arpa.");
+        AdvanceTime(10);
+        VerifyOrQuit(advProxy->GetCounters().mAdvTotal == 1);
+        VerifyOrQuit(srpServer->GetResponseCounters()->mNameExists == 2);
+
+        // Once the pending advertisement fails (even before tasklet runs), a different key is no longer blocked.
+        sDnssdRegHostRequests[0].mCallback(sInstance, sDnssdRegHostRequests[0].mId, kErrorFailed);
+        sDnssdCallbackError = kErrorNone;
+        SendRawAdvProxySrpUpdate(clientSocket, srpServer->GetPort(), otherKey, "awesomehost.default.service.arpa.",
+                                 "_srv1._udp.default.service.arpa.", "otherinst._srv1._udp.default.service.arpa.");
+        AdvanceTime(10);
+        VerifyOrQuit(advProxy->GetCounters().mAdvTotal == 2);
+        VerifyOrQuit(srpServer->GetResponseCounters()->mNameExists == 2);
+        VerifyOrQuit(srpServer->GetNextHost(nullptr) != nullptr);
+
+        SuccessOrQuit(clientSocket.Close());
+    }
+
+    srpServer->SetEnabled(false);
+    AdvanceTime(100);
+    VerifyOrQuit(heapAllocations == sHeapAllocatedPtrs.GetLength());
+
+    FinalizeTest();
+    VerifyOrQuit(sHeapAllocatedPtrs.IsEmpty());
+
+    Log("End of TestSrpAdvProxyPendingNameConflicts");
+}
+
 #endif // ENABLE_ADV_PROXY_TEST
 
 int main(void)
@@ -2783,6 +3041,7 @@ int main(void)
     TestSrpAdvProxyHostWithOffMeshRoutableAddress();
     TestSrpAdvProxyRemoveBeforeCommitted();
     TestSrpAdvProxyFullyRemoveBeforeCommitted();
+    TestSrpAdvProxyPendingNameConflicts();
 
     printf("All tests passed\n");
 #else
