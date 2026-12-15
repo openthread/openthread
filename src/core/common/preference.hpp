@@ -116,12 +116,12 @@ public:
     Preference(void) = delete;
 
 private:
-    static constexpr uint8_t k2BitMask = 3;
+    static constexpr uint8_t k2BitMask = 0b11;
 
-    static constexpr uint8_t k2BitHigh     = 1; // 0b01
-    static constexpr uint8_t k2BitMedium   = 0; // 0b00
-    static constexpr uint8_t k2BitLow      = 3; // 0b11
-    static constexpr uint8_t k2BitReserved = 2; // 0b10
+    static constexpr uint8_t k2BitHigh     = 0b01;
+    static constexpr uint8_t k2BitMedium   = 0b00;
+    static constexpr uint8_t k2BitLow      = 0b11;
+    static constexpr uint8_t k2BitReserved = 0b10;
 };
 
 } // namespace ot

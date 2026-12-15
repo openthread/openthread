@@ -48,7 +48,7 @@ bool IsTimeStrictlyBefore(Time32 aFirstTime, Time32 aSecondTime)
 
 uint32_t DetermineClockDrift(uint16_t aClockAccuracy, uint32_t aIntervalUs)
 {
-    static constexpr uint64_t kPpmDivisor = 1000000u;
+    static constexpr uint64_t kPpmDivisor = 1'000'000u;
 
     uint64_t drift = static_cast<uint64_t>(aIntervalUs) * static_cast<uint64_t>(aClockAccuracy);
 

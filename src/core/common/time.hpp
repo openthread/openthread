@@ -69,8 +69,8 @@ public:
     static constexpr uint32_t kOneHourInMsec   = kOneHourInSec * kOneSecondInMsec;   ///< One hour interval in msec.
     static constexpr uint32_t kOneDayInMsec    = kOneDayInSec * kOneSecondInMsec;    ///< One day interval in msec.
 
-    static constexpr uint32_t kOneMsecInUsec   = 1000u;    ///< One millisecond in microseconds.
-    static constexpr uint32_t kOneSecondInUsec = 1000000u; ///< One second interval in microseconds.
+    static constexpr uint32_t kOneMsecInUsec   = 1000u;      ///< One millisecond in microseconds.
+    static constexpr uint32_t kOneSecondInUsec = 1'000'000u; ///< One second interval in microseconds.
 
     /**
      * This constant defines a maximum time duration ensured to be longer than any other duration.
