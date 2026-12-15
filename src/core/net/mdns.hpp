@@ -1319,7 +1319,6 @@ private:
         bool  Matches(const Key &aKey) const;
         bool  Matches(const Heap::String &aName) const;
         bool  Matches(State aState) const { return GetState() == aState; }
-        bool  Matches(const HostEntry &aEntry) const { return (this == &aEntry); }
         void  Register(const Host &aHost, const Callback &aCallback);
         void  Register(const LocalHost &aLocalHost, const Callback &aCallback);
         void  Register(const Key &aKey, const Callback &aCallback);
@@ -1388,7 +1387,6 @@ private:
         bool  Matches(const Service &aService) const;
         bool  Matches(const Key &aKey) const;
         bool  Matches(State aState) const { return GetState() == aState; }
-        bool  Matches(const ServiceEntry &aEntry) const { return (this == &aEntry); }
         bool  MatchesServiceType(const Name &aServiceType) const;
         bool  CanAnswerSubType(const char *aSubLabel) const;
         void  Register(const Service &aService, const Callback &aCallback);
@@ -1494,7 +1492,6 @@ private:
         Error    Init(Instance &aInstance, const char *aServiceType);
         bool     Matches(const Name &aServiceTypeName) const;
         bool     Matches(const Heap::String &aServiceType) const;
-        bool     Matches(const ServiceType &aServiceType) const { return (this == &aServiceType); }
         void     IncrementNumEntries(void) { mNumEntries++; }
         void     DecrementNumEntries(void) { mNumEntries--; }
         uint16_t GetNumEntries(void) const { return mNumEntries; }

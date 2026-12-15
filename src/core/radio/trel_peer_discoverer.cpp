@@ -200,7 +200,7 @@ void PeerDiscoverer::HandleDiscoveredPeerInfo(const PeerInfo &aInfo)
 
     if ((peer != nullptr) && !peer->Matches(txtInfo.mExtAddress))
     {
-        Get<PeerTable>().RemoveMatching(aInfo.GetSockAddr());
+        Get<PeerTable>().RemoveAndFree(*peer);
         peer = nullptr;
     }
 
@@ -465,7 +465,7 @@ void PeerDiscoverer::HandleTxtResult(const Dnssd::TxtResult &aResult)
     if (txtInfo.mExtAddress == Get<Mac::Mac>().GetExtAddress())
     {
         LogInfo("Peer %s is this device itself", peer->mServiceName.AsCString());
-        Get<PeerTable>().RemoveMatching(*peer);
+        Get<PeerTable>().RemoveAndFree(*peer);
         peer = nullptr;
         ExitNow();
     }

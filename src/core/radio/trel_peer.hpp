@@ -253,7 +253,6 @@ private:
     void     SetSockAddr(const Ip6::SockAddr &aSockAddr) { mSockAddr = aSockAddr; }
     bool     Matches(const Mac::ExtAddress &aExtAddress) const;
     bool     Matches(const Ip6::SockAddr &aSockAddr) const { return GetSockAddr() == aSockAddr; }
-    bool     Matches(const Peer &aPeer) const { return this == &aPeer; }
     bool     Matches(const OtherExtPanIdMatcher &aMatcher) const { return GetExtPanId() != aMatcher.mExtPanId; }
     bool     Matches(const NonNeighborMatcher &aMatcher) const;
     bool     Matches(const ExpireChecker &aChecker) const;

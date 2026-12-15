@@ -389,14 +389,14 @@ exit:
 
 Error PeerTable::EvictPeer(void)
 {
-    Error          error = kErrorNotFound;
-    OwnedPtr<Peer> peerToEvict;
+    Error       error = kErrorNotFound;
+    const Peer *peerToEvict;
 
-    peerToEvict = RemoveMatching(Peer::OtherExtPanIdMatcher(Get<MeshCoP::NetworkIdentity>().GetExtPanId()));
+    peerToEvict = FindMatching(Peer::OtherExtPanIdMatcher(Get<MeshCoP::NetworkIdentity>().GetExtPanId()));
 
     if (peerToEvict == nullptr)
     {
-        peerToEvict = RemoveMatching(Peer::NonNeighborMatcher(Get<NeighborTable>()));
+        peerToEvict = FindMatching(Peer::NonNeighborMatcher(Get<NeighborTable>()));
     }
 
     if (peerToEvict == nullptr)
@@ -404,9 +404,8 @@ Error PeerTable::EvictPeer(void)
         // Find the peer in the 'kDnssdRemoved' state that has been
         // inactive (no send/receive interaction) for the longest duration.
 
-        UptimeSec   uptimeNow           = Get<UptimeTracker>().GetUptimeInSeconds();
-        uint32_t    longestInactiveTime = 0;
-        const Peer *selectedPeer        = nullptr;
+        UptimeSec uptimeNow           = Get<UptimeTracker>().GetUptimeInSeconds();
+        uint32_t  longestInactiveTime = 0;
 
         for (const Peer &peer : *this)
         {
@@ -422,19 +421,15 @@ Error PeerTable::EvictPeer(void)
             if (inactiveTime > longestInactiveTime)
             {
                 longestInactiveTime = inactiveTime;
-                selectedPeer        = &peer;
+                peerToEvict         = &peer;
             }
-        }
-
-        if (selectedPeer != nullptr)
-        {
-            peerToEvict = RemoveMatching(*selectedPeer);
         }
     }
 
     VerifyOrExit(peerToEvict != nullptr);
 
     peerToEvict->Log(Peer::kEvicting);
+    RemoveAndFree(*peerToEvict);
     error = kErrorNone;
 
 exit:

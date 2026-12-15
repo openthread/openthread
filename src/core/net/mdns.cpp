@@ -3297,7 +3297,7 @@ void Core::ServiceEntry::UpdateServiceTypes(void)
             // called while we are iterating over the
             // `mServiceTypes` list.
 
-            Get<Core>().mServiceTypes.RemoveMatching(*serviceType);
+            Get<Core>().mServiceTypes.RemoveAndFree(*serviceType);
         }
     }
 
@@ -5044,7 +5044,7 @@ void Core::MultiPacketRxMessages::AddNew(OwnedPtr<RxMessage> &aRxMessagePtr)
     // First remove existing entries matching same sender
     // before adding the new entry to the list.
 
-    mRxMsgEntries.RemoveMatching(aRxMessagePtr->GetSenderAddress());
+    mRxMsgEntries.RemoveAndFreeAllMatching(aRxMessagePtr->GetSenderAddress());
 
     VerifyOrExit(mRxMsgEntries.CountAllEntries() < kMaxRxMsgEntries);
 

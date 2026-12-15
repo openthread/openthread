@@ -359,7 +359,7 @@ void RxRaTracker::ProcessPrefixInfoOption(const PrefixInfoOption &aPio, Router &
 
     if (!aPio.IsOnLinkFlagSet())
     {
-        aRouter.mOnLinkPrefixes.RemoveMatching(prefix);
+        aRouter.mOnLinkPrefixes.RemoveAndFreeAllMatching(prefix);
         ExitNow();
     }
 
