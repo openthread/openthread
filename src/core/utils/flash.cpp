@@ -36,9 +36,6 @@
 
 namespace ot {
 
-const uint32_t ot::Flash::sSwapActive;
-const uint32_t ot::Flash::sSwapInactive;
-
 void Flash::Init(void)
 {
     RecordHeader record;

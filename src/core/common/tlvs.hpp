@@ -851,7 +851,7 @@ public:
     }
 
 protected:
-    static const uint8_t kExtendedLength = 255; // Extended Length value.
+    static constexpr uint8_t kExtendedLength = 255; // Extended Length value.
 
 private:
     static Error FindTlv(const Message &aMessage, uint8_t aType, void *aValue, uint16_t aLength);

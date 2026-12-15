@@ -55,7 +55,7 @@ namespace ot {
 namespace NetworkData {
 namespace Service {
 
-const uint32_t kThreadEnterpriseNumber = ServiceTlv::kThreadEnterpriseNumber; ///< Thread enterprise number.
+constexpr uint32_t kThreadEnterpriseNumber = ServiceTlv::kThreadEnterpriseNumber; ///< Thread enterprise number.
 
 /**
  * Represents information about an DNS/SRP server parsed from related Network Data service entries.
