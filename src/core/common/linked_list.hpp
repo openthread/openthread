@@ -310,7 +310,16 @@ public:
 
         if (error == kErrorNone)
         {
-            PopAfter(prev);
+            Type *next = AsNonConst(aEntry).GetNext();
+
+            if (prev == nullptr)
+            {
+                mHead = next;
+            }
+            else
+            {
+                prev->SetNext(next);
+            }
         }
 
         return error;

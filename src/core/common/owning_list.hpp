@@ -37,6 +37,7 @@
 
 #include "openthread-core-config.h"
 
+#include "common/const_cast.hpp"
 #include "common/linked_list.hpp"
 #include "common/non_copyable.hpp"
 #include "common/owned_ptr.hpp"
@@ -87,16 +88,22 @@ public:
     OwnedPtr<Type> Pop(void) { return OwnedPtr<Type>(LinkedList<Type>::Pop()); }
 
     /**
-     * Pops an entry after a given previous entry.
+     * Removes a given entry from the linked list and returns an `OwnedPtr` to it.
      *
-     * @note This method does not change the popped entry itself, i.e., the popped entry next pointer stays as before.
+     * Searches the list for @p aEntry, and if found, removes it from the list and transfers ownership to the returned
+     * `OwnedPtr`.
      *
-     * @param[in] aPrevEntry  A pointer to a previous entry. If it is not `nullptr` the entry after this will be popped,
-     *                        otherwise (if it is `nullptr`) the entry at the head of the list is popped.
+     * @note This method does not change the removed entry itself (which is returned in case of success), i.e., the
+     * entry next pointer stays as before.
      *
-     * @returns An `OwnedPtr` to the entry that was popped (set to null if there is no entry to pop).
+     * @param[in] aEntry  The entry to remove.
+     *
+     * @returns An `OwnedPtr` to the entry that was removed (set to null if @p aEntry is not in the list).
      */
-    OwnedPtr<Type> PopAfter(Type *aPrevEntry) { return OwnedPtr<Type>(LinkedList<Type>::PopAfter(aPrevEntry)); }
+    [[nodiscard]] OwnedPtr<Type> Remove(const Type &aEntry)
+    {
+        return OwnedPtr<Type>((LinkedList<Type>::Remove(aEntry) == kErrorNone) ? &AsNonConst(aEntry) : nullptr);
+    }
 
     /**
      * Removes and frees a given entry from the linked list.
@@ -111,13 +118,12 @@ public:
      */
     bool RemoveAndFree(const Type &aEntry)
     {
-        bool  didRemove = false;
-        Type *prev;
+        bool didRemove = (LinkedList<Type>::Remove(aEntry) == kErrorNone);
 
-        if (LinkedList<Type>::Find(aEntry, prev) == kErrorNone)
+        if (didRemove)
         {
-            PopAfter(prev);
-            didRemove = true;
+            // Free via `OwnedPtr` so types with private `Free()` only need `friend class OwnedPtr`.
+            OwnedPtr<Type> ownedEntry(&AsNonConst(aEntry));
         }
 
         return didRemove;
@@ -184,7 +190,7 @@ public:
 
     // Explicitly prevent certain unsafe inherited methods from `LinkedList` from being used.
 
-    Error Remove(const Type &aEntry) = delete;
+    Type *PopAfter(Type *aPrevEntry) = delete;
     void  SetHead(Type *aHead)       = delete;
 };
 

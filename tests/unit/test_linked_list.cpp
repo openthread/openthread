@@ -60,7 +60,7 @@ public:
         : mName(aName)
         , mId(aId)
         , mType(aType)
-        , mWasFreed(false)
+        , mFreeCount(0)
     {
     }
 
@@ -70,16 +70,39 @@ public:
     bool        Matches(uint16_t aId) const { return mId == aId; }
     bool        Matches(Type aType) const { return mType == aType; }
     bool        Matches(Type aType, uint16_t aId) const { return (mType == aType) && (mId == aId); }
-    void        Free(void) { mWasFreed = true; }
+    void        Free(void) { mFreeCount++; }
 
-    void ResetTestFlags(void) { mWasFreed = false; }
-    bool WasFreed(void) const { return mWasFreed; }
+    void     ResetTestFlags(void) { mFreeCount = 0; }
+    bool     WasFreed(void) const { return mFreeCount > 0; }
+    uint16_t GetFreeCount(void) const { return mFreeCount; }
 
 private:
     const char *mName;
     uint16_t    mId;
     Type        mType;
-    bool        mWasFreed;
+    uint16_t    mFreeCount;
+};
+
+class PrivateFreeEntry : public LinkedListEntry<PrivateFreeEntry>
+{
+    friend class LinkedListEntry<PrivateFreeEntry>;
+    friend class OwnedPtr<PrivateFreeEntry>;
+
+public:
+    PrivateFreeEntry(void)
+        : mNext(nullptr)
+        , mFreeCount(0)
+    {
+    }
+
+    bool     WasFreed(void) const { return mFreeCount > 0; }
+    uint16_t GetFreeCount(void) const { return mFreeCount; }
+
+private:
+    void Free(void) { mFreeCount++; }
+
+    PrivateFreeEntry *mNext;
+    uint16_t          mFreeCount;
 };
 
 constexpr Entry::Type kAlphaType = Entry::Type::kAlpha;
@@ -197,6 +220,7 @@ void TestLinkedList(void)
     VerifyLinkedListContent(&list, &e, &d, &c, &b, &a, nullptr);
 
     SuccessOrQuit(list.Remove(c));
+    VerifyOrQuit(c.GetNext() == &b);
     VerifyLinkedListContent(&list, &e, &d, &b, &a, nullptr);
 
     VerifyOrQuit(list.Remove(c) == kErrorNotFound);
@@ -204,10 +228,12 @@ void TestLinkedList(void)
     VerifyOrQuit(list.Find(c, prev) == kErrorNotFound, "succeeded for a missing entry");
 
     SuccessOrQuit(list.Remove(e));
+    VerifyOrQuit(e.GetNext() == &d);
     VerifyLinkedListContent(&list, &d, &b, &a, nullptr);
     VerifyOrQuit(list.Find(e, prev) == kErrorNotFound, "succeeded for a missing entry");
 
     SuccessOrQuit(list.Remove(a));
+    VerifyOrQuit(a.GetNext() == nullptr);
     VerifyLinkedListContent(&list, &d, &b, nullptr);
     VerifyOrQuit(list.Find(a, prev) == kErrorNotFound, "succeeded for a missing entry");
 
@@ -356,7 +382,7 @@ void TestOwningList(void)
     VerifyLinkedListContent(&list, &d, &c, &b, &a, nullptr);
     VerifyOrQuit(e.WasFreed());
 
-    list.PopAfter(&c);
+    VerifyOrQuit(list.RemoveAndFree(b));
     VerifyLinkedListContent(&list, &d, &c, &a, nullptr);
     VerifyOrQuit(b.WasFreed());
 
@@ -383,11 +409,11 @@ void TestOwningList(void)
     list.Push(e);
     VerifyLinkedListContent(&list, &e, &d, &c, &b, &a, nullptr);
 
-    ptr = list.PopAfter(&a);
+    ptr = list.Remove(f);
     VerifyLinkedListContent(&list, &e, &d, &c, &b, &a, nullptr);
     VerifyOrQuit(ptr.IsNull());
 
-    ptr = list.PopAfter(&e);
+    ptr = list.Remove(d);
     VerifyLinkedListContent(&list, &e, &c, &b, &a, nullptr);
     VerifyOrQuit(ptr.Get() == &d);
     VerifyOrQuit(!d.WasFreed());
@@ -408,7 +434,7 @@ void TestOwningList(void)
     VerifyOrQuit(c.WasFreed());
     VerifyOrQuit(b.WasFreed());
     VerifyOrQuit(!a.WasFreed());
-    a.Free();
+    ptr.Free();
     VerifyOrQuit(a.WasFreed());
 
     // Test `RemoveAllMatching()`
@@ -505,15 +531,15 @@ void TestOwningList(void)
 
     VerifyOrQuit(list.RemoveAndFree(c));
     VerifyLinkedListContent(&list, &e, &d, &b, &a, nullptr);
-    VerifyOrQuit(c.WasFreed());
+    VerifyOrQuit(c.GetFreeCount() == 1);
 
     VerifyOrQuit(list.RemoveAndFree(e));
     VerifyLinkedListContent(&list, &d, &b, &a, nullptr);
-    VerifyOrQuit(e.WasFreed());
+    VerifyOrQuit(e.GetFreeCount() == 1);
 
     VerifyOrQuit(list.RemoveAndFree(a));
     VerifyLinkedListContent(&list, &d, &b, nullptr);
-    VerifyOrQuit(a.WasFreed());
+    VerifyOrQuit(a.GetFreeCount() == 1);
 
     a.ResetTestFlags();
     VerifyOrQuit(!list.RemoveAndFree(a));
@@ -522,11 +548,120 @@ void TestOwningList(void)
 
     VerifyOrQuit(list.RemoveAndFree(d));
     VerifyLinkedListContent(&list, &b, nullptr);
-    VerifyOrQuit(d.WasFreed());
+    VerifyOrQuit(d.GetFreeCount() == 1);
 
     VerifyOrQuit(list.RemoveAndFree(b));
     VerifyOrQuit(list.IsEmpty());
-    VerifyOrQuit(b.WasFreed());
+    VerifyOrQuit(b.GetFreeCount() == 1);
+
+    // Test `Remove()`
+
+    a.ResetTestFlags();
+    b.ResetTestFlags();
+    c.ResetTestFlags();
+    d.ResetTestFlags();
+    e.ResetTestFlags();
+    f.ResetTestFlags();
+
+    ptr = list.Remove(a);
+    VerifyOrQuit(ptr.IsNull());
+    VerifyOrQuit(list.IsEmpty());
+    VerifyOrQuit(!a.WasFreed());
+
+    list.Push(a);
+    list.Push(b);
+    list.Push(c);
+    list.Push(d);
+    list.Push(e);
+    VerifyLinkedListContent(&list, &e, &d, &c, &b, &a, nullptr);
+
+    ptr = list.Remove(f);
+    VerifyOrQuit(ptr.IsNull());
+    VerifyLinkedListContent(&list, &e, &d, &c, &b, &a, nullptr);
+    VerifyOrQuit(!f.WasFreed());
+
+    ptr = list.Remove(c);
+    VerifyLinkedListContent(&list, &e, &d, &b, &a, nullptr);
+    VerifyOrQuit(ptr.Get() == &c);
+    VerifyOrQuit(c.GetNext() == &b);
+    VerifyOrQuit(!c.WasFreed());
+
+    ptr = list.Remove(e);
+    VerifyLinkedListContent(&list, &d, &b, &a, nullptr);
+    VerifyOrQuit(ptr.Get() == &e);
+    VerifyOrQuit(e.GetNext() == &d);
+    VerifyOrQuit(!e.WasFreed());
+    VerifyOrQuit(c.GetFreeCount() == 1);
+
+    ptr = list.Remove(a);
+    VerifyLinkedListContent(&list, &d, &b, nullptr);
+    VerifyOrQuit(ptr.Get() == &a);
+    VerifyOrQuit(a.GetNext() == nullptr);
+    VerifyOrQuit(!a.WasFreed());
+    VerifyOrQuit(e.GetFreeCount() == 1);
+
+    {
+        OwnedPtr<Entry> notFound = list.Remove(a);
+
+        VerifyOrQuit(notFound.IsNull());
+    }
+    VerifyLinkedListContent(&list, &d, &b, nullptr);
+    VerifyOrQuit(!a.WasFreed());
+
+    ptr.Free();
+    VerifyOrQuit(a.GetFreeCount() == 1);
+
+    {
+        OwnedPtr<Entry> removed = list.Remove(d);
+
+        VerifyLinkedListContent(&list, &b, nullptr);
+        VerifyOrQuit(removed.Get() == &d);
+        VerifyOrQuit(d.GetNext() == &b);
+        VerifyOrQuit(!d.WasFreed());
+    }
+    VerifyOrQuit(d.GetFreeCount() == 1);
+
+    {
+        OwnedPtr<Entry> removed = list.Remove(b);
+
+        VerifyOrQuit(list.IsEmpty());
+        VerifyOrQuit(removed.Get() == &b);
+        VerifyOrQuit(b.GetNext() == nullptr);
+        VerifyOrQuit(!b.WasFreed());
+    }
+    VerifyOrQuit(b.GetFreeCount() == 1);
+
+    // Test `OwningList` with private `Free()` (only `OwnedPtr` is a friend)
+
+    {
+        PrivateFreeEntry             p1;
+        PrivateFreeEntry             p2;
+        OwningList<PrivateFreeEntry> privateList;
+
+        VerifyOrQuit(!privateList.RemoveAndFree(p1));
+        VerifyOrQuit(!p1.WasFreed());
+
+        privateList.Push(p1);
+        privateList.Push(p2);
+
+        VerifyOrQuit(privateList.RemoveAndFree(p1));
+        VerifyOrQuit(p1.GetFreeCount() == 1);
+        VerifyOrQuit(!p2.WasFreed());
+        VerifyOrQuit(privateList.GetHead() == &p2);
+        VerifyOrQuit(p2.GetNext() == nullptr);
+
+        VerifyOrQuit(!privateList.RemoveAndFree(p1));
+        VerifyOrQuit(p1.GetFreeCount() == 1);
+
+        {
+            OwnedPtr<PrivateFreeEntry> removed = privateList.Remove(p2);
+
+            VerifyOrQuit(privateList.IsEmpty());
+            VerifyOrQuit(removed.Get() == &p2);
+            VerifyOrQuit(!p2.WasFreed());
+        }
+        VerifyOrQuit(p2.GetFreeCount() == 1);
+    }
 }
 
 } // namespace ot
