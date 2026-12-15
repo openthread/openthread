@@ -68,10 +68,14 @@ jobs:
       uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v4.3.0
 
     - name: Bootstrap
-      timeout-minutes: 25
+      timeout-minutes: 40
       shell: bash ./script/retry {0}
+      env:
+        MDNS_FLAG: ${{ matrix.mdns }}
+        OT_RETRY_TIMEOUT: 660
       run: |
         OPENTHREAD_DIR=$(pwd)
+        docker stop -t 30 otbr-dind >/dev/null 2>&1 || true
         docker rm -f otbr-dind >/dev/null 2>&1 || true
         sudo rm -rf /tmp/ot-br-posix
         ./script/git-tool clone https://github.com/openthread/ot-br-posix.git --depth 1 --recurse-submodules --shallow-submodules /tmp/ot-br-posix
@@ -80,21 +84,42 @@ jobs:
         mkdir -p third_party/openthread/repo
         rsync -r --exclude=.git --exclude=build --exclude=ot_testing "${OPENTHREAD_DIR}/." third_party/openthread/repo
         docker build -t otbr-dind-runner -f etc/docker/test/Dockerfile.dind_runner .
-        docker rm -f otbr-dind >/dev/null 2>&1 || true
-        docker run -d --privileged --name otbr-dind \
+        docker run -d --init --privileged --name otbr-dind \
+          --entrypoint dockerd \
           -v /tmp/ot-br-posix:/usr/src/ot-br-posix \
+          -v otbr-dind-cache:/var/lib/docker \
           -w /usr/src/ot-br-posix \
           -e DOCKER_HOST=unix:///var/run/docker.sock \
           otbr-dind-runner \
-          sh -c "dockerd --host=unix:///var/run/docker.sock >/dev/null 2>&1"
+          --host=unix:///var/run/docker.sock
+        docker_ready=0
+        for _ in {1..30}; do
+          if docker exec otbr-dind docker info >/dev/null 2>&1; then
+            docker_ready=1
+            break
+          fi
+          if [[ "$(docker inspect -f '{{.State.Running}}' otbr-dind 2>/dev/null || true)" != "true" ]]; then
+            break
+          fi
+          sleep 1
+        done
+        if [[ "${docker_ready}" -ne 1 ]]; then
+          echo "ERROR: inner dockerd in otbr-dind failed to become ready" >&2
+          docker logs otbr-dind || true
+          docker rm -f otbr-dind >/dev/null 2>&1 || true
+          docker volume rm -f otbr-dind-cache >/dev/null 2>&1 || true
+          exit 1
+        fi
         if grep -q -- '--setup-only' tests/scripts/test_dind_dns_sd.sh; then
-          docker exec otbr-dind ./tests/scripts/test_dind_dns_sd.sh --setup-only ${{ matrix.mdns }}
+          docker exec otbr-dind ./tests/scripts/test_dind_dns_sd.sh --setup-only ${MDNS_FLAG:+"${MDNS_FLAG}"}
         fi
 
     - name: Run DinD Integration Test
+      env:
+        MDNS_FLAG: ${{ matrix.mdns }}
       run: |
         if grep -q -- '--run-only' /tmp/ot-br-posix/tests/scripts/test_dind_dns_sd.sh; then
-          docker exec otbr-dind ./tests/scripts/test_dind_dns_sd.sh --run-only ${{ matrix.mdns }}
+          docker exec otbr-dind ./tests/scripts/test_dind_dns_sd.sh --run-only ${MDNS_FLAG:+"${MDNS_FLAG}"}
         else
-          docker exec otbr-dind ./tests/scripts/test_dind_dns_sd.sh ${{ matrix.mdns }}
+          docker exec otbr-dind ./tests/scripts/test_dind_dns_sd.sh ${MDNS_FLAG:+"${MDNS_FLAG}"}
         fi
