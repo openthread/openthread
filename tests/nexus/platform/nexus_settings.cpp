@@ -136,7 +136,7 @@ Error Settings::Delete(uint16_t aKey, int aIndex)
 
     if (aIndex < 0)
     {
-        mEntries.RemoveMatching(aKey);
+        mEntries.RemoveAndFree(*entry);
     }
     else
     {
