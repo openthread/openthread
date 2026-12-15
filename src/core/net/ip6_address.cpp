@@ -389,7 +389,19 @@ void Address::CopyBits(uint8_t *aDst, const uint8_t *aSrc, uint8_t aNumBits)
 
 void Address::SetMulticastNetworkPrefix(const uint8_t *aPrefix, uint8_t aPrefixLength)
 {
-    CopyBits(&mFields.m8[kMulticastNetworkPrefixOffset], aPrefix, aPrefixLength);
+    // RFC 3306 limits the network prefix of a Prefix-Based Multicast
+    // Address to 64 bits. The network prefix field is cleared first so
+    // that its bits beyond `aPrefixLength` are zero.
+
+    aPrefixLength = Min(aPrefixLength, NetworkPrefix::kLength);
+
+    memset(&mFields.m8[kMulticastNetworkPrefixOffset], 0, NetworkPrefix::kSize);
+
+    if (aPrefixLength > 0)
+    {
+        CopyBits(&mFields.m8[kMulticastNetworkPrefixOffset], aPrefix, aPrefixLength);
+    }
+
     mFields.m8[kMulticastNetworkPrefixLengthOffset] = aPrefixLength;
 }
 
