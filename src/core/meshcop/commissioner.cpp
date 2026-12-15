@@ -951,8 +951,7 @@ void Commissioner::SendJoinFinalizeResponse(const Coap::Message &aRequest, State
     LogCertMessage("[THCI] direction=send | type=JOIN_FIN.rsp |", *message);
 #endif
 
-    SuccessOrExit(Get<Tmf::SecureAgent>().SendMessage(*message));
-    message.Release();
+    SuccessOrExit(Get<Tmf::SecureAgent>().SendMessage(message.PassOwnership()));
 
     SignalJoinerEvent(kJoinerEventFinalize, mActiveJoiner);
 

@@ -280,7 +280,6 @@ private:
 #endif
 
     public:
-        Error    SendMessage(OwnedPtr<Coap::Message> aMessage);
         void     ForwardUdpProxyToCommissioner(const Message &aMessage, const Ip6::MessageInfo &aMessageInfo);
         void     ForwardUdpRelayToCommissioner(const Message &aMessage);
         void     Cleanup(void);
