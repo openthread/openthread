@@ -265,12 +265,12 @@ void Test9_2_7(void)
      */
 
     {
-        Tmf::Agent            &agent = router.Get<Tmf::Agent>();
-        Coap::Message         *message;
-        MeshCoP::Dataset       dataset;
-        MeshCoP::Dataset::Info datasetInfo;
+        Tmf::Agent             &agent = router.Get<Tmf::Agent>();
+        OwnedPtr<Coap::Message> message;
+        MeshCoP::Dataset        dataset;
+        MeshCoP::Dataset::Info  datasetInfo;
 
-        message = agent.AllocateAndInitPriorityConfirmablePostMessage(ot::kUriActiveSet);
+        message.Reset(agent.AllocateAndInitPriorityConfirmablePostMessage(ot::kUriActiveSet));
         VerifyOrQuit(message != nullptr);
 
         SuccessOrQuit(router.Get<MeshCoP::ActiveDatasetManager>().Read(dataset));
@@ -289,7 +289,7 @@ void Test9_2_7(void)
         SuccessOrQuit(updatedDataset.WriteTlvsFrom(datasetInfo));
         SuccessOrQuit(message->AppendBytes(updatedDataset.GetBytes(), updatedDataset.GetLength()));
 
-        SuccessOrQuit(agent.SendMessageToLeaderAloc(*message));
+        SuccessOrQuit(agent.SendMessageToLeaderAloc(message.PassOwnership()));
     }
 
     nexus.AdvanceTime(kResponseTime);
@@ -391,13 +391,14 @@ void Test9_2_7(void)
      */
 
     {
-        Tmf::Agent        &agent = router.Get<Tmf::Agent>();
-        Coap::Message     *message;
-        MeshCoP::Dataset   dataset;
-        MeshCoP::Timestamp timestamp;
+        Tmf::Agent             &agent = router.Get<Tmf::Agent>();
+        OwnedPtr<Coap::Message> message;
+        MeshCoP::Dataset        dataset;
+        MeshCoP::Timestamp      timestamp;
+
         timestamp.Clear();
 
-        message = agent.AllocateAndInitPriorityConfirmablePostMessage(ot::kUriPendingSet);
+        message.Reset(agent.AllocateAndInitPriorityConfirmablePostMessage(ot::kUriPendingSet));
         VerifyOrQuit(message != nullptr);
 
         SuccessOrQuit(router.Get<MeshCoP::ActiveDatasetManager>().Read(dataset));
@@ -412,7 +413,7 @@ void Test9_2_7(void)
 
         SuccessOrQuit(message->AppendBytes(dataset.GetBytes(), dataset.GetLength()));
 
-        SuccessOrQuit(agent.SendMessageToLeaderAloc(*message));
+        SuccessOrQuit(agent.SendMessageToLeaderAloc(message.PassOwnership()));
     }
 
     // Wait for acceptance and retransmissions if needed
@@ -520,9 +521,9 @@ void Test9_2_7(void)
      * - Pass Criteria: N/A
      */
     {
-        Tmf::Agent    &agent     = commissioner.Get<Tmf::Agent>();
-        Coap::Message *message   = agent.AllocateAndInitPriorityConfirmablePostMessage(ot::kUriPendingSet);
-        uint16_t       sessionId = commissioner.Get<MeshCoP::Commissioner>().GetSessionId();
+        Tmf::Agent             &agent = commissioner.Get<Tmf::Agent>();
+        OwnedPtr<Coap::Message> message(agent.AllocateAndInitPriorityConfirmablePostMessage(ot::kUriPendingSet));
+        uint16_t                sessionId = commissioner.Get<MeshCoP::Commissioner>().GetSessionId();
 
         VerifyOrQuit(message != nullptr);
 
@@ -543,7 +544,7 @@ void Test9_2_7(void)
         SuccessOrQuit(Tlv::Append<MeshCoP::ChannelTlv>(*message, MeshCoP::ChannelTlvValue(0, kSecondaryChannel)));
         SuccessOrQuit(Tlv::Append<MeshCoP::PanIdTlv>(*message, kPanIdStep17));
 
-        SuccessOrQuit(agent.SendMessageToLeaderAloc(*message));
+        SuccessOrQuit(agent.SendMessageToLeaderAloc(message.PassOwnership()));
     }
 
     Log("---------------------------------------------------------------------------------------");

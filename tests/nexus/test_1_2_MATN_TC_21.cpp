@@ -108,12 +108,13 @@ static const char kMAe3[] = "cafe::e0ff";
  */
 void SendMlrRequest(Node &aSource, const Ip6::Address &aDestination, const void *aAddressesData, uint16_t aDataLength)
 {
-    Coap::Message *message = aSource.Get<Tmf::Agent>().AllocateAndInitPriorityConfirmablePostMessage(kUriMlr);
+    OwnedPtr<Coap::Message> message(aSource.Get<Tmf::Agent>().AllocateAndInitPriorityConfirmablePostMessage(kUriMlr));
+
     VerifyOrQuit(message != nullptr);
 
     SuccessOrQuit(Tlv::Append<Ip6AddressesTlv>(*message, aAddressesData, aDataLength));
 
-    SuccessOrQuit(aSource.Get<Tmf::Agent>().SendMessageTo(*message, aDestination));
+    SuccessOrQuit(aSource.Get<Tmf::Agent>().SendMessageTo(message.PassOwnership(), aDestination));
 }
 
 void TestMatnTc21(void)

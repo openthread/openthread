@@ -216,10 +216,10 @@ void Test9_2_12(void)
      */
 
     {
-        uint32_t channelMask = (1 << kPrimaryChannel);
+        uint32_t                channelMask = (1 << kPrimaryChannel);
+        Tmf::Agent             &agent       = leader1.Get<Tmf::Agent>();
+        OwnedPtr<Coap::Message> message(agent.AllocateAndInitPriorityConfirmablePostMessage(kUriAnnounceBegin));
 
-        Tmf::Agent    &agent   = leader1.Get<Tmf::Agent>();
-        Coap::Message *message = agent.AllocateAndInitPriorityConfirmablePostMessage(kUriAnnounceBegin);
         VerifyOrQuit(message != nullptr);
 
         SuccessOrQuit(MeshCoP::Tlv::Append<MeshCoP::CommissionerSessionIdTlv>(*message, kCommissionerSessionId));
@@ -227,7 +227,7 @@ void Test9_2_12(void)
         SuccessOrQuit(MeshCoP::Tlv::Append<MeshCoP::CountTlv>(*message, kAnnounceCount));
         SuccessOrQuit(MeshCoP::Tlv::Append<MeshCoP::PeriodTlv>(*message, kAnnouncePeriod));
 
-        SuccessOrQuit(agent.SendMessageTo(*message, router1.Get<Mle::Mle>().GetMeshLocalRloc()));
+        SuccessOrQuit(agent.SendMessageTo(message.PassOwnership(), router1.Get<Mle::Mle>().GetMeshLocalRloc()));
     }
     nexus.AdvanceTime(kResponseTime);
 

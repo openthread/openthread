@@ -44,12 +44,13 @@ static constexpr uint32_t kPropagationTime    = 10 * 1000;
 
 static void SendAddressError(Node &aSender, const Ip6::Address &aDestination, const Ip6::Address &aTarget)
 {
-    Tmf::Message *message = aSender.Get<Tmf::Agent>().AllocateAndInitPostMessageTo(kUriAddressError, aDestination);
+    OwnedPtr<Tmf::Message> message(
+        aSender.Get<Tmf::Agent>().AllocateAndInitPostMessageTo(kUriAddressError, aDestination));
 
     VerifyOrQuit(message != nullptr);
     SuccessOrQuit(Tlv::Append<ThreadTargetTlv>(*message, aTarget));
     SuccessOrQuit(Tlv::Append<ThreadMeshLocalEidTlv>(*message, aSender.Get<Mle::Mle>().GetMeshLocalEid().GetIid()));
-    SuccessOrQuit(aSender.Get<Tmf::Agent>().SendMessageTo(*message, aDestination));
+    SuccessOrQuit(aSender.Get<Tmf::Agent>().SendMessageTo(message.PassOwnership(), aDestination));
 }
 
 void TestAddressErrorFilter(void)
