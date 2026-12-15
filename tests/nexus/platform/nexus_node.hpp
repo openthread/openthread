@@ -110,8 +110,8 @@ public:
      * Sets the power state of the node.
      *
      * Powering off abruptly halts the node without graceful Thread detach by canceling pending alarms, scheduled
-     * transmissions, tasklets, and infrastructure interface packets, and disabling the radio. Powering back on
-     * performs a cold boot via `Reset()`, preserving persisted `Settings` and node properties.
+     * transmissions, energy scans, tasklets, and infrastructure interface packets, and disabling the radio. Powering
+     * back on performs a cold boot via `Reset()`, preserving persisted `Settings` and node properties.
      *
      * Calling this method with the node's current power state is a no-op.
      *

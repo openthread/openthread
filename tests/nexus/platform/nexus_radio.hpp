@@ -85,6 +85,7 @@ struct Radio
     Radio(void);
     void Reset(void);
     void CancelScheduledTx(void);
+    void CancelEnergyScan(void);
     bool CanReceiveOnChannel(uint8_t aChannel) const;
     bool Matches(const Mac::Address &aAddress, Mac::PanId aPanId) const;
     bool HasFramePendingFor(const Mac::Address &aAddress) const;
@@ -99,12 +100,16 @@ struct Radio
     bool                                    mSrcMatchEnabled : 1;
     bool                                    mMacFrameCounterReset : 1;
     bool                                    mScheduledTxPending : 1;
+    bool                                    mEnergyScanning : 1;
     uint8_t                                 mChannel;
+    uint8_t                                 mEnergyScanChannel;
     int8_t                                  mTxPower;
     int8_t                                  mCcaEnergyDetectThreshold;
     Mac::PanId                              mPanId;
+    uint32_t                                mEnergyScanNodeId;
     uint64_t                                mScheduledTxTime;
     Scheduler::EventId                      mScheduledTxEventId;
+    Scheduler::EventId                      mEnergyScanEventId;
     Frame                                   mTxFrame;
     Frame                                   mScheduledTxFrame;
     otRadioIeInfo                           mTxIeInfo;

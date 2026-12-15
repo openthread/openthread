@@ -285,6 +285,9 @@ static void TestRemoveNode(void)
             SuccessOrQuit(victim.Get<ot::Radio::Radio>().ScheduleTx(nexus.GetNowMicro64() + 3000));
             VerifyOrQuit(victim.mRadio.mScheduledTxPending);
             VerifyOrQuit(victim.mRadio.mScheduledTxEventId != Scheduler::kInvalidEventId);
+            SuccessOrQuit(otPlatRadioEnergyScan(&victim.GetInstance(), 11, 50));
+            VerifyOrQuit(victim.mRadio.mEnergyScanning);
+            VerifyOrQuit(victim.mRadio.mEnergyScanEventId != Scheduler::kInvalidEventId);
 #endif
 
             SuccessOrQuit(nexus.RemoveNode(victimId));
@@ -434,6 +437,9 @@ static void TestSetNodePowered(void)
             SuccessOrQuit(router.Get<ot::Radio::Radio>().ScheduleTx(nexus.GetNowMicro64() + 3000));
             VerifyOrQuit(router.mRadio.mScheduledTxPending);
             VerifyOrQuit(router.mRadio.mScheduledTxEventId != Scheduler::kInvalidEventId);
+            SuccessOrQuit(otPlatRadioEnergyScan(&router.GetInstance(), 11, 50));
+            VerifyOrQuit(router.mRadio.mEnergyScanning);
+            VerifyOrQuit(router.mRadio.mEnergyScanEventId != Scheduler::kInvalidEventId);
 #endif
 
             obsCountBefore = observer.mStateChangeCount;
@@ -447,6 +453,8 @@ static void TestSetNodePowered(void)
             VerifyOrQuit(router.mAlarmMicro.mEventId == Scheduler::kInvalidEventId);
             VerifyOrQuit(!router.mRadio.mScheduledTxPending);
             VerifyOrQuit(router.mRadio.mScheduledTxEventId == Scheduler::kInvalidEventId);
+            VerifyOrQuit(!router.mRadio.mEnergyScanning);
+            VerifyOrQuit(router.mRadio.mEnergyScanEventId == Scheduler::kInvalidEventId);
             VerifyOrQuit(!router.mPendingTasklet);
             VerifyOrQuit(router.Get<Mle::Mle>().IsRouter());
             VerifyOrQuit(observer.mStateChangeCount == obsCountBefore + 1);
@@ -483,6 +491,11 @@ static void TestSetNodePowered(void)
                          kErrorInvalidState);
             VerifyOrQuit(!router.mRadio.mScheduledTxPending);
             VerifyOrQuit(router.mRadio.mScheduledTxEventId == Scheduler::kInvalidEventId);
+
+            VerifyOrQuit(otPlatRadioGetRssi(&router.GetInstance()) == OT_RADIO_RSSI_INVALID);
+            VerifyOrQuit(otPlatRadioEnergyScan(&router.GetInstance(), 11, 50) == kErrorInvalidState);
+            VerifyOrQuit(!router.mRadio.mEnergyScanning);
+            VerifyOrQuit(router.mRadio.mEnergyScanEventId == Scheduler::kInvalidEventId);
 
 #if OPENTHREAD_CONFIG_RADIO_LINK_TREL_ENABLE
             {

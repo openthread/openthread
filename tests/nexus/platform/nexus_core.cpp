@@ -456,6 +456,8 @@ void Core::DestroyAllNodes(void)
         node->mPowered = false;
         UpdateActiveInstance(&node->GetInstance());
         node->mInfraIf.Reset();
+        node->mRadio.CancelScheduledTx();
+        node->mRadio.CancelEnergyScan();
         mNodes.Pop();
     }
 
@@ -657,6 +659,7 @@ Error Core::RemoveNode(uint32_t aNodeId)
     node->mAlarmMilli.Reset();
     node->mAlarmMicro.Reset();
     node->mRadio.CancelScheduledTx();
+    node->mRadio.CancelEnergyScan();
     node->mPendingTasklet = false;
     ClearPendingAction(*node);
 
@@ -924,6 +927,26 @@ exit:
     return;
 }
 
+void Core::ScheduleEnergyScan(Node &aNode, uint16_t aScanDuration)
+{
+    Radio   &radio = aNode.mRadio;
+    uint64_t endTime;
+
+    if (radio.mEnergyScanEventId != Scheduler::kInvalidEventId)
+    {
+        mScheduler.Cancel(radio.mEnergyScanEventId);
+        radio.mEnergyScanEventId = Scheduler::kInvalidEventId;
+    }
+
+    VerifyOrExit(aNode.IsPowered() && radio.mEnergyScanning);
+
+    endTime                  = mNow + (static_cast<uint64_t>(aScanDuration) * 1000u);
+    radio.mEnergyScanEventId = mScheduler.ScheduleAt(endTime, HandleEnergyScanDone, &aNode);
+
+exit:
+    return;
+}
+
 void Core::MarkPendingAction(Node &aNode)
 {
     VerifyOrExit(aNode.IsPowered() && !aNode.mHasPendingAction);
@@ -1095,6 +1118,48 @@ void Core::HandleScheduledTx(Node &aNode)
     {
         ProcessRadioTx(aNode, aNode.mRadio.mScheduledTxFrame, kScheduledTx);
     }
+
+exit:
+    return;
+}
+
+void Core::HandleEnergyScanDone(void *aContext) { Core::Get().HandleEnergyScanDone(*static_cast<Node *>(aContext)); }
+
+void Core::HandleEnergyScanDone(Node &aNode)
+{
+    Radio  &radio = aNode.mRadio;
+    uint8_t scanChannel;
+    int8_t  maxRssi;
+
+    radio.mEnergyScanEventId = Scheduler::kInvalidEventId;
+
+    VerifyOrExit(aNode.IsPowered() && radio.mEnergyScanning);
+
+    scanChannel              = radio.mEnergyScanChannel;
+    radio.mEnergyScanning    = false;
+    radio.mEnergyScanChannel = 0;
+    radio.mEnergyScanNodeId  = kInvalidNodeId;
+
+    if (mRadioModel.IsTimedMode())
+    {
+        maxRssi = mRadioModel.EndEnergyScan(aNode.GetId(), scanChannel);
+
+        if (maxRssi == OT_RADIO_RSSI_INVALID)
+        {
+            maxRssi = ClipRssiToInt8(mRadioModel.SampleChannelRssi(aNode, scanChannel, *this));
+        }
+    }
+    else
+    {
+        IgnoreReturnValue(mRadioModel.EndEnergyScan(aNode.GetId(), scanChannel));
+        maxRssi = Radio::kRadioSensitivity;
+    }
+
+    radio.mState   = Radio::kStateReceive;
+    radio.mChannel = scanChannel;
+
+    UpdateActiveInstance(&aNode.GetInstance());
+    otPlatRadioEnergyScanDone(&aNode.GetInstance(), maxRssi);
 
 exit:
     return;

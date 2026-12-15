@@ -30,6 +30,7 @@
 #include <limits>
 #include <stdio.h>
 
+#include <openthread/link.h>
 #include <openthread/platform/radio.h>
 
 #include "platform/nexus_core.hpp"
@@ -38,6 +39,7 @@
 #include "platform/nexus_radio_model.hpp"
 #include "platform/nexus_rf_ber.hpp"
 #include "platform/nexus_rf_fading.hpp"
+#include "utils/channel_monitor.hpp"
 
 namespace ot {
 namespace Nexus {
@@ -651,7 +653,558 @@ static void TestMediumInterferenceAndEnergyScan(void)
     }
 }
 
+static void TestPlatRadioGetRssi(void)
+{
+    static constexpr uint8_t kChannel11 = 11;
+    static constexpr uint8_t kChannel15 = 15;
+
+    Core               nexus;
+    Node              &rxNode    = nexus.CreateNode();
+    Node              &txNode    = nexus.CreateNode();
+    Node              &otherNode = nexus.CreateNode();
+    RadioModel        &model     = nexus.GetRadioModel();
+    RadioModel::Params params;
+    double             expectedSignal;
+    int8_t             expectedRssi;
+    int8_t             noiseFloorRssi;
+
+    Log("---------------------------------------------------------------------------------------");
+    Log("TestPlatRadioGetRssi");
+
+    VerifyOrQuit((otPlatRadioGetCaps(&rxNode.GetInstance()) & OT_RADIO_CAPS_ENERGY_SCAN) != 0);
+
+    rxNode.SetPosition(0.0f, 0.0f, 0.0f);
+    txNode.SetPosition(50.0f, 0.0f, 0.0f);
+    otherNode.SetPosition(20.0f, 0.0f, 0.0f);
+
+    SuccessOrQuit(otPlatRadioDisable(&rxNode.GetInstance()));
+    VerifyOrQuit(otPlatRadioGetRssi(&rxNode.GetInstance()) == OT_RADIO_RSSI_INVALID);
+
+    SuccessOrQuit(otPlatRadioEnable(&rxNode.GetInstance()));
+    VerifyOrQuit(otPlatRadioGetState(&rxNode.GetInstance()) == OT_RADIO_STATE_SLEEP);
+    VerifyOrQuit(otPlatRadioGetRssi(&rxNode.GetInstance()) == OT_RADIO_RSSI_INVALID);
+
+    SuccessOrQuit(otPlatRadioReceive(&rxNode.GetInstance(), 0));
+    VerifyOrQuit(otPlatRadioGetRssi(&rxNode.GetInstance()) == OT_RADIO_RSSI_INVALID);
+
+    SuccessOrQuit(otPlatRadioReceive(&rxNode.GetInstance(), ot::Radio::kChannelMin - 1));
+    VerifyOrQuit(otPlatRadioGetRssi(&rxNode.GetInstance()) == OT_RADIO_RSSI_INVALID);
+
+    SuccessOrQuit(otPlatRadioReceive(&rxNode.GetInstance(), ot::Radio::kChannelMax + 1));
+    VerifyOrQuit(otPlatRadioGetRssi(&rxNode.GetInstance()) == OT_RADIO_RSSI_INVALID);
+
+    SuccessOrQuit(otPlatRadioReceive(&rxNode.GetInstance(), kChannel11));
+    VerifyOrQuit(otPlatRadioGetRssi(&rxNode.GetInstance()) == Radio::kRadioSensitivity);
+
+    model.SetPreset(RadioModel::kIdeal);
+    VerifyOrQuit(otPlatRadioGetRssi(&rxNode.GetInstance()) == Radio::kRadioSensitivity);
+
+    params                       = RadioModel::Params::FromPreset(RadioModel::kMutualInterference);
+    params.mShadowFadingSigmaDb  = 0.0;
+    params.mTimeFadingSigmaMaxDb = 0.0;
+    model.SetParams(params);
+    noiseFloorRssi = ClipRssiToInt8(params.mNoiseFloorDbm);
+
+    VerifyOrQuit(otPlatRadioGetRssi(&rxNode.GetInstance()) == noiseFloorRssi);
+
+    model.BeginTx(txNode.GetId(), kChannel11, 0);
+    expectedSignal = ComputeIndoorRssi3gpp(50.0, 0.0, params);
+    expectedRssi   = ClipRssiToInt8(AddSignalPowersDbm(expectedSignal, params.mNoiseFloorDbm));
+    VerifyOrQuit(otPlatRadioGetRssi(&rxNode.GetInstance()) == expectedRssi);
+    VerifyOrQuit(expectedRssi > noiseFloorRssi);
+    model.EndTx(txNode.GetId(), kChannel11);
+    VerifyOrQuit(otPlatRadioGetRssi(&rxNode.GetInstance()) == noiseFloorRssi);
+
+    model.BeginTx(otherNode.GetId(), kChannel15, 4);
+    VerifyOrQuit(otPlatRadioGetRssi(&rxNode.GetInstance()) == noiseFloorRssi);
+
+    SuccessOrQuit(otPlatRadioReceive(&rxNode.GetInstance(), kChannel15));
+    expectedSignal = ComputeIndoorRssi3gpp(20.0, 4.0, params);
+    expectedRssi   = ClipRssiToInt8(AddSignalPowersDbm(expectedSignal, params.mNoiseFloorDbm));
+    VerifyOrQuit(otPlatRadioGetRssi(&rxNode.GetInstance()) == expectedRssi);
+    model.EndTx(otherNode.GetId(), kChannel15);
+
+    SuccessOrQuit(otPlatRadioReceive(&rxNode.GetInstance(), kChannel11));
+    model.BeginTx(rxNode.GetId(), kChannel11, 0);
+    VerifyOrQuit(otPlatRadioGetRssi(&rxNode.GetInstance()) == noiseFloorRssi);
+    model.EndTx(rxNode.GetId(), kChannel11);
+
+    SuccessOrQuit(otPlatRadioTransmit(&rxNode.GetInstance(), otPlatRadioGetTransmitBuffer(&rxNode.GetInstance())));
+    VerifyOrQuit(otPlatRadioGetRssi(&rxNode.GetInstance()) == OT_RADIO_RSSI_INVALID);
+
+    SuccessOrQuit(nexus.SetNodePowered(rxNode.GetId(), false));
+    VerifyOrQuit(otPlatRadioGetRssi(&rxNode.GetInstance()) == OT_RADIO_RSSI_INVALID);
+}
+
+static void TestPlatRadioEnergyScanPlatform(void)
+{
+    static constexpr uint8_t  kChannel11    = 11;
+    static constexpr uint8_t  kChannel15    = 15;
+    static constexpr uint16_t kScanDuration = 20;
+
+    Core               nexus;
+    Node              &rxNode = nexus.CreateNode();
+    RadioModel        &model  = nexus.GetRadioModel();
+    RadioModel::Params params;
+    uint64_t           nextEventUs;
+
+    Log("---------------------------------------------------------------------------------------");
+    Log("TestPlatRadioEnergyScanPlatform");
+
+    params                       = RadioModel::Params::FromPreset(RadioModel::kMutualInterference);
+    params.mShadowFadingSigmaDb  = 0.0;
+    params.mTimeFadingSigmaMaxDb = 0.0;
+    model.SetParams(params);
+
+    rxNode.Get<Mac::Mac>().SetEnabled(false);
+
+    SuccessOrQuit(otPlatRadioDisable(&rxNode.GetInstance()));
+    VerifyOrQuit(otPlatRadioEnergyScan(&rxNode.GetInstance(), kChannel11, kScanDuration) == kErrorInvalidState);
+
+    SuccessOrQuit(otPlatRadioEnable(&rxNode.GetInstance()));
+    VerifyOrQuit(otPlatRadioEnergyScan(&rxNode.GetInstance(), 0, kScanDuration) == kErrorInvalidArgs);
+    VerifyOrQuit(otPlatRadioEnergyScan(&rxNode.GetInstance(), ot::Radio::kChannelMin - 1, kScanDuration) ==
+                 kErrorInvalidArgs);
+    VerifyOrQuit(otPlatRadioEnergyScan(&rxNode.GetInstance(), ot::Radio::kChannelMax + 1, kScanDuration) ==
+                 kErrorInvalidArgs);
+    VerifyOrQuit(otPlatRadioEnergyScan(&rxNode.GetInstance(), 255, kScanDuration) == kErrorInvalidArgs);
+    VerifyOrQuit(!rxNode.mRadio.mEnergyScanning);
+    VerifyOrQuit(rxNode.mRadio.mEnergyScanEventId == Scheduler::kInvalidEventId);
+
+    SuccessOrQuit(otPlatRadioReceive(&rxNode.GetInstance(), kChannel11));
+    SuccessOrQuit(otPlatRadioTransmit(&rxNode.GetInstance(), otPlatRadioGetTransmitBuffer(&rxNode.GetInstance())));
+    VerifyOrQuit(otPlatRadioEnergyScan(&rxNode.GetInstance(), kChannel11, kScanDuration) == kErrorInvalidState);
+    VerifyOrQuit(!rxNode.mRadio.mEnergyScanning);
+    rxNode.mRadio.mState = Radio::kStateReceive;
+    nexus.ClearPendingAction(rxNode);
+
+    model.BeginTx(rxNode.GetId(), kChannel11, 0);
+    VerifyOrQuit(otPlatRadioEnergyScan(&rxNode.GetInstance(), kChannel11, kScanDuration) == kErrorBusy);
+    VerifyOrQuit(!rxNode.mRadio.mEnergyScanning);
+    model.EndTx(rxNode.GetId(), kChannel11);
+
+    SuccessOrQuit(otPlatRadioEnergyScan(&rxNode.GetInstance(), kChannel11, kScanDuration));
+    VerifyOrQuit(rxNode.mRadio.mEnergyScanning);
+    VerifyOrQuit(rxNode.mRadio.mEnergyScanEventId != Scheduler::kInvalidEventId);
+    VerifyOrQuit(rxNode.mRadio.mState == Radio::kStateReceive);
+    VerifyOrQuit(rxNode.mRadio.mChannel == kChannel11);
+
+    VerifyOrQuit(otPlatRadioEnergyScan(&rxNode.GetInstance(), kChannel15, kScanDuration) == kErrorBusy);
+    VerifyOrQuit(otPlatRadioReceive(&rxNode.GetInstance(), kChannel15) == kErrorInvalidState);
+    VerifyOrQuit(otPlatRadioTransmit(&rxNode.GetInstance(), otPlatRadioGetTransmitBuffer(&rxNode.GetInstance())) ==
+                 kErrorInvalidState);
+    VerifyOrQuit(otPlatRadioGetRssi(&rxNode.GetInstance()) == OT_RADIO_RSSI_INVALID);
+    VerifyOrQuit(rxNode.mRadio.mChannel == kChannel11);
+
+    nexus.AdvanceTime(kScanDuration - 1);
+    VerifyOrQuit(rxNode.mRadio.mEnergyScanning);
+
+    nexus.AdvanceTime(1);
+    VerifyOrQuit(!rxNode.mRadio.mEnergyScanning);
+    VerifyOrQuit(rxNode.mRadio.mEnergyScanEventId == Scheduler::kInvalidEventId);
+    VerifyOrQuit(rxNode.mRadio.mState == Radio::kStateReceive);
+    VerifyOrQuit(rxNode.mRadio.mChannel == kChannel11);
+    VerifyOrQuit(otPlatRadioGetRssi(&rxNode.GetInstance()) == ClipRssiToInt8(params.mNoiseFloorDbm));
+    VerifyOrQuit(model.EndEnergyScan(rxNode.GetId(), kChannel11) == OT_RADIO_RSSI_INVALID);
+
+    SuccessOrQuit(otPlatRadioEnergyScan(&rxNode.GetInstance(), kChannel15, 0));
+    VerifyOrQuit(rxNode.mRadio.mEnergyScanning);
+    VerifyOrQuit(rxNode.mRadio.mEnergyScanEventId != Scheduler::kInvalidEventId);
+    nexus.AdvanceTime(0);
+    VerifyOrQuit(!rxNode.mRadio.mEnergyScanning);
+    VerifyOrQuit(rxNode.mRadio.mEnergyScanEventId == Scheduler::kInvalidEventId);
+    VerifyOrQuit(rxNode.mRadio.mState == Radio::kStateReceive);
+    VerifyOrQuit(rxNode.mRadio.mChannel == kChannel15);
+    VerifyOrQuit(model.EndEnergyScan(rxNode.GetId(), kChannel15) == OT_RADIO_RSSI_INVALID);
+
+    SuccessOrQuit(otPlatRadioEnergyScan(&rxNode.GetInstance(), kChannel11, kScanDuration));
+    SuccessOrQuit(otPlatRadioDisable(&rxNode.GetInstance()));
+    VerifyOrQuit(!rxNode.mRadio.mEnergyScanning);
+    VerifyOrQuit(rxNode.mRadio.mEnergyScanEventId == Scheduler::kInvalidEventId);
+    VerifyOrQuit(model.EndEnergyScan(rxNode.GetId(), kChannel11) == OT_RADIO_RSSI_INVALID);
+    nexus.AdvanceTime(kScanDuration + 5);
+
+    SuccessOrQuit(otPlatRadioEnable(&rxNode.GetInstance()));
+    SuccessOrQuit(otPlatRadioEnergyScan(&rxNode.GetInstance(), kChannel11, kScanDuration));
+    SuccessOrQuit(otPlatRadioSleep(&rxNode.GetInstance()));
+    VerifyOrQuit(rxNode.mRadio.mState == Radio::kStateSleep);
+    VerifyOrQuit(!rxNode.mRadio.mEnergyScanning);
+    VerifyOrQuit(rxNode.mRadio.mEnergyScanEventId == Scheduler::kInvalidEventId);
+    VerifyOrQuit(model.EndEnergyScan(rxNode.GetId(), kChannel11) == OT_RADIO_RSSI_INVALID);
+    nexus.AdvanceTime(kScanDuration + 5);
+
+    SuccessOrQuit(otPlatRadioEnergyScan(&rxNode.GetInstance(), kChannel11, kScanDuration));
+    SuccessOrQuit(nexus.SetNodePowered(rxNode.GetId(), false));
+    VerifyOrQuit(!rxNode.mRadio.mEnergyScanning);
+    VerifyOrQuit(rxNode.mRadio.mEnergyScanEventId == Scheduler::kInvalidEventId);
+    VerifyOrQuit(model.EndEnergyScan(rxNode.GetId(), kChannel11) == OT_RADIO_RSSI_INVALID);
+    VerifyOrQuit(otPlatRadioEnergyScan(&rxNode.GetInstance(), kChannel11, kScanDuration) == kErrorInvalidState);
+    nexus.AdvanceTime(kScanDuration + 5);
+
+    SuccessOrQuit(nexus.SetNodePowered(rxNode.GetId(), true));
+    rxNode.Get<Mac::Mac>().SetEnabled(false);
+    SuccessOrQuit(otPlatRadioEnable(&rxNode.GetInstance()));
+    SuccessOrQuit(otPlatRadioEnergyScan(&rxNode.GetInstance(), kChannel11, kScanDuration));
+    {
+        uint32_t removedId = rxNode.GetId();
+
+        SuccessOrQuit(nexus.RemoveNode(removedId));
+        VerifyOrQuit(model.EndEnergyScan(removedId, kChannel11) == OT_RADIO_RSSI_INVALID);
+        nexus.AdvanceTime(kScanDuration + 5);
+    }
+
+    {
+        Node    &resetNode   = nexus.CreateNode();
+        uint32_t resetNodeId = resetNode.GetId();
+
+        resetNode.Get<Mac::Mac>().SetEnabled(false);
+        SuccessOrQuit(otPlatRadioEnable(&resetNode.GetInstance()));
+        SuccessOrQuit(otPlatRadioEnergyScan(&resetNode.GetInstance(), kChannel11, kScanDuration));
+        nexus.Reset();
+        VerifyOrQuit(!nexus.GetScheduler().GetNextEventTimeUs(nextEventUs));
+        VerifyOrQuit(model.EndEnergyScan(resetNodeId, kChannel11) == OT_RADIO_RSSI_INVALID);
+        nexus.AdvanceTime(kScanDuration + 5);
+    }
+}
+
 #if OPENTHREAD_CONFIG_RADIO_LINK_IEEE_802_15_4_ENABLE
+struct EnergyScanContext
+{
+    static constexpr uint16_t kMaxResults = 16;
+
+    void Clear(void)
+    {
+        mDone          = false;
+        mCallbackCount = 0;
+        mDoneTimeUs    = 0;
+        mResults.Clear();
+    }
+
+    bool                                   mDone;
+    uint32_t                               mCallbackCount;
+    uint64_t                               mDoneTimeUs;
+    Array<otEnergyScanResult, kMaxResults> mResults;
+};
+
+static void HandleLinkEnergyScanResult(otEnergyScanResult *aResult, void *aContext)
+{
+    EnergyScanContext &context = *static_cast<EnergyScanContext *>(aContext);
+
+    context.mCallbackCount++;
+
+    if (aResult == nullptr)
+    {
+        context.mDone       = true;
+        context.mDoneTimeUs = Core::Get().GetNowMicro64();
+    }
+    else
+    {
+        VerifyOrQuit(!context.mDone);
+        SuccessOrQuit(context.mResults.PushBack(*aResult));
+    }
+}
+
+struct ScheduledTxWindow
+{
+    uint32_t mNodeId;
+    uint8_t  mChannel;
+    int8_t   mTxPowerDbm;
+};
+
+static void HandleBeginScheduledTxWindow(void *aContext)
+{
+    const ScheduledTxWindow &tx    = *static_cast<const ScheduledTxWindow *>(aContext);
+    Core                    &core  = Core::Get();
+    RadioModel              &model = core.GetRadioModel();
+
+    model.BeginTx(tx.mNodeId, tx.mChannel, tx.mTxPowerDbm);
+    model.UpdateEnergyScans(tx.mChannel, core);
+}
+
+static void HandleEndScheduledTxWindow(void *aContext)
+{
+    const ScheduledTxWindow &tx = *static_cast<const ScheduledTxWindow *>(aContext);
+
+    Core::Get().GetRadioModel().EndTx(tx.mNodeId, tx.mChannel);
+}
+
+static void TestLinkEnergyScanEndToEnd(void)
+{
+    static constexpr uint8_t  kChannel11     = 11;
+    static constexpr uint8_t  kChannel12     = 12;
+    static constexpr uint8_t  kChannel15     = 15;
+    static constexpr uint32_t kMultiChMask   = (1UL << kChannel11) | (1UL << kChannel12) | (1UL << kChannel15);
+    static constexpr uint16_t kScanDuration  = 50;
+    static constexpr uint16_t kQuietDuration = 40;
+
+    Log("---------------------------------------------------------------------------------------");
+    Log("TestLinkEnergyScanEndToEnd");
+
+    {
+        Core              nexus;
+        Node             &scanner = nexus.CreateNode();
+        EnergyScanContext scanCtx;
+        uint64_t          startUs;
+
+        nexus.AdvanceTime(0);
+        scanner.Get<Mac::Mac>().SetEnabled(true);
+        scanner.Get<Mac::Mac>().SetRxOnWhenIdle(true);
+        IgnoreError(scanner.Get<Utils::ChannelMonitor>().Stop());
+        SuccessOrQuit(scanner.Get<Mac::Mac>().SetPanChannel(kChannel11));
+
+        scanCtx.Clear();
+        startUs = nexus.GetNowMicro64();
+        SuccessOrQuit(otLinkEnergyScan(&scanner.GetInstance(), kMultiChMask, kScanDuration, HandleLinkEnergyScanResult,
+                                       &scanCtx));
+        VerifyOrQuit(otLinkIsEnergyScanInProgress(&scanner.GetInstance()));
+        VerifyOrQuit(!scanCtx.mDone);
+        VerifyOrQuit(scanCtx.mCallbackCount == 0);
+
+        nexus.AdvanceTime((3 * kScanDuration) - 1);
+        VerifyOrQuit(otLinkIsEnergyScanInProgress(&scanner.GetInstance()));
+        VerifyOrQuit(!scanCtx.mDone);
+
+        nexus.AdvanceTime(1);
+        VerifyOrQuit(!otLinkIsEnergyScanInProgress(&scanner.GetInstance()));
+        VerifyOrQuit(scanCtx.mDone);
+        VerifyOrQuit(scanCtx.mDoneTimeUs == startUs + (3ULL * kScanDuration * 1000ULL));
+        VerifyOrQuit(scanCtx.mResults.GetLength() == 3);
+        VerifyOrQuit((scanCtx.mResults[0].mChannel == kChannel11) &&
+                     (scanCtx.mResults[0].mMaxRssi == Radio::kRadioSensitivity));
+        VerifyOrQuit((scanCtx.mResults[1].mChannel == kChannel12) &&
+                     (scanCtx.mResults[1].mMaxRssi == Radio::kRadioSensitivity));
+        VerifyOrQuit((scanCtx.mResults[2].mChannel == kChannel15) &&
+                     (scanCtx.mResults[2].mMaxRssi == Radio::kRadioSensitivity));
+
+        scanCtx.Clear();
+        SuccessOrQuit(otLinkEnergyScan(&scanner.GetInstance(), kMultiChMask, 0, HandleLinkEnergyScanResult, &scanCtx));
+        nexus.AdvanceTime(1);
+        VerifyOrQuit(scanCtx.mDone);
+        VerifyOrQuit(scanCtx.mResults.GetLength() == 3);
+        for (const otEnergyScanResult &result : scanCtx.mResults)
+        {
+            VerifyOrQuit(result.mMaxRssi == Radio::kRadioSensitivity);
+        }
+
+        {
+            Node &subMacNode = nexus.CreateNode();
+
+            subMacNode.Get<Mac::Mac>().SetEnabled(true);
+            subMacNode.Get<Mac::Mac>().SetRxOnWhenIdle(true);
+            IgnoreError(subMacNode.Get<Utils::ChannelMonitor>().Stop());
+
+            SuccessOrQuit(subMacNode.Get<Mac::SubMac>().EnergyScan(kChannel11, 0));
+            VerifyOrQuit(subMacNode.mRadio.mEnergyScanning);
+            VerifyOrQuit(subMacNode.Get<Mac::SubMac>().IsTransmittingOrScanning());
+            nexus.AdvanceTime(0);
+            VerifyOrQuit(!subMacNode.mRadio.mEnergyScanning);
+            VerifyOrQuit(!subMacNode.Get<Mac::SubMac>().IsTransmittingOrScanning());
+
+            scanCtx.Clear();
+            SuccessOrQuit(otLinkEnergyScan(&subMacNode.GetInstance(), 1UL << kChannel11, 10, HandleLinkEnergyScanResult,
+                                           &scanCtx));
+            nexus.AdvanceTime(10);
+            VerifyOrQuit(scanCtx.mDone);
+            VerifyOrQuit(scanCtx.mResults.GetLength() == 1);
+            VerifyOrQuit((scanCtx.mResults[0].mChannel == kChannel11) &&
+                         (scanCtx.mResults[0].mMaxRssi == Radio::kRadioSensitivity));
+        }
+    }
+
+    {
+        Core               nexus;
+        Node              &scanner     = nexus.CreateNode();
+        Node              &txNode      = nexus.CreateNode();
+        Node              &otherChNode = nexus.CreateNode();
+        RadioModel        &model       = nexus.GetRadioModel();
+        RadioModel::Params params;
+        EnergyScanContext  scanCtx;
+        ScheduledTxWindow  coChannelTx;
+        ScheduledTxWindow  otherChannelTx;
+        int8_t             noiseFloorRssi;
+        int8_t             expectedCh12Rssi;
+        uint64_t           startUs;
+
+        scanner.SetPosition(0.0f, 0.0f, 0.0f);
+        txNode.SetPosition(50.0f, 0.0f, 0.0f);
+        otherChNode.SetPosition(10.0f, 0.0f, 0.0f);
+
+        params                       = RadioModel::Params::FromPreset(RadioModel::kMutualInterference);
+        params.mShadowFadingSigmaDb  = 0.0;
+        params.mTimeFadingSigmaMaxDb = 0.0;
+        model.SetParams(params);
+        noiseFloorRssi = ClipRssiToInt8(params.mNoiseFloorDbm);
+
+        nexus.AdvanceTime(0);
+        scanner.Get<Mac::Mac>().SetEnabled(true);
+        scanner.Get<Mac::Mac>().SetRxOnWhenIdle(true);
+        IgnoreError(scanner.Get<Utils::ChannelMonitor>().Stop());
+        SuccessOrQuit(scanner.Get<Mac::Mac>().SetPanChannel(kChannel11));
+
+        scanCtx.Clear();
+        startUs = nexus.GetNowMicro64();
+        SuccessOrQuit(otLinkEnergyScan(&scanner.GetInstance(), 1UL << kChannel11, kQuietDuration,
+                                       HandleLinkEnergyScanResult, &scanCtx));
+        VerifyOrQuit(otLinkIsEnergyScanInProgress(&scanner.GetInstance()));
+        VerifyOrQuit(scanCtx.mCallbackCount == 0);
+
+        nexus.AdvanceTime(kQuietDuration - 1);
+        VerifyOrQuit(!scanCtx.mDone);
+
+        nexus.AdvanceTime(1);
+        VerifyOrQuit(scanCtx.mDone);
+        VerifyOrQuit(scanCtx.mDoneTimeUs == startUs + (static_cast<uint64_t>(kQuietDuration) * 1000ULL));
+        VerifyOrQuit(scanCtx.mResults.GetLength() == 1);
+        VerifyOrQuit((scanCtx.mResults[0].mChannel == kChannel11) && (scanCtx.mResults[0].mMaxRssi == noiseFloorRssi));
+
+        scanCtx.Clear();
+        startUs        = nexus.GetNowMicro64();
+        coChannelTx    = ScheduledTxWindow{txNode.GetId(), kChannel12, 0};
+        otherChannelTx = ScheduledTxWindow{otherChNode.GetId(), kChannel15, 6};
+
+        SuccessOrQuit(otLinkEnergyScan(&scanner.GetInstance(), kMultiChMask, kScanDuration, HandleLinkEnergyScanResult,
+                                       &scanCtx));
+        nexus.GetScheduler().ScheduleAt(startUs + (60ULL * 1000ULL), HandleBeginScheduledTxWindow, &coChannelTx);
+        nexus.GetScheduler().ScheduleAt(startUs + (60ULL * 1000ULL), HandleBeginScheduledTxWindow, &otherChannelTx);
+        nexus.GetScheduler().ScheduleAt(startUs + (80ULL * 1000ULL), HandleEndScheduledTxWindow, &coChannelTx);
+        nexus.GetScheduler().ScheduleAt(startUs + (80ULL * 1000ULL), HandleEndScheduledTxWindow, &otherChannelTx);
+
+        nexus.AdvanceTime((3 * kScanDuration) - 1);
+        VerifyOrQuit(otLinkIsEnergyScanInProgress(&scanner.GetInstance()));
+        VerifyOrQuit(!scanCtx.mDone);
+
+        nexus.AdvanceTime(1);
+        VerifyOrQuit(!otLinkIsEnergyScanInProgress(&scanner.GetInstance()));
+        VerifyOrQuit(scanCtx.mDone);
+        VerifyOrQuit(scanCtx.mDoneTimeUs == startUs + (3ULL * kScanDuration * 1000ULL));
+        VerifyOrQuit(scanCtx.mResults.GetLength() == 3);
+
+        expectedCh12Rssi =
+            ClipRssiToInt8(AddSignalPowersDbm(ComputeIndoorRssi3gpp(50.0, 0.0, params), params.mNoiseFloorDbm));
+        VerifyOrQuit(expectedCh12Rssi > noiseFloorRssi);
+        VerifyOrQuit((scanCtx.mResults[0].mChannel == kChannel11) && (scanCtx.mResults[0].mMaxRssi == noiseFloorRssi));
+        VerifyOrQuit((scanCtx.mResults[1].mChannel == kChannel12) &&
+                     (scanCtx.mResults[1].mMaxRssi == expectedCh12Rssi));
+        VerifyOrQuit((scanCtx.mResults[2].mChannel == kChannel15) && (scanCtx.mResults[2].mMaxRssi == noiseFloorRssi));
+        VerifyOrQuit(scanner.mRadio.mChannel == kChannel11);
+
+        model.BeginTx(txNode.GetId(), kChannel12, 0);
+        scanCtx.Clear();
+        SuccessOrQuit(otLinkEnergyScan(&scanner.GetInstance(), (1UL << kChannel11) | (1UL << kChannel12), 0,
+                                       HandleLinkEnergyScanResult, &scanCtx));
+        nexus.AdvanceTime(1);
+        VerifyOrQuit(scanCtx.mDone);
+        VerifyOrQuit(scanCtx.mResults.GetLength() == 2);
+        VerifyOrQuit((scanCtx.mResults[0].mChannel == kChannel11) && (scanCtx.mResults[0].mMaxRssi == noiseFloorRssi));
+        VerifyOrQuit((scanCtx.mResults[1].mChannel == kChannel12) &&
+                     (scanCtx.mResults[1].mMaxRssi == expectedCh12Rssi));
+
+        scanCtx.Clear();
+        startUs     = nexus.GetNowMicro64();
+        coChannelTx = ScheduledTxWindow{txNode.GetId(), kChannel12, 0};
+        SuccessOrQuit(otLinkEnergyScan(&scanner.GetInstance(), 1UL << kChannel12, kScanDuration,
+                                       HandleLinkEnergyScanResult, &scanCtx));
+        nexus.GetScheduler().ScheduleAt(startUs + (10ULL * 1000ULL), HandleEndScheduledTxWindow, &coChannelTx);
+        nexus.AdvanceTime(kScanDuration);
+        VerifyOrQuit(scanCtx.mDone);
+        VerifyOrQuit(scanCtx.mResults.GetLength() == 1);
+        VerifyOrQuit((scanCtx.mResults[0].mChannel == kChannel12) &&
+                     (scanCtx.mResults[0].mMaxRssi == expectedCh12Rssi));
+
+        model.SetPreset(RadioModel::kInstantDefault);
+        scanCtx.Clear();
+        SuccessOrQuit(otLinkEnergyScan(&scanner.GetInstance(), 1UL << kChannel11, kScanDuration,
+                                       HandleLinkEnergyScanResult, &scanCtx));
+        nexus.AdvanceTime(10);
+        VerifyOrQuit(scanner.mRadio.mEnergyScanning);
+        model.SetParams(params);
+        nexus.AdvanceTime(kScanDuration - 10);
+        VerifyOrQuit(scanCtx.mDone);
+        VerifyOrQuit(scanCtx.mResults.GetLength() == 1);
+        VerifyOrQuit((scanCtx.mResults[0].mChannel == kChannel11) && (scanCtx.mResults[0].mMaxRssi == noiseFloorRssi));
+
+        scanCtx.Clear();
+        SuccessOrQuit(otLinkEnergyScan(&scanner.GetInstance(), 1UL << kChannel11, kScanDuration,
+                                       HandleLinkEnergyScanResult, &scanCtx));
+        nexus.AdvanceTime(10);
+        VerifyOrQuit(scanner.mRadio.mEnergyScanning);
+        model.SetPreset(RadioModel::kInstantDefault);
+        nexus.AdvanceTime(kScanDuration - 10);
+        VerifyOrQuit(scanCtx.mDone);
+        VerifyOrQuit(scanCtx.mResults.GetLength() == 1);
+        VerifyOrQuit((scanCtx.mResults[0].mChannel == kChannel11) &&
+                     (scanCtx.mResults[0].mMaxRssi == Radio::kRadioSensitivity));
+        model.SetParams(params);
+
+        scanCtx.Clear();
+        SuccessOrQuit(
+            otLinkEnergyScan(&scanner.GetInstance(), 1UL << kChannel11, 100, HandleLinkEnergyScanResult, &scanCtx));
+        nexus.AdvanceTime(20);
+        VerifyOrQuit(scanner.mRadio.mEnergyScanning);
+        VerifyOrQuit(scanCtx.mCallbackCount == 0);
+        scanner.Reset();
+        VerifyOrQuit(!scanner.mRadio.mEnergyScanning);
+        VerifyOrQuit(model.EndEnergyScan(scanner.GetId(), kChannel11) == OT_RADIO_RSSI_INVALID);
+        nexus.AdvanceTime(200);
+        VerifyOrQuit(scanCtx.mCallbackCount == 0);
+        VerifyOrQuit(!scanCtx.mDone);
+
+        scanner.Get<Mac::Mac>().SetEnabled(true);
+        scanner.Get<Mac::Mac>().SetRxOnWhenIdle(true);
+        IgnoreError(scanner.Get<Utils::ChannelMonitor>().Stop());
+
+        scanCtx.Clear();
+        SuccessOrQuit(
+            otLinkEnergyScan(&scanner.GetInstance(), 1UL << kChannel11, 100, HandleLinkEnergyScanResult, &scanCtx));
+        nexus.AdvanceTime(20);
+        VerifyOrQuit(scanner.mRadio.mEnergyScanning);
+        VerifyOrQuit(scanCtx.mCallbackCount == 0);
+        scanner.Get<Mac::Mac>().SetEnabled(false);
+        VerifyOrQuit(!scanner.mRadio.mEnergyScanning);
+        VerifyOrQuit(model.EndEnergyScan(scanner.GetId(), kChannel11) == OT_RADIO_RSSI_INVALID);
+        nexus.AdvanceTime(200);
+        VerifyOrQuit(scanCtx.mCallbackCount == 0);
+        VerifyOrQuit(!scanCtx.mDone);
+
+        scanner.Reset();
+        scanner.Get<Mac::Mac>().SetEnabled(true);
+        scanner.Get<Mac::Mac>().SetRxOnWhenIdle(true);
+        IgnoreError(scanner.Get<Utils::ChannelMonitor>().Stop());
+
+        scanCtx.Clear();
+        SuccessOrQuit(
+            otLinkEnergyScan(&scanner.GetInstance(), 1UL << kChannel11, 100, HandleLinkEnergyScanResult, &scanCtx));
+        nexus.AdvanceTime(20);
+        VerifyOrQuit(scanner.mRadio.mEnergyScanning);
+        SuccessOrQuit(nexus.SetNodePowered(scanner.GetId(), false));
+        VerifyOrQuit(!scanner.mRadio.mEnergyScanning);
+        VerifyOrQuit(model.EndEnergyScan(scanner.GetId(), kChannel11) == OT_RADIO_RSSI_INVALID);
+        nexus.AdvanceTime(200);
+        VerifyOrQuit(scanCtx.mCallbackCount == 0);
+        VerifyOrQuit(!scanCtx.mDone);
+
+        SuccessOrQuit(nexus.SetNodePowered(scanner.GetId(), true));
+        scanner.Get<Mac::Mac>().SetEnabled(true);
+        scanner.Get<Mac::Mac>().SetRxOnWhenIdle(true);
+        IgnoreError(scanner.Get<Utils::ChannelMonitor>().Stop());
+
+        scanCtx.Clear();
+        SuccessOrQuit(
+            otLinkEnergyScan(&scanner.GetInstance(), 1UL << kChannel11, 100, HandleLinkEnergyScanResult, &scanCtx));
+        nexus.AdvanceTime(20);
+        VerifyOrQuit(scanner.mRadio.mEnergyScanning);
+        {
+            uint32_t removedId = scanner.GetId();
+
+            SuccessOrQuit(nexus.RemoveNode(removedId));
+            VerifyOrQuit(model.EndEnergyScan(removedId, kChannel11) == OT_RADIO_RSSI_INVALID);
+            nexus.AdvanceTime(200);
+            VerifyOrQuit(scanCtx.mCallbackCount == 0);
+            VerifyOrQuit(!scanCtx.mDone);
+        }
+    }
+}
+
 static void TestLiveNetworkWithPresets(void)
 {
     static constexpr uint32_t kFormNetworkTime = 13 * 1000;
@@ -752,7 +1305,10 @@ int main(void)
     ot::Nexus::TestFadingAndRssiHelpers();
     ot::Nexus::TestBerModel();
     ot::Nexus::TestMediumInterferenceAndEnergyScan();
+    ot::Nexus::TestPlatRadioGetRssi();
+    ot::Nexus::TestPlatRadioEnergyScanPlatform();
 #if OPENTHREAD_CONFIG_RADIO_LINK_IEEE_802_15_4_ENABLE
+    ot::Nexus::TestLinkEnergyScanEndToEnd();
     ot::Nexus::TestLiveNetworkWithPresets();
 #endif
     printf("All tests passed\n");
