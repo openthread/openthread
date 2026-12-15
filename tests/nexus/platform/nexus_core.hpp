@@ -245,6 +245,7 @@ public:
     void ScheduleAlarmMicro(Node &aNode);
     void ScheduleRadioTx(Node &aNode);
     void ScheduleEnergyScan(Node &aNode, uint16_t aScanDuration);
+    void AbortPendingAcksFrom(uint32_t aAckNodeId, Radio &aAckRadio);
     void MarkPendingAction(Node &aNode);
     void ClearPendingAction(Node &aNode);
     void NotifyNodeStateChanged(Node &aNode);
@@ -291,10 +292,11 @@ private:
         kAckPriorityNeighbor,
     };
 
-    enum TxType : uint8_t
+    struct TimedRxDelivery
     {
-        kRegularTx,
-        kScheduledTx,
+        uint32_t mNodeId;
+        int8_t   mRssi;
+        bool     mAckedWithFramePending;
     };
 
     struct IcmpEchoResponseContext
@@ -319,17 +321,48 @@ private:
     TestVar &NewTestVar(const char *aName);
     void     UpdateLowpanContexts(Node &aNode);
 
-    void ProcessPendingActions(void);
-    void ProcessPendingActions(Node &aNode);
-    void ProcessRadioTx(Node &aNode, Radio::Frame &aTxFrame, TxType aTxType);
-    void ProcessInfraIf(Node &aNode);
-    void HandleScheduledTx(Node &aNode);
-    void HandleEnergyScanDone(Node &aNode);
+    void  ProcessPendingActions(void);
+    void  ProcessPendingActions(Node &aNode);
+    void  ProcessRadioTx(Node &aNode, Radio::Frame &aTxFrame, Radio::TxType aTxType);
+    void  StartTimedRadioTx(Node &aNode, Radio::Frame &aTxFrame, Radio::TxType aTxType);
+    void  StartTimedTxOnAir(Node &aNode);
+    void  ScheduleTimedTxAckTimeout(Node &aNode);
+    void  DeliverTimedRxFrame(const Radio::Frame &aTxFrame, uint64_t aSfdTimeUs, const TimedRxDelivery &aDelivery);
+    void  CompleteRadioTx(Node         &aNode,
+                          Radio::Frame &aTxFrame,
+                          Radio::TxType aTxType,
+                          Radio::Frame *aAckFrame,
+                          Error         aError);
+    void  NotifyPacketObservers(Node               &aTxNode,
+                                const Radio::Frame &aTxFrame,
+                                const Mac::Address &aDstAddr,
+                                uint16_t            aDstPanId,
+                                const Neighbor     *aDstNeighbor);
+    Error GenerateAckFrame(Node                          &aAckNode,
+                           const Radio::Frame            &aTxFrame,
+                           const Mac::TxFrame::ParseInfo &aTxFrameInfo,
+                           bool                           aAckFramePending,
+                           int8_t                         aAckRxRssi,
+                           Radio::Frame                  &aAckFrame);
+    void  ProcessInfraIf(Node &aNode);
+    void  HandleScheduledTx(Node &aNode);
+    void  HandleEnergyScanDone(Node &aNode);
+    void  HandleTimedTxCcaDone(Node &aNode);
+    void  HandleTimedTxAirDone(Node &aNode);
+    void  HandleTimedTxAckStart(Node &aNode);
+    void  HandleTimedTxAckDone(Node &aNode);
+    void  HandleTimedTxAckTimeout(Node &aNode);
 
-    static void HandleAlarmMilli(void *aContext);
-    static void HandleAlarmMicro(void *aContext);
-    static void HandleScheduledTx(void *aContext);
-    static void HandleEnergyScanDone(void *aContext);
+    static Radio::Frame &GetTimedTxFrame(Node &aNode, Radio::TxType aTxType);
+    static void          HandleAlarmMilli(void *aContext);
+    static void          HandleAlarmMicro(void *aContext);
+    static void          HandleScheduledTx(void *aContext);
+    static void          HandleEnergyScanDone(void *aContext);
+    static void          HandleTimedTxCcaDone(void *aContext);
+    static void          HandleTimedTxAirDone(void *aContext);
+    static void          HandleTimedTxAckStart(void *aContext);
+    static void          HandleTimedTxAckDone(void *aContext);
+    static void          HandleTimedTxAckTimeout(void *aContext);
 
     static AckPriority DetermineAckPriority(const Node &aTxNode, const Node &aRxNode, const Neighbor *aDstNeighbor);
 

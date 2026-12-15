@@ -52,6 +52,12 @@ struct Radio
     static constexpr uint8_t kLinkMetricsScale        = 130;
     static constexpr int16_t kRssiOffset              = 130;
 
+    static constexpr uint64_t kPhyHeaderLenBytes = 6;
+    static constexpr uint64_t kUsPerByte250Kbps  = 32;
+    static constexpr uint64_t kCcaDurationUs     = 128;
+    static constexpr uint64_t kAckTurnaroundUs   = 192;
+    static constexpr uint64_t kAckWaitTimeoutUs  = 1000;
+
     using State = otRadioState;
 
     static constexpr State kStateDisabled = OT_RADIO_STATE_DISABLED;
@@ -59,10 +65,28 @@ struct Radio
     static constexpr State kStateReceive  = OT_RADIO_STATE_RECEIVE;
     static constexpr State kStateTransmit = OT_RADIO_STATE_TRANSMIT;
 
+    enum TxType : uint8_t
+    {
+        kRegularTx,
+        kScheduledTx,
+    };
+
+    enum TimedTxPhase : uint8_t
+    {
+        kTimedTxIdle,
+        kTimedTxCca,
+        kTimedTxAir,
+        kTimedTxAckWaitTimeout,
+        kTimedTxAckTurnaround,
+        kTimedTxAckAir,
+    };
+
     struct Frame : public Mac::TxFrame
     {
         Frame(void);
         explicit Frame(const Frame &aFrame);
+
+        void Reset(void);
 
         /**
          * Updates the frame with the proper IEEE 802.15.4 FCS.
@@ -70,6 +94,25 @@ struct Radio
         void UpdateFcs(void);
 
         uint8_t mPsduBuffer[kMaxFrameSize];
+    };
+
+    struct TimedTx
+    {
+        TimedTx(void);
+        void Reset(void);
+        bool IsActive(void) const { return mPhase != kTimedTxIdle; }
+
+        TimedTxPhase       mPhase;
+        TxType             mTxType;
+        uint8_t            mChannel;
+        bool               mAckFramePending : 1;
+        int8_t             mAckRxRssi;
+        uint32_t           mTxNodeId;
+        uint32_t           mAckNodeId;
+        uint64_t           mTxEndTimeUs;
+        uint64_t           mAckSfdTimeUs;
+        Scheduler::EventId mEventId;
+        Frame              mAckFrame;
     };
 
     struct LinkMetricsInfo
@@ -82,11 +125,21 @@ struct Radio
         otLinkMetrics     mMetrics;
     };
 
+    static uint64_t CalcFrameDurationUs(uint16_t aPsduLength)
+    {
+        return (kPhyHeaderLenBytes + aPsduLength) * kUsPerByte250Kbps;
+    }
+
     Radio(void);
     void Reset(void);
     void CancelScheduledTx(void);
     void CancelEnergyScan(void);
+    void CancelTimedTx(void);
+    void CancelPendingAcks(void);
+    bool IsTimedTxActive(void) const { return mTimedTx.IsActive(); }
+    bool IsAckTxBusy(void) const { return (mPendingAckCount > 0) || (mAckOnAirCount > 0); }
     bool CanReceiveOnChannel(uint8_t aChannel) const;
+    bool CanReceiveTimedOnChannel(uint8_t aChannel) const;
     bool Matches(const Mac::Address &aAddress, Mac::PanId aPanId) const;
     bool HasFramePendingFor(const Mac::Address &aAddress) const;
 
@@ -107,11 +160,15 @@ struct Radio
     int8_t                                  mCcaEnergyDetectThreshold;
     Mac::PanId                              mPanId;
     uint32_t                                mEnergyScanNodeId;
+    uint32_t                                mAckSelfNodeId;
+    uint16_t                                mPendingAckCount;
+    uint16_t                                mAckOnAirCount;
     uint64_t                                mScheduledTxTime;
     Scheduler::EventId                      mScheduledTxEventId;
     Scheduler::EventId                      mEnergyScanEventId;
     Frame                                   mTxFrame;
     Frame                                   mScheduledTxFrame;
+    TimedTx                                 mTimedTx;
     otRadioIeInfo                           mTxIeInfo;
     otRadioIeInfo                           mScheduledTxIeInfo;
     otRadioContext                          mRadioContext;

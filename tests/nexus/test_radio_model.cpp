@@ -1292,6 +1292,1225 @@ static void TestLiveNetworkWithPresets(void)
         nexus.SendAndVerifyNoEchoResponse(leader, fedMleid);
     }
 }
+
+struct TimedPcapCapture : public Clearable<TimedPcapCapture>
+{
+    TimedPcapCapture(void) { Clear(); }
+
+    uint32_t mTxCount;
+    uint32_t mRxCount;
+    uint64_t mLastTxNowUs;
+    uint64_t mLastTxTimestampUs;
+    uint16_t mLastTxLength;
+    uint64_t mLastRxNowUs;
+    uint64_t mLastRxTimestampUs;
+    uint16_t mLastRxLength;
+    int8_t   mLastRxRssi;
+    uint8_t  mLastRxChannel;
+};
+
+static void HandleTimedPcapCallback(const otRadioFrame *aFrame, bool aIsTx, void *aContext)
+{
+    TimedPcapCapture &capture = *static_cast<TimedPcapCapture *>(aContext);
+
+    if (aIsTx)
+    {
+        capture.mTxCount++;
+        capture.mLastTxNowUs       = Core::Get().GetNowMicro64();
+        capture.mLastTxTimestampUs = aFrame->mInfo.mTxInfo.mTimestamp;
+        capture.mLastTxLength      = aFrame->mLength;
+    }
+    else
+    {
+        capture.mRxCount++;
+        capture.mLastRxNowUs       = Core::Get().GetNowMicro64();
+        capture.mLastRxTimestampUs = aFrame->mInfo.mRxInfo.mTimestamp;
+        capture.mLastRxLength      = aFrame->mLength;
+        capture.mLastRxRssi        = aFrame->mInfo.mRxInfo.mRssi;
+        capture.mLastRxChannel     = aFrame->mChannel;
+    }
+}
+
+static RadioModel::Params MakeDeterministicTimedParams(void)
+{
+    RadioModel::Params params = RadioModel::Params::FromPreset(RadioModel::kMutualInterference);
+
+    params.mShadowFadingSigmaDb  = 0.0;
+    params.mTimeFadingSigmaMaxDb = 0.0;
+
+    return params;
+}
+
+static void SetupRawRadioNode(Node &aNode, Mac::PanId aPanId, Mac::ShortAddress aShortAddr, uint8_t aChannel)
+{
+    aNode.Get<Mac::Mac>().SetEnabled(false);
+    SuccessOrQuit(otPlatRadioEnable(&aNode.GetInstance()));
+    otPlatRadioSetPanId(&aNode.GetInstance(), aPanId);
+    otPlatRadioSetShortAddress(&aNode.GetInstance(), aShortAddr);
+    SuccessOrQuit(otPlatRadioReceive(&aNode.GetInstance(), aChannel));
+}
+
+static void PrepareScheduledDataFrame(Node               &aNode,
+                                      uint8_t             aChannel,
+                                      Mac::PanId          aPanId,
+                                      Mac::ShortAddress   aSrcAddr,
+                                      Mac::ShortAddress   aDstAddr,
+                                      bool                aAckRequest,
+                                      bool                aCsmaCaEnabled,
+                                      uint16_t            aPayloadLen,
+                                      Mac::Frame::Version aVersion = Mac::Frame::kVersion2006)
+{
+    Mac::TxFrame                &txFrame = aNode.Get<ot::Radio::Radio>().GetScheduledTxFrame();
+    Mac::TxFrame::BuildInfo      buildInfo;
+    Mac::TxFrame::PayloadBuilder payloadBuilder;
+    Mac::TxFrame::ParseInfo      frameInfo;
+
+    buildInfo.mType    = Mac::Frame::kTypeData;
+    buildInfo.mVersion = aVersion;
+    buildInfo.mAddrs.mSource.SetShort(aSrcAddr);
+    buildInfo.mAddrs.mDestination.SetShort(aDstAddr);
+    buildInfo.mPanIds.SetBothSourceDestination(aPanId);
+
+    txFrame.PrepareHeaders(buildInfo, payloadBuilder);
+    for (uint16_t i = 0; i < aPayloadLen; i++)
+    {
+        SuccessOrQuit(payloadBuilder.AppendUint8(0x5a));
+    }
+    txFrame.FinishPayload(payloadBuilder);
+    txFrame.SetAckRequest(aAckRequest);
+
+    SuccessOrQuit(frameInfo.ParseFrom(txFrame, Mac::Frame::kParseAddrFields));
+    frameInfo.WriteSequenceNum(1);
+
+    txFrame.SetChannel(aChannel);
+    txFrame.SetCsmaCaEnabled(aCsmaCaEnabled);
+    txFrame.SetIsHeaderUpdated(true);
+    txFrame.SetIsSecurityProcessed(true);
+}
+
+struct PhaseProbeContext
+{
+    Node               *mNode;
+    Radio::TimedTxPhase mObservedPhase;
+    otRadioState        mObservedState;
+    int8_t              mObservedRssi;
+    bool                mFired;
+};
+
+static void HandlePhaseProbe(void *aContext)
+{
+    PhaseProbeContext &probe = *static_cast<PhaseProbeContext *>(aContext);
+
+    probe.mFired         = true;
+    probe.mObservedPhase = probe.mNode->mRadio.mTimedTx.mPhase;
+    probe.mObservedState = otPlatRadioGetState(&probe.mNode->GetInstance());
+    probe.mObservedRssi  = otPlatRadioGetRssi(&probe.mNode->GetInstance());
+}
+
+static void HandleDummyActiveScan(otActiveScanResult *aResult, void *aContext)
+{
+    OT_UNUSED_VARIABLE(aResult);
+    OT_UNUSED_VARIABLE(aContext);
+}
+
+struct AckJammerContext
+{
+    Node             *mInterferer;
+    uint8_t           mChannel;
+    Mac::PanId        mPanId;
+    Mac::ShortAddress mAddr;
+    uint32_t          mTriggeredCount;
+    bool              mArmed;
+};
+
+static void HandleRxTriggerAckJammer(const otRadioFrame *aFrame, bool aIsTx, void *aContext)
+{
+    OT_UNUSED_VARIABLE(aFrame);
+
+    AckJammerContext &ctx = *static_cast<AckJammerContext *>(aContext);
+
+    if (!aIsTx && ctx.mArmed)
+    {
+        ctx.mArmed = false;
+        ctx.mTriggeredCount++;
+        PrepareScheduledDataFrame(*ctx.mInterferer, ctx.mChannel, ctx.mPanId, ctx.mAddr, 0xffff, false, false, 80);
+        SuccessOrQuit(otPlatRadioScheduleTx(&ctx.mInterferer->GetInstance(), Core::Get().GetNowMicro64() + 50));
+    }
+}
+
+static void TestTimedTxAirTimeAndAck(void)
+{
+    static constexpr uint8_t           kChannel       = 11;
+    static constexpr Mac::PanId        kPanId         = 0x1234;
+    static constexpr Mac::ShortAddress kTxAddr        = 0x1001;
+    static constexpr Mac::ShortAddress kRxAddr        = 0x1002;
+    static constexpr Mac::ShortAddress kIntfAddr      = 0x1003;
+    static constexpr uint16_t          kPayloadLen    = 40;
+    static constexpr uint16_t          kImmAckPsduLen = 5;
+
+    Log("---------------------------------------------------------------------------------------");
+    Log("TestTimedTxAirTimeAndAck");
+
+    {
+        Core              nexus;
+        Node             &txNode   = nexus.CreateNode();
+        Node             &rxNode   = nexus.CreateNode();
+        Node             &intfNode = nexus.CreateNode();
+        TimedPcapCapture  rxCap;
+        PhaseProbeContext probeCca;
+        PhaseProbeContext probeAir;
+        PhaseProbeContext probeTurnaround;
+        PhaseProbeContext probeAckAir;
+        PhaseProbeContext probeAfterAck;
+        PhaseProbeContext probeAckTimeout;
+        PhaseProbeContext probeAfterTimeout;
+        uint64_t          startUs;
+        uint64_t          txDurUs;
+        uint64_t          immAckDurUs;
+
+        nexus.GetRadioModel().SetParams(MakeDeterministicTimedParams());
+
+        txNode.SetPosition(0.0f, 0.0f, 0.0f);
+        rxNode.SetPosition(20.0f, 0.0f, 0.0f);
+        intfNode.SetPosition(5.0f, 0.0f, 0.0f);
+
+        SetupRawRadioNode(txNode, kPanId, kTxAddr, kChannel);
+        SetupRawRadioNode(rxNode, kPanId, kRxAddr, kChannel);
+        SetupRawRadioNode(intfNode, kPanId, kIntfAddr, kChannel);
+        rxNode.Get<Mac::SubMac>().SetPcapCallback(HandleTimedPcapCallback, &rxCap);
+
+        PrepareScheduledDataFrame(txNode, kChannel, kPanId, kTxAddr, kRxAddr, false, true, kPayloadLen);
+        txDurUs = Radio::CalcFrameDurationUs(txNode.mRadio.mScheduledTxFrame.GetLength());
+
+        startUs = nexus.GetNowMicro64() + 200;
+        SuccessOrQuit(otPlatRadioScheduleTx(&txNode.GetInstance(), startUs));
+
+        probeCca      = PhaseProbeContext{&txNode, Radio::kTimedTxIdle, OT_RADIO_STATE_DISABLED, 0, false};
+        probeAir      = PhaseProbeContext{&txNode, Radio::kTimedTxIdle, OT_RADIO_STATE_DISABLED, 0, false};
+        probeAfterAck = PhaseProbeContext{&txNode, Radio::kTimedTxIdle, OT_RADIO_STATE_DISABLED, 0, false};
+
+        nexus.GetScheduler().ScheduleAt(startUs - 64, HandlePhaseProbe, &probeCca);
+        nexus.GetScheduler().ScheduleAt(startUs + 100, HandlePhaseProbe, &probeAir);
+        nexus.GetScheduler().ScheduleAt(startUs + txDurUs + 1, HandlePhaseProbe, &probeAfterAck);
+
+        nexus.AdvanceTime(0);
+        VerifyOrQuit(rxCap.mRxCount == 0);
+
+        nexus.AdvanceTime(10);
+        VerifyOrQuit(probeCca.mFired && (probeCca.mObservedPhase == Radio::kTimedTxCca));
+        VerifyOrQuit(probeAir.mFired && (probeAir.mObservedPhase == Radio::kTimedTxAir));
+        VerifyOrQuit(probeAfterAck.mFired && (probeAfterAck.mObservedPhase == Radio::kTimedTxIdle));
+
+        VerifyOrQuit(rxCap.mRxCount == 1);
+        VerifyOrQuit(rxCap.mLastRxTimestampUs == startUs);
+        VerifyOrQuit(rxCap.mLastRxNowUs == startUs + txDurUs);
+        VerifyOrQuit(txNode.mRadio.mScheduledTxFrame.mInfo.mTxInfo.mTimestamp == startUs);
+
+        // CSMA-enabled scheduled TX with < kCcaDurationUs lead time aborts asynchronously without transmitting.
+        rxCap.Clear();
+        PrepareScheduledDataFrame(txNode, kChannel, kPanId, kTxAddr, kRxAddr, false, true, kPayloadLen);
+        SuccessOrQuit(otPlatRadioScheduleTx(&txNode.GetInstance(), nexus.GetNowMicro64() + 50));
+        VerifyOrQuit(txNode.mRadio.mScheduledTxPending);
+        nexus.AdvanceTime(5);
+        VerifyOrQuit(!txNode.mRadio.mScheduledTxPending);
+        VerifyOrQuit(!txNode.mRadio.IsTimedTxActive());
+        VerifyOrQuit(rxCap.mRxCount == 0);
+
+        rxCap.Clear();
+        PrepareScheduledDataFrame(txNode, kChannel, kPanId, kTxAddr, kRxAddr, true, false, kPayloadLen,
+                                  Mac::Frame::kVersion2006);
+        txDurUs     = Radio::CalcFrameDurationUs(txNode.mRadio.mScheduledTxFrame.GetLength());
+        immAckDurUs = Radio::CalcFrameDurationUs(kImmAckPsduLen);
+
+        startUs = nexus.GetNowMicro64() + 100;
+        SuccessOrQuit(otPlatRadioScheduleTx(&txNode.GetInstance(), startUs));
+
+        probeTurnaround = PhaseProbeContext{&txNode, Radio::kTimedTxIdle, OT_RADIO_STATE_DISABLED, 0, false};
+        probeAckAir     = PhaseProbeContext{&txNode, Radio::kTimedTxIdle, OT_RADIO_STATE_DISABLED, 0, false};
+        probeAfterAck   = PhaseProbeContext{&txNode, Radio::kTimedTxIdle, OT_RADIO_STATE_DISABLED, 0, false};
+
+        nexus.GetScheduler().ScheduleAt(startUs + txDurUs + 50, HandlePhaseProbe, &probeTurnaround);
+        nexus.GetScheduler().ScheduleAt(startUs + txDurUs + Radio::kAckTurnaroundUs + 50, HandlePhaseProbe,
+                                        &probeAckAir);
+        nexus.GetScheduler().ScheduleAt(startUs + txDurUs + Radio::kAckTurnaroundUs + immAckDurUs + 1, HandlePhaseProbe,
+                                        &probeAfterAck);
+
+        nexus.AdvanceTime(10);
+        VerifyOrQuit(rxCap.mRxCount == 1);
+        VerifyOrQuit(rxCap.mLastRxTimestampUs == startUs);
+        VerifyOrQuit(rxCap.mLastRxNowUs == startUs + txDurUs);
+        VerifyOrQuit(probeTurnaround.mFired && (probeTurnaround.mObservedPhase == Radio::kTimedTxAckTurnaround));
+        VerifyOrQuit(probeAckAir.mFired && (probeAckAir.mObservedPhase == Radio::kTimedTxAckAir));
+        VerifyOrQuit(probeAfterAck.mFired && (probeAfterAck.mObservedPhase == Radio::kTimedTxIdle));
+        VerifyOrQuit(!rxNode.mRadio.IsAckTxBusy());
+
+        rxCap.Clear();
+        PrepareScheduledDataFrame(txNode, kChannel, kPanId, kTxAddr, kRxAddr, true, false, kPayloadLen,
+                                  Mac::Frame::kVersion2015);
+        txDurUs = Radio::CalcFrameDurationUs(txNode.mRadio.mScheduledTxFrame.GetLength());
+        startUs = nexus.GetNowMicro64() + 100;
+
+        SuccessOrQuit(otPlatRadioScheduleTx(&txNode.GetInstance(), startUs));
+        probeAckAir = PhaseProbeContext{&txNode, Radio::kTimedTxIdle, OT_RADIO_STATE_DISABLED, 0, false};
+        nexus.GetScheduler().ScheduleAt(startUs + txDurUs + Radio::kAckTurnaroundUs + 50, HandlePhaseProbe,
+                                        &probeAckAir);
+        nexus.AdvanceTime(10);
+        VerifyOrQuit(rxCap.mRxCount == 1);
+        VerifyOrQuit(probeAckAir.mFired && (probeAckAir.mObservedPhase == Radio::kTimedTxAckAir));
+        VerifyOrQuit(!txNode.mRadio.IsTimedTxActive());
+        VerifyOrQuit(!rxNode.mRadio.IsAckTxBusy());
+
+        rxCap.Clear();
+        SuccessOrQuit(otPlatRadioSleep(&rxNode.GetInstance()));
+        PrepareScheduledDataFrame(txNode, kChannel, kPanId, kTxAddr, kRxAddr, true, false, kPayloadLen);
+        txDurUs = Radio::CalcFrameDurationUs(txNode.mRadio.mScheduledTxFrame.GetLength());
+        startUs = nexus.GetNowMicro64() + 100;
+        SuccessOrQuit(otPlatRadioScheduleTx(&txNode.GetInstance(), startUs));
+
+        probeAckTimeout   = PhaseProbeContext{&txNode, Radio::kTimedTxIdle, OT_RADIO_STATE_DISABLED, 0, false};
+        probeAfterTimeout = PhaseProbeContext{&txNode, Radio::kTimedTxIdle, OT_RADIO_STATE_DISABLED, 0, false};
+
+        nexus.GetScheduler().ScheduleAt(startUs + txDurUs + Radio::kAckWaitTimeoutUs - 10, HandlePhaseProbe,
+                                        &probeAckTimeout);
+        nexus.GetScheduler().ScheduleAt(startUs + txDurUs + Radio::kAckWaitTimeoutUs + 1, HandlePhaseProbe,
+                                        &probeAfterTimeout);
+
+        nexus.AdvanceTime(10);
+        VerifyOrQuit(rxCap.mRxCount == 0);
+        VerifyOrQuit(probeAckTimeout.mFired && (probeAckTimeout.mObservedPhase == Radio::kTimedTxAckWaitTimeout));
+        VerifyOrQuit(probeAfterTimeout.mFired && (probeAfterTimeout.mObservedPhase == Radio::kTimedTxIdle));
+    }
+
+    {
+        Core             nexus;
+        Node            &leader   = nexus.CreateNode();
+        Node            &child    = nexus.CreateNode();
+        Node            &interfer = nexus.CreateNode();
+        TimedPcapCapture txCap;
+        TimedPcapCapture rxCap;
+        AckJammerContext jammerCtx;
+        uint32_t         txAckBefore;
+        uint32_t         txAckAfter;
+        uint32_t         txRetriesBefore;
+
+        nexus.SetRandomSeed(42);
+        nexus.GetRadioModel().SetParams(MakeDeterministicTimedParams());
+
+        leader.SetPosition(0.0f, 0.0f, 0.0f);
+        child.SetPosition(30.0f, 0.0f, 0.0f);
+        interfer.SetPosition(2.0f, 0.0f, 0.0f);
+
+        nexus.AdvanceTime(0);
+
+        leader.Form();
+        nexus.AdvanceTime(13 * 1000);
+        VerifyOrQuit(leader.Get<Mle::Mle>().IsLeader());
+
+        child.Join(leader, Node::kAsMed);
+        nexus.AdvanceTime(10 * 1000);
+        VerifyOrQuit(child.Get<Mle::Mle>().IsChild());
+
+        SetupRawRadioNode(interfer, kPanId, kIntfAddr, leader.Get<Mac::Mac>().GetPanChannel());
+        SuccessOrQuit(otPlatRadioSetTransmitPower(&interfer.GetInstance(), 10));
+
+        leader.Get<Mac::SubMac>().SetPcapCallback(HandleTimedPcapCallback, &txCap);
+        child.Get<Mac::SubMac>().SetPcapCallback(HandleTimedPcapCallback, &rxCap);
+
+        txAckBefore = leader.Get<Mac::Mac>().GetCounters().mTxAcked;
+        nexus.SendAndVerifyEchoRequest(leader, child.Get<Mle::Mle>().GetMeshLocalEid());
+        txAckAfter = leader.Get<Mac::Mac>().GetCounters().mTxAcked;
+
+        VerifyOrQuit(txAckAfter > txAckBefore);
+        VerifyOrQuit(txCap.mTxCount > 0);
+        VerifyOrQuit(rxCap.mRxCount > 0);
+        VerifyOrQuit(rxCap.mLastRxNowUs >= rxCap.mLastRxTimestampUs);
+        VerifyOrQuit((rxCap.mLastRxNowUs - rxCap.mLastRxTimestampUs) ==
+                     Radio::CalcFrameDurationUs(rxCap.mLastRxLength));
+
+        jammerCtx = AckJammerContext{&interfer, leader.Get<Mac::Mac>().GetPanChannel(), kPanId, kIntfAddr, 0, true};
+        txRetriesBefore = leader.Get<Mac::Mac>().GetCounters().mTxRetry;
+        child.Get<Mac::SubMac>().SetPcapCallback(HandleRxTriggerAckJammer, &jammerCtx);
+
+        nexus.SendAndVerifyEchoRequest(leader, child.Get<Mle::Mle>().GetMeshLocalEid());
+        VerifyOrQuit(jammerCtx.mTriggeredCount == 1);
+        VerifyOrQuit(leader.Get<Mac::Mac>().GetCounters().mTxRetry > txRetriesBefore);
+        child.Get<Mac::SubMac>().SetPcapCallback(nullptr, nullptr);
+
+        {
+            bool checkedRegularTxGuards = false;
+
+            leader.SendEchoRequest(child.Get<Mle::Mle>().GetMeshLocalEid(), 0x89ab, 40);
+            for (uint32_t step = 0; step < 50; step++)
+            {
+                if (leader.mRadio.IsTimedTxActive() && (leader.mRadio.mTimedTx.mTxType == Radio::kRegularTx))
+                {
+                    VerifyOrQuit(otPlatRadioGetState(&leader.GetInstance()) == OT_RADIO_STATE_TRANSMIT);
+                    VerifyOrQuit(otPlatRadioSleep(&leader.GetInstance()) == kErrorBusy);
+                    VerifyOrQuit(otPlatRadioReceive(&leader.GetInstance(), leader.Get<Mac::Mac>().GetPanChannel()) ==
+                                 kErrorInvalidState);
+                    VerifyOrQuit(otPlatRadioTransmit(&leader.GetInstance(),
+                                                     otPlatRadioGetTransmitBuffer(&leader.GetInstance())) ==
+                                 kErrorInvalidState);
+                    VerifyOrQuit(otPlatRadioEnergyScan(&leader.GetInstance(), leader.Get<Mac::Mac>().GetPanChannel(),
+                                                       10) == kErrorInvalidState);
+                    VerifyOrQuit(otPlatRadioGetRssi(&leader.GetInstance()) == OT_RADIO_RSSI_INVALID);
+                    checkedRegularTxGuards = true;
+                    break;
+                }
+                nexus.AdvanceTime(1);
+            }
+            VerifyOrQuit(checkedRegularTxGuards);
+            nexus.AdvanceTime(100);
+            VerifyOrQuit(!leader.mRadio.IsTimedTxActive());
+            VerifyOrQuit(otPlatRadioGetState(&leader.GetInstance()) == OT_RADIO_STATE_RECEIVE);
+        }
+    }
+}
+
+static void TestTimedTxCcaAndCollisions(void)
+{
+    static constexpr uint8_t           kChannel11 = 11;
+    static constexpr uint8_t           kChannel15 = 15;
+    static constexpr Mac::PanId        kPanId     = 0x2345;
+    static constexpr Mac::ShortAddress kAddrA     = 0x2001;
+    static constexpr Mac::ShortAddress kAddrB     = 0x2002;
+    static constexpr Mac::ShortAddress kAddrC     = 0x2003;
+
+    Log("---------------------------------------------------------------------------------------");
+    Log("TestTimedTxCcaAndCollisions");
+
+    {
+        Core             nexus;
+        Node            &nodeA = nexus.CreateNode();
+        Node            &nodeB = nexus.CreateNode();
+        Node            &nodeC = nexus.CreateNode();
+        TimedPcapCapture capC;
+        uint64_t         startUs;
+
+        nexus.GetRadioModel().SetParams(MakeDeterministicTimedParams());
+
+        nodeA.SetPosition(0.0f, 0.0f, 0.0f);
+        nodeB.SetPosition(30.0f, 0.0f, 0.0f);
+        nodeC.SetPosition(15.0f, 0.0f, 0.0f);
+
+        SetupRawRadioNode(nodeA, kPanId, kAddrA, kChannel11);
+        SetupRawRadioNode(nodeB, kPanId, kAddrB, kChannel11);
+        SetupRawRadioNode(nodeC, kPanId, kAddrC, kChannel11);
+        nodeC.Get<Mac::SubMac>().SetPcapCallback(HandleTimedPcapCallback, &capC);
+
+        startUs = nexus.GetNowMicro64() + 200;
+        PrepareScheduledDataFrame(nodeA, kChannel11, kPanId, kAddrA, 0x9999, false, false, 100);
+        PrepareScheduledDataFrame(nodeB, kChannel11, kPanId, kAddrB, kAddrC, false, true, 20);
+        SuccessOrQuit(otPlatRadioScheduleTx(&nodeA.GetInstance(), startUs));
+        SuccessOrQuit(otPlatRadioScheduleTx(&nodeB.GetInstance(), startUs + 200));
+
+        nexus.AdvanceTime(10);
+        VerifyOrQuit(capC.mRxCount == 0);
+        VerifyOrQuit(!nodeB.mRadio.IsTimedTxActive());
+
+        SuccessOrQuit(otPlatRadioSetCcaEnergyDetectThreshold(&nodeB.GetInstance(), -20));
+        nodeC.SetPosition(31.0f, 0.0f, 0.0f);
+        startUs = nexus.GetNowMicro64() + 200;
+        PrepareScheduledDataFrame(nodeA, kChannel11, kPanId, kAddrA, 0x9999, false, false, 100);
+        PrepareScheduledDataFrame(nodeB, kChannel11, kPanId, kAddrB, kAddrC, false, true, 20);
+        SuccessOrQuit(otPlatRadioScheduleTx(&nodeA.GetInstance(), startUs));
+        SuccessOrQuit(otPlatRadioScheduleTx(&nodeB.GetInstance(), startUs + 200));
+
+        nexus.AdvanceTime(10);
+        VerifyOrQuit(capC.mRxCount == 1);
+        VerifyOrQuit(capC.mLastRxTimestampUs == startUs + 200);
+
+        capC.Clear();
+        SuccessOrQuit(
+            otPlatRadioSetCcaEnergyDetectThreshold(&nodeB.GetInstance(), Radio::kDefaultCcaEnergyDetectThreshold));
+        startUs = nexus.GetNowMicro64() + 200;
+        PrepareScheduledDataFrame(nodeA, kChannel11, kPanId, kAddrA, 0x9999, false, false, 100);
+        PrepareScheduledDataFrame(nodeB, kChannel11, kPanId, kAddrB, kAddrC, false, false, 20);
+        SuccessOrQuit(otPlatRadioScheduleTx(&nodeA.GetInstance(), startUs));
+        SuccessOrQuit(otPlatRadioScheduleTx(&nodeB.GetInstance(), startUs + 200));
+
+        nexus.AdvanceTime(10);
+        VerifyOrQuit(capC.mRxCount == 1);
+        VerifyOrQuit(capC.mLastRxTimestampUs == startUs + 200);
+
+        capC.Clear();
+        SuccessOrQuit(otPlatRadioReceive(&nodeC.GetInstance(), kChannel15));
+        startUs = nexus.GetNowMicro64() + 200;
+        PrepareScheduledDataFrame(nodeA, kChannel11, kPanId, kAddrA, 0x9999, false, false, 100);
+        PrepareScheduledDataFrame(nodeB, kChannel15, kPanId, kAddrB, kAddrC, false, true, 20);
+        SuccessOrQuit(otPlatRadioScheduleTx(&nodeA.GetInstance(), startUs));
+        SuccessOrQuit(otPlatRadioScheduleTx(&nodeB.GetInstance(), startUs + 200));
+
+        nexus.AdvanceTime(10);
+        VerifyOrQuit(capC.mRxCount == 1);
+        VerifyOrQuit(capC.mLastRxChannel == kChannel15);
+
+        {
+            Node            &scanner = nexus.CreateNode();
+            TimedPcapCapture scanTxCap;
+            uint32_t         ccaErrBefore;
+
+            scanner.SetPosition(10.0f, 0.0f, 0.0f);
+            scanner.Get<Mac::Mac>().SetEnabled(true);
+            scanner.Get<Mac::Mac>().SetRxOnWhenIdle(true);
+            scanner.Get<Mac::Mac>().SetMaxFrameRetriesDirect(0);
+            IgnoreError(scanner.Get<Utils::ChannelMonitor>().Stop());
+            SuccessOrQuit(scanner.Get<Mac::Mac>().SetPanChannel(kChannel11));
+            scanner.Get<Mac::SubMac>().SetPcapCallback(HandleTimedPcapCallback, &scanTxCap);
+
+            ccaErrBefore = scanner.Get<Mac::Mac>().GetCounters().mTxErrCca;
+
+            // Keep channel busy longer than 5 max CSMA backoffs (36.8 ms).
+            startUs = nexus.GetNowMicro64();
+            for (uint32_t i = 0; i < 12; i++)
+            {
+                Node &jammer = nexus.CreateNode();
+
+                jammer.SetPosition(1.0f, 0.0f, 0.0f);
+                SetupRawRadioNode(jammer, kPanId, static_cast<Mac::ShortAddress>(0x3000 + i), kChannel11);
+                PrepareScheduledDataFrame(jammer, kChannel11, kPanId, static_cast<Mac::ShortAddress>(0x3000 + i),
+                                          0x9999, false, false, 100);
+                SuccessOrQuit(otPlatRadioScheduleTx(&jammer.GetInstance(), startUs + (i * 3500ULL)));
+            }
+
+            SuccessOrQuit(
+                otLinkActiveScan(&scanner.GetInstance(), 1UL << kChannel11, 20, HandleDummyActiveScan, nullptr));
+            nexus.AdvanceTime(70);
+
+            VerifyOrQuit(scanner.Get<Mac::Mac>().GetCounters().mTxErrCca > ccaErrBefore);
+            VerifyOrQuit(scanTxCap.mTxCount == 0);
+            VerifyOrQuit(otPlatRadioGetState(&scanner.GetInstance()) == OT_RADIO_STATE_RECEIVE);
+        }
+    }
+
+    {
+        Core             nexus;
+        Node            &txA = nexus.CreateNode();
+        Node            &txB = nexus.CreateNode();
+        Node            &rxC = nexus.CreateNode();
+        TimedPcapCapture capC;
+        uint64_t         startUs;
+
+        nexus.GetRadioModel().SetParams(MakeDeterministicTimedParams());
+
+        // txA (-150) and txB (+50) are 20 m apart (-76.6 dBm < -75 dBm CCA), so both pass CCA while
+        // txB (-53.5 dBm at rxC) drives txA's SIR (-71.8 dBm at rxC) below -10 dB.
+        txA.SetPosition(-150.0f, 0.0f, 0.0f);
+        rxC.SetPosition(0.0f, 0.0f, 0.0f);
+        txB.SetPosition(50.0f, 0.0f, 0.0f);
+
+        SetupRawRadioNode(txA, kPanId, kAddrA, kChannel11);
+        SetupRawRadioNode(txB, kPanId, kAddrB, kChannel11);
+        SetupRawRadioNode(rxC, kPanId, kAddrC, kChannel11);
+        rxC.Get<Mac::SubMac>().SetPcapCallback(HandleTimedPcapCallback, &capC);
+
+        startUs = nexus.GetNowMicro64() + 200;
+        PrepareScheduledDataFrame(txA, kChannel11, kPanId, kAddrA, kAddrC, false, true, 80);
+        PrepareScheduledDataFrame(txB, kChannel11, kPanId, kAddrB, 0x9999, false, true, 80);
+        SuccessOrQuit(otPlatRadioScheduleTx(&txA.GetInstance(), startUs));
+        SuccessOrQuit(otPlatRadioScheduleTx(&txB.GetInstance(), startUs + 5000));
+
+        nexus.AdvanceTime(15);
+        VerifyOrQuit(capC.mRxCount == 1);
+
+        capC.Clear();
+        startUs = nexus.GetNowMicro64() + 200;
+        PrepareScheduledDataFrame(txA, kChannel11, kPanId, kAddrA, kAddrC, false, true, 80);
+        PrepareScheduledDataFrame(txB, kChannel11, kPanId, kAddrB, 0x9999, false, true, 80);
+        SuccessOrQuit(otPlatRadioScheduleTx(&txA.GetInstance(), startUs));
+        SuccessOrQuit(otPlatRadioScheduleTx(&txB.GetInstance(), startUs + 200));
+
+        nexus.AdvanceTime(15);
+        VerifyOrQuit(capC.mRxCount == 0);
+
+        capC.Clear();
+        startUs = nexus.GetNowMicro64() + 200;
+        PrepareScheduledDataFrame(txA, kChannel11, kPanId, kAddrA, kAddrC, false, true, 80);
+        PrepareScheduledDataFrame(txB, kChannel15, kPanId, kAddrB, 0x9999, false, true, 80);
+        SuccessOrQuit(otPlatRadioScheduleTx(&txA.GetInstance(), startUs));
+        SuccessOrQuit(otPlatRadioScheduleTx(&txB.GetInstance(), startUs + 200));
+
+        nexus.AdvanceTime(15);
+        VerifyOrQuit(capC.mRxCount == 1);
+    }
+
+    {
+        Core             nexus;
+        Node            &nodeA = nexus.CreateNode();
+        Node            &nodeB = nexus.CreateNode();
+        TimedPcapCapture capA;
+        TimedPcapCapture capB;
+        uint64_t         startUs;
+
+        nexus.GetRadioModel().SetParams(MakeDeterministicTimedParams());
+
+        nodeA.SetPosition(0.0f, 0.0f, 0.0f);
+        nodeB.SetPosition(10.0f, 0.0f, 0.0f);
+
+        SetupRawRadioNode(nodeA, kPanId, kAddrA, kChannel11);
+        SetupRawRadioNode(nodeB, kPanId, kAddrB, kChannel11);
+        nodeA.Get<Mac::SubMac>().SetPcapCallback(HandleTimedPcapCallback, &capA);
+        nodeB.Get<Mac::SubMac>().SetPcapCallback(HandleTimedPcapCallback, &capB);
+
+        startUs = nexus.GetNowMicro64() + 100;
+        PrepareScheduledDataFrame(nodeA, kChannel11, kPanId, kAddrA, kAddrB, false, false, 80);
+        PrepareScheduledDataFrame(nodeB, kChannel11, kPanId, kAddrB, kAddrA, false, false, 80);
+        SuccessOrQuit(otPlatRadioScheduleTx(&nodeA.GetInstance(), startUs));
+        SuccessOrQuit(otPlatRadioScheduleTx(&nodeB.GetInstance(), startUs + 500));
+
+        nexus.AdvanceTime(10);
+        VerifyOrQuit(capA.mRxCount == 0);
+        VerifyOrQuit(capB.mRxCount == 0);
+
+        startUs = nexus.GetNowMicro64() + 100;
+        PrepareScheduledDataFrame(nodeA, kChannel11, kPanId, kAddrA, kAddrB, false, false, 100);
+        PrepareScheduledDataFrame(nodeB, kChannel11, kPanId, kAddrB, kAddrA, false, false, 10);
+        SuccessOrQuit(otPlatRadioScheduleTx(&nodeA.GetInstance(), startUs));
+        SuccessOrQuit(otPlatRadioScheduleTx(&nodeB.GetInstance(), startUs + 100));
+
+        nexus.AdvanceTime(10);
+        VerifyOrQuit(capA.mRxCount == 0);
+        VerifyOrQuit(capB.mRxCount == 0);
+
+        SuccessOrQuit(otPlatRadioEnergyScan(&nodeB.GetInstance(), kChannel11, 20));
+        startUs = nexus.GetNowMicro64() + 100;
+        PrepareScheduledDataFrame(nodeA, kChannel11, kPanId, kAddrA, kAddrB, false, false, 20);
+        SuccessOrQuit(otPlatRadioScheduleTx(&nodeA.GetInstance(), startUs));
+
+        nexus.AdvanceTime(25);
+        VerifyOrQuit(capB.mRxCount == 0);
+        VerifyOrQuit(!nodeB.mRadio.mEnergyScanning);
+
+        SuccessOrQuit(otPlatRadioSleep(&nodeB.GetInstance()));
+        startUs = nexus.GetNowMicro64() + 100;
+        PrepareScheduledDataFrame(nodeA, kChannel11, kPanId, kAddrA, kAddrB, false, false, 20);
+        SuccessOrQuit(otPlatRadioScheduleTx(&nodeA.GetInstance(), startUs));
+
+        nexus.AdvanceTime(10);
+        VerifyOrQuit(capB.mRxCount == 0);
+
+        SuccessOrQuit(otPlatRadioDisable(&nodeB.GetInstance()));
+        startUs = nexus.GetNowMicro64() + 100;
+        PrepareScheduledDataFrame(nodeA, kChannel11, kPanId, kAddrA, kAddrB, false, false, 20);
+        SuccessOrQuit(otPlatRadioScheduleTx(&nodeA.GetInstance(), startUs));
+
+        nexus.AdvanceTime(10);
+        VerifyOrQuit(capB.mRxCount == 0);
+
+        SuccessOrQuit(otPlatRadioEnable(&nodeB.GetInstance()));
+        SuccessOrQuit(otPlatRadioReceive(&nodeB.GetInstance(), kChannel11));
+        SuccessOrQuit(nexus.SetNodePowered(nodeB.GetId(), false));
+        startUs = nexus.GetNowMicro64() + 100;
+        PrepareScheduledDataFrame(nodeA, kChannel11, kPanId, kAddrA, kAddrB, false, false, 20);
+        SuccessOrQuit(otPlatRadioScheduleTx(&nodeA.GetInstance(), startUs));
+
+        nexus.AdvanceTime(10);
+        VerifyOrQuit(capB.mRxCount == 0);
+    }
+}
+
+static void TestLiveEnergyScanWithTimedTx(void)
+{
+    static constexpr uint8_t           kChannel11    = 11;
+    static constexpr uint8_t           kChannel12    = 12;
+    static constexpr uint8_t           kChannel15    = 15;
+    static constexpr uint32_t          kChannelMask  = (1UL << kChannel11) | (1UL << kChannel12) | (1UL << kChannel15);
+    static constexpr uint16_t          kScanDuration = 50;
+    static constexpr Mac::PanId        kPanId        = 0x3456;
+    static constexpr Mac::ShortAddress kTxAddr       = 0x3001;
+
+    Core               nexus;
+    Node              &scanner = nexus.CreateNode();
+    Node              &txNode  = nexus.CreateNode();
+    RadioModel::Params params  = MakeDeterministicTimedParams();
+    EnergyScanContext  scanCtx;
+    int8_t             noiseFloorRssi;
+    int8_t             expectedCh12Rssi;
+    uint64_t           startUs;
+
+    Log("---------------------------------------------------------------------------------------");
+    Log("TestLiveEnergyScanWithTimedTx");
+
+    scanner.SetPosition(0.0f, 0.0f, 0.0f);
+    txNode.SetPosition(50.0f, 0.0f, 0.0f);
+
+    nexus.GetRadioModel().SetParams(params);
+    noiseFloorRssi = ClipRssiToInt8(params.mNoiseFloorDbm);
+    expectedCh12Rssi =
+        ClipRssiToInt8(AddSignalPowersDbm(ComputeIndoorRssi3gpp(50.0, 0.0, params), params.mNoiseFloorDbm));
+    VerifyOrQuit(expectedCh12Rssi > noiseFloorRssi);
+
+    nexus.AdvanceTime(0);
+    scanner.Get<Mac::Mac>().SetEnabled(true);
+    scanner.Get<Mac::Mac>().SetRxOnWhenIdle(true);
+    IgnoreError(scanner.Get<Utils::ChannelMonitor>().Stop());
+    SuccessOrQuit(scanner.Get<Mac::Mac>().SetPanChannel(kChannel11));
+
+    SetupRawRadioNode(txNode, kPanId, kTxAddr, kChannel12);
+
+    scanCtx.Clear();
+    startUs = nexus.GetNowMicro64();
+    SuccessOrQuit(
+        otLinkEnergyScan(&scanner.GetInstance(), kChannelMask, kScanDuration, HandleLinkEnergyScanResult, &scanCtx));
+
+    PrepareScheduledDataFrame(txNode, kChannel12, kPanId, kTxAddr, 0xffff, false, false, 60);
+    SuccessOrQuit(otPlatRadioScheduleTx(&txNode.GetInstance(), startUs + (65ULL * 1000ULL)));
+
+    nexus.AdvanceTime(3 * kScanDuration);
+    VerifyOrQuit(scanCtx.mDone);
+    VerifyOrQuit(scanCtx.mResults.GetLength() == 3);
+    VerifyOrQuit((scanCtx.mResults[0].mChannel == kChannel11) && (scanCtx.mResults[0].mMaxRssi == noiseFloorRssi));
+    VerifyOrQuit((scanCtx.mResults[1].mChannel == kChannel12) && (scanCtx.mResults[1].mMaxRssi == expectedCh12Rssi));
+    VerifyOrQuit((scanCtx.mResults[2].mChannel == kChannel15) && (scanCtx.mResults[2].mMaxRssi == noiseFloorRssi));
+}
+
+static void TestTimedScheduledTxAndCsl(void)
+{
+    static constexpr uint8_t           kChannel11   = 11;
+    static constexpr uint8_t           kChannel15   = 15;
+    static constexpr Mac::PanId        kPanId       = 0x4567;
+    static constexpr Mac::ShortAddress kAddrA       = 0x4001;
+    static constexpr Mac::ShortAddress kAddrB       = 0x4002;
+    static constexpr uint32_t          kFormTime    = 13 * 1000;
+    static constexpr uint32_t          kAttachTime  = 20 * 1000;
+    static constexpr uint32_t          kCslSyncTime = 5 * 1000;
+
+    Log("---------------------------------------------------------------------------------------");
+    Log("TestTimedScheduledTxAndCsl");
+
+    {
+        Core             nexus;
+        Node            &nodeA = nexus.CreateNode();
+        Node            &nodeB = nexus.CreateNode();
+        TimedPcapCapture capB;
+        uint64_t         startUs;
+
+        nexus.GetRadioModel().SetParams(MakeDeterministicTimedParams());
+
+        nodeA.SetPosition(0.0f, 0.0f, 0.0f);
+        nodeB.SetPosition(10.0f, 0.0f, 0.0f);
+
+        SetupRawRadioNode(nodeA, kPanId, kAddrA, kChannel15);
+        SetupRawRadioNode(nodeB, kPanId, kAddrB, kChannel11);
+        nodeB.Get<Mac::SubMac>().SetPcapCallback(HandleTimedPcapCallback, &capB);
+
+        startUs = nexus.GetNowMicro64() + 500;
+        PrepareScheduledDataFrame(nodeA, kChannel11, kPanId, kAddrA, kAddrB, false, false, 100);
+        SuccessOrQuit(otPlatRadioScheduleTx(&nodeA.GetInstance(), startUs));
+        nexus.AdvanceTime(1);
+
+        VerifyOrQuit(nodeA.mRadio.mTimedTx.mPhase == Radio::kTimedTxAir);
+        VerifyOrQuit(otPlatRadioScheduleTx(&nodeA.GetInstance(), nexus.GetNowMicro64() + 5000) == kErrorBusy);
+        VerifyOrQuit(otPlatRadioCancelScheduledTx(&nodeA.GetInstance()) == kErrorBusy);
+        VerifyOrQuit(otPlatRadioEnergyScan(&nodeA.GetInstance(), kChannel11, 10) == kErrorInvalidState);
+        VerifyOrQuit(otPlatRadioGetRssi(&nodeA.GetInstance()) == OT_RADIO_RSSI_INVALID);
+
+        SuccessOrQuit(otPlatRadioSleep(&nodeA.GetInstance()));
+        VerifyOrQuit(nodeA.mRadio.mTimedTx.mPhase == Radio::kTimedTxAir);
+
+        nexus.AdvanceTime(10);
+        VerifyOrQuit(!nodeA.mRadio.IsTimedTxActive());
+        VerifyOrQuit(capB.mRxCount == 1);
+        VerifyOrQuit(otPlatRadioGetState(&nodeA.GetInstance()) == OT_RADIO_STATE_SLEEP);
+        VerifyOrQuit(nodeA.mRadio.mChannel == kChannel15);
+
+        capB.Clear();
+        startUs = nexus.GetNowMicro64() + 500;
+        PrepareScheduledDataFrame(nodeA, kChannel11, kPanId, kAddrA, kAddrB, false, false, 100);
+        SuccessOrQuit(otPlatRadioScheduleTx(&nodeA.GetInstance(), startUs));
+        nexus.AdvanceTime(1);
+        VerifyOrQuit(nodeA.mRadio.mTimedTx.mPhase == Radio::kTimedTxAir);
+        SuccessOrQuit(otPlatRadioReceive(&nodeA.GetInstance(), 20));
+        nexus.AdvanceTime(10);
+        VerifyOrQuit(capB.mRxCount == 1);
+        VerifyOrQuit(otPlatRadioGetState(&nodeA.GetInstance()) == OT_RADIO_STATE_RECEIVE);
+        VerifyOrQuit(nodeA.mRadio.mChannel == 20);
+
+        capB.Clear();
+        SuccessOrQuit(otPlatRadioEnergyScan(&nodeA.GetInstance(), kChannel11, 20));
+        PrepareScheduledDataFrame(nodeA, kChannel11, kPanId, kAddrA, kAddrB, false, false, 20);
+        SuccessOrQuit(otPlatRadioScheduleTx(&nodeA.GetInstance(), nexus.GetNowMicro64() + 2000));
+        nexus.AdvanceTime(25);
+        VerifyOrQuit(!nodeA.mRadio.mScheduledTxPending);
+        VerifyOrQuit(!nodeA.mRadio.mEnergyScanning);
+        VerifyOrQuit(capB.mRxCount == 0);
+
+        capB.Clear();
+        SuccessOrQuit(otPlatRadioReceive(&nodeA.GetInstance(), kChannel11));
+        startUs = nexus.GetNowMicro64() + 100;
+        PrepareScheduledDataFrame(nodeA, kChannel11, kPanId, kAddrA, kAddrB, false, false, 100);
+        SuccessOrQuit(otPlatRadioScheduleTx(&nodeA.GetInstance(), startUs));
+        nexus.AdvanceTime(1);
+        VerifyOrQuit(nodeA.mRadio.mTimedTx.mPhase == Radio::kTimedTxAir);
+        nodeA.mRadio.mScheduledTxPending = true;
+        nodeA.mRadio.mScheduledTxTime    = nexus.GetNowMicro64() + 100;
+        nexus.ScheduleRadioTx(nodeA);
+        nexus.AdvanceTime(10);
+        VerifyOrQuit(!nodeA.mRadio.mScheduledTxPending);
+        VerifyOrQuit(!nodeA.mRadio.IsTimedTxActive());
+        VerifyOrQuit(capB.mRxCount == 1);
+
+        // Verify lowering mTxPower mid-TX does not prune reachable receivers via GetMaxSearchRadius().
+        {
+            RadioModel::Params origParams = nexus.GetRadioModel().GetParams();
+            RadioModel::Params ituParams  = MakeDeterministicTimedParams();
+
+            ituParams.mNlosExponentDb  = 0.0;
+            ituParams.mNlosFixedLossDb = 0.0;
+            ituParams.mExponentDb      = 30.0;
+            ituParams.mFixedLossDb     = 40.0;
+            nexus.GetRadioModel().SetParams(ituParams);
+
+            // At 150 units (15 m), pathloss is 40 + 30*log10(15) = 75.3 dB: reachable at +10 dBm (-65.3 dBm),
+            // unreachable at -20 dBm (-95.3 dBm < -92 dBm sensitivity).
+            nodeB.SetPosition(150.0f, 0.0f, 0.0f);
+            capB.Clear();
+            SuccessOrQuit(otPlatRadioSetTransmitPower(&nodeA.GetInstance(), 10));
+            startUs = nexus.GetNowMicro64() + 200;
+            PrepareScheduledDataFrame(nodeA, kChannel11, kPanId, kAddrA, kAddrB, false, false, 100);
+            SuccessOrQuit(otPlatRadioScheduleTx(&nodeA.GetInstance(), startUs));
+            nexus.AdvanceTime(1);
+            VerifyOrQuit(nodeA.mRadio.mTimedTx.mPhase == Radio::kTimedTxAir);
+            SuccessOrQuit(otPlatRadioSetTransmitPower(&nodeA.GetInstance(), -20));
+            nexus.AdvanceTime(10);
+            VerifyOrQuit(capB.mRxCount == 1);
+
+            SuccessOrQuit(otPlatRadioSetTransmitPower(&nodeA.GetInstance(), 0));
+            nodeB.SetPosition(10.0f, 0.0f, 0.0f);
+            nexus.GetRadioModel().SetParams(origParams);
+        }
+
+        // Verify otPlatRadioEnergyScan() rejects kErrorBusy during ACK turnaround.
+        {
+            uint64_t txDurUs;
+
+            PrepareScheduledDataFrame(nodeA, kChannel11, kPanId, kAddrA, kAddrB, true, false, 20);
+            txDurUs = Radio::CalcFrameDurationUs(nodeA.mRadio.mScheduledTxFrame.GetLength());
+            startUs = nexus.GetNowMicro64() + (2000ULL - txDurUs - 100ULL);
+            SuccessOrQuit(otPlatRadioScheduleTx(&nodeA.GetInstance(), startUs));
+            nexus.AdvanceTime(2);
+            VerifyOrQuit(nodeA.mRadio.mTimedTx.mPhase == Radio::kTimedTxAckTurnaround);
+            VerifyOrQuit(nodeB.mRadio.mPendingAckCount == 1);
+            VerifyOrQuit(otPlatRadioEnergyScan(&nodeB.GetInstance(), kChannel11, 10) == kErrorBusy);
+            nexus.AdvanceTime(5);
+            VerifyOrQuit(!nodeA.mRadio.IsTimedTxActive());
+            VerifyOrQuit(!nodeB.mRadio.IsAckTxBusy());
+        }
+
+        // Verify regular MAC TX started during active scheduled TX defers cleanly without asserting.
+        {
+            Node            &macTx = nexus.CreateNode();
+            TimedPcapCapture rxAllCap;
+            bool             sawDeferredRegularTx = false;
+            uint32_t         beaconCountBefore;
+
+            macTx.SetPosition(0.0f, 0.0f, 0.0f);
+            macTx.Get<Mac::Mac>().SetEnabled(true);
+            macTx.Get<Mac::Mac>().SetRxOnWhenIdle(true);
+            IgnoreError(macTx.Get<Utils::ChannelMonitor>().Stop());
+            SuccessOrQuit(macTx.Get<Mac::Mac>().SetPanChannel(kChannel11));
+            macTx.Get<Mac::Mac>().SetPanId(kPanId);
+            macTx.Get<Mac::Mac>().SetShortAddress(kAddrA);
+
+            otPlatRadioSetPromiscuous(&nodeB.GetInstance(), true);
+            nodeB.Get<Mac::SubMac>().SetPcapCallback(HandleTimedPcapCallback, &rxAllCap);
+
+            beaconCountBefore = macTx.Get<Mac::Mac>().GetCounters().mTxBeaconRequest;
+
+            startUs = nexus.GetNowMicro64() + 500;
+            PrepareScheduledDataFrame(macTx, kChannel11, kPanId, kAddrA, kAddrB, false, false, 110);
+            SuccessOrQuit(otPlatRadioScheduleTx(&macTx.GetInstance(), startUs));
+            nexus.AdvanceTime(1);
+            VerifyOrQuit(macTx.mRadio.mTimedTx.mPhase == Radio::kTimedTxAir);
+
+            SuccessOrQuit(
+                otLinkActiveScan(&macTx.GetInstance(), 1UL << kChannel11, 20, HandleDummyActiveScan, nullptr));
+
+            for (uint32_t step = 0; step < 5; step++)
+            {
+                if (macTx.mRadio.IsTimedTxActive() && (macTx.mRadio.mTimedTx.mTxType == Radio::kScheduledTx) &&
+                    (macTx.mRadio.mState == Radio::kStateTransmit))
+                {
+                    sawDeferredRegularTx = true;
+                    break;
+                }
+                nexus.AdvanceTime(1);
+            }
+
+            VerifyOrQuit(sawDeferredRegularTx);
+            nexus.AdvanceTime(40);
+            VerifyOrQuit(!macTx.mRadio.IsTimedTxActive());
+            VerifyOrQuit(otPlatRadioGetState(&macTx.GetInstance()) == OT_RADIO_STATE_RECEIVE);
+            VerifyOrQuit(macTx.Get<Mac::Mac>().GetCounters().mTxBeaconRequest > beaconCountBefore);
+            VerifyOrQuit(rxAllCap.mRxCount == 2);
+        }
+    }
+
+    {
+        Core   nexus;
+        Node  &leader = nexus.CreateNode();
+        Node  &ssed   = nexus.CreateNode();
+        Child *child;
+
+        nexus.SetRandomSeed(42);
+        nexus.GetRadioModel().SetPreset(RadioModel::kMidisc);
+
+        leader.SetName("LEADER");
+        ssed.SetName("SSED");
+        leader.SetPosition(0.0f, 0.0f, 0.0f);
+        ssed.SetPosition(25.0f, 0.0f, 0.0f);
+        leader.SetRadioRange(100.0f);
+        ssed.SetRadioRange(100.0f);
+
+        nexus.AdvanceTime(0);
+
+        leader.Form();
+        nexus.AdvanceTime(kFormTime);
+        VerifyOrQuit(leader.Get<Mle::Mle>().IsLeader());
+
+        ssed.Join(leader, Node::kAsSed);
+        nexus.AdvanceTime(kAttachTime);
+        VerifyOrQuit(ssed.Get<Mle::Mle>().IsChild());
+
+        ssed.Get<Mle::Mle>().SetCslPeriod(kCslPeriod500ms);
+        nexus.AdvanceTime(kCslSyncTime);
+        VerifyOrQuit(ssed.Get<Mac::Mac>().IsCslEnabled());
+
+        child = leader.Get<ChildTable>().FindChild(ssed.Get<Mac::Mac>().GetExtAddress(), Child::kInStateValid);
+        VerifyOrQuit((child != nullptr) && child->IsCslSynchronized());
+
+        nexus.SendAndVerifyEchoRequest(leader, ssed.Get<Mle::Mle>().GetMeshLocalEid(), 16, 64, 2 * 500);
+        nexus.SendAndVerifyEchoRequest(ssed, leader.Get<Mle::Mle>().GetMeshLocalEid(), 16, 64, 2 * 500);
+    }
+}
+
+static void TestTimedTxLifecycleAndPresetSwitch(void)
+{
+    static constexpr uint8_t           kChannel = 11;
+    static constexpr Mac::PanId        kPanId   = 0x5678;
+    static constexpr Mac::ShortAddress kTxAddr  = 0x5001;
+    static constexpr Mac::ShortAddress kRxAddr  = 0x5002;
+
+    Log("---------------------------------------------------------------------------------------");
+    Log("TestTimedTxLifecycleAndPresetSwitch");
+
+    {
+        Core             nexus;
+        Node            &txNode = nexus.CreateNode();
+        Node            &rxNode = nexus.CreateNode();
+        RadioModel      &model  = nexus.GetRadioModel();
+        TimedPcapCapture rxCap;
+        uint64_t         txDurUs;
+        uint64_t         startUs;
+
+        model.SetParams(MakeDeterministicTimedParams());
+        txNode.SetPosition(0.0f, 0.0f, 0.0f);
+        rxNode.SetPosition(20.0f, 0.0f, 0.0f);
+
+        SetupRawRadioNode(txNode, kPanId, kTxAddr, kChannel);
+        SetupRawRadioNode(rxNode, kPanId, kRxAddr, kChannel);
+        rxNode.Get<Mac::SubMac>().SetPcapCallback(HandleTimedPcapCallback, &rxCap);
+
+        PrepareScheduledDataFrame(txNode, kChannel, kPanId, kTxAddr, kRxAddr, true, true, 40);
+        startUs = nexus.GetNowMicro64() + 1050;
+        SuccessOrQuit(otPlatRadioScheduleTx(&txNode.GetInstance(), startUs));
+        nexus.AdvanceTime(1);
+        VerifyOrQuit(txNode.mRadio.mTimedTx.mPhase == Radio::kTimedTxCca);
+        SuccessOrQuit(otPlatRadioDisable(&txNode.GetInstance()));
+        VerifyOrQuit(!txNode.mRadio.IsTimedTxActive());
+        nexus.AdvanceTime(10);
+        VerifyOrQuit(rxCap.mRxCount == 0);
+
+        SuccessOrQuit(otPlatRadioEnable(&txNode.GetInstance()));
+        SuccessOrQuit(otPlatRadioReceive(&txNode.GetInstance(), kChannel));
+        PrepareScheduledDataFrame(txNode, kChannel, kPanId, kTxAddr, kRxAddr, true, false, 100);
+        startUs = nexus.GetNowMicro64() + 200;
+        SuccessOrQuit(otPlatRadioScheduleTx(&txNode.GetInstance(), startUs));
+        nexus.AdvanceTime(1);
+        VerifyOrQuit(txNode.mRadio.mTimedTx.mPhase == Radio::kTimedTxAir);
+        VerifyOrQuit(otPlatRadioGetRssi(&rxNode.GetInstance()) > ClipRssiToInt8(model.GetParams().mNoiseFloorDbm));
+        SuccessOrQuit(nexus.SetNodePowered(txNode.GetId(), false));
+        VerifyOrQuit(!txNode.mRadio.IsTimedTxActive());
+        VerifyOrQuit(otPlatRadioGetRssi(&rxNode.GetInstance()) == ClipRssiToInt8(model.GetParams().mNoiseFloorDbm));
+        nexus.AdvanceTime(10);
+        VerifyOrQuit(rxCap.mRxCount == 0);
+
+        SuccessOrQuit(nexus.SetNodePowered(txNode.GetId(), true));
+        SetupRawRadioNode(txNode, kPanId, kTxAddr, kChannel);
+        PrepareScheduledDataFrame(txNode, kChannel, kPanId, kTxAddr, kRxAddr, true, false, 20);
+        txDurUs = Radio::CalcFrameDurationUs(txNode.mRadio.mScheduledTxFrame.GetLength());
+        startUs = nexus.GetNowMicro64() + (2000ULL - txDurUs - 100ULL);
+        SuccessOrQuit(otPlatRadioScheduleTx(&txNode.GetInstance(), startUs));
+        nexus.AdvanceTime(2);
+        VerifyOrQuit(txNode.mRadio.mTimedTx.mPhase == Radio::kTimedTxAckTurnaround);
+        VerifyOrQuit(rxNode.mRadio.mPendingAckCount == 1);
+        SuccessOrQuit(otPlatRadioDisable(&rxNode.GetInstance()));
+        VerifyOrQuit(!rxNode.mRadio.IsAckTxBusy());
+        VerifyOrQuit(txNode.mRadio.mTimedTx.mPhase == Radio::kTimedTxAckWaitTimeout);
+        nexus.AdvanceTime(5);
+        VerifyOrQuit(!txNode.mRadio.IsTimedTxActive());
+
+        SetupRawRadioNode(rxNode, kPanId, kRxAddr, kChannel);
+        PrepareScheduledDataFrame(txNode, kChannel, kPanId, kTxAddr, kRxAddr, true, false, 20);
+        txDurUs = Radio::CalcFrameDurationUs(txNode.mRadio.mScheduledTxFrame.GetLength());
+        startUs = nexus.GetNowMicro64() + (2000ULL - txDurUs - Radio::kAckTurnaroundUs - 100ULL);
+        SuccessOrQuit(otPlatRadioScheduleTx(&txNode.GetInstance(), startUs));
+        nexus.AdvanceTime(2);
+        VerifyOrQuit(txNode.mRadio.mTimedTx.mPhase == Radio::kTimedTxAckAir);
+        VerifyOrQuit(rxNode.mRadio.mAckOnAirCount == 1);
+        rxNode.mRadio.Reset();
+        VerifyOrQuit(!rxNode.mRadio.IsAckTxBusy());
+        VerifyOrQuit(txNode.mRadio.mTimedTx.mPhase == Radio::kTimedTxAckWaitTimeout);
+        nexus.AdvanceTime(5);
+        VerifyOrQuit(!txNode.mRadio.IsTimedTxActive());
+
+        SetupRawRadioNode(rxNode, kPanId, kRxAddr, kChannel);
+        PrepareScheduledDataFrame(txNode, kChannel, kPanId, kTxAddr, kRxAddr, true, false, 20);
+        txDurUs = Radio::CalcFrameDurationUs(txNode.mRadio.mScheduledTxFrame.GetLength());
+        startUs = nexus.GetNowMicro64() + (2000ULL - txDurUs - Radio::kAckTurnaroundUs - 100ULL);
+        SuccessOrQuit(otPlatRadioScheduleTx(&txNode.GetInstance(), startUs));
+        nexus.AdvanceTime(2);
+        VerifyOrQuit(txNode.mRadio.mTimedTx.mPhase == Radio::kTimedTxAckAir);
+        SuccessOrQuit(nexus.RemoveNode(rxNode.GetId()));
+        VerifyOrQuit(txNode.mRadio.mTimedTx.mPhase == Radio::kTimedTxAckWaitTimeout);
+        nexus.AdvanceTime(5);
+        VerifyOrQuit(!txNode.mRadio.IsTimedTxActive());
+
+        {
+            Node &rxNode2 = nexus.CreateNode();
+
+            rxNode2.SetPosition(20.0f, 0.0f, 0.0f);
+            SetupRawRadioNode(rxNode2, kPanId, kRxAddr, kChannel);
+
+            PrepareScheduledDataFrame(txNode, kChannel, kPanId, kTxAddr, kRxAddr, true, false, 20);
+            txDurUs = Radio::CalcFrameDurationUs(txNode.mRadio.mScheduledTxFrame.GetLength());
+            startUs = nexus.GetNowMicro64() + (2000ULL - txDurUs - Radio::kAckTurnaroundUs - 100ULL);
+            SuccessOrQuit(otPlatRadioScheduleTx(&txNode.GetInstance(), startUs));
+            nexus.AdvanceTime(2);
+            VerifyOrQuit(txNode.mRadio.mTimedTx.mPhase == Radio::kTimedTxAckAir);
+            VerifyOrQuit(rxNode2.mRadio.mAckOnAirCount == 1);
+
+            SuccessOrQuit(nexus.RemoveNode(txNode.GetId()));
+            VerifyOrQuit(!rxNode2.mRadio.IsAckTxBusy());
+            VerifyOrQuit(model.BeginEnergyScan(rxNode2.GetId(), kChannel, -95.0));
+            VerifyOrQuit(model.EndEnergyScan(rxNode2.GetId(), kChannel) != OT_RADIO_RSSI_INVALID);
+            SuccessOrQuit(nexus.RemoveNode(rxNode2.GetId()));
+            nexus.AdvanceTime(5);
+        }
+
+        {
+            Node &rx3 = nexus.CreateNode();
+
+            rx3.SetPosition(20.0f, 0.0f, 0.0f);
+            SetupRawRadioNode(rx3, kPanId, kRxAddr, kChannel);
+
+            {
+                Node &tx3 = nexus.CreateNode();
+
+                tx3.SetPosition(0.0f, 0.0f, 0.0f);
+                SetupRawRadioNode(tx3, kPanId, kTxAddr, kChannel);
+                PrepareScheduledDataFrame(tx3, kChannel, kPanId, kTxAddr, kRxAddr, true, true, 40);
+                SuccessOrQuit(otPlatRadioScheduleTx(&tx3.GetInstance(), nexus.GetNowMicro64() + 1050));
+                nexus.AdvanceTime(1);
+                VerifyOrQuit(tx3.mRadio.mTimedTx.mPhase == Radio::kTimedTxCca);
+                SuccessOrQuit(nexus.RemoveNode(tx3.GetId()));
+                nexus.AdvanceTime(10);
+            }
+
+            {
+                Node &tx4 = nexus.CreateNode();
+
+                tx4.SetPosition(0.0f, 0.0f, 0.0f);
+                SetupRawRadioNode(tx4, kPanId, kTxAddr, kChannel);
+                PrepareScheduledDataFrame(tx4, kChannel, kPanId, kTxAddr, kRxAddr, true, false, 20);
+                txDurUs = Radio::CalcFrameDurationUs(tx4.mRadio.mScheduledTxFrame.GetLength());
+                startUs = nexus.GetNowMicro64() + (2000ULL - txDurUs - 100ULL);
+                SuccessOrQuit(otPlatRadioScheduleTx(&tx4.GetInstance(), startUs));
+                nexus.AdvanceTime(2);
+                VerifyOrQuit(tx4.mRadio.mTimedTx.mPhase == Radio::kTimedTxAckTurnaround);
+                VerifyOrQuit(rx3.mRadio.mPendingAckCount == 1);
+                SuccessOrQuit(nexus.RemoveNode(tx4.GetId()));
+                VerifyOrQuit(!rx3.mRadio.IsAckTxBusy());
+                nexus.AdvanceTime(5);
+            }
+
+            {
+                Node &tx5 = nexus.CreateNode();
+
+                tx5.SetPosition(0.0f, 0.0f, 0.0f);
+                SetupRawRadioNode(tx5, kPanId, kTxAddr, kChannel);
+                PrepareScheduledDataFrame(tx5, kChannel, kPanId, kTxAddr, kRxAddr, true, false, 20);
+                txDurUs = Radio::CalcFrameDurationUs(tx5.mRadio.mScheduledTxFrame.GetLength());
+                startUs = nexus.GetNowMicro64() + (2000ULL - txDurUs - Radio::kAckTurnaroundUs - 100ULL);
+                SuccessOrQuit(otPlatRadioScheduleTx(&tx5.GetInstance(), startUs));
+                nexus.AdvanceTime(2);
+                VerifyOrQuit(tx5.mRadio.mTimedTx.mPhase == Radio::kTimedTxAckAir);
+                VerifyOrQuit(rx3.mRadio.mAckOnAirCount == 1);
+                model.SetPreset(RadioModel::kInstantDefault);
+                nexus.AdvanceTime(5);
+                VerifyOrQuit(!tx5.mRadio.IsTimedTxActive());
+                VerifyOrQuit(!rx3.mRadio.IsAckTxBusy());
+                model.SetParams(MakeDeterministicTimedParams());
+
+                // Timed -> instant switch while CSMA-enabled scheduled TX is pending still executes at exact aTxTime.
+                {
+                    TimedPcapCapture rx3Cap;
+
+                    rx3.Get<Mac::SubMac>().SetPcapCallback(HandleTimedPcapCallback, &rx3Cap);
+                    PrepareScheduledDataFrame(tx5, kChannel, kPanId, kTxAddr, kRxAddr, false, true, 20);
+                    startUs = nexus.GetNowMicro64() + 2000;
+                    SuccessOrQuit(otPlatRadioScheduleTx(&tx5.GetInstance(), startUs));
+                    nexus.AdvanceTime(1);
+                    model.SetPreset(RadioModel::kInstantDefault);
+                    nexus.AdvanceTime(5);
+                    VerifyOrQuit(rx3Cap.mRxCount == 1);
+                    VerifyOrQuit(rx3Cap.mLastRxTimestampUs == startUs);
+                    rx3.Get<Mac::SubMac>().SetPcapCallback(nullptr, nullptr);
+                    model.SetParams(MakeDeterministicTimedParams());
+                }
+            }
+        }
+
+        {
+            Node    &tx2 = nexus.CreateNode();
+            uint64_t nextUs;
+
+            SetupRawRadioNode(tx2, kPanId, kTxAddr, kChannel);
+            PrepareScheduledDataFrame(tx2, kChannel, kPanId, kTxAddr, kRxAddr, true, false, 100);
+            SuccessOrQuit(otPlatRadioScheduleTx(&tx2.GetInstance(), nexus.GetNowMicro64() + 200));
+            nexus.AdvanceTime(1);
+            VerifyOrQuit(tx2.mRadio.mTimedTx.mPhase == Radio::kTimedTxAir);
+
+            nexus.Reset();
+            VerifyOrQuit(!nexus.GetScheduler().GetNextEventTimeUs(nextUs));
+            nexus.AdvanceTime(10);
+        }
+    }
+
+    {
+        Core               nexus;
+        Node              &leader = nexus.CreateNode();
+        Node              &child  = nexus.CreateNode();
+        RadioModel        &model  = nexus.GetRadioModel();
+        RadioModel::Params timedParams;
+
+        nexus.SetRandomSeed(42);
+        timedParams = MakeDeterministicTimedParams();
+        model.SetParams(timedParams);
+
+        leader.SetPosition(0.0f, 0.0f, 0.0f);
+        child.SetPosition(20.0f, 0.0f, 0.0f);
+
+        nexus.AdvanceTime(0);
+
+        leader.Form();
+        nexus.AdvanceTime(13 * 1000);
+        VerifyOrQuit(leader.Get<Mle::Mle>().IsLeader());
+
+        child.Join(leader, Node::kAsMed);
+        nexus.AdvanceTime(10 * 1000);
+        VerifyOrQuit(child.Get<Mle::Mle>().IsChild());
+
+        {
+            static constexpr uint16_t kPingId = 0x7777;
+
+            bool switched = false;
+
+            leader.SendEchoRequest(child.Get<Mle::Mle>().GetMeshLocalEid(), kPingId, 40);
+            for (uint32_t step = 0; step < 50; step++)
+            {
+                if (leader.mRadio.IsTimedTxActive())
+                {
+                    model.SetPreset(RadioModel::kInstantDefault);
+                    switched = true;
+                    break;
+                }
+                nexus.AdvanceTime(1);
+            }
+            VerifyOrQuit(switched);
+            nexus.AdvanceTime(500);
+            VerifyOrQuit(!leader.mRadio.IsTimedTxActive());
+            VerifyOrQuit(!leader.Get<Mac::SubMac>().IsTransmittingOrScanning());
+            VerifyOrQuit(!child.mRadio.IsAckTxBusy());
+
+            nexus.SendAndVerifyEchoRequest(leader, child.Get<Mle::Mle>().GetMeshLocalEid());
+
+            model.SetParams(timedParams);
+            nexus.SendAndVerifyEchoRequest(leader, child.Get<Mle::Mle>().GetMeshLocalEid());
+        }
+    }
+}
+
+static void TestTimedMeshConvergence(void)
+{
+    static constexpr uint32_t kFormTime           = 13 * 1000;
+    static constexpr uint32_t kAttachToRouterTime = 200 * 1000;
+    static constexpr uint32_t kAttachAsChildTime  = 20 * 1000;
+
+    static const RadioModel::Preset kPresets[] = {RadioModel::kMutualInterference, RadioModel::kMidisc};
+
+    Log("---------------------------------------------------------------------------------------");
+    Log("TestTimedMeshConvergence");
+
+    for (RadioModel::Preset preset : kPresets)
+    {
+        Core  nexus;
+        Node &leader  = nexus.CreateNode();
+        Node &router1 = nexus.CreateNode();
+        Node &router2 = nexus.CreateNode();
+        Node &med     = nexus.CreateNode();
+        Node &sed     = nexus.CreateNode();
+
+        nexus.SetRandomSeed(42);
+        nexus.GetRadioModel().SetPreset(preset);
+
+        leader.SetName("LEADER");
+        router1.SetName("ROUTER_1");
+        router2.SetName("ROUTER_2");
+        med.SetName("MED");
+        sed.SetName("SED");
+
+        leader.SetPosition(0.0f, 0.0f, 0.0f);
+        router1.SetPosition(20.0f, 0.0f, 0.0f);
+        router2.SetPosition(0.0f, 20.0f, 0.0f);
+        med.SetPosition(20.0f, 20.0f, 0.0f);
+        sed.SetPosition(-20.0f, 0.0f, 0.0f);
+
+        if (preset == RadioModel::kMidisc)
+        {
+            leader.SetRadioRange(100.0f);
+            router1.SetRadioRange(100.0f);
+            router2.SetRadioRange(100.0f);
+            med.SetRadioRange(100.0f);
+            sed.SetRadioRange(100.0f);
+        }
+
+        nexus.AdvanceTime(0);
+
+        leader.Form();
+        nexus.AdvanceTime(kFormTime);
+        VerifyOrQuit(leader.Get<Mle::Mle>().IsLeader());
+
+        router1.Join(leader, Node::kAsFtd);
+        router2.Join(leader, Node::kAsFtd);
+        nexus.AdvanceTime(kAttachToRouterTime);
+        VerifyOrQuit(router1.Get<Mle::Mle>().IsRouter());
+        VerifyOrQuit(router2.Get<Mle::Mle>().IsRouter());
+
+        med.Join(leader, Node::kAsMed);
+        sed.Join(leader, Node::kAsSed);
+        nexus.AdvanceTime(kAttachAsChildTime);
+        VerifyOrQuit(med.Get<Mle::Mle>().IsChild());
+        VerifyOrQuit(sed.Get<Mle::Mle>().IsChild());
+
+        SuccessOrQuit(sed.Get<DataPollSender>().SetExternalPollPeriod(200));
+
+        nexus.SendAndVerifyEchoRequest(router1, router2.Get<Mle::Mle>().GetMeshLocalEid(), 20, 64, 2000);
+        nexus.SendAndVerifyEchoRequest(med, leader.Get<Mle::Mle>().GetMeshLocalEid(), 20, 64, 2000);
+        nexus.SendAndVerifyEchoRequest(leader, sed.Get<Mle::Mle>().GetMeshLocalEid(), 20, 64, 2000);
+        nexus.SendAndVerifyEchoRequest(sed, router1.Get<Mle::Mle>().GetMeshLocalEid(), 20, 64, 2000);
+    }
+}
 #endif // OPENTHREAD_CONFIG_RADIO_LINK_IEEE_802_15_4_ENABLE
 
 } // namespace Nexus
@@ -1310,6 +2529,12 @@ int main(void)
 #if OPENTHREAD_CONFIG_RADIO_LINK_IEEE_802_15_4_ENABLE
     ot::Nexus::TestLinkEnergyScanEndToEnd();
     ot::Nexus::TestLiveNetworkWithPresets();
+    ot::Nexus::TestTimedTxAirTimeAndAck();
+    ot::Nexus::TestTimedTxCcaAndCollisions();
+    ot::Nexus::TestLiveEnergyScanWithTimedTx();
+    ot::Nexus::TestTimedScheduledTxAndCsl();
+    ot::Nexus::TestTimedTxLifecycleAndPresetSwitch();
+    ot::Nexus::TestTimedMeshConvergence();
 #endif
     printf("All tests passed\n");
     return 0;

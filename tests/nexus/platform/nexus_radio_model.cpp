@@ -483,7 +483,7 @@ double RadioModel::GetMaxSearchRadius(const Node &aTxNode) const
 
         {
             double minRssi     = floorDbm - 0.5;
-            double maxPathloss = static_cast<double>(aTxNode.mRadio.mTxPower) - minRssi;
+            double maxPathloss = static_cast<double>(GetActiveTxPower(aTxNode)) - minRssi;
             double expMeters   = (maxPathloss - mParams.mFixedLossDb) / mParams.mExponentDb;
 
             if (std::isfinite(expMeters) && (expMeters < 6.0))
