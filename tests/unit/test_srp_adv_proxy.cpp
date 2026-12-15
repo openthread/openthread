@@ -2772,12 +2772,18 @@ void TestSrpAdvProxyFullyRemoveBeforeCommitted(void)
 
 void HandleRawAdvProxyClientUdpReceive(void *, otMessage *, const otMessageInfo *) {}
 
-void SendRawAdvProxySrpUpdate(Ip6::Udp::Socket                   &aSocket,
-                              uint16_t                            aServerPort,
-                              const Crypto::Ecdsa::P256::KeyPair &aKeyPair,
-                              const char                         *aHostFullName,
-                              const char                         *aPtrServiceName,
-                              const char                         *aInstanceName)
+#if OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE
+typedef Crypto::Ecdsa::P256::KeyPairAsRef RawClientKeyPair;
+#else
+typedef Crypto::Ecdsa::P256::KeyPair RawClientKeyPair;
+#endif
+
+void SendRawAdvProxySrpUpdate(Ip6::Udp::Socket       &aSocket,
+                              uint16_t                aServerPort,
+                              const RawClientKeyPair &aKeyPair,
+                              const char             *aHostFullName,
+                              const char             *aPtrServiceName,
+                              const char             *aInstanceName)
 {
     static constexpr uint32_t kTtl            = 180;
     static constexpr uint16_t kUdpPayloadSize = 1280;
@@ -2984,12 +2990,20 @@ void TestSrpAdvProxyPendingNameConflicts(void)
     VerifyOrQuit(srpServer->GetNextHost(nullptr) == nullptr);
 
     {
-        Ip6::Udp::Socket             clientSocket(*sInstance, HandleRawAdvProxyClientUdpReceive, nullptr);
-        Crypto::Ecdsa::P256::KeyPair otherKey;
+        Ip6::Udp::Socket               clientSocket(*sInstance, HandleRawAdvProxyClientUdpReceive, nullptr);
+        Crypto::Ecdsa::P256::PublicKey otherPublicKey;
+        uint16_t                       regKeyCount;
+#if OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE
+        RawClientKeyPair otherKey(
+            sInstance->Get<Crypto::Storage::KeyRefManager>().KeyRefFor(Crypto::Storage::KeyRefManager::kEcdsa) + 1);
+#else
+        RawClientKeyPair otherKey;
+#endif
 
         SuccessOrQuit(clientSocket.Open(Ip6::kNetifThreadInternal));
         SuccessOrQuit(clientSocket.Bind());
         SuccessOrQuit(otherKey.Generate());
+        SuccessOrQuit(otherKey.GetPublicKey(otherPublicKey));
 
         // Racing host name with a different key is rejected while advertisement is pending.
         SendRawAdvProxySrpUpdate(clientSocket, srpServer->GetPort(), otherKey, "awesomehost.default.service.arpa.",
@@ -3005,16 +3019,25 @@ void TestSrpAdvProxyPendingNameConflicts(void)
         VerifyOrQuit(advProxy->GetCounters().mAdvTotal == 1);
         VerifyOrQuit(srpServer->GetResponseCounters()->mNameExists == 2);
 
-        // Once the pending advertisement fails (even before tasklet runs), a different key is no longer blocked.
-        sDnssdRegHostRequests[0].mCallback(sInstance, sDnssdRegHostRequests[0].mId, kErrorFailed);
+        // Once the pending advertisement fails (even before tasklet runs), a different key is no longer blocked
+        // and must not inherit registration state from the failed `AdvInfo`. Queue the update before failing the
+        // host registration so `Ip6::mSendQueueTask` runs ahead of `AdvertisingProxy::mTasklet` in FIFO order.
+        regKeyCount         = sDnssdRegKeyRequests.GetLength();
         sDnssdCallbackError = kErrorNone;
         SendRawAdvProxySrpUpdate(clientSocket, srpServer->GetPort(), otherKey, "awesomehost.default.service.arpa.",
                                  "_srv1._udp.default.service.arpa.", "otherinst._srv1._udp.default.service.arpa.");
+        sDnssdRegHostRequests[0].mCallback(sInstance, sDnssdRegHostRequests[0].mId, kErrorFailed);
         AdvanceTime(10);
         VerifyOrQuit(advProxy->GetCounters().mAdvTotal == 2);
+        VerifyOrQuit(advProxy->GetCounters().mAdvReplaced == 0);
         VerifyOrQuit(srpServer->GetResponseCounters()->mNameExists == 2);
+        VerifyOrQuit(sDnssdRegKeyRequests.GetLength() == regKeyCount + 2);
         VerifyOrQuit(srpServer->GetNextHost(nullptr) != nullptr);
+        VerifyOrQuit(srpServer->GetNextHost(nullptr)->GetKey() == otherPublicKey);
 
+#if OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE
+        Crypto::Storage::DestroyKey(otherKey.GetKeyRef());
+#endif
         SuccessOrQuit(clientSocket.Close());
     }
 

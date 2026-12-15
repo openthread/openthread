@@ -381,7 +381,7 @@ void AdvertisingProxy::Advertise(Host &aHost, const Server::MessageMetadata &aMe
 
     for (AdvInfo &adv : mAdvInfoList)
     {
-        if (!aHost.Matches(adv.mHost.GetFullName()))
+        if (!aHost.Matches(adv.mHost.GetFullName()) || (aHost.GetKey() != adv.mHost.GetKey()))
         {
             continue;
         }

@@ -2137,8 +2137,7 @@ void TestSrpServerPendingNameConflicts(void)
 #if OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE
         RawClientKeyPair keyA(
             sInstance->Get<Crypto::Storage::KeyRefManager>().KeyRefFor(Crypto::Storage::KeyRefManager::kEcdsa));
-        RawClientKeyPair keyB(
-            sInstance->Get<Crypto::Storage::KeyRefManager>().KeyRefFor(Crypto::Storage::KeyRefManager::kEcdsa));
+        RawClientKeyPair keyB(keyA.GetKeyRef() + 1);
 #else
         RawClientKeyPair keyA;
         RawClientKeyPair keyB;
@@ -2189,16 +2188,16 @@ void TestSrpServerPendingNameConflicts(void)
         VerifyOrQuit(idARetry != idA);
         VerifyOrQuit(srpServer->GetResponseCounters()->mNameExists == 2);
 
-        // Move both A updates into `mCompletedUpdates` with `kErrorNone` (do not run tasklets yet).
-        otSrpServerHandleServiceUpdateResult(sInstance, idA, kErrorNone);
-        otSrpServerHandleServiceUpdateResult(sInstance, idARetry, kErrorNone);
-        VerifyOrQuit(srpServer->GetNextHost(nullptr) == nullptr);
-
         // Client B racing while A sits succeeded in `mCompletedUpdates` must still get YXDOMAIN.
+        // Queue Client B's packet before completing A so `Ip6::mSendQueueTask` runs ahead of
+        // `mCompletedUpdateTask` in FIFO tasklet order.
         sProcessedUpdateCallback = false;
         SendRawSrpUpdate(clientSocket, serverPort, keyB, "_srv._udp.default.service.arpa.",
                          "instb._srv._udp.default.service.arpa.", nullptr, nullptr, nullptr, nullptr, false,
                          "hosta.default.service.arpa.");
+        otSrpServerHandleServiceUpdateResult(sInstance, idA, kErrorNone);
+        otSrpServerHandleServiceUpdateResult(sInstance, idARetry, kErrorNone);
+        VerifyOrQuit(srpServer->GetNextHost(nullptr) == nullptr);
         AdvanceTime(10);
         VerifyOrQuit(!sProcessedUpdateCallback);
         VerifyOrQuit(srpServer->GetResponseCounters()->mNameExists == 3);
@@ -2213,12 +2212,11 @@ void TestSrpServerPendingNameConflicts(void)
         VerifyOrQuit(sProcessedUpdateCallback);
         idD = sLastUpdateId;
 
-        otSrpServerHandleServiceUpdateResult(sInstance, idD, kErrorFailed);
-
         sProcessedUpdateCallback = false;
         SendRawSrpUpdate(clientSocket, serverPort, keyB, "_srv._udp.default.service.arpa.",
                          "instd._srv._udp.default.service.arpa.", nullptr, nullptr, nullptr, nullptr, false,
                          "hostd.default.service.arpa.");
+        otSrpServerHandleServiceUpdateResult(sInstance, idD, kErrorFailed);
         AdvanceTime(10);
         VerifyOrQuit(sProcessedUpdateCallback);
         idE = sLastUpdateId;
@@ -2228,6 +2226,9 @@ void TestSrpServerPendingNameConflicts(void)
         otSrpServerHandleServiceUpdateResult(sInstance, idE, kErrorNone);
         AdvanceTime(10);
 
+#if OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE
+        Crypto::Storage::DestroyKey(keyB.GetKeyRef());
+#endif
         SuccessOrQuit(clientSocket.Close());
     }
 
