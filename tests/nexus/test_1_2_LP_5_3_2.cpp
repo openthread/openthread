@@ -114,12 +114,11 @@ static constexpr uint32_t kCslWaitTime = kCslPeriodMs * kCslWaitMultiplier;
  */
 static void SendUdpMessage(Node &aNode, const Ip6::Address &aDestination, uint16_t aPort)
 {
-    Message             *message;
+    OwnedPtr<Message>    message;
     Ip6::MessageInfo     messageInfo;
     static const uint8_t kPayload[] = {0x01, 0x02, 0x03, 0x04};
 
-    message = aNode.Get<Ip6::Udp>().NewMessage();
-    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(aNode.Get<Ip6::Udp>().NewMessage(message));
 
     SuccessOrQuit(message->AppendBytes(kPayload, sizeof(kPayload)));
 
@@ -129,7 +128,7 @@ static void SendUdpMessage(Node &aNode, const Ip6::Address &aDestination, uint16
     Log("Sending UDP message from Node %lu (%s) to %s", ToUlong(aNode.GetId()), aNode.GetName(),
         aDestination.ToString().AsCString());
 
-    SuccessOrQuit(aNode.Get<Ip6::Udp>().SendDatagram(*message, messageInfo));
+    SuccessOrQuit(aNode.Get<Ip6::Udp>().SendDatagram(message.PassOwnership(), messageInfo));
 }
 
 /**

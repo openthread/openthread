@@ -64,8 +64,8 @@ void TestIPv6Recursion(void)
     // Test Case 1: Recursion depth 3 (acceptable limit <= 4)
     {
         Log("Test Case 1: Send nested IPv6 packet with depth 3 (within limit)");
-        Message *message = leader.Get<Ip6::Ip6>().NewMessage();
-        VerifyOrQuit(message != nullptr);
+        OwnedPtr<Message> message;
+        SuccessOrQuit(leader.Get<Ip6::Ip6>().NewMessage(message));
 
         // Construct 3 nested headers:
         // - i = 2 (innermost): NH = kProtoNone, PayloadLen = 0
@@ -90,7 +90,7 @@ void TestIPv6Recursion(void)
             SuccessOrQuit(message->Append(header));
         }
 
-        Error error = leader.Get<Ip6::Ip6>().HandleDatagram(OwnedPtr<Message>(message));
+        Error error = leader.Get<Ip6::Ip6>().HandleDatagram(message.PassOwnership());
         VerifyOrQuit(error != kErrorDrop);
         Log("Test Case 1: Passed successfully!");
     }
@@ -98,8 +98,8 @@ void TestIPv6Recursion(void)
     // Test Case 2: Recursion depth 6 (exceeds limit of 4 in Ip6::HandleDatagram)
     {
         Log("Test Case 2: Send nested IPv6 packet with depth 6 (exceeds limit)");
-        Message *message = leader.Get<Ip6::Ip6>().NewMessage();
-        VerifyOrQuit(message != nullptr);
+        OwnedPtr<Message> message;
+        SuccessOrQuit(leader.Get<Ip6::Ip6>().NewMessage(message));
 
         // Construct 6 nested headers:
         // - i = 5 (innermost): NH = kProtoNone, PayloadLen = 0
@@ -123,7 +123,7 @@ void TestIPv6Recursion(void)
             SuccessOrQuit(message->Append(header));
         }
 
-        Error error = leader.Get<Ip6::Ip6>().HandleDatagram(OwnedPtr<Message>(message));
+        Error error = leader.Get<Ip6::Ip6>().HandleDatagram(message.PassOwnership());
         VerifyOrQuit(error == kErrorDrop);
         Log("Test Case 2: Passed successfully (packet with depth 6 was dropped with kErrorDrop)!");
     }
@@ -131,8 +131,8 @@ void TestIPv6Recursion(void)
     // Test Case 3: Direct call to Lowpan::Compress with depth 6 nested packet
     {
         Log("Test Case 3: Call Lowpan::Compress with depth 6 nested packet (should cap and fall back gracefully)");
-        Message *message = leader.Get<Ip6::Ip6>().NewMessage();
-        VerifyOrQuit(message != nullptr);
+        OwnedPtr<Message> message;
+        SuccessOrQuit(leader.Get<Ip6::Ip6>().NewMessage(message));
 
         // Construct 6 nested headers (similar to Test Case 1)
         for (int i = 0; i < 6; i++)
@@ -167,7 +167,6 @@ void TestIPv6Recursion(void)
         Error error = leader.Get<Lowpan::Lowpan>().Compress(*message, macAddrs, frameBuilder);
         VerifyOrQuit(error == kErrorNone);
         Log("Test Case 3: Passed successfully (returned kErrorNone without excessive stack usage)!");
-        message->Free();
     }
 
     nexus.SaveTestInfo("test_ipv6_recursion.json");

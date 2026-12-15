@@ -120,7 +120,7 @@ void HandleResolveResponse(otError aError, const otDnsServiceResponse *aResponse
     static constexpr uint16_t           kMaxTxtDataSize = 254;
     uint8_t                             txtData[kMaxTxtDataSize];
     Ip6::MessageInfo                    messageInfo;
-    Message                            *message;
+    OwnedPtr<Message>                   message;
 
     if (aError != OT_ERROR_NONE)
     {
@@ -239,11 +239,10 @@ void HandleResolveResponse(otError aError, const otDnsServiceResponse *aResponse
     messageInfo.SetPeerAddr(address);
     messageInfo.SetPeerPort(serviceInfo.mPort);
 
-    message = context->mNode->Get<Ip6::Udp>().NewMessage();
-    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(context->mNode->Get<Ip6::Udp>().NewMessage(message));
     SuccessOrQuit(message->AppendBytes("hello", 5));
 
-    SuccessOrQuit(context->mNode->Get<Ip6::Udp>().SendDatagram(*message, messageInfo));
+    SuccessOrQuit(context->mNode->Get<Ip6::Udp>().SendDatagram(message.PassOwnership(), messageInfo));
 
     context->mUdpCount++;
 }

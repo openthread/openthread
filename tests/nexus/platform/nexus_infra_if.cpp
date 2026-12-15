@@ -395,12 +395,11 @@ void InfraIf::SendEchoRequest(const Ip6::Address &aSrcAddress,
                               uint16_t            aPayloadSize,
                               uint8_t             aHopLimit)
 {
-    Message         *message;
-    Ip6::Header      ip6Header;
-    Ip6::Icmp6Header icmpHeader;
+    OwnedPtr<Message> message;
+    Ip6::Header       ip6Header;
+    Ip6::Icmp6Header  icmpHeader;
 
-    message = Get<Ip6::Ip6>().NewMessage();
-    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(Get<Ip6::Ip6>().NewMessage(message));
 
     ip6Header.Clear();
     ip6Header.InitVersionTrafficClassFlow();
@@ -423,7 +422,7 @@ void InfraIf::SendEchoRequest(const Ip6::Address &aSrcAddress,
 
     SuccessOrQuit(message->Prepend(ip6Header));
 
-    EnqueueTxPacket(*message);
+    EnqueueTxPacket(*message.Release());
 }
 
 void InfraIf::SendUdp(const Ip6::Address &aSrcAddress,

@@ -41,7 +41,12 @@ using namespace ot;
 
 otMessage *otCoapNewMessage(otInstance *aInstance, const otMessageSettings *aSettings)
 {
-    return AsCoreType(aInstance).Get<Coap::ApplicationCoap>().NewMessage(Message::Settings::From(aSettings));
+    OwnedPtr<Coap::Message> message;
+
+    IgnoreError(
+        AsCoreType(aInstance).Get<Coap::ApplicationCoap>().NewMessage(Message::Settings::From(aSettings), message));
+
+    return message.Release();
 }
 
 otError otCoapMessageInit(otMessage *aMessage, otCoapType aType, otCoapCode aCode)

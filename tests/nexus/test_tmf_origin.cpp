@@ -676,7 +676,7 @@ void TestTmfOriginReassembledLinkInfo(void)
     Node                &leader = nexus.CreateNode();
     Node                &router = nexus.CreateNode();
     ReceivedDatagramInfo info;
-    Message             *message;
+    OwnedPtr<Message>    message;
     Ip6::MessageInfo     messageInfo;
     uint8_t              payload[kPayloadLength];
 
@@ -707,13 +707,12 @@ void TestTmfOriginReassembledLinkInfo(void)
     ClearAllBytes(info);
     ClearAllBytes(payload);
 
-    message = routerSocket.NewMessage();
-    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(routerSocket.NewMessage(message));
     SuccessOrQuit(message->AppendBytes(payload, sizeof(payload)));
 
     messageInfo.SetPeerAddr(leader.Get<Mle::Mle>().GetMeshLocalEid());
     messageInfo.SetPeerPort(kNonTmfPort);
-    SuccessOrQuit(routerSocket.SendTo(*message, messageInfo));
+    SuccessOrQuit(routerSocket.SendTo(message.PassOwnership(), messageInfo));
 
     nexus.AdvanceTime(kPropagationTime);
 
@@ -832,14 +831,13 @@ static void SendLargeDatagram(Ip6::Udp::Socket   &aSocket,
 
     static constexpr uint16_t kPayloadLength = 1280;
 
-    Message         *message;
-    Ip6::MessageInfo messageInfo;
-    uint8_t          payload[kPayloadLength];
+    OwnedPtr<Message> message;
+    Ip6::MessageInfo  messageInfo;
+    uint8_t           payload[kPayloadLength];
 
     ClearAllBytes(payload);
 
-    message = aSocket.NewMessage();
-    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(aSocket.NewMessage(message));
     SuccessOrQuit(message->AppendBytes(payload, sizeof(payload)));
 
     message->SetOrigin(aOrigin);
@@ -847,7 +845,7 @@ static void SendLargeDatagram(Ip6::Udp::Socket   &aSocket,
 
     messageInfo.SetPeerAddr(aDestination);
     messageInfo.SetPeerPort(kNonTmfPort);
-    SuccessOrQuit(aSocket.SendTo(*message, messageInfo));
+    SuccessOrQuit(aSocket.SendTo(message.PassOwnership(), messageInfo));
 }
 
 void TestTmfOriginFragmentedDatagramOrigin(void)

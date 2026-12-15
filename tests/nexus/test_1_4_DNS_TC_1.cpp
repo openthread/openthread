@@ -64,8 +64,9 @@ void SendMultiQuestionQuery(Node &aNode, const Ip6::Address &aDest, const char *
     Ip6::Udp::Socket socket(aNode, nullptr, nullptr);
     SuccessOrQuit(socket.Open(Ip6::kNetifThreadInternal));
 
-    Message *message = socket.NewMessage();
-    VerifyOrQuit(message != nullptr);
+    OwnedPtr<Message> message;
+
+    SuccessOrQuit(socket.NewMessage(message));
 
     Dns::Header header;
     header.SetType(Dns::Header::kTypeQuery);
@@ -84,7 +85,7 @@ void SendMultiQuestionQuery(Node &aNode, const Ip6::Address &aDest, const char *
     messageInfo.SetPeerAddr(aDest);
     messageInfo.SetPeerPort(53);
 
-    SuccessOrQuit(socket.SendTo(*message, messageInfo));
+    SuccessOrQuit(socket.SendTo(message.PassOwnership(), messageInfo));
     SuccessOrQuit(socket.Close());
 }
 
@@ -93,8 +94,9 @@ void SendSingleQuestionQuery(Node &aNode, const Ip6::Address &aDest, const char 
     Ip6::Udp::Socket socket(aNode, nullptr, nullptr);
     SuccessOrQuit(socket.Open(Ip6::kNetifThreadInternal));
 
-    Message *message = socket.NewMessage();
-    VerifyOrQuit(message != nullptr);
+    OwnedPtr<Message> message;
+
+    SuccessOrQuit(socket.NewMessage(message));
 
     Dns::Header header;
     header.SetType(Dns::Header::kTypeQuery);
@@ -109,7 +111,7 @@ void SendSingleQuestionQuery(Node &aNode, const Ip6::Address &aDest, const char 
     messageInfo.SetPeerAddr(aDest);
     messageInfo.SetPeerPort(53);
 
-    SuccessOrQuit(socket.SendTo(*message, messageInfo));
+    SuccessOrQuit(socket.SendTo(message.PassOwnership(), messageInfo));
     SuccessOrQuit(socket.Close());
 }
 

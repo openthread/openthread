@@ -184,11 +184,11 @@ void TestUdpMessageChecksum(void)
 
     for (uint16_t size = kMinSize; size <= kMaxSize; size++)
     {
-        Message         *message = instance->Get<Ip6::Ip6>().NewMessage();
-        Ip6::UdpHeader   udpHeader;
-        Ip6::MessageInfo messageInfo;
+        OwnedPtr<Message> message;
+        Ip6::UdpHeader    udpHeader;
+        Ip6::MessageInfo  messageInfo;
 
-        VerifyOrQuit(message != nullptr, "Ip6::NewMesssage() failed");
+        SuccessOrQuit(instance->Get<Ip6::Ip6>().NewMessage(message), "Ip6::NewMessage() failed");
         SuccessOrQuit(message->SetLength(size));
 
         // Write UDP header with a random payload.
@@ -233,8 +233,6 @@ void TestUdpMessageChecksum(void)
 
         VerifyOrQuit(Checksum::VerifyMessageChecksum(*message, messageInfo, Ip6::kProtoUdp) != kErrorNone,
                      "Checksum passed on corrupted message");
-
-        message->Free();
     }
 }
 
@@ -252,11 +250,11 @@ void TestIcmp6MessageChecksum(void)
 
     for (uint16_t size = kMinSize; size <= kMaxSize; size++)
     {
-        Message         *message = instance->Get<Ip6::Ip6>().NewMessage();
-        Ip6::Icmp6Header icmp6Header;
-        Ip6::MessageInfo messageInfo;
+        OwnedPtr<Message> message;
+        Ip6::Icmp6Header  icmp6Header;
+        Ip6::MessageInfo  messageInfo;
 
-        VerifyOrQuit(message != nullptr, "Ip6::NewMesssage() failed");
+        SuccessOrQuit(instance->Get<Ip6::Ip6>().NewMessage(message), "Ip6::NewMessage() failed");
         SuccessOrQuit(message->SetLength(size));
 
         // Write ICMP6 header with a random payload.
@@ -302,8 +300,6 @@ void TestIcmp6MessageChecksum(void)
 
         VerifyOrQuit(Checksum::VerifyMessageChecksum(*message, messageInfo, Ip6::kProtoIcmp6) != kErrorNone,
                      "Checksum passed on corrupted message");
-
-        message->Free();
     }
 }
 
@@ -327,10 +323,10 @@ void TestTcp4MessageChecksum(void)
 
     for (uint16_t size = kMinSize; size <= kMaxSize; size++)
     {
-        Message       *message = instance->Get<Ip6::Ip6>().NewMessage();
-        Ip4::TcpHeader tcpHeader;
+        OwnedPtr<Message> message;
+        Ip4::TcpHeader    tcpHeader;
 
-        VerifyOrQuit(message != nullptr, "Ip6::NewMesssage() failed");
+        SuccessOrQuit(instance->Get<Ip6::Ip6>().NewMessage(message), "Ip6::NewMessage() failed");
         SuccessOrQuit(message->SetLength(size));
 
         // Write TCP header with a random payload.
@@ -358,7 +354,6 @@ void TestTcp4MessageChecksum(void)
         // Verify that the calculated UDP checksum is valid.
 
         VerifyOrQuit(CalculateChecksum(sourceAddress, destAddress, Ip4::kProtoTcp, *message) == 0xffff);
-        message->Free();
     }
 }
 
@@ -382,10 +377,10 @@ void TestUdp4MessageChecksum(void)
 
     for (uint16_t size = kMinSize; size <= kMaxSize; size++)
     {
-        Message       *message = instance->Get<Ip6::Ip6>().NewMessage();
-        Ip4::UdpHeader udpHeader;
+        OwnedPtr<Message> message;
+        Ip4::UdpHeader    udpHeader;
 
-        VerifyOrQuit(message != nullptr, "Ip6::NewMesssage() failed");
+        SuccessOrQuit(instance->Get<Ip6::Ip6>().NewMessage(message), "Ip6::NewMessage() failed");
         SuccessOrQuit(message->SetLength(size));
 
         // Write UDP header with a random payload.
@@ -414,20 +409,19 @@ void TestUdp4MessageChecksum(void)
         // Verify that the calculated UDP checksum is valid.
 
         VerifyOrQuit(CalculateChecksum(sourceAddress, destAddress, Ip4::kProtoUdp, *message) == 0xffff);
-        message->Free();
     }
 }
 
 void TestIcmp4MessageChecksum(void)
 {
     // A captured ICMP echo request (ping) message. Checksum field is set to zero.
-    const uint8_t kExampleIcmpMessage[]      = "\x08\x00\x00\x00\x67\x2e\x00\x00\x62\xaf\xf1\x61\x00\x04\xfc\x24"
-                                               "\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17"
-                                               "\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x20\x21\x22\x23\x24\x25\x26\x27"
-                                               "\x28\x29\x2a\x2b\x2c\x2d\x2e\x2f\x30\x31\x32\x33\x34\x35\x36\x37";
-    uint16_t      kChecksumForExampleMessage = 0x5594;
-    Instance     *instance                   = static_cast<Instance *>(testInitInstance());
-    Message      *message                    = instance->Get<Ip6::Ip6>().NewMessage();
+    const uint8_t     kExampleIcmpMessage[]      = "\x08\x00\x00\x00\x67\x2e\x00\x00\x62\xaf\xf1\x61\x00\x04\xfc\x24"
+                                                   "\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17"
+                                                   "\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x20\x21\x22\x23\x24\x25\x26\x27"
+                                                   "\x28\x29\x2a\x2b\x2c\x2d\x2e\x2f\x30\x31\x32\x33\x34\x35\x36\x37";
+    uint16_t          kChecksumForExampleMessage = 0x5594;
+    Instance         *instance                   = static_cast<Instance *>(testInitInstance());
+    OwnedPtr<Message> message;
 
     Ip4::Address source;
     Ip4::Address dest;
@@ -435,6 +429,7 @@ void TestIcmp4MessageChecksum(void)
     uint8_t          mPayload[sizeof(kExampleIcmpMessage)];
     Ip4::Icmp4Header icmpHeader;
 
+    SuccessOrQuit(instance->Get<Ip6::Ip6>().NewMessage(message));
     SuccessOrQuit(message->AppendBytes(kExampleIcmpMessage, sizeof(kExampleIcmpMessage)));
 
     // Random IPv4 address, ICMP message checksum does not include a presudo header like TCP and UDP.

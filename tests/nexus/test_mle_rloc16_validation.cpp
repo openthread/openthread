@@ -139,11 +139,11 @@ public:
                                               uint16_t                 aAssignedRloc16,
                                               const Mle::RouterIdMask &aRouterIdMask)
     {
-        Mle::Mle        &mle     = aReed.Get<Mle::Mle>();
-        Coap::Message   *message = aReed.Get<Tmf::Agent>().NewMessage();
-        Ip6::MessageInfo messageInfo;
+        Mle::Mle               &mle = aReed.Get<Mle::Mle>();
+        OwnedPtr<Coap::Message> message;
+        Ip6::MessageInfo        messageInfo;
 
-        VerifyOrQuit(message != nullptr);
+        SuccessOrQuit(aReed.Get<Tmf::Agent>().NewMessage(message));
         SuccessOrQuit(message->Init(Coap::kTypeAck, Coap::kCodeChanged));
         SuccessOrQuit(message->AppendPayloadMarker());
 
@@ -161,8 +161,6 @@ public:
             mle.mAddressSolicitPending = true;
             mle.HandleAddressSolicitResponse(&msg, kErrorNone);
         }
-
-        message->Free();
     }
 };
 

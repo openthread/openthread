@@ -49,10 +49,10 @@ static bool         sSubscriberPresent = false;
 
 static void HandleRequest(void *aContext, otMessage *aMessage, const otMessageInfo *aMessageInfo)
 {
-    Instance      &instance = *static_cast<Instance *>(aContext);
-    Coap::Message &message  = AsCoapMessage(aMessage);
-    Coap::Code     code     = static_cast<Coap::Code>(message.ReadCode());
-    Coap::Message *response = nullptr;
+    Instance               &instance = *static_cast<Instance *>(aContext);
+    Coap::Message          &message  = AsCoapMessage(aMessage);
+    Coap::Code              code     = static_cast<Coap::Code>(message.ReadCode());
+    OwnedPtr<Coap::Message> response;
 
     Log("HandleRequest called");
 
@@ -60,8 +60,7 @@ static void HandleRequest(void *aContext, otMessage *aMessage, const otMessageIn
 
     if (code == Coap::kCodeGet)
     {
-        response = instance.Get<Coap::ApplicationCoap>().NewMessage();
-        VerifyOrQuit(response != nullptr);
+        SuccessOrQuit(instance.Get<Coap::ApplicationCoap>().NewMessage(response));
 
         SuccessOrQuit(response->InitAsResponse(Coap::kTypeAck, Coap::kCodeContent, message));
 
@@ -93,7 +92,8 @@ static void HandleRequest(void *aContext, otMessage *aMessage, const otMessageIn
         SuccessOrQuit(response->AppendPayloadMarker());
         SuccessOrQuit(response->AppendBytes("Test123", 7));
 
-        SuccessOrQuit(instance.Get<Coap::ApplicationCoap>().SendMessage(*response, AsCoreType(aMessageInfo)));
+        SuccessOrQuit(
+            instance.Get<Coap::ApplicationCoap>().SendMessage(response.PassOwnership(), AsCoreType(aMessageInfo)));
     }
 }
 
@@ -171,8 +171,8 @@ void TestCoapObserve(void)
     SuccessOrQuit(router.Get<Coap::ApplicationCoap>().Start(OT_DEFAULT_COAP_PORT));
 
     // Router sends Observe request
-    Coap::Message *message = router.Get<Coap::ApplicationCoap>().NewMessage();
-    VerifyOrQuit(message != nullptr);
+    OwnedPtr<Coap::Message> message;
+    SuccessOrQuit(router.Get<Coap::ApplicationCoap>().NewMessage(message));
     SuccessOrQuit(message->Init(Coap::kTypeConfirmable, Coap::kCodeGet));
     SuccessOrQuit(message->AppendObserveOption(0));
     SuccessOrQuit(message->AppendUriPathOptions("test"));
@@ -191,6 +191,7 @@ void TestCoapObserve(void)
 
     SuccessOrQuit(router.Get<Coap::ApplicationCoap>().SendMessageWithResponseHandlerSeparateParams(
         *message, messageInfo, nullptr, &HandleNotification, nullptr, nullptr, nullptr));
+    message.Release();
 
     nexus.AdvanceTime(5 * 1000);
 
@@ -202,8 +203,8 @@ void TestCoapObserve(void)
     // Now Leader sends a notification
     sNotificationReceived = false;
 
-    Coap::Message *notification = leader.Get<Coap::ApplicationCoap>().NewMessage();
-    VerifyOrQuit(notification != nullptr);
+    OwnedPtr<Coap::Message> notification;
+    SuccessOrQuit(leader.Get<Coap::ApplicationCoap>().NewMessage(notification));
     SuccessOrQuit(notification->Init(Coap::kTypeNonConfirmable, Coap::kCodeContent));
     SuccessOrQuit(notification->WriteToken(sSubscriberToken));
     SuccessOrQuit(notification->AppendObserveOption(1));
@@ -215,6 +216,7 @@ void TestCoapObserve(void)
 
     SuccessOrQuit(leader.Get<Coap::ApplicationCoap>().SendMessageWithResponseHandlerSeparateParams(
         *notification, messageInfo, nullptr, nullptr, nullptr, nullptr, nullptr));
+    notification.Release();
 
     nexus.AdvanceTime(5 * 1000);
 
@@ -223,8 +225,7 @@ void TestCoapObserve(void)
     VerifyOrQuit(strcmp(sReceivedPayload, "msg0") == 0);
 
     // Router cancels subscription
-    message = router.Get<Coap::ApplicationCoap>().NewMessage();
-    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(router.Get<Coap::ApplicationCoap>().NewMessage(message));
     SuccessOrQuit(message->Init(Coap::kTypeConfirmable, Coap::kCodeGet));
     SuccessOrQuit(message->WriteToken(sSubscriberToken)); // Use same token
     SuccessOrQuit(message->AppendObserveOption(1));       // Observe=1 means cancel
@@ -238,6 +239,7 @@ void TestCoapObserve(void)
 
     SuccessOrQuit(router.Get<Coap::ApplicationCoap>().SendMessageWithResponseHandlerSeparateParams(
         *message, messageInfo, nullptr, &HandleNotification, nullptr, nullptr, nullptr));
+    message.Release();
 
     nexus.AdvanceTime(5 * 1000);
 

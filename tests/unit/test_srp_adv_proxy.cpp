@@ -2789,7 +2789,7 @@ void SendRawAdvProxySrpUpdate(Ip6::Udp::Socket       &aSocket,
     static constexpr uint16_t kUdpPayloadSize = 1280;
     static uint16_t           sMessageId      = 100;
 
-    Message                       *msg;
+    OwnedPtr<Message>              msg;
     Ip6::MessageInfo               serverMsgInfo;
     Dns::UpdateHeader              header;
     Dns::ResourceRecord            rr;
@@ -2807,8 +2807,7 @@ void SendRawAdvProxySrpUpdate(Ip6::Udp::Socket       &aSocket,
     uint16_t                       sigOffset;
     uint16_t                       sigRecordOffset;
 
-    msg = aSocket.NewMessage();
-    VerifyOrQuit(msg != nullptr);
+    SuccessOrQuit(aSocket.NewMessage(msg));
 
     header.SetMessageId(sMessageId++);
     header.SetZoneRecordCount(1);
@@ -2923,7 +2922,7 @@ void SendRawAdvProxySrpUpdate(Ip6::Udp::Socket       &aSocket,
 
     serverMsgInfo.SetPeerAddr(sInstance->Get<Mle::Mle>().GetMeshLocalEid());
     serverMsgInfo.SetPeerPort(aServerPort);
-    SuccessOrQuit(aSocket.SendTo(*msg, serverMsgInfo));
+    SuccessOrQuit(aSocket.SendTo(msg.PassOwnership(), serverMsgInfo));
 }
 
 void TestSrpAdvProxyPendingNameConflicts(void)

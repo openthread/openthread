@@ -400,8 +400,8 @@ void Test_1_4_PIC_TC_1(void)
     Ip6::Udp::Socket dnsSocket(ed1, nullptr, nullptr);
     SuccessOrQuit(dnsSocket.Open(Ip6::kNetifThreadInternal));
 
-    Message *dnsQuery = dnsSocket.NewMessage();
-    VerifyOrQuit(dnsQuery != nullptr);
+    OwnedPtr<Message> dnsQuery;
+    SuccessOrQuit(dnsSocket.NewMessage(dnsQuery));
 
     Dns::Header dnsHeader;
     dnsHeader.SetType(Dns::Header::kTypeQuery);
@@ -415,7 +415,7 @@ void Test_1_4_PIC_TC_1(void)
     Ip6::MessageInfo dnsMessageInfo;
     dnsMessageInfo.SetPeerAddr(dnsServerAddr);
     dnsMessageInfo.SetPeerPort(kDnsPort);
-    SuccessOrQuit(dnsSocket.SendTo(*dnsQuery, dnsMessageInfo));
+    SuccessOrQuit(dnsSocket.SendTo(dnsQuery.PassOwnership(), dnsMessageInfo));
     SuccessOrQuit(dnsSocket.Close());
 
     Log("Step 6: BR_1 processes DNS query upstream");
@@ -463,13 +463,13 @@ void Test_1_4_PIC_TC_1(void)
     {
         Ip6::Udp::Socket udpSocket(ed1, nullptr, nullptr);
         SuccessOrQuit(udpSocket.Open(Ip6::kNetifThreadInternal));
-        Message *udpMsg = udpSocket.NewMessage();
-        VerifyOrQuit(udpMsg != nullptr);
+        OwnedPtr<Message> udpMsg;
+        SuccessOrQuit(udpSocket.NewMessage(udpMsg));
         SuccessOrQuit(udpMsg->SetLength(kEchoPayloadSize));
         Ip6::MessageInfo udpInfo;
         udpInfo.SetPeerAddr(internetServer);
         udpInfo.SetPeerPort(12345);
-        SuccessOrQuit(udpSocket.SendTo(*udpMsg, udpInfo));
+        SuccessOrQuit(udpSocket.SendTo(udpMsg.PassOwnership(), udpInfo));
         SuccessOrQuit(udpSocket.Close());
     }
     nexus.AdvanceTime(kPingTime);

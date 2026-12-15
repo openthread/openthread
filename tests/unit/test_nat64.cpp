@@ -117,13 +117,13 @@ void Verify6To4(const char    *aTestName,
                 uint16_t       aIp4Length,
                 Error          aError)
 {
-    Message *message = sInstance->Get<Ip6::Ip6>().NewMessage();
-    Error    error;
+    OwnedPtr<Message> message;
+    Error             error;
 
     Log("- - - - - - - - - - - - - - - - - - - - - - - - - ");
     Log("Translate IPv6 to IPv4: %s", aTestName);
 
-    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(sInstance->Get<Ip6::Ip6>().NewMessage(message));
     SuccessOrQuit(message->AppendBytes(aIp6Message, aIp6Length));
 
     DumpIp6Message("IPv6 message", *message);
@@ -161,13 +161,13 @@ void Verify4To6(const char    *aTestName,
                 uint16_t       aIp6Length,
                 Error          aError)
 {
-    Message *message = sInstance->Get<Ip6::Ip6>().NewMessage();
-    Error    error;
+    OwnedPtr<Message> message;
+    Error             error;
 
     Log("- - - - - - - - - - - - - - - - - - - - - - - - - ");
     Log("Translate IPv4 to IPv6: %s", aTestName);
 
-    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(sInstance->Get<Ip6::Ip6>().NewMessage(message));
     SuccessOrQuit(message->AppendBytes(aIp4Message, aIp4Length));
 
     DumpIp4Message("IPv4 message", *message);

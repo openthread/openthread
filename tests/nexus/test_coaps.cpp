@@ -44,21 +44,20 @@ static bool sResponseHandlerCalled = false;
 static void HandleRequest(void *aContext, otMessage *aMessage, const otMessageInfo *aMessageInfo)
 {
     OT_UNUSED_VARIABLE(aMessageInfo);
-    Instance      &instance = *static_cast<Instance *>(aContext);
-    Coap::Message &message  = AsCoapMessage(aMessage);
-    Coap::Message *response = nullptr;
+    Instance               &instance = *static_cast<Instance *>(aContext);
+    Coap::Message          &message  = AsCoapMessage(aMessage);
+    OwnedPtr<Coap::Message> response;
 
     sRequestHandlerCalled = true;
 
     Log("Received CoAP request");
 
-    response = instance.Get<Coap::ApplicationCoapSecure>().NewMessage();
-    VerifyOrQuit(response != nullptr);
+    SuccessOrQuit(instance.Get<Coap::ApplicationCoapSecure>().NewMessage(response));
     SuccessOrQuit(response->InitAsResponse(Coap::kTypeAck, Coap::kCodeContent, message));
     SuccessOrQuit(response->AppendPayloadMarker());
     SuccessOrQuit(response->AppendBytes("hello", 5));
 
-    SuccessOrQuit(instance.Get<Coap::ApplicationCoapSecure>().SendMessage(*response));
+    SuccessOrQuit(instance.Get<Coap::ApplicationCoapSecure>().SendMessage(response.PassOwnership()));
 }
 
 static void HandleResponse(void *aContext, Coap::Msg *aMsg, otError aError)
@@ -146,15 +145,16 @@ void TestCoapsPsk(void)
     VerifyOrQuit(router.Get<Coap::ApplicationCoapSecure>().IsConnected());
 
     Log("Send GET request");
-    Coap::Message *message = router.Get<Coap::ApplicationCoapSecure>().NewMessage();
-    VerifyOrQuit(message != nullptr);
+    OwnedPtr<Coap::Message> message;
+    SuccessOrQuit(router.Get<Coap::ApplicationCoapSecure>().NewMessage(message));
     SuccessOrQuit(message->Init(Coap::kTypeConfirmable, Coap::kCodeGet));
     SuccessOrQuit(message->AppendUriPathOptions("test"));
 
     sRequestHandlerCalled  = false;
     sResponseHandlerCalled = false;
 
-    SuccessOrQuit(router.Get<Coap::ApplicationCoapSecure>().SendMessage(*message, &HandleResponse, nullptr));
+    SuccessOrQuit(
+        router.Get<Coap::ApplicationCoapSecure>().SendMessage(message.PassOwnership(), &HandleResponse, nullptr));
 
     nexus.AdvanceTime(5 * 1000);
 
@@ -223,15 +223,16 @@ void TestCoapsX509(void)
     VerifyOrQuit(router.Get<Coap::ApplicationCoapSecure>().IsConnected());
 
     Log("Send GET request");
-    Coap::Message *message = router.Get<Coap::ApplicationCoapSecure>().NewMessage();
-    VerifyOrQuit(message != nullptr);
+    OwnedPtr<Coap::Message> message;
+    SuccessOrQuit(router.Get<Coap::ApplicationCoapSecure>().NewMessage(message));
     SuccessOrQuit(message->Init(Coap::kTypeConfirmable, Coap::kCodeGet));
     SuccessOrQuit(message->AppendUriPathOptions("test"));
 
     sRequestHandlerCalled  = false;
     sResponseHandlerCalled = false;
 
-    SuccessOrQuit(router.Get<Coap::ApplicationCoapSecure>().SendMessage(*message, &HandleResponse, nullptr));
+    SuccessOrQuit(
+        router.Get<Coap::ApplicationCoapSecure>().SendMessage(message.PassOwnership(), &HandleResponse, nullptr));
 
     nexus.AdvanceTime(5 * 1000);
 

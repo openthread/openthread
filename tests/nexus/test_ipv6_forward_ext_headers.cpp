@@ -586,27 +586,27 @@ void TestIp6ForwardExtHeaders(void)
         messageInfo.SetPeerAddr(sDestination);
 
         {
-            OwnedPtr<Message> message(sNode->Get<Ip6::Ip6>().NewMessage());
+            OwnedPtr<Message> message;
 
-            VerifyOrQuit(message != nullptr);
+            SuccessOrQuit(sNode->Get<Ip6::Ip6>().NewMessage(message));
             AppendUdpHeader(*message, kSourcePort, Dns::kMdnsPort);
             error = sNode->Get<Ip6::Ip6>().SendDatagram(*message, messageInfo, Ip6::kProtoUdp);
             VerifyOrQuit(error == kErrorDrop);
         }
 
         {
-            OwnedPtr<Message> message(sNode->Get<Ip6::Ip6>().NewMessage());
+            OwnedPtr<Message> message;
 
-            VerifyOrQuit(message != nullptr);
+            SuccessOrQuit(sNode->Get<Ip6::Ip6>().NewMessage(message));
             AppendUdpHeader(*message, Dns::kMdnsPort, kNonTmfPort);
             error = sNode->Get<Ip6::Ip6>().SendDatagram(*message, messageInfo, Ip6::kProtoUdp);
             VerifyOrQuit(error == kErrorDrop);
         }
 
         {
-            OwnedPtr<Message> message(sNode->Get<Ip6::Ip6>().NewMessage());
+            OwnedPtr<Message> message;
 
-            VerifyOrQuit(message != nullptr);
+            SuccessOrQuit(sNode->Get<Ip6::Ip6>().NewMessage(message));
             AppendUdpHeader(*message, kSourcePort, kNonTmfPort);
             error = sNode->Get<Ip6::Ip6>().SendDatagram(*message, messageInfo, Ip6::kProtoUdp);
             VerifyOrQuit(error == kErrorNone);

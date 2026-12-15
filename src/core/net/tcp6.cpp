@@ -1016,15 +1016,14 @@ extern "C" {
 
 otMessage *tcplp_sys_new_message(otInstance *aInstance)
 {
-    Instance &instance = AsCoreType(aInstance);
-    Message  *message  = instance.Get<ot::Ip6::Ip6>().NewMessage();
+    Instance         &instance = AsCoreType(aInstance);
+    OwnedPtr<Message> message;
 
-    if (message)
-    {
-        message->SetLinkSecurityEnabled(true);
-    }
+    SuccessOrExit(instance.Get<ot::Ip6::Ip6>().NewMessage(message));
+    message->SetLinkSecurityEnabled(true);
 
-    return message;
+exit:
+    return message.Release();
 }
 
 void tcplp_sys_free_message(otInstance *aInstance, otMessage *aMessage)

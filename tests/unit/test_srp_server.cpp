@@ -1302,7 +1302,7 @@ void TestSrpClientDelayedResponse(void)
         Ip6::SockAddr     serverSockAddr;
         uint16_t          firstMsgId;
         uint16_t          secondMsgId;
-        Message          *response;
+        OwnedPtr<Message> response;
         Dns::UpdateHeader header;
 
         sServerRxCount = 0;
@@ -1375,8 +1375,7 @@ void TestSrpClientDelayedResponse(void)
         // Now send a delayed response from server using the first
         // message ID.
 
-        response = udpSocket.NewMessage();
-        VerifyOrQuit(response != nullptr);
+        SuccessOrQuit(udpSocket.NewMessage(response));
 
         Log("Sending response with msg-id: 0x%x", firstMsgId);
 
@@ -1384,7 +1383,7 @@ void TestSrpClientDelayedResponse(void)
         header.SetType(Dns::UpdateHeader::kTypeResponse);
         header.SetResponseCode(Dns::UpdateHeader::kResponseSuccess);
         SuccessOrQuit(response->Append(header));
-        SuccessOrQuit(udpSocket.SendTo(*response, sServerMsgInfo));
+        SuccessOrQuit(udpSocket.SendTo(response.PassOwnership(), sServerMsgInfo));
 
         AdvanceTime(10);
 
@@ -1453,7 +1452,7 @@ void TestSrpClientSingleServiceMode(void)
         uint16_t          secondMsgId;
         uint16_t          firstMsgLength;
         uint16_t          numServices;
-        Message          *response;
+        OwnedPtr<Message> response;
         Dns::UpdateHeader header;
 
         sServerRxCount = 0;
@@ -1567,8 +1566,7 @@ void TestSrpClientSingleServiceMode(void)
         //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
         // Now send a response from server accepting the registration.
 
-        response = udpSocket.NewMessage();
-        VerifyOrQuit(response != nullptr);
+        SuccessOrQuit(udpSocket.NewMessage(response));
 
         Log("Sending response with msg-id: 0x%x", secondMsgId);
 
@@ -1576,7 +1574,7 @@ void TestSrpClientSingleServiceMode(void)
         header.SetType(Dns::UpdateHeader::kTypeResponse);
         header.SetResponseCode(Dns::UpdateHeader::kResponseSuccess);
         SuccessOrQuit(response->Append(header));
-        SuccessOrQuit(udpSocket.SendTo(*response, sServerMsgInfo));
+        SuccessOrQuit(udpSocket.SendTo(response.PassOwnership(), sServerMsgInfo));
 
         sServerRxCount = 0;
         AdvanceTime(10);
@@ -1675,7 +1673,7 @@ void SendRawSrpUpdate(Ip6::Udp::Socket       &aSocket,
 
     static uint16_t sMessageId = 1;
 
-    Message                       *msg;
+    OwnedPtr<Message>              msg;
     Ip6::MessageInfo               serverMsgInfo;
     Dns::UpdateHeader              header;
     Dns::ResourceRecord            rr;
@@ -1696,8 +1694,7 @@ void SendRawSrpUpdate(Ip6::Udp::Socket       &aSocket,
     uint16_t                       sigOffset;
     uint16_t                       sigRecordOffset;
 
-    msg = aSocket.NewMessage();
-    VerifyOrQuit(msg != nullptr);
+    SuccessOrQuit(aSocket.NewMessage(msg));
 
     header.SetMessageId(sMessageId++);
     header.SetZoneRecordCount(1);
@@ -1857,7 +1854,7 @@ void SendRawSrpUpdate(Ip6::Udp::Socket       &aSocket,
 
     serverMsgInfo.SetPeerAddr(sInstance->Get<Mle::Mle>().GetMeshLocalEid());
     serverMsgInfo.SetPeerPort(aServerPort);
-    SuccessOrQuit(aSocket.SendTo(*msg, serverMsgInfo));
+    SuccessOrQuit(aSocket.SendTo(msg.PassOwnership(), serverMsgInfo));
 }
 
 void TestSrpServerServiceNameValidation(void)
