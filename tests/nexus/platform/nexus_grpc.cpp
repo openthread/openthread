@@ -464,25 +464,21 @@ GrpcServer::PacketInfo GrpcServer::GetPacketInfo(const Mac::Frame &aFrame)
     return info;
 }
 
-void GrpcServer::PushPacketEvent(uint32_t                            aSenderId,
-                                 uint32_t                            aDestinationId,
-                                 const uint8_t                      *aData,
-                                 uint16_t                            aLen,
-                                 std::queue<nexus::SimulationEvent> *aTargetQueue)
+void GrpcServer::PushPacketEvent(const PacketEvent &aEvent, std::queue<nexus::SimulationEvent> *aTargetQueue)
 {
     nexus::SimulationEvent event;
     otRadioFrame           radioFrame;
 
-    InitEvent(event);
+    event.set_timestamp_us(aEvent.mTimestampUs);
 
     auto *packetEvent = event.mutable_packet_captured();
-    packetEvent->set_source_node_id(aSenderId);
-    packetEvent->set_destination_node_id(aDestinationId);
-    packetEvent->set_raw_payload(aData, aLen);
+    packetEvent->set_source_node_id(aEvent.mSenderId);
+    packetEvent->set_destination_node_id(aEvent.mDestinationId);
+    packetEvent->set_raw_payload(aEvent.mData, aEvent.mLength);
 
     ClearAllBytes(radioFrame);
-    radioFrame.mPsdu   = const_cast<uint8_t *>(aData);
-    radioFrame.mLength = aLen;
+    radioFrame.mPsdu   = const_cast<uint8_t *>(aEvent.mData);
+    radioFrame.mLength = aEvent.mLength;
 
     {
         const Mac::Frame &frame = static_cast<const Mac::Frame &>(radioFrame);
@@ -583,10 +579,7 @@ void GrpcServer::OnLinkUpdate(uint32_t aSrcId, uint32_t aDstId, bool aIsActive)
     PushLinkUpdate(aSrcId, aDstId, aIsActive);
 }
 
-void GrpcServer::OnPacketEvent(uint32_t aSenderId, uint32_t aDestinationId, const uint8_t *aData, uint16_t aLen)
-{
-    PushPacketEvent(aSenderId, aDestinationId, aData, aLen);
-}
+void GrpcServer::OnPacketEvent(const PacketEvent &aEvent) { PushPacketEvent(aEvent); }
 
 void GrpcServer::OnClearEvents(void) { ClearQueue(); }
 

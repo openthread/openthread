@@ -99,13 +99,7 @@ public:
         OT_UNUSED_VARIABLE(aIsActive);
     }
 
-    void OnPacketEvent(uint32_t aSenderId, uint32_t aDestinationId, const uint8_t *aData, uint16_t aLen) override
-    {
-        OT_UNUSED_VARIABLE(aSenderId);
-        OT_UNUSED_VARIABLE(aDestinationId);
-        OT_UNUSED_VARIABLE(aData);
-        OT_UNUSED_VARIABLE(aLen);
-    }
+    void OnPacketEvent(const PacketEvent &aEvent) override { OT_UNUSED_VARIABLE(aEvent); }
 
     void OnClearEvents(void) override { mClearEventsCount++; }
 

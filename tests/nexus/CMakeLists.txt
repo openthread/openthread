@@ -92,6 +92,7 @@ set(NEXUS_PLATFORM_SOURCES
     platform/nexus_core.cpp
     platform/nexus_dns.cpp
     platform/nexus_infra_if.cpp
+    platform/nexus_kpi.cpp
     platform/nexus_logging.cpp
     platform/nexus_mdns.cpp
     platform/nexus_misc.cpp
@@ -448,6 +449,7 @@ ot_nexus_test(ipv6_fragmentation "core;nexus")
 ot_nexus_test(ipv6_recursion "core;nexus")
 ot_nexus_test(ipv6_source_selection "core;nexus")
 ot_nexus_test(key_rotation_guard_time "core;nexus")
+ot_nexus_test(kpi "core;nexus")
 ot_nexus_test(leader_reboot_multiple_link_request "core;nexus")
 ot_nexus_test(link_metrics_series_router_upgrade "core;nexus")
 ot_nexus_test(log_override "core;nexus")
