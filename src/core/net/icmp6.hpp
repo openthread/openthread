@@ -141,10 +141,11 @@ public:
     /**
      * Sends an ICMPv6 Echo Request message.
      *
-     * This flavor of `SendEchoRequest()` accepts an `OwnedPtr<Message>` and therefore takes ownership of the passed-in
-     * message.
+     * This flavor of `SendEchoRequest()` accepts an `OwnedPtr<Message> &&` and takes ownership of the message on
+     * success.
      *
-     * @param[in]  aMessage      An `OwnedPtr` to the Echo Request payload.
+     * @param[in]  aMessage      An rvalue reference to an `OwnedPtr` for the Echo Request payload (takes ownership on
+     *                           success).
      * @param[in]  aMessageInfo  A reference to the message info associated with @p aMessage.
      * @param[in]  aIdentifier   An identifier to aid in matching Echo Replies to this Echo Request.
      *                           May be zero.
@@ -152,7 +153,7 @@ public:
      * @retval kErrorNone     Successfully enqueued the ICMPv6 Echo Request message.
      * @retval kErrorNoBufs   Insufficient buffers available to generate an ICMPv6 Echo Request message.
      */
-    Error SendEchoRequest(OwnedPtr<Message> aMessage, const MessageInfo &aMessageInfo, uint16_t aIdentifier);
+    Error SendEchoRequest(OwnedPtr<Message> &&aMessage, const MessageInfo &aMessageInfo, uint16_t aIdentifier);
 
     /**
      * Sends an ICMPv6 error message.

@@ -207,7 +207,7 @@ public:
             SuccessOrQuit(socket.NewMessage(message));
             SuccessOrQuit(message->Append(kPayload));
             VerifyOrQuit(socket.SendTo(message.PassOwnership(), messageInfo) == kErrorInvalidArgs);
-            VerifyOrQuit(message == nullptr);
+            message.Free();
 
 #if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
             VerifyOrQuit(instance->Get<MessagePool>().GetFreeBufferCount() == initialFreeBuffers);
@@ -290,7 +290,7 @@ public:
             SuccessOrQuit(message->Append(kPayload));
             VerifyOrQuit(instance->Get<Ip6::Ip6>().SendDatagram(message.PassOwnership(), messageInfo,
                                                                 Ip6::kProtoNone) == kErrorInvalidSourceAddress);
-            VerifyOrQuit(message == nullptr);
+            message.Free();
 
             SuccessOrQuit(instance->Get<Ip6::Icmp>().NewMessage(message));
             VerifyOrQuit(message != nullptr);
@@ -298,7 +298,7 @@ public:
             SuccessOrQuit(message->Append(kPayload));
             VerifyOrQuit(instance->Get<Ip6::Icmp>().SendEchoRequest(message.PassOwnership(), messageInfo,
                                                                     kTestIcmpId) == kErrorInvalidSourceAddress);
-            VerifyOrQuit(message == nullptr);
+            message.Free();
 
 #if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
             VerifyOrQuit(instance->Get<MessagePool>().GetFreeBufferCount() == initialFreeBuffers);
@@ -318,7 +318,7 @@ public:
             VerifyOrQuit(message->GetReserved() == ReservedHeaderSize::kUdpMessage);
             SuccessOrQuit(message->Append(kPayload));
             VerifyOrQuit(instance->Get<Ip6::Udp>().SendDatagram(message.PassOwnership(), messageInfo) == kErrorDrop);
-            VerifyOrQuit(message == nullptr);
+            message.Free();
 
             udpHeader.SetSourcePort(kTestPort);
             udpHeader.SetDestinationPort(Dns::kMdnsPort);
@@ -330,7 +330,7 @@ public:
             SuccessOrQuit(message->Append(kPayload));
             VerifyOrQuit(instance->Get<Ip6::Ip6>().SendDatagram(message.PassOwnership(), messageInfo, Ip6::kProtoUdp) ==
                          kErrorDrop);
-            VerifyOrQuit(message == nullptr);
+            message.Free();
 
 #if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
             VerifyOrQuit(instance->Get<MessagePool>().GetFreeBufferCount() == initialFreeBuffers);
@@ -356,7 +356,7 @@ public:
 
                 VerifyOrQuit(instance->Get<Ip6::Ip6>().SendDatagram(message.PassOwnership(), messageInfo,
                                                                     Ip6::kProtoNone) == kErrorNoBufs);
-                VerifyOrQuit(message == nullptr);
+                message.Free();
 
                 poolExhaustionQueue.DequeueAndFreeAll();
                 VerifyOrQuit(instance->Get<MessagePool>().GetFreeBufferCount() == initialFreeBuffers);
