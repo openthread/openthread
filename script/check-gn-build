@@ -28,7 +28,8 @@
 #
 
 #
-# Run this command on parent directory of openthread
+# Run this command from the OpenThread repo root.
+# An optional argument is appended to every `gn --args` invocation.
 #
 
 set -e
@@ -45,13 +46,15 @@ check_build()
 
 main()
 {
-    check_build --args="use_clang=true openthread_project_core_config_file=\"../examples/platforms/simulation/openthread-core-simulation-config.h\""
+    gn_extra="$*"
+
+    check_build --args="use_clang=true openthread_project_core_config_file=\"../examples/platforms/simulation/openthread-core-simulation-config.h\" ${gn_extra}"
+
     for thread_version in 1.4 1.1; do
         for use_clang in true false; do
-            check_build --args="use_clang=$use_clang openthread_config_thread_version=\"$thread_version\""
+            check_build --args="use_clang=$use_clang openthread_config_thread_version=\"$thread_version\" ${gn_extra}"
         done
     done
-
 }
 
 main "$@"
