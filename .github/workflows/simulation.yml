@@ -285,12 +285,87 @@ jobs:
         path: tmp/coverage.info
         retention-days: 1
 
+  expects-psa:
+    runs-on: ubuntu-24.04
+    env:
+      COVERAGE: 1
+      VIRTUAL_TIME: 0
+      OT_POETRY_VERSION: '2.5.1'
+    steps:
+    - name: Harden Runner
+      uses: step-security/harden-runner@bf7454d06d71f1098171f2acdf0cd4708d7b5920 # v2.20.0
+      with:
+        egress-policy: audit # TODO: change to 'egress-policy: block' after couple of runs
+
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        submodules: recursive
+        persist-credentials: false
+    - id: setup-python
+      uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      with:
+        python-version: '3.12'
+    - name: Cache TCAT Commissioner Poetry Environment
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.cache/pip
+          ~/.cache/pypoetry
+        key: tcat-ble-client-poetry-${{ env.OT_POETRY_VERSION }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-python.outputs.python-version }}-${{ hashFiles('tools/tcat_ble_client/poetry.lock') }}
+    - name: Bootstrap
+      timeout-minutes: 10
+      shell: bash ./script/retry {0}
+      run: |
+        sudo apt-get update
+        sudo apt-get --no-install-recommends install -y expect ninja-build lcov
+        sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+    - name: Install TCAT Commissioner
+      timeout-minutes: 10
+      shell: bash ./script/retry {0}
+      env:
+        POETRY_KEYRING_ENABLED: 'false'
+      run: |
+        python3 -m pip install "poetry==${OT_POETRY_VERSION}"
+        poetry --directory tools/tcat_ble_client install --no-interaction --no-ansi
+        venv_path="$(poetry --directory tools/tcat_ble_client env info --path)"
+        if [[ "${venv_path}" != /* || "${venv_path}" == "/" || ! -x "${venv_path}/bin/python" ]]; then
+          echo "Unexpected venv_path: ${venv_path}" >&2
+          exit 1
+        fi
+        echo "${venv_path}/bin" >> "${GITHUB_PATH}"
+    - name: Run CLI Mode
+      run: |
+        ulimit -c unlimited
+        ./script/test prepare_coredump_upload
+        OT_OPTIONS="-DOT_CRYPTO_LIB=PSA -DOT_TIME_SYNC=ON" OT_NODE_TYPE=cli ./script/test build expect
+    - name: Check Crash
+      if: ${{ failure() }}
+      run: |
+          CRASHED=$(./script/test check_crash | tail -1)
+          [[ $CRASHED -eq "1" ]] && echo "Crashed!" || echo "Not crashed."
+          echo "CRASHED=$CRASHED" >> $GITHUB_ENV
+    - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      if: ${{ failure() && env.CRASHED == '1' }}
+      with:
+        name: core-expect-psa
+        path: |
+          ./ot-core-dump/*
+    - name: Generate Coverage
+      run: |
+        ./script/test generate_coverage gcc
+    - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      with:
+        name: cov-expects-psa
+        path: tmp/coverage.info
+        retention-days: 1
+
   upload-coverage:
     needs:
     - ot-commissioner
     - simulation-local-host
     - channel-manager-csl
     - expects
+    - expects-psa
     runs-on: ubuntu-24.04
     steps:
     - name: Harden Runner

@@ -109,8 +109,43 @@ jobs:
         path: tmp/coverage.info
         retention-days: 1
 
+  unit-tests-psa:
+    runs-on: ubuntu-24.04
+    env:
+      COVERAGE: 1
+    steps:
+    - name: Harden Runner
+      uses: step-security/harden-runner@bf7454d06d71f1098171f2acdf0cd4708d7b5920 # v2.20.0
+      with:
+        egress-policy: audit # TODO: change to 'egress-policy: block' after couple of runs
+
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        submodules: recursive
+        persist-credentials: false
+    - name: Bootstrap
+      timeout-minutes: 10
+      shell: bash ./script/retry {0}
+      run: |
+        sudo apt-get update
+        sudo apt-get --no-install-recommends install -y ninja-build lcov libgtest-dev libgmock-dev
+    - name: Build Simulation
+      run: ./script/cmake-build simulation -DOT_CRYPTO_LIB=PSA -DOT_BUILD_GTEST=ON -DOT_BORDER_ROUTING=ON -DOT_BORDER_ROUTING_DHCP6_PD=ON -DOT_WAKE_INITIATOR=ON -DOT_WAKE_LISTENER=ON
+    - name: Test Simulation
+      run: cd build/simulation && ninja test
+    - name: Generate Coverage
+      run: |
+        ./script/test generate_coverage gcc
+    - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      with:
+        name: cov-unit-tests-psa
+        path: tmp/coverage.info
+        retention-days: 1
+
   upload-coverage:
-    needs: unit-tests
+    needs:
+    - unit-tests
+    - unit-tests-psa
     runs-on: ubuntu-24.04
     steps:
     - name: Harden Runner
