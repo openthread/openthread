@@ -802,8 +802,13 @@ Error CoapBase::ProcessBlockwiseSend(Msg &aMsg, const SendCallbacks &aCallbacks)
 
     SuccessOrExit(error = aCallbacks.mBlockwiseTransmitHook(aCallbacks.mContext, buf, 0, &blockSize, &moreBlocks));
 
-    SuccessOrExit(error = aMsg.mMessage.AppendPayloadMarker());
-    SuccessOrExit(error = aMsg.mMessage.AppendBytes(buf, blockSize));
+    VerifyOrExit(blockSize <= blockInfo.GetBlockSize(), error = kErrorInvalidArgs);
+
+    if (blockSize > 0)
+    {
+        SuccessOrExit(error = aMsg.mMessage.AppendPayloadMarker());
+        SuccessOrExit(error = aMsg.mMessage.AppendBytes(buf, blockSize));
+    }
 
     if (type == kTypeNonConfirmable)
     {
@@ -1101,9 +1106,11 @@ Error CoapBase::SendNextBlock1Request(Request &aRequest, Msg &aRxMsg)
 
     SuccessOrExit(error = PrepareNextBlockRequest(kOptionBlock1, aRequest, *request, requestBlockInfo));
 
-    SuccessOrExit(error = request->AppendPayloadMarker());
-
-    SuccessOrExit(error = request->AppendBytes(buf, blockSize));
+    if (blockSize > 0)
+    {
+        SuccessOrExit(error = request->AppendPayloadMarker());
+        SuccessOrExit(error = request->AppendBytes(buf, blockSize));
+    }
 
     mPendingRequests.Remove(aRequest);
 
@@ -1309,6 +1316,7 @@ Error CoapBase::ProcessBlock2Request(Msg &aRxMsg, const ResourceBlockWise &aReso
     VerifyOrExit((blockSize = msgBlockInfo.GetBlockSize()) <= kMaxBlockSize, error = kErrorNoBufs);
     SuccessOrExit(error = aResource.HandleBlockTransmit(buf, msgBlockInfo.GetBlockOffsetPosition(), &blockSize,
                                                         &responseBlockInfo.mMoreBlocks));
+    VerifyOrExit(blockSize <= msgBlockInfo.GetBlockSize(), error = kErrorInvalidArgs);
 
     if (responseBlockInfo.mMoreBlocks)
     {
@@ -1316,7 +1324,6 @@ Error CoapBase::ProcessBlock2Request(Msg &aRxMsg, const ResourceBlockWise &aReso
     }
     else
     {
-        VerifyOrExit(blockSize <= msgBlockInfo.GetBlockSize(), error = kErrorInvalidArgs);
         responseBlockInfo.mBlockSzx = msgBlockInfo.mBlockSzx;
     }
 
@@ -1324,8 +1331,11 @@ Error CoapBase::ProcessBlock2Request(Msg &aRxMsg, const ResourceBlockWise &aReso
 
     SuccessOrExit(error = response->AppendBlockOption(kOptionBlock2, responseBlockInfo));
 
-    SuccessOrExit(error = response->AppendPayloadMarker());
-    SuccessOrExit(error = response->AppendBytes(buf, blockSize));
+    if (blockSize > 0)
+    {
+        SuccessOrExit(error = response->AppendPayloadMarker());
+        SuccessOrExit(error = response->AppendBytes(buf, blockSize));
+    }
 
     LogInfo("Send Block2 Nr. %d, Size: %d bytes, More Blocks Flag %d", responseBlockInfo.mBlockNumber,
             responseBlockInfo.GetBlockSize(), responseBlockInfo.mMoreBlocks);
