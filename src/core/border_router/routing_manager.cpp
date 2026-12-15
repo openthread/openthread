@@ -3088,7 +3088,9 @@ void RoutingManager::PdPrefixManager::HandleEventTask(void)
 
 bool RoutingManager::PdPrefixManager::PdPrefix::IsValidPdPrefix(void) const
 {
-    return BorderRouter::IsValidPdPrefix(GetPrefix());
+    // We should accept ULA prefix since it could be used by the internet infrastructure like NAT64.
+    return (GetPrefix().GetLength() <= kOmrPrefixLength) &&
+           (GetPrefix().IsGlobalUnicast() || GetPrefix().IsUniqueLocal());
 }
 
 bool RoutingManager::PdPrefixManager::PdPrefix::IsFavoredOver(const PdPrefix &aOther) const

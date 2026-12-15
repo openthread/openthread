@@ -333,12 +333,6 @@ bool IsValidOmrPrefix(const Ip6::Prefix &aPrefix)
     return (aPrefix.GetLength() == OmrPrefix::kPrefixLength) && (aPrefix.IsGlobalUnicast() || aPrefix.IsUniqueLocal());
 }
 
-bool IsValidPdPrefix(const Ip6::Prefix &aPrefix)
-{
-    // Accept ULA/GUA prefixes with length up to 64 bits (ULA may be used with infrastructure like NAT64).
-    return (aPrefix.GetLength() <= OmrPrefix::kPrefixLength) && (aPrefix.IsGlobalUnicast() || aPrefix.IsUniqueLocal());
-}
-
 TimeMilli CalculateClampedExpirationTime(TimeMilli aUpdateTime, uint32_t aLifetime)
 {
     static constexpr uint32_t kMaxLifetime = Time::MsecToSec(Timer::kMaxDelay);

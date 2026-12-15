@@ -651,16 +651,6 @@ bool IsValidOmrPrefix(const NetworkData::OnMeshPrefixConfig &aOnMeshPrefixConfig
 bool IsValidOmrPrefix(const Ip6::Prefix &aPrefix);
 
 /**
- * Checks whether a given prefix is a valid DHCPv6-PD delegated prefix.
- *
- * @param[in]  aPrefix  The prefix to check.
- *
- * @retval   TRUE    The prefix is a valid DHCPv6-PD prefix.
- * @retval   FALSE   The prefix is not a valid DHCPv6-PD prefix.
- */
-bool IsValidPdPrefix(const Ip6::Prefix &aPrefix);
-
-/**
  * Calculates the expiration time based on an update time and a lifetime, ensuring it is clamped to fit within the
  * `TimerMilli` range.
  *
