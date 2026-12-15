@@ -2948,7 +2948,7 @@ void RoutingManager::PdPrefixManager::EvaluateCandidatePrefix(PdPrefix &aPrefix,
     aPrefix.GetPrefix().Tidy();
     aPrefix.GetPrefix().SetLength(kOmrPrefixLength);
 
-    if (!IsValidOmrPrefix(aPrefix.GetPrefix()) || aPrefix.GetPrefix().IsCoveredBy(Get<Mle::Mle>().GetMeshLocalPrefix()))
+    if (aPrefix.GetPrefix().IsCoveredBy(Get<Mle::Mle>().GetMeshLocalPrefix()))
     {
         LogWarn("Ignore invalid DHCPv6 PD prefix %s", aPrefix.GetPrefix().ToString().AsCString());
         ExitNow();
