@@ -150,6 +150,8 @@ otError otPlatRadioDisable(otInstance *aInstance)
     radio.mState = Radio::kStateDisabled;
     radio.CancelScheduledTx();
     radio.CancelEnergyScan();
+    radio.CancelTimedTx();
+    radio.CancelPendingAcks();
 
     return kErrorNone;
 }
@@ -176,6 +178,7 @@ otError otPlatRadioReceive(otInstance *aInstance, uint8_t aChannel)
     Radio &radio = AsNode(aInstance).mRadio;
 
     VerifyOrExit(radio.mState != Radio::kStateDisabled, error = kErrorInvalidState);
+    VerifyOrExit(radio.mState != Radio::kStateTransmit, error = kErrorInvalidState);
     VerifyOrExit(!radio.mEnergyScanning, error = kErrorInvalidState);
     radio.mState   = Radio::kStateReceive;
     radio.mChannel = aChannel;
@@ -220,7 +223,9 @@ otError otPlatRadioScheduleTx(otInstance *aInstance, otRadioTime64 aTxTime)
 
     VerifyOrExit(node.IsPowered(), error = kErrorInvalidState);
     VerifyOrExit(radio.mState != Radio::kStateDisabled, error = kErrorInvalidState);
-    VerifyOrExit(!radio.mScheduledTxPending, error = kErrorBusy);
+    VerifyOrExit(!radio.mScheduledTxPending &&
+                     !(radio.IsTimedTxActive() && (radio.mTimedTx.mTxType == Radio::kScheduledTx)),
+                 error = kErrorBusy);
 
     radio.mScheduledTxPending = true;
     radio.mScheduledTxTime    = aTxTime;
@@ -233,8 +238,14 @@ exit:
 
 otError otPlatRadioCancelScheduledTx(otInstance *aInstance)
 {
-    AsNode(aInstance).mRadio.CancelScheduledTx();
-    return kErrorNone;
+    Error  error = kErrorNone;
+    Radio &radio = AsNode(aInstance).mRadio;
+
+    VerifyOrExit(!(radio.IsTimedTxActive() && (radio.mTimedTx.mTxType == Radio::kScheduledTx)), error = kErrorBusy);
+    radio.CancelScheduledTx();
+
+exit:
+    return error;
 }
 
 otRadioTime64 otPlatRadioGetNow(otInstance *aInstance)
@@ -255,6 +266,8 @@ int8_t otPlatRadioGetRssi(otInstance *aInstance)
     VerifyOrExit(node.IsPowered());
     VerifyOrExit(radio.mState == Radio::kStateReceive);
     VerifyOrExit(!radio.mEnergyScanning);
+    VerifyOrExit(!radio.IsTimedTxActive());
+    VerifyOrExit(!radio.IsAckTxBusy());
     VerifyOrExit(ot::Radio::IsChannelValid(radio.mChannel));
 
     if (model.IsTimedMode())
@@ -280,9 +293,10 @@ otError otPlatRadioEnergyScan(otInstance *aInstance, uint8_t aScanChannel, uint1
     double      initialRssi;
 
     VerifyOrExit(node.IsPowered(), error = kErrorInvalidState);
-    VerifyOrExit((radio.mState != Radio::kStateDisabled) && (radio.mState != Radio::kStateTransmit),
+    VerifyOrExit((radio.mState != Radio::kStateDisabled) && (radio.mState != Radio::kStateTransmit) &&
+                     !radio.IsTimedTxActive(),
                  error = kErrorInvalidState);
-    VerifyOrExit(!radio.mEnergyScanning, error = kErrorBusy);
+    VerifyOrExit(!radio.mEnergyScanning && !radio.IsAckTxBusy(), error = kErrorBusy);
     VerifyOrExit(ot::Radio::IsChannelValid(aScanChannel), error = kErrorInvalidArgs);
 
     initialRssi = model.SampleChannelRssi(node, aScanChannel, core);
@@ -504,6 +518,9 @@ otError otPlatRadioConfigureEnhAckProbing(otInstance         *aInstance,
 
 Radio::Radio(void)
     : mEnergyScanning(false)
+    , mAckSelfNodeId(kInvalidNodeId)
+    , mPendingAckCount(0)
+    , mAckOnAirCount(0)
     , mScheduledTxEventId(Scheduler::kInvalidEventId)
     , mEnergyScanEventId(Scheduler::kInvalidEventId)
 {
@@ -514,6 +531,8 @@ void Radio::Reset(void)
 {
     CancelScheduledTx();
     CancelEnergyScan();
+    CancelTimedTx();
+    CancelPendingAcks();
     mState                    = kStateDisabled;
     mPromiscuous              = false;
     mSrcMatchEnabled          = false;
@@ -561,6 +580,87 @@ void Radio::CancelEnergyScan(void)
 
     mEnergyScanChannel = 0;
     mEnergyScanNodeId  = kInvalidNodeId;
+}
+
+void Radio::CancelTimedTx(void)
+{
+    VerifyOrExit(mTimedTx.IsActive());
+
+    {
+        Core &core = Core::Get();
+
+        if (mTimedTx.mEventId != Scheduler::kInvalidEventId)
+        {
+            core.GetScheduler().Cancel(mTimedTx.mEventId);
+            mTimedTx.mEventId = Scheduler::kInvalidEventId;
+        }
+
+        switch (mTimedTx.mPhase)
+        {
+        case kTimedTxAir:
+            core.GetRadioModel().EndTx(mTimedTx.mTxNodeId, mTimedTx.mChannel);
+            break;
+
+        case kTimedTxAckTurnaround:
+            if (mTimedTx.mAckNodeId != kInvalidNodeId)
+            {
+                Node *ackNode = core.FindNodeById(mTimedTx.mAckNodeId);
+
+                if (ackNode != nullptr)
+                {
+                    VerifyOrQuit(ackNode->mRadio.mPendingAckCount > 0);
+                    ackNode->mRadio.mPendingAckCount--;
+
+                    if (!ackNode->mRadio.IsAckTxBusy())
+                    {
+                        ackNode->mRadio.mAckSelfNodeId = kInvalidNodeId;
+                    }
+                }
+            }
+            break;
+
+        case kTimedTxAckAir:
+            if (mTimedTx.mAckNodeId != kInvalidNodeId)
+            {
+                Node *ackNode = core.FindNodeById(mTimedTx.mAckNodeId);
+
+                core.GetRadioModel().EndTx(mTimedTx.mAckNodeId, mTimedTx.mChannel);
+
+                if (ackNode != nullptr)
+                {
+                    VerifyOrQuit(ackNode->mRadio.mAckOnAirCount > 0);
+                    ackNode->mRadio.mAckOnAirCount--;
+
+                    if (!ackNode->mRadio.IsAckTxBusy())
+                    {
+                        ackNode->mRadio.mAckSelfNodeId = kInvalidNodeId;
+                    }
+                }
+            }
+            break;
+
+        case kTimedTxIdle:
+        case kTimedTxCca:
+        case kTimedTxAckWaitTimeout:
+            break;
+        }
+    }
+
+    mTimedTx.Reset();
+
+exit:
+    return;
+}
+
+void Radio::CancelPendingAcks(void)
+{
+    VerifyOrExit(IsAckTxBusy());
+
+    Core::Get().AbortPendingAcksFrom(mAckSelfNodeId, *this);
+    mAckSelfNodeId = kInvalidNodeId;
+
+exit:
+    return;
 }
 
 Error Radio::ConfigureEnhAckProbing(Mac::ShortAddress      aShortAddress,
@@ -670,6 +770,12 @@ exit:
     return canRx;
 }
 
+bool Radio::CanReceiveTimedOnChannel(uint8_t aChannel) const
+{
+    return (mState == kStateReceive) && (mChannel == aChannel) && !mEnergyScanning && !IsTimedTxActive() &&
+           !IsAckTxBusy();
+}
+
 bool Radio::Matches(const Mac::Address &aAddress, Mac::PanId aPanId) const
 {
     bool matches = false;
@@ -723,9 +829,31 @@ exit:
 }
 
 //---------------------------------------------------------------------------------------------------------------------
+// Radio::TimedTx
+
+Radio::TimedTx::TimedTx(void) { Reset(); }
+
+void Radio::TimedTx::Reset(void)
+{
+    mPhase           = kTimedTxIdle;
+    mTxType          = kRegularTx;
+    mChannel         = 0;
+    mAckFramePending = false;
+    mAckRxRssi       = OT_RADIO_RSSI_INVALID;
+    mTxNodeId        = kInvalidNodeId;
+    mAckNodeId       = kInvalidNodeId;
+    mTxEndTimeUs     = 0;
+    mAckSfdTimeUs    = 0;
+    mEventId         = Scheduler::kInvalidEventId;
+    mAckFrame.Reset();
+}
+
+//---------------------------------------------------------------------------------------------------------------------
 // Radio::Frame
 
-Radio::Frame::Frame(void)
+Radio::Frame::Frame(void) { Reset(); }
+
+void Radio::Frame::Reset(void)
 {
     ClearAllBytes(*this);
     mPsdu = &mPsduBuffer[0];
