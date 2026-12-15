@@ -170,15 +170,6 @@ bool Client::Service::Matches(const Service &aOther) const
 //---------------------------------------------------------------------
 // Client::TxJitter
 
-const uint32_t Client::TxJitter::kMaxJitters[] = {
-    Client::kMaxTxJitterOnDeviceReboot,    // (0) kOnDeviceReboot
-    Client::kMaxTxJitterOnServerStart,     // (1) kOnServerStart
-    Client::kMaxTxJitterOnServerRestart,   // (2) kOnServerRestart
-    Client::kMaxTxJitterOnServerSwitch,    // (3) kOnServerSwitch
-    Client::kMaxTxJitterOnSlaacAddrAdd,    // (4) kOnSlaacAddrAdd
-    Client::kMaxTxJitterOnSlaacAddrRemove, // (5) kOnSlaacAddrRemove
-};
-
 void Client::TxJitter::Request(Reason aReason)
 {
     struct EnumCheck
@@ -329,8 +320,6 @@ const char *Client::AutoStart::StateToString(State aState)
 
 //---------------------------------------------------------------------
 // Client
-
-const char Client::kDefaultDomainName[] = "default.service.arpa";
 
 Client::Client(Instance &aInstance)
     : InstanceLocator(aInstance)

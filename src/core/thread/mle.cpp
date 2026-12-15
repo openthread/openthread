@@ -43,10 +43,6 @@ namespace Mle {
 
 RegisterLogModule("Mle");
 
-const otMeshLocalPrefix Mle::kMeshLocalPrefixInit = {
-    {0xfd, 0xde, 0xad, 0x00, 0xbe, 0xef, 0x00, 0x00},
-};
-
 Mle::Mle(Instance &aInstance)
     : InstanceLocator(aInstance)
     , mRetrieveNewNetworkData(false)

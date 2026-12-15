@@ -1231,7 +1231,13 @@ private:
 
     static void Log(Action aAction, Error aError, Key aKey, const void *aValue = nullptr);
 
-    static const uint16_t kSensitiveKeys[];
+    // This array contains sensitive keys that should be stored in the secure area.
+    static constexpr uint16_t kSensitiveKeys[] = {
+        SettingsBase::kKeyActiveDataset,
+        SettingsBase::kKeyPendingDataset,
+        SettingsBase::kKeySrpEcdsaKey,
+        SettingsBase::kKeyThreadDirectKeys,
+    };
 };
 
 } // namespace ot

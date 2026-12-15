@@ -48,18 +48,6 @@ RegisterLogModule("BorderAgent");
 //----------------------------------------------------------------------------------------------------------------------
 // `Manager`
 
-#if OPENTHREAD_CONFIG_BORDER_AGENT_MESHCOP_SERVICE_ENABLE
-
-const char Manager::kServiceType[]            = "_meshcop._udp";
-const char Manager::kDefaultBaseServiceName[] = OPENTHREAD_CONFIG_BORDER_AGENT_MESHCOP_SERVICE_BASE_NAME;
-
-#if OPENTHREAD_CONFIG_BORDER_AGENT_ADMITTER_ENABLE
-const char        Manager::kAdmitterSubType[] = "_admitter";
-const char *const Manager::kServiceSubTypes[] = {kAdmitterSubType};
-#endif
-
-#endif
-
 Manager::Manager(Instance &aInstance)
     : InstanceLocator(aInstance)
     , mEnabled(true)

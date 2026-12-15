@@ -249,7 +249,7 @@ private:
 #endif
 
 #if OPENTHREAD_CONFIG_BORDER_AGENT_MESHCOP_SERVICE_ENABLE
-    static const char kServiceType[];
+    static constexpr const char *kServiceType = "_meshcop-e._udp";
 #endif
 
     using TimeoutTimer = TimerMilliIn<EphemeralKeyManager, &EphemeralKeyManager::HandleTimer>;

@@ -436,7 +436,7 @@ private:
     using JoinerTimer     = TimerMilliIn<Admitter, &Admitter::HandleJoinerTimer>;
     using ReportStateTask = TaskletIn<Admitter, &Admitter::HandleReportStateTask>;
 
-    static const uint8_t kEnrollerValidSteeringDataLengths[];
+    static constexpr uint8_t kEnrollerValidSteeringDataLengths[] = {1, 8, 16};
 
     bool                   mEnabled;
     bool                   mHasAnyEnroller;

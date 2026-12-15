@@ -2530,7 +2530,9 @@ private:
 
     using MleSocket = Ip6::Udp::SocketIn<Mle, &Mle::HandleUdpReceive>;
 
-    static const otMeshLocalPrefix kMeshLocalPrefixInit;
+    static constexpr otMeshLocalPrefix kMeshLocalPrefixInit = {
+        {0xfd, 0xde, 0xad, 0x00, 0xbe, 0xef, 0x00, 0x00},
+    };
 
     bool       mRetrieveNewNetworkData : 1;
     bool       mRequestRouteTlv : 1;

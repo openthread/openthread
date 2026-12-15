@@ -634,14 +634,14 @@ private:
     using ServerTimer  = TimerMilliIn<Server, &Server::HandleTimer>;
     using ServerSocket = Ip6::Udp::SocketIn<Server, &Server::HandleUdpReceive>;
 
-    static const char kDefaultDomainName[];
-    static const char kSubLabel[];
-    static const char kMdnsDomainName[];
+    static constexpr const char *kDefaultDomainName = "default.service.arpa.";
+    static constexpr const char *kSubLabel          = "_sub";
+    static constexpr const char *kMdnsDomainName    = "local.";
 #if OPENTHREAD_CONFIG_DNS_UPSTREAM_QUERY_ENABLE
-    static const char *kBlockedDomains[];
+    static constexpr const char *const kBlockedDomains[] = {"ipv4only.arpa."};
 #endif
 #if OPENTHREAD_CONFIG_SRP_SERVER_ENABLE || OPENTHREAD_CONFIG_DNSSD_DISCOVERY_PROXY_ENABLE
-    static const char kSoaRnameLabel[];
+    static constexpr const char *kSoaRnameLabel = "postmaster";
 #endif
 
     ServerSocket mSocket;

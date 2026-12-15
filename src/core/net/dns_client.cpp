@@ -46,8 +46,6 @@ RegisterLogModule("DnsClient");
 //---------------------------------------------------------------------------------------------------------------------
 // Client::QueryConfig
 
-const char Client::QueryConfig::kDefaultServerAddressString[] = OPENTHREAD_CONFIG_DNS_CLIENT_DEFAULT_SERVER_IP6_ADDRESS;
-
 Client::QueryConfig::QueryConfig(InitMode aMode)
 {
     OT_UNUSED_VARIABLE(aMode);

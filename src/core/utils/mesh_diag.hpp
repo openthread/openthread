@@ -350,7 +350,12 @@ private:
 
     using TimeoutTimer = TimerMilliIn<MeshDiag, &MeshDiag::HandleTimer>;
 
-    static const uint8_t kDiscoverTopologyTlvs[];
+    static constexpr uint8_t kDiscoverTopologyTlvs[] = {
+        NetDiag::Address16Tlv::kType,      NetDiag::ExtMacAddressTlv::kType,
+        NetDiag::RouteTlv::kType,          NetDiag::VersionTlv::kType,
+        NetDiag::Ip6AddressListTlv::kType, // Only if `mDiscoverIp6Addresses` in `DiscoverConfig`.
+        NetDiag::ChildTableTlv::kType,     // Only if `mDiscoverChildTable` in `DiscoverConfig`.
+    };
 
     State        mState;
     uint16_t     mExpectedQueryId;

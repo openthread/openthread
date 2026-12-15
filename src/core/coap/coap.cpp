@@ -2017,13 +2017,6 @@ void CoapBase::ResponseCache::HandleTimer(void)
 //---------------------------------------------------------------------------------------------------------------------
 // TxParameters
 
-const otCoapTxParameters TxParameters::kDefaultTxParameters = {
-    kDefaultAckTimeout,
-    kDefaultAckRandomFactorNumerator,
-    kDefaultAckRandomFactorDenominator,
-    kDefaultMaxRetransmit,
-};
-
 const TxParameters &TxParameters::GetDefault(void)
 {
     // Validate the default `TxParameters` at compile-time

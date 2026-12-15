@@ -250,7 +250,8 @@ public:
             kInitFromDefaults,
         };
 
-        static const char kDefaultServerAddressString[];
+        static constexpr const char *kDefaultServerAddressString =
+            OPENTHREAD_CONFIG_DNS_CLIENT_DEFAULT_SERVER_IP6_ADDRESS;
 
         explicit QueryConfig(InitMode aMode);
 

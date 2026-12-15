@@ -41,17 +41,6 @@ namespace ot {
 
 RegisterLogModule("RadioSelector");
 
-// This array defines the order in which different radio link types are
-// selected for message tx (direct message).
-const Radio::Type RadioSelector::sRadioSelectionOrder[Radio::kNumTypes] = {
-#if OPENTHREAD_CONFIG_RADIO_LINK_TREL_ENABLE
-    Radio::kTypeTrel,
-#endif
-#if OPENTHREAD_CONFIG_RADIO_LINK_IEEE_802_15_4_ENABLE
-    Radio::kTypeIeee802154,
-#endif
-};
-
 RadioSelector::RadioSelector(Instance &aInstance)
     : InstanceLocator(aInstance)
 {

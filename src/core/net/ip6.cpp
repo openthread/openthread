@@ -40,11 +40,6 @@ namespace Ip6 {
 
 RegisterLogModule("Ip6");
 
-const uint8_t Ip6::kAllowedIcmpTypes[] = {
-    Icmp6Header::kTypeDstUnreach,       Icmp6Header::kTypePacketToBig, Icmp6Header::kTypeTimeExceeded,
-    Icmp6Header::kTypeParameterProblem, Icmp6Header::kTypeEchoRequest, Icmp6Header::kTypeEchoReply,
-};
-
 Ip6::Ip6(Instance &aInstance)
     : InstanceLocator(aInstance)
     , mReceiveFilterEnabled(false)

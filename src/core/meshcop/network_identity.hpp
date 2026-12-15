@@ -139,7 +139,9 @@ public:
 #endif // (OPENTHREAD_CONFIG_THREAD_VERSION >= OT_THREAD_VERSION_1_2)
 
 private:
-    static const otExtendedPanId sExtendedPanidInit;
+    static constexpr otExtendedPanId sExtendedPanidInit = {
+        {0xde, 0xad, 0x00, 0xbe, 0xef, 0x00, 0xca, 0xfe},
+    };
 
     Error SignalNetworkNameChange(Error aError);
 

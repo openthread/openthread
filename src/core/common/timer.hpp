@@ -284,7 +284,11 @@ public:
         void RemoveAll(void) { Timer::Scheduler::RemoveAll(sAlarmMilliApi); }
         void ProcessTimers(void) { Timer::Scheduler::ProcessTimers(sAlarmMilliApi); }
 
-        static const AlarmApi sAlarmMilliApi;
+        static constexpr AlarmApi sAlarmMilliApi = {
+            &otPlatAlarmMilliStartAt,
+            &otPlatAlarmMilliStop,
+            &otPlatAlarmMilliGetNow,
+        };
     };
 
     /**
@@ -456,7 +460,11 @@ public:
         void RemoveAll(void) { Timer::Scheduler::RemoveAll(sAlarmMicroApi); }
         void ProcessTimers(void) { Timer::Scheduler::ProcessTimers(sAlarmMicroApi); }
 
-        static const AlarmApi sAlarmMicroApi;
+        static constexpr AlarmApi sAlarmMicroApi = {
+            &otPlatAlarmMicroStartAt,
+            &otPlatAlarmMicroStop,
+            &otPlatAlarmMicroGetNow,
+        };
     };
 
     /**

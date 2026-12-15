@@ -152,8 +152,6 @@ exit:
 //----------------------------------------------------------------------------------------------------------------------
 // VendorInfo::Oui
 
-const uint8_t VendorInfo::Oui::kValidBitLengths[] = {24, 28, 36};
-
 bool VendorInfo::Oui::IsValid(void) const { return DoesArrayContain(kValidBitLengths, GetBitLength()); }
 
 void VendorInfo::Oui::SetFrom(const Oui &aOther)

@@ -205,7 +205,7 @@ public:
     private:
         static constexpr uint8_t kTopNibbleMask = 0xf0;
 
-        static const uint8_t kValidBitLengths[];
+        static constexpr uint8_t kValidBitLengths[] = {24, 28, 36};
 
         Error SetBitLengthFromSize(uint16_t aSize);
         void  Tidy(void);

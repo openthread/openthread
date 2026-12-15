@@ -721,9 +721,11 @@ private:
 
     static constexpr uint8_t kMode2KeyIndex = 0xff;
 
-    static const otExtAddress kMode2ExtAddress;
-    static const uint8_t      kMode2KeySource[Frame::kKeySourceSizeMode2];
-    static const otMacKey     kMode2Key;
+    static constexpr otExtAddress kMode2ExtAddress = {{0x35, 0x06, 0xfe, 0xb8, 0x23, 0xd4, 0x87, 0x12}};
+    static constexpr uint8_t      kMode2KeySource[Frame::kKeySourceSizeMode2] = {0xff, 0xff, 0xff, 0xff};
+    static constexpr otMacKey     kMode2Key                                   = {
+        {0x78, 0x58, 0x16, 0x86, 0xfd, 0xb4, 0x58, 0x0f, 0xb0, 0x92, 0x54, 0x6a, 0xec, 0xbd, 0x15, 0x66},
+    };
 
     bool mEnabled : 1;
     bool mShouldTxPollBeforeData : 1;

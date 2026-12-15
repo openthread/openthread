@@ -913,7 +913,10 @@ private:
     private:
         static constexpr uint32_t kDelayBeforePrfUpdateOnLinkQuality3 = TimeMilli::SecToMsec(5 * 60);
 
-        static const otIp6Prefix kUlaPrefix;
+        static constexpr otIp6Prefix kUlaPrefix = {
+            {{{0xfc, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}}},
+            7,
+        };
 
         enum State : uint8_t
         {

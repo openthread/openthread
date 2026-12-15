@@ -41,10 +41,6 @@ namespace Trel {
 
 RegisterLogModule("TrelDiscoverer");
 
-#if OPENTHREAD_CONFIG_TREL_MANAGE_DNSSD_ENABLE
-const char PeerDiscoverer::kTrelServiceType[] = "_trel._udp";
-#endif
-
 PeerDiscoverer::PeerDiscoverer(Instance &aInstance)
     : InstanceLocator(aInstance)
     , mState(kStateStopped)
@@ -728,9 +724,6 @@ void PeerDiscoverer::HandlePeerRemoval(Peer &aPeer)
 //----------------------------------------------------------------------------------------------------------------------
 // PeerDiscoverer::TxtData
 
-const char PeerDiscoverer::TxtData::kExtAddressKey[] = "xa";
-const char PeerDiscoverer::TxtData::kExtPanIdKey[]   = "xp";
-
 void PeerDiscoverer::TxtData::Init(const uint8_t *aData, uint16_t aLength)
 {
     mData   = aData;
@@ -801,8 +794,6 @@ void PeerDiscoverer::TxtDataEncoder::Encode(void)
 
 //----------------------------------------------------------------------------------------------------------------------
 // PeerDiscoverer::ServiceName
-
-const char PeerDiscoverer::ServiceName::kNamePrefix[] = "otTREL";
 
 PeerDiscoverer::ServiceName::ServiceName(Instance &aInstance)
     : InstanceLocator(aInstance)

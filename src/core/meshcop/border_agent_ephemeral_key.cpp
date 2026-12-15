@@ -44,10 +44,6 @@ namespace BorderAgent {
 
 RegisterLogModule("BorderAgent");
 
-#if OPENTHREAD_CONFIG_BORDER_AGENT_MESHCOP_SERVICE_ENABLE
-const char EphemeralKeyManager::kServiceType[] = "_meshcop-e._udp";
-#endif
-
 EphemeralKeyManager::EphemeralKeyManager(Instance &aInstance)
     : InstanceLocator(aInstance)
 #if OPENTHREAD_CONFIG_BORDER_AGENT_EPHEMERAL_KEY_FEATURE_ENABLED_BY_DEFAULT

@@ -188,7 +188,20 @@ private:
 
     using ScanTimer = TimerMilliIn<ChannelMonitor, &ChannelMonitor::HandleTimer>;
 
-    static const uint32_t mScanChannelMasks[kNumChannelMasks];
+    static constexpr uint32_t mScanChannelMasks[kNumChannelMasks] = {
+#if OPENTHREAD_CONFIG_RADIO_915MHZ_OQPSK_SUPPORT
+        OT_CHANNEL_1_MASK | OT_CHANNEL_5_MASK | OT_CHANNEL_9_MASK,
+        OT_CHANNEL_2_MASK | OT_CHANNEL_6_MASK | OT_CHANNEL_10_MASK,
+        OT_CHANNEL_3_MASK | OT_CHANNEL_7_MASK,
+        OT_CHANNEL_4_MASK | OT_CHANNEL_8_MASK,
+#endif
+#if OPENTHREAD_CONFIG_RADIO_2P4GHZ_OQPSK_SUPPORT
+        OT_CHANNEL_11_MASK | OT_CHANNEL_15_MASK | OT_CHANNEL_19_MASK | OT_CHANNEL_23_MASK,
+        OT_CHANNEL_12_MASK | OT_CHANNEL_16_MASK | OT_CHANNEL_20_MASK | OT_CHANNEL_24_MASK,
+        OT_CHANNEL_13_MASK | OT_CHANNEL_17_MASK | OT_CHANNEL_21_MASK | OT_CHANNEL_25_MASK,
+        OT_CHANNEL_14_MASK | OT_CHANNEL_18_MASK | OT_CHANNEL_22_MASK | OT_CHANNEL_26_MASK,
+#endif
+    };
 
     uint8_t   mChannelMaskIndex : 3;
     uint32_t  mSampleCount : 29;

@@ -47,12 +47,6 @@ RegisterLogModule("MeshDiag");
 //---------------------------------------------------------------------------------------------------------------------
 // MeshDiag
 
-const uint8_t MeshDiag::kDiscoverTopologyTlvs[] = {
-    Address16Tlv::kType,      ExtMacAddressTlv::kType, RouteTlv::kType, VersionTlv::kType,
-    Ip6AddressListTlv::kType, // Only if `mDiscoverIp6Addresses` in `DiscoverConfig`.
-    ChildTableTlv::kType,     // Only if `mDiscoverChildTable` in `DiscoverConfig`.
-};
-
 MeshDiag::MeshDiag(Instance &aInstance)
     : InstanceLocator(aInstance)
     , mState(kStateIdle)

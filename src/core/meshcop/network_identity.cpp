@@ -38,10 +38,6 @@
 namespace ot {
 namespace MeshCoP {
 
-const otExtendedPanId NetworkIdentity::sExtendedPanidInit = {
-    {0xde, 0xad, 0x00, 0xbe, 0xef, 0x00, 0xca, 0xfe},
-};
-
 const char NetworkIdentity::kDefaultNetworkName[] = "OpenThread";
 const char NetworkIdentity::kDefaultDomainName[]  = "DefaultDomain"; // Section 5.22 Thread spec, MUST NOT change.
 

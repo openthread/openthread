@@ -220,8 +220,6 @@ uint16_t MessagePool::GetTotalBufferCount(void) const
 //---------------------------------------------------------------------------------------------------------------------
 // Message::Settings
 
-const otMessageSettings Message::Settings::kDefault = {kWithLinkSecurity, kPriorityNormal};
-
 Message::Settings::Settings(LinkSecurityMode aSecurityMode, Priority aPriority)
 {
     mLinkSecurityEnabled = aSecurityMode;

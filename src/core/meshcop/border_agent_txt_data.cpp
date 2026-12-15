@@ -42,25 +42,6 @@ namespace BorderAgent {
 
 #if OPENTHREAD_CONFIG_BORDER_AGENT_ENABLE || OPENTHREAD_CONFIG_BORDER_AGENT_TXT_DATA_PARSER_ENABLE
 
-const char TxtData::kRecordVersion[] = "1";
-
-const char TxtData::Key::kRecordVersion[]   = "rv";
-const char TxtData::Key::kAgentId[]         = "id";
-const char TxtData::Key::kThreadVersion[]   = "tv";
-const char TxtData::Key::kStateBitmap[]     = "sb";
-const char TxtData::Key::kNetworkName[]     = "nn";
-const char TxtData::Key::kExtendedPanId[]   = "xp";
-const char TxtData::Key::kActiveTimestamp[] = "at";
-const char TxtData::Key::kPartitionId[]     = "pt";
-const char TxtData::Key::kDomainName[]      = "dn";
-const char TxtData::Key::kBbrSeqNum[]       = "sq";
-const char TxtData::Key::kBbrPort[]         = "bb";
-const char TxtData::Key::kOmrPrefix[]       = "omr";
-const char TxtData::Key::kExtAddress[]      = "xa";
-const char TxtData::Key::kVendorName[]      = "vn";
-const char TxtData::Key::kModelName[]       = "mn";
-const char TxtData::Key::kVendorOui[]       = "vo";
-
 TxtData::TxtData(Instance &aInstance)
     : InstanceLocator(aInstance)
 #if OPENTHREAD_CONFIG_BORDER_AGENT_ENABLE
