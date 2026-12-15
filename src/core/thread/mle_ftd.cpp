@@ -3428,8 +3428,8 @@ Error Mle::SendAddressSolicit(RouterUpgradeReason aReason)
 
     ComposeLeaderRloc(leaderRloc);
 
-    SuccessOrExit(error = Get<Tmf::Agent>().SendMessageTo(*message, leaderRloc, HandleAddressSolicitResponse, this));
-    message.Release();
+    SuccessOrExit(error = Get<Tmf::Agent>().SendMessageTo(message.PassOwnership(), leaderRloc,
+                                                          HandleAddressSolicitResponse, this));
     mAddressSolicitPending = true;
 
     Log(kMessageSend, kTypeAddressSolicit, leaderRloc);
@@ -3452,8 +3452,7 @@ void Mle::SendAddressRelease(void)
 
     ComposeLeaderRloc(leaderRloc);
 
-    SuccessOrExit(error = Get<Tmf::Agent>().SendMessageTo(*message, leaderRloc));
-    message.Release();
+    SuccessOrExit(error = Get<Tmf::Agent>().SendMessageTo(message.PassOwnership(), leaderRloc));
 
     Log(kMessageSend, kTypeAddressRelease, leaderRloc);
 

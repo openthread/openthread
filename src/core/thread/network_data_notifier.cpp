@@ -204,8 +204,7 @@ Error Notifier::SendServerDataNotification(uint16_t aOldRloc16, const NetworkDat
         SuccessOrExit(error = Tlv::Append<ThreadRloc16Tlv>(*message, aOldRloc16));
     }
 
-    SuccessOrExit(error = Get<Tmf::Agent>().SendMessageToLeaderAloc(*message, HandleCoapResponse, this));
-    message.Release();
+    SuccessOrExit(error = Get<Tmf::Agent>().SendMessageToLeaderAloc(message.PassOwnership(), HandleCoapResponse, this));
 
     LogInfo("Sent %s", UriToString<kUriServerData>());
 

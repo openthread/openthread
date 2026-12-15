@@ -205,7 +205,20 @@ Error Agent::SendMessageTo(Message &aMessage, const Ip6::Address &aDest)
     return SendMessageTo(aMessage, aDest, nullptr, nullptr);
 }
 
+Error Agent::SendMessageTo(OwnedPtr<Message> aMessage, const Ip6::Address &aDest)
+{
+    return Send(aMessage, aDest, /* aAllowMulticastLoop */ false, nullptr, nullptr);
+}
+
 Error Agent::SendMessageTo(Message &aMessage, const Ip6::Address &aDest, ResponseHandler aHandler, void *aContext)
+{
+    return Send(aMessage, aDest, /* aAllowMulticastLoop */ false, aHandler, aContext);
+}
+
+Error Agent::SendMessageTo(OwnedPtr<Message>   aMessage,
+                           const Ip6::Address &aDest,
+                           ResponseHandler     aHandler,
+                           void               *aContext)
 {
     return Send(aMessage, aDest, /* aAllowMulticastLoop */ false, aHandler, aContext);
 }
@@ -215,7 +228,20 @@ Error Agent::SendMessageAllowMulticastLoop(Message &aMessage, const Ip6::Address
     return SendMessageAllowMulticastLoop(aMessage, aDest, nullptr, nullptr);
 }
 
+Error Agent::SendMessageAllowMulticastLoop(OwnedPtr<Message> aMessage, const Ip6::Address &aDest)
+{
+    return Send(aMessage, aDest, /* aAllowMulticastLoop */ true, nullptr, nullptr);
+}
+
 Error Agent::SendMessageAllowMulticastLoop(Message            &aMessage,
+                                           const Ip6::Address &aDest,
+                                           ResponseHandler     aHandler,
+                                           void               *aContext)
+{
+    return Send(aMessage, aDest, /* aAllowMulticastLoop */ true, aHandler, aContext);
+}
+
+Error Agent::SendMessageAllowMulticastLoop(OwnedPtr<Message>   aMessage,
                                            const Ip6::Address &aDest,
                                            ResponseHandler     aHandler,
                                            void               *aContext)
@@ -238,9 +264,51 @@ Error Agent::Send(Message            &aMessage,
     return SendMessage(aMessage, messageInfo, aHandler, aContext);
 }
 
+Error Agent::Send(OwnedPtr<Message>  &aMessage,
+                  const Ip6::Address &aDest,
+                  bool                aAllowMulticastLoop,
+                  ResponseHandler     aHandler,
+                  void               *aContext)
+{
+    Ip6::MessageInfo messageInfo;
+
+    messageInfo.SetPeerAddr(aDest);
+    messageInfo.SetMulticastLoop(aAllowMulticastLoop);
+
+    return Send(aMessage, messageInfo, aHandler, aContext);
+}
+
+Error Agent::Send(OwnedPtr<Message> &aMessage, Ip6::MessageInfo &aMessageInfo, ResponseHandler aHandler, void *aContext)
+{
+    Error error;
+
+    OT_ASSERT(aMessage != nullptr);
+
+    PrepareMessageInfo(aMessageInfo);
+    SuccessOrExit(error = SendMessage(*aMessage, aMessageInfo, aHandler, aContext));
+    aMessage.Release();
+
+exit:
+    return error;
+}
+
+Error Agent::SendToLocator(OwnedPtr<Message> &aMessage, uint16_t aLocator16, ResponseHandler aHandler, void *aContext)
+{
+    Ip6::MessageInfo messageInfo;
+
+    Get<Mle::Mle>().ComposeRloc(aLocator16, messageInfo.GetPeerAddr());
+
+    return Send(aMessage, messageInfo, aHandler, aContext);
+}
+
 Error Agent::SendMessageToRloc(Message &aMessage, uint16_t aRloc16)
 {
     return SendMessageToRloc(aMessage, aRloc16, nullptr, nullptr);
+}
+
+Error Agent::SendMessageToRloc(OwnedPtr<Message> aMessage, uint16_t aRloc16)
+{
+    return SendToLocator(aMessage, aRloc16, nullptr, nullptr);
 }
 
 Error Agent::SendMessageToRloc(Message &aMessage, uint16_t aRloc16, ResponseHandler aHandler, void *aContext)
@@ -253,7 +321,17 @@ Error Agent::SendMessageToRloc(Message &aMessage, uint16_t aRloc16, ResponseHand
     return SendMessage(aMessage, messageInfo, aHandler, aContext);
 }
 
+Error Agent::SendMessageToRloc(OwnedPtr<Message> aMessage, uint16_t aRloc16, ResponseHandler aHandler, void *aContext)
+{
+    return SendToLocator(aMessage, aRloc16, aHandler, aContext);
+}
+
 Error Agent::SendMessageToLeaderAloc(Message &aMessage) { return SendMessageToLeaderAloc(aMessage, nullptr, nullptr); }
+
+Error Agent::SendMessageToLeaderAloc(OwnedPtr<Message> aMessage)
+{
+    return SendToLocator(aMessage, Mle::Aloc16::ForLeader(), nullptr, nullptr);
+}
 
 Error Agent::SendMessageToLeaderAloc(Message &aMessage, ResponseHandler aHandler, void *aContext)
 {
@@ -263,6 +341,11 @@ Error Agent::SendMessageToLeaderAloc(Message &aMessage, ResponseHandler aHandler
     PrepareMessageInfo(messageInfo);
 
     return SendMessage(aMessage, messageInfo, aHandler, aContext);
+}
+
+Error Agent::SendMessageToLeaderAloc(OwnedPtr<Message> aMessage, ResponseHandler aHandler, void *aContext)
+{
+    return SendToLocator(aMessage, Mle::Aloc16::ForLeader(), aHandler, aContext);
 }
 
 void Agent::PrepareMessageInfo(Ip6::MessageInfo &aMessageInfo) const

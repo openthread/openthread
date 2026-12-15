@@ -554,8 +554,7 @@ void Server::SendAnswer(const Ip6::Address &aDestination, const Message &aReques
     answerTlvValue.Init(0, AnswerTlvValue::kIsLast);
     SuccessOrExit(Tlv::Append<AnswerTlv>(*answer, answerTlvValue));
 
-    SuccessOrExit(Get<Tmf::Agent>().SendMessageAllowMulticastLoop(*answer, aDestination));
-    answer.Release();
+    IgnoreError(Get<Tmf::Agent>().SendMessageAllowMulticastLoop(answer.PassOwnership(), aDestination));
 
 exit:
     return;
@@ -898,8 +897,8 @@ Error Client::SendCommand(Uri                   aUri,
         SuccessOrExit(error = Tlv::Append<QueryIdTlv>(*message, ++mQueryId));
     }
 
-    SuccessOrExit(error = Get<Tmf::Agent>().SendMessageAllowMulticastLoop(*message, aDestination, aHandler, aContext));
-    message.Release();
+    SuccessOrExit(error = Get<Tmf::Agent>().SendMessageAllowMulticastLoop(message.PassOwnership(), aDestination,
+                                                                          aHandler, aContext));
 
     LogInfo("Sent %s to %s", UriToString(aUri), aDestination.ToString().AsCString());
 

@@ -177,8 +177,7 @@ void EnergyScanServer::SendReport(void)
 
     SuccessOrExit(error = Tlv::EndTlv(*mReportMessage, mEnergyListTlvBookmark));
 
-    SuccessOrExit(error = Get<Tmf::Agent>().SendMessageTo(*mReportMessage, mCommissioner));
-    mReportMessage.Release();
+    SuccessOrExit(error = Get<Tmf::Agent>().SendMessageTo(mReportMessage.PassOwnership(), mCommissioner));
 
     LogInfo("Sent %s", UriToString<kUriEnergyReport>());
 

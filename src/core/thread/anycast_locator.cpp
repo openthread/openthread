@@ -61,8 +61,8 @@ Error AnycastLocator::Locate(const Ip6::Address &aAnycastAddress, LocatorCallbac
         IgnoreError(Get<Tmf::Agent>().AbortTransaction(HandleResponse, this));
     }
 
-    SuccessOrExit(error = Get<Tmf::Agent>().SendMessageTo(*message, aAnycastAddress, HandleResponse, this));
-    message.Release();
+    SuccessOrExit(error =
+                      Get<Tmf::Agent>().SendMessageTo(message.PassOwnership(), aAnycastAddress, HandleResponse, this));
 
     mCallback.Set(aCallback, aContext);
 

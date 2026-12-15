@@ -610,8 +610,8 @@ Error Commissioner::SendMgmtCommissionerGetRequest(const uint8_t *aTlvs, uint8_t
         SuccessOrExit(error = Tlv::AppendTlv(*message, Tlv::kGet, aTlvs, aLength));
     }
 
-    SuccessOrExit(error = Get<Tmf::Agent>().SendMessageToLeaderAloc(*message, HandleMgmtCommissionerGetResponse, this));
-    message.Release();
+    SuccessOrExit(error = Get<Tmf::Agent>().SendMessageToLeaderAloc(message.PassOwnership(),
+                                                                    HandleMgmtCommissionerGetResponse, this));
 
     LogInfo("Sent %s to leader", UriToString<kUriCommissionerGet>());
 
@@ -665,8 +665,8 @@ Error Commissioner::SendMgmtCommissionerSetRequest(const CommissioningDataset &a
         SuccessOrExit(error = message->AppendBytes(aTlvs, aLength));
     }
 
-    SuccessOrExit(error = Get<Tmf::Agent>().SendMessageToLeaderAloc(*message, HandleMgmtCommissionerSetResponse, this));
-    message.Release();
+    SuccessOrExit(error = Get<Tmf::Agent>().SendMessageToLeaderAloc(message.PassOwnership(),
+                                                                    HandleMgmtCommissionerSetResponse, this));
 
     LogInfo("Sent %s to leader", UriToString<kUriCommissionerSet>());
 
@@ -702,8 +702,8 @@ Error Commissioner::SendPetition(void)
 
     SuccessOrExit(error = Tlv::Append<CommissionerIdTlv>(*message, mCommissionerId));
 
-    SuccessOrExit(error = Get<Tmf::Agent>().SendMessageToLeaderAloc(*message, HandleLeaderPetitionResponse, this));
-    message.Release();
+    SuccessOrExit(
+        error = Get<Tmf::Agent>().SendMessageToLeaderAloc(message.PassOwnership(), HandleLeaderPetitionResponse, this));
 
     LogInfo("Sent %s", UriToString<kUriLeaderPetition>());
 
@@ -773,8 +773,8 @@ void Commissioner::SendKeepAlive(uint16_t aSessionId)
 
     SuccessOrExit(error = Tlv::Append<CommissionerSessionIdTlv>(*message, aSessionId));
 
-    SuccessOrExit(error = Get<Tmf::Agent>().SendMessageToLeaderAloc(*message, HandleLeaderKeepAliveResponse, this));
-    message.Release();
+    SuccessOrExit(error = Get<Tmf::Agent>().SendMessageToLeaderAloc(message.PassOwnership(),
+                                                                    HandleLeaderKeepAliveResponse, this));
 
     LogInfo("Sent %s", UriToString<kUriLeaderKeepAlive>());
 
@@ -1000,8 +1000,7 @@ Error Commissioner::SendRelayTransmit(Message &aMessage, const Ip6::MessageInfo 
     SuccessOrExit(
         error = Tlv::AppendTlvWithValueFromMessage(*message, Tlv::kJoinerDtlsEncapsulation, aMessage, offsetRange));
 
-    SuccessOrExit(error = Get<Tmf::Agent>().SendMessageToRloc(*message, mJoinerRloc));
-    message.Release();
+    SuccessOrExit(error = Get<Tmf::Agent>().SendMessageToRloc(message.PassOwnership(), mJoinerRloc));
 
     aMessage.Free();
 
@@ -1029,8 +1028,7 @@ Error Commissioner::SendAnnounceBeginRequest(uint32_t            aChannelMask,
     SuccessOrExit(error = Tlv::Append<CountTlv>(*message, aCount));
     SuccessOrExit(error = Tlv::Append<PeriodTlv>(*message, aPeriod));
 
-    SuccessOrExit(error = Get<Tmf::Agent>().SendMessageTo(*message, aAddress));
-    message.Release();
+    SuccessOrExit(error = Get<Tmf::Agent>().SendMessageTo(message.PassOwnership(), aAddress));
 
     LogInfo("Sent %s", UriToString<kUriAnnounceBegin>());
 
@@ -1062,8 +1060,7 @@ Error Commissioner::SendEnergyScanQuery(uint32_t             aChannelMask,
     SuccessOrExit(error = Tlv::Append<PeriodTlv>(*message, aPeriod));
     SuccessOrExit(error = Tlv::Append<ScanDurationTlv>(*message, aScanDuration));
 
-    SuccessOrExit(error = Get<Tmf::Agent>().SendMessageTo(*message, aAddress));
-    message.Release();
+    SuccessOrExit(error = Get<Tmf::Agent>().SendMessageTo(message.PassOwnership(), aAddress));
 
     LogInfo("Sent %s", UriToString<kUriEnergyScan>());
 
@@ -1119,8 +1116,7 @@ Error Commissioner::SendPanIdQuery(uint16_t              aPanId,
 
     SuccessOrExit(error = Tlv::Append<PanIdTlv>(*message, aPanId));
 
-    SuccessOrExit(error = Get<Tmf::Agent>().SendMessageTo(*message, aAddress));
-    message.Release();
+    SuccessOrExit(error = Get<Tmf::Agent>().SendMessageTo(message.PassOwnership(), aAddress));
 
     LogInfo("Sent %s", UriToString<kUriPanIdQuery>());
 

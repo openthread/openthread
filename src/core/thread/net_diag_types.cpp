@@ -228,11 +228,13 @@ void AnswerSender::SendNext(Coap::Message &aAnswer, const Ip6::Address &aDestina
     // This method sends the given next `aAnswer` associated with
     // a query to the  `aDestination`.
 
-    Error                 error           = kErrorFailed;
-    Coap::Message        *nextAnswer      = IsLast(aAnswer) ? nullptr : aAnswer.GetNextCoapMessage();
-    Coap::ResponseHandler responseHandler = nullptr;
+    Error                   error           = kErrorFailed;
+    Coap::Message          *nextAnswer      = IsLast(aAnswer) ? nullptr : aAnswer.GetNextCoapMessage();
+    Coap::ResponseHandler   responseHandler = nullptr;
+    OwnedPtr<Coap::Message> answer;
 
     mQueue.Dequeue(aAnswer);
+    answer.Reset(&aAnswer);
 
     switch (mType)
     {
@@ -253,20 +255,13 @@ void AnswerSender::SendNext(Coap::Message &aAnswer, const Ip6::Address &aDestina
     // When sending the message, we pass `nextAnswer` as `aContext`
     // to be used when invoking callback `responseHandler`
 
-    error = Get<Tmf::Agent>().SendMessageAllowMulticastLoop(aAnswer, aDestination, responseHandler, nextAnswer);
+    error = Get<Tmf::Agent>().SendMessageAllowMulticastLoop(answer.PassOwnership(), aDestination, responseHandler,
+                                                            nextAnswer);
 
 exit:
-    if (error != kErrorNone)
+    if ((error != kErrorNone) && (nextAnswer != nullptr))
     {
-        // If the `SendMessage()` fails, we `Free` the dequeued
-        // `aAnswer` and all the related next answers in the queue.
-
-        aAnswer.Free();
-
-        if (nextAnswer != nullptr)
-        {
-            FreeAllRelated(*nextAnswer);
-        }
+        FreeAllRelated(*nextAnswer);
     }
 }
 

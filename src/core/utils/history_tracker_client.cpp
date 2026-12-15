@@ -93,8 +93,7 @@ Error Client::SendQuery(Tlv::Type aTlvType, uint16_t aMaxEntries, uint32_t aMaxE
     requestTlv.Init(aTlvType, aMaxEntries, aMaxEntryAge);
     SuccessOrExit(error = message->Append(requestTlv));
 
-    SuccessOrExit(error = Get<Tmf::Agent>().SendMessageToRloc(*message, aRloc16));
-    message.Release();
+    SuccessOrExit(error = Get<Tmf::Agent>().SendMessageToRloc(message.PassOwnership(), aRloc16));
 
     LogInfo("Sent %s for TLV %u to 0x%04x", UriToString<kUriHistoryQuery>(), aTlvType, aRloc16);
 

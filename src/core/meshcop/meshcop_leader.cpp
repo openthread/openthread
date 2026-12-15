@@ -165,8 +165,7 @@ void Leader::SendDatasetChanged(const Ip6::Address &aAddress)
     message.Reset(Get<Tmf::Agent>().AllocateAndInitPriorityConfirmablePostMessage(kUriDatasetChanged));
     VerifyOrExit(message != nullptr, error = kErrorNoBufs);
 
-    SuccessOrExit(error = Get<Tmf::Agent>().SendMessageTo(*message, aAddress));
-    message.Release();
+    SuccessOrExit(error = Get<Tmf::Agent>().SendMessageTo(message.PassOwnership(), aAddress));
 
     LogInfo("Sent %s", UriToString<kUriDatasetChanged>());
 

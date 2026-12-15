@@ -463,8 +463,8 @@ Error DatasetManager::SendSetRequest(const Dataset &aDataset)
 
     SuccessOrExit(error = message->AppendBytes(aDataset.GetBytes(), aDataset.GetLength()));
 
-    SuccessOrExit(error = Get<Tmf::Agent>().SendMessageToLeaderAloc(*message, HandleMgmtSetResponse, this));
-    message.Release();
+    SuccessOrExit(error =
+                      Get<Tmf::Agent>().SendMessageToLeaderAloc(message.PassOwnership(), HandleMgmtSetResponse, this));
     mMgmtPending = true;
 
     LogInfo("Sent dataset set request to leader");
@@ -688,15 +688,14 @@ Error DatasetManager::SendGetRequest(const Dataset::Components &aDatasetComponen
 
     if (aAddress != nullptr)
     {
-        error = Get<Tmf::Agent>().SendMessageTo(*message, *aAddress);
+        error = Get<Tmf::Agent>().SendMessageTo(message.PassOwnership(), *aAddress);
     }
     else
     {
-        error = Get<Tmf::Agent>().SendMessageToLeaderAloc(*message);
+        error = Get<Tmf::Agent>().SendMessageToLeaderAloc(message.PassOwnership());
     }
 
     SuccessOrExit(error);
-    message.Release();
 
     LogInfo("sent dataset get request");
 

@@ -104,8 +104,7 @@ void PanIdQueryServer::SendConflict(void)
 
     SuccessOrExit(error = Tlv::Append<MeshCoP::PanIdTlv>(*message, mPanId));
 
-    SuccessOrExit(error = Get<Tmf::Agent>().SendMessageTo(*message, mCommissioner));
-    message.Release();
+    SuccessOrExit(error = Get<Tmf::Agent>().SendMessageTo(message.PassOwnership(), mCommissioner));
 
     LogInfo("Sent %s", UriToString<kUriPanIdConflict>());
 
