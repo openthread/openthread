@@ -30,6 +30,9 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <openthread/tasklet.h>
+#include <openthread/trel.h>
+
 #include "platform/nexus_core.hpp"
 #include "platform/nexus_node.hpp"
 
@@ -229,6 +232,99 @@ void TestTrelUserDisableReenable(void)
     node.Get<ot::Trel::Interface>().SetEnabled(true, ot::Trel::Interface::kRequesterUser);
 
     VerifyOrQuit(node.Get<ot::Trel::Interface>().IsEnabled());
+}
+
+static void VerifyTrelDiscovery(Node &aNode, uint16_t aPort)
+{
+    Dns::Multicast::Core            &mdns = aNode.Get<Dns::Multicast::Core>();
+    Dns::Multicast::Core::Iterator  *iterator;
+    Dns::Multicast::Core::Service    service;
+    Dns::Multicast::Core::EntryState state;
+    Dns::Multicast::Core::Browser    browser;
+    Dns::Multicast::Core::CacheInfo  info;
+    bool                             registered = false;
+    bool                             browsing   = false;
+
+    iterator = mdns.AllocateIterator();
+    VerifyOrQuit(iterator != nullptr);
+
+    while (mdns.GetNextService(*iterator, service, state) == kErrorNone)
+    {
+        if (StringMatch(service.mServiceType, "_trel._udp"))
+        {
+            VerifyOrQuit(!registered);
+            VerifyOrQuit(service.mPort == aPort);
+            VerifyOrQuit(state == OT_MDNS_ENTRY_STATE_REGISTERED);
+            registered = true;
+        }
+    }
+
+    VerifyOrQuit(registered == (aPort != 0));
+    mdns.FreeIterator(*iterator);
+
+    iterator = mdns.AllocateIterator();
+    VerifyOrQuit(iterator != nullptr);
+
+    while (mdns.GetNextBrowser(*iterator, browser, info) == kErrorNone)
+    {
+        if (StringMatch(browser.mServiceType, "_trel._udp") && info.mIsActive)
+        {
+            browsing = true;
+        }
+    }
+
+    VerifyOrQuit(browsing == (aPort != 0));
+    mdns.FreeIterator(*iterator);
+}
+
+void TestTrelEnableRequiresPlatformReadiness(void)
+{
+    Core           nexus;
+    Node          &node        = nexus.CreateNode();
+    Mac::Mac      &mac         = node.Get<Mac::Mac>();
+    const uint16_t udpPort     = node.mTrel.mUdpPort;
+    const uint32_t enableCalls = node.mTrel.mEnableCalls;
+
+    Log("---------------------------------------------------------------------------------------");
+    Log("TestTrelEnableRequiresPlatformReadiness()");
+
+    mac.SetEnabled(false);
+    SuccessOrQuit(node.Get<Dns::Multicast::Core>().SetEnabled(true, kInfraIfIndex));
+    node.mTrel.mIsReady = false;
+
+    otTrelSetEnabled(&node, true);
+    VerifyOrQuit(node.mTrel.mEnableCalls == enableCalls);
+
+    mac.SetEnabled(true);
+    VerifyOrQuit(node.mTrel.mEnableCalls == enableCalls);
+    VerifyOrQuit(!otTrelIsEnabled(&node));
+    nexus.AdvanceTime(0);
+    VerifyTrelDiscovery(node, 0);
+
+    node.mTrel.mIsReady = true;
+    otTrelSetEnabled(&node, true);
+    VerifyOrQuit(node.mTrel.mEnableCalls == enableCalls + 1);
+    VerifyOrQuit(otTrelIsEnabled(&node));
+    nexus.AdvanceTime(3000);
+    VerifyTrelDiscovery(node, udpPort);
+
+    otTrelSetEnabled(&node, true);
+    VerifyOrQuit(node.mTrel.mEnableCalls == enableCalls + 1);
+    VerifyOrQuit(!otTaskletsArePending(&node));
+
+    otTrelSetEnabled(&node, false);
+    VerifyOrQuit(!otTrelIsEnabled(&node));
+    VerifyOrQuit(!node.mTrel.mEnabled);
+    VerifyOrQuit(node.Get<ot::Trel::Interface>().GetUdpPort() == 0);
+    nexus.AdvanceTime(4000); // Allow mDNS goodbye announcements to finish.
+    VerifyTrelDiscovery(node, 0);
+
+    mac.SetEnabled(false);
+    mac.SetEnabled(true);
+    VerifyOrQuit(node.mTrel.mEnableCalls == enableCalls + 1);
+    VerifyOrQuit(!otTrelIsEnabled(&node));
+    nexus.AdvanceTime(0);
+    VerifyTrelDiscovery(node, 0);
 }
 
 void TestTrelDelayedMdnsStartAndPeerRemovalDelay(void)
@@ -1544,6 +1640,7 @@ void TestMultiRadioFtdChildLinkRequestRadio(void)
 int main(void)
 {
 #if OPENTHREAD_CONFIG_RADIO_LINK_TREL_ENABLE
+    ot::Nexus::TestTrelEnableRequiresPlatformReadiness();
     ot::Nexus::TestTrelBasic();
     ot::Nexus::TestTrelUserDisableReenable();
     ot::Nexus::TestTrelDelayedMdnsStartAndPeerRemovalDelay();

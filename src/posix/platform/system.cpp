@@ -121,7 +121,7 @@ static const char *get802154RadioUrl(const otPlatformCoprocessorUrls &aUrls)
     return radioUrl;
 }
 
-#if OPENTHREAD_CONFIG_RADIO_LINK_TREL_ENABLE
+#if OPENTHREAD_CONFIG_RADIO_LINK_TREL_ENABLE && !OPENTHREAD_POSIX_CONFIG_TREL_SELECT_INFRA_IF
 static const char *getTrelRadioUrl(otPlatformConfig *aPlatformConfig)
 {
     const char *radioUrl = nullptr;

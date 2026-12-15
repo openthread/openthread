@@ -56,13 +56,25 @@ extern "C" {
  */
 
 /**
+ * Indicates whether the platform is ready for a call to `otPlatTrelEnable()`.
+ *
+ * This optional function does not change platform state. The default implementation returns `true`.
+ *
+ * @param[in] aInstance  The OpenThread instance.
+ *
+ * @retval TRUE   The platform is ready for an enable attempt.
+ * @retval FALSE  OpenThread should defer the enable attempt.
+ */
+bool otPlatTrelCanEnable(otInstance *aInstance);
+
+/**
  * Initializes and enables TREL platform layer.
  *
  * Upon this call, the platform layer MUST perform the following:
  *
  * 1) TREL platform layer MUST open a UDP socket to listen for and receive TREL messages from peers. The socket is
  * bound to an ephemeral port number chosen by the platform layer. The port number MUST be returned in @p aUdpPort.
- * The socket is also bound to network interface(s) on which TREL is to be supported. The socket and the chosen port
+ * The socket is also bound to the network interface(s) on which TREL is to be supported. The socket and the chosen port
  * should stay valid while TREL is enabled.
  *
  * 2) If `OPENTHREAD_CONFIG_TREL_MANAGE_DNSSD_ENABLE` is enabled, the OpenThread core TREL implementation itself will
