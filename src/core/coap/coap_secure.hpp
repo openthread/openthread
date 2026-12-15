@@ -39,6 +39,7 @@
 
 #include "coap/coap.hpp"
 #include "common/callback.hpp"
+#include "common/owned_ptr.hpp"
 #include "meshcop/meshcop.hpp"
 #include "meshcop/secure_transport.hpp"
 
@@ -91,6 +92,24 @@ public:
     /**
      * Sends a CoAP message over secure DTLS session.
      *
+     * If Message Id was not set in the header (equal to 0), this function will assign unique Message Id to the message.
+     *
+     * This flavor of `SendMessage()` accepts an `OwnedPtr<Message>` and therefore takes ownership of the passed-in
+     * message.
+     *
+     * @param[in]  aMessage      An `OwnedPtr` to the message to send.
+     * @param[in]  aHandler      A function pointer that shall be called on response reception or time-out.
+     * @param[in]  aContext      A pointer to arbitrary context information.
+     *
+     * @retval kErrorNone          Successfully sent CoAP message.
+     * @retval kErrorNoBufs        Failed to allocate retransmission data.
+     * @retval kErrorInvalidState  DTLS connection was not initialized.
+     */
+    Error SendMessage(OwnedPtr<Message> aMessage, ResponseHandler aHandler, void *aContext);
+
+    /**
+     * Sends a CoAP message over secure DTLS session.
+     *
      * @param[in]  aMessage      A reference to the message to send.
      *
      * @retval kErrorNone          Successfully sent CoAP message.
@@ -98,6 +117,20 @@ public:
      * @retval kErrorInvalidState  DTLS connection was not initialized.
      */
     Error SendMessage(Message &aMessage);
+
+    /**
+     * Sends a CoAP message over secure DTLS session.
+     *
+     * This flavor of `SendMessage()` accepts an `OwnedPtr<Message>` and therefore takes ownership of the passed-in
+     * message.
+     *
+     * @param[in]  aMessage      An `OwnedPtr` to the message to send.
+     *
+     * @retval kErrorNone          Successfully sent CoAP message.
+     * @retval kErrorNoBufs        Failed to allocate retransmission data.
+     * @retval kErrorInvalidState  DTLS connection was not initialized.
+     */
+    Error SendMessage(OwnedPtr<Message> aMessage);
 
     /**
      * Sends a CoAP message over secure DTLS session using `ResponseHandlerSeparateParams` handle type.

@@ -594,18 +594,6 @@ Manager::CoapDtlsSession::CoapDtlsSession(Instance &aInstance, Dtls::Transport &
     mTimer.Start(kHandshakeTimeout);
 }
 
-Error Manager::CoapDtlsSession::SendMessage(OwnedPtr<Coap::Message> aMessage)
-{
-    Error error;
-
-    // On success the ownership is transferred.
-    SuccessOrExit(error = Coap::SecureSession::SendMessage(*aMessage));
-    aMessage.Release();
-
-exit:
-    return error;
-}
-
 bool Manager::CoapDtlsSession::IsActiveCommissioner(void) const { return Get<Manager>().IsCommissionerSession(*this); }
 
 void Manager::CoapDtlsSession::Cleanup(void)

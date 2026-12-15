@@ -63,9 +63,35 @@ Error SecureSession::SendMessage(Message &aMessage, ResponseHandler aHandler, vo
     return IsConnected() ? CoapBase::SendMessage(aMessage, GetMessageInfo(), aHandler, aContext) : kErrorInvalidState;
 }
 
+Error SecureSession::SendMessage(OwnedPtr<Message> aMessage, ResponseHandler aHandler, void *aContext)
+{
+    Error error;
+
+    OT_ASSERT(aMessage != nullptr);
+
+    SuccessOrExit(error = SendMessage(*aMessage, aHandler, aContext));
+    aMessage.Release();
+
+exit:
+    return error;
+}
+
 Error SecureSession::SendMessage(Message &aMessage)
 {
     return IsConnected() ? CoapBase::SendMessage(aMessage, GetMessageInfo()) : kErrorInvalidState;
+}
+
+Error SecureSession::SendMessage(OwnedPtr<Message> aMessage)
+{
+    Error error;
+
+    OT_ASSERT(aMessage != nullptr);
+
+    SuccessOrExit(error = SendMessage(*aMessage));
+    aMessage.Release();
+
+exit:
+    return error;
 }
 
 Error SecureSession::SendMessageWithResponseHandlerSeparateParams(Message                      &aMessage,

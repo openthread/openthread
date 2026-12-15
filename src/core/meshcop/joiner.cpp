@@ -372,8 +372,8 @@ void Joiner::SendJoinerFinalize(void)
     LogCertMessage("[THCI] direction=send | type=JOIN_FIN.req |", *mFinalizeMessage);
 #endif
 
-    SuccessOrExit(Get<Tmf::SecureAgent>().SendMessage(*mFinalizeMessage, HandleJoinerFinalizeResponse, this));
-    mFinalizeMessage.Release();
+    SuccessOrExit(
+        Get<Tmf::SecureAgent>().SendMessage(mFinalizeMessage.PassOwnership(), HandleJoinerFinalizeResponse, this));
 
     LogInfo("Sent %s", UriToString<kUriJoinerFinalize>());
 
