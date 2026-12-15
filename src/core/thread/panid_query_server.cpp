@@ -95,9 +95,9 @@ void PanIdQueryServer::HandleScanResult(const ScanResult *aScanResult)
 void PanIdQueryServer::SendConflict(void)
 {
     Error                   error = kErrorNone;
-    OwnedPtr<Coap::Message> message;
+    OwnedPtr<Coap::Message> message =
+        Get<Tmf::Agent>().AllocateAndInitPriorityConfirmablePostMessage(kUriPanIdConflict);
 
-    message.Reset(Get<Tmf::Agent>().AllocateAndInitPriorityConfirmablePostMessage(kUriPanIdConflict));
     VerifyOrExit(message != nullptr, error = kErrorNoBufs);
 
     SuccessOrExit(error = MeshCoP::ChannelMaskTlv::AppendTo(*message, mChannelMask));

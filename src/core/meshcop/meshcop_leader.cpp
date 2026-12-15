@@ -83,10 +83,9 @@ exit:
 
 void Leader::SendPetitionResponse(const Coap::Msg &aMsg, StateTlv::State aState)
 {
-    Error                   error = kErrorNone;
-    OwnedPtr<Coap::Message> message;
+    Error                   error   = kErrorNone;
+    OwnedPtr<Coap::Message> message = Get<Tmf::Agent>().AllocateAndInitPriorityResponseFor(aMsg.mMessage);
 
-    message.Reset(Get<Tmf::Agent>().AllocateAndInitPriorityResponseFor(aMsg.mMessage));
     VerifyOrExit(message != nullptr, error = kErrorNoBufs);
 
     SuccessOrExit(error = Tlv::Append<StateTlv>(*message, aState));
@@ -160,9 +159,9 @@ exit:
 void Leader::SendDatasetChanged(const Ip6::Address &aAddress)
 {
     Error                   error = kErrorNone;
-    OwnedPtr<Coap::Message> message;
+    OwnedPtr<Coap::Message> message =
+        Get<Tmf::Agent>().AllocateAndInitPriorityConfirmablePostMessage(kUriDatasetChanged);
 
-    message.Reset(Get<Tmf::Agent>().AllocateAndInitPriorityConfirmablePostMessage(kUriDatasetChanged));
     VerifyOrExit(message != nullptr, error = kErrorNoBufs);
 
     SuccessOrExit(error = Get<Tmf::Agent>().SendMessageTo(message.PassOwnership(), aAddress));

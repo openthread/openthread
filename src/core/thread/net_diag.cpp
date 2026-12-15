@@ -535,11 +535,10 @@ template <> void Server::HandleTmf<kUriDiagnosticGetQuery>(Coap::Msg &aMsg)
 
 void Server::SendAnswer(const Ip6::Address &aDestination, const Message &aRequest)
 {
-    OwnedPtr<Coap::Message> answer;
+    OwnedPtr<Coap::Message> answer = Get<Tmf::Agent>().AllocateAndInitConfirmablePostMessage(kUriDiagnosticGetAnswer);
     AnswerTlvValue          answerTlvValue;
     uint16_t                queryId;
 
-    answer.Reset(Get<Tmf::Agent>().AllocateAndInitConfirmablePostMessage(kUriDiagnosticGetAnswer));
     VerifyOrExit(answer != nullptr);
 
     IgnoreError(answer->SetPriority(aRequest.GetPriority()));
@@ -711,19 +710,20 @@ exit:
 
 template <> void Server::HandleTmf<kUriDiagnosticGetRequest>(Coap::Msg &aMsg)
 {
-    OwnedPtr<Coap::Message> response;
-
     VerifyOrExit(aMsg.IsConfirmable());
 
     LogInfo("Received %s from %s", UriToString<kUriDiagnosticGetRequest>(),
             aMsg.mMessageInfo.GetPeerAddr().ToString().AsCString());
 
-    response.Reset(Get<Tmf::Agent>().AllocateAndInitResponseFor(aMsg.mMessage));
-    VerifyOrExit(response != nullptr);
+    {
+        OwnedPtr<Coap::Message> response = Get<Tmf::Agent>().AllocateAndInitResponseFor(aMsg.mMessage);
 
-    IgnoreError(response->SetPriority(aMsg.mMessage.GetPriority()));
-    SuccessOrExit(AppendRequestedTlvs(aMsg.mMessage, *response));
-    IgnoreError(Get<Tmf::Agent>().SendMessage(response.PassOwnership(), aMsg.mMessageInfo));
+        VerifyOrExit(response != nullptr);
+
+        IgnoreError(response->SetPriority(aMsg.mMessage.GetPriority()));
+        SuccessOrExit(AppendRequestedTlvs(aMsg.mMessage, *response));
+        IgnoreError(Get<Tmf::Agent>().SendMessage(response.PassOwnership(), aMsg.mMessageInfo));
+    }
 
 exit:
     return;
@@ -866,41 +866,33 @@ Error Client::SendCommand(Uri                   aUri,
                           Coap::ResponseHandler aHandler,
                           void                 *aContext)
 {
-    Error                   error;
-    OwnedPtr<Coap::Message> message;
+    Error error;
 
-    switch (aUri)
+    OT_ASSERT((aUri == kUriDiagnosticGetQuery) || (aUri == kUriDiagnosticGetRequest) || (aUri == kUriDiagnosticReset));
+
     {
-    case kUriDiagnosticGetQuery:
-        message.Reset(Get<Tmf::Agent>().AllocateAndInitNonConfirmablePostMessage(aUri));
-        break;
+        OwnedPtr<Coap::Message> message = (aUri == kUriDiagnosticGetQuery)
+                                              ? Get<Tmf::Agent>().AllocateAndInitNonConfirmablePostMessage(aUri)
+                                              : Get<Tmf::Agent>().AllocateAndInitConfirmablePostMessage(aUri);
 
-    case kUriDiagnosticGetRequest:
-    case kUriDiagnosticReset:
-        message.Reset(Get<Tmf::Agent>().AllocateAndInitConfirmablePostMessage(aUri));
-        break;
+        VerifyOrExit(message != nullptr, error = kErrorNoBufs);
+        IgnoreError(message->SetPriority(aPriority));
 
-    default:
-        OT_ASSERT(false);
+        if (aCount > 0)
+        {
+            SuccessOrExit(error = Tlv::Append<TypeListTlv>(*message, aTlvTypes, aCount));
+        }
+
+        if (aUri == kUriDiagnosticGetQuery)
+        {
+            SuccessOrExit(error = Tlv::Append<QueryIdTlv>(*message, ++mQueryId));
+        }
+
+        SuccessOrExit(error = Get<Tmf::Agent>().SendMessageAllowMulticastLoop(message.PassOwnership(), aDestination,
+                                                                              aHandler, aContext));
+
+        LogInfo("Sent %s to %s", UriToString(aUri), aDestination.ToString().AsCString());
     }
-
-    VerifyOrExit(message != nullptr, error = kErrorNoBufs);
-    IgnoreError(message->SetPriority(aPriority));
-
-    if (aCount > 0)
-    {
-        SuccessOrExit(error = Tlv::Append<TypeListTlv>(*message, aTlvTypes, aCount));
-    }
-
-    if (aUri == kUriDiagnosticGetQuery)
-    {
-        SuccessOrExit(error = Tlv::Append<QueryIdTlv>(*message, ++mQueryId));
-    }
-
-    SuccessOrExit(error = Get<Tmf::Agent>().SendMessageAllowMulticastLoop(message.PassOwnership(), aDestination,
-                                                                          aHandler, aContext));
-
-    LogInfo("Sent %s to %s", UriToString(aUri), aDestination.ToString().AsCString());
 
 exit:
     return error;

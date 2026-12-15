@@ -294,12 +294,11 @@ void Test_1_2_BBR_TC_2(void)
 
     {
         Ip6::Address            ma1;
-        OwnedPtr<Coap::Message> message;
+        OwnedPtr<Coap::Message> message = router1.Get<Tmf::Agent>().AllocateAndInitConfirmablePostMessage(kUriMlr);
         Ip6::Address            destAddr;
 
         SuccessOrQuit(ma1.FromString(kMa1Address));
 
-        message.Reset(router1.Get<Tmf::Agent>().AllocateAndInitConfirmablePostMessage(kUriMlr));
         VerifyOrQuit(message != nullptr);
 
         SuccessOrQuit(Ip6AddressesTlv::AppendTo(*message, &ma1, 1));

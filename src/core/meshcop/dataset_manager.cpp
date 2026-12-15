@@ -452,22 +452,25 @@ exit:
 
 Error DatasetManager::SendSetRequest(const Dataset &aDataset)
 {
-    Error                   error = kErrorNone;
-    OwnedPtr<Coap::Message> message;
+    Error error = kErrorNone;
 
     VerifyOrExit(!mMgmtPending, error = kErrorAlready);
 
-    message.Reset(Get<Tmf::Agent>().AllocateAndInitPriorityConfirmablePostMessage(IsActiveDataset() ? kUriActiveSet
-                                                                                                    : kUriPendingSet));
-    VerifyOrExit(message != nullptr, error = kErrorNoBufs);
+    {
+        OwnedPtr<Coap::Message> message = Get<Tmf::Agent>().AllocateAndInitPriorityConfirmablePostMessage(
+            IsActiveDataset() ? kUriActiveSet : kUriPendingSet);
 
-    SuccessOrExit(error = message->AppendBytes(aDataset.GetBytes(), aDataset.GetLength()));
+        VerifyOrExit(message != nullptr, error = kErrorNoBufs);
 
-    SuccessOrExit(error =
-                      Get<Tmf::Agent>().SendMessageToLeaderAloc(message.PassOwnership(), HandleMgmtSetResponse, this));
-    mMgmtPending = true;
+        SuccessOrExit(error = message->AppendBytes(aDataset.GetBytes(), aDataset.GetLength()));
 
-    LogInfo("Sent dataset set request to leader");
+        SuccessOrExit(
+            error = Get<Tmf::Agent>().SendMessageToLeaderAloc(message.PassOwnership(), HandleMgmtSetResponse, this));
+
+        mMgmtPending = true;
+
+        LogInfo("Sent dataset set request to leader");
+    }
 
 exit:
     return error;
@@ -517,11 +520,10 @@ Coap::Message *DatasetManager::ProcessGetRequest(const Coap::Message    &aReques
     // Processes a MGMT_ACTIVE_GET or MGMT_PENDING_GET request
     // and prepares the response.
 
-    OwnedPtr<Coap::Message> response;
-    Coap::Message          *result = nullptr;
-    Dataset                 dataset;
-    TlvList                 tlvList;
-    OffsetRange             offsetRange;
+    Coap::Message *result = nullptr;
+    Dataset        dataset;
+    TlvList        tlvList;
+    OffsetRange    offsetRange;
 
     if (Tlv::FindTlvValueOffsetRange(aRequest, Tlv::kGet, offsetRange) == kErrorNone)
     {
@@ -547,31 +549,34 @@ Coap::Message *DatasetManager::ProcessGetRequest(const Coap::Message    &aReques
 
     IgnoreError(Read(dataset));
 
-    response.Reset(Get<Tmf::Agent>().AllocateAndInitPriorityResponseFor(aRequest));
-    VerifyOrExit(response != nullptr);
-
-    for (const Tlv *tlv = dataset.GetTlvsStart(); tlv < dataset.GetTlvsEnd(); tlv = tlv->GetNext())
     {
-        bool shouldAppend = true;
+        OwnedPtr<Coap::Message> response = Get<Tmf::Agent>().AllocateAndInitPriorityResponseFor(aRequest);
 
-        if (!tlvList.IsEmpty())
+        VerifyOrExit(response != nullptr);
+
+        for (const Tlv *tlv = dataset.GetTlvsStart(); tlv < dataset.GetTlvsEnd(); tlv = tlv->GetNext())
         {
-            shouldAppend = tlvList.Contains(tlv->GetType());
+            bool shouldAppend = true;
+
+            if (!tlvList.IsEmpty())
+            {
+                shouldAppend = tlvList.Contains(tlv->GetType());
+            }
+
+            if ((aCheckMode == kCheckSecurityPolicyFlags) && (tlv->GetType() == Tlv::kNetworkKey) &&
+                !Get<KeyManager>().GetSecurityPolicy().mObtainNetworkKeyEnabled)
+            {
+                shouldAppend = false;
+            }
+
+            if (shouldAppend)
+            {
+                SuccessOrExit(tlv->AppendTo(*response));
+            }
         }
 
-        if ((aCheckMode == kCheckSecurityPolicyFlags) && (tlv->GetType() == Tlv::kNetworkKey) &&
-            !Get<KeyManager>().GetSecurityPolicy().mObtainNetworkKeyEnabled)
-        {
-            shouldAppend = false;
-        }
-
-        if (shouldAppend)
-        {
-            SuccessOrExit(tlv->AppendTo(*response));
-        }
+        result = response.Release();
     }
-
-    result = response.Release();
 
 exit:
     return result;
@@ -608,9 +613,8 @@ Error DatasetManager::SendGetRequest(const Dataset::Components &aDatasetComponen
                                      uint8_t                    aLength,
                                      const Ip6::Address        *aAddress) const
 {
-    Error                   error = kErrorNone;
-    OwnedPtr<Coap::Message> message;
-    TlvList                 tlvList;
+    Error   error = kErrorNone;
+    TlvList tlvList;
 
     if (aDatasetComponents.IsPresent<Dataset::kActiveTimestamp>())
     {
@@ -677,27 +681,30 @@ Error DatasetManager::SendGetRequest(const Dataset::Components &aDatasetComponen
         tlvList.Add(aTlvTypes[index]);
     }
 
-    message.Reset(Get<Tmf::Agent>().AllocateAndInitPriorityConfirmablePostMessage(IsActiveDataset() ? kUriActiveGet
-                                                                                                    : kUriPendingGet));
-    VerifyOrExit(message != nullptr, error = kErrorNoBufs);
-
-    if (!tlvList.IsEmpty())
     {
-        SuccessOrExit(error = Tlv::AppendTlv(*message, Tlv::kGet, tlvList.GetArrayBuffer(), tlvList.GetLength()));
-    }
+        OwnedPtr<Coap::Message> message = Get<Tmf::Agent>().AllocateAndInitPriorityConfirmablePostMessage(
+            IsActiveDataset() ? kUriActiveGet : kUriPendingGet);
 
-    if (aAddress != nullptr)
-    {
-        error = Get<Tmf::Agent>().SendMessageTo(message.PassOwnership(), *aAddress);
-    }
-    else
-    {
-        error = Get<Tmf::Agent>().SendMessageToLeaderAloc(message.PassOwnership());
-    }
+        VerifyOrExit(message != nullptr, error = kErrorNoBufs);
 
-    SuccessOrExit(error);
+        if (!tlvList.IsEmpty())
+        {
+            SuccessOrExit(error = Tlv::AppendTlv(*message, Tlv::kGet, tlvList.GetArrayBuffer(), tlvList.GetLength()));
+        }
 
-    LogInfo("sent dataset get request");
+        if (aAddress != nullptr)
+        {
+            error = Get<Tmf::Agent>().SendMessageTo(message.PassOwnership(), *aAddress);
+        }
+        else
+        {
+            error = Get<Tmf::Agent>().SendMessageToLeaderAloc(message.PassOwnership());
+        }
+
+        SuccessOrExit(error);
+
+        LogInfo("sent dataset get request");
+    }
 
 exit:
     return error;

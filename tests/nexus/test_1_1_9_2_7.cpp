@@ -265,12 +265,11 @@ void Test9_2_7(void)
      */
 
     {
-        Tmf::Agent             &agent = router.Get<Tmf::Agent>();
-        OwnedPtr<Coap::Message> message;
+        Tmf::Agent             &agent   = router.Get<Tmf::Agent>();
+        OwnedPtr<Coap::Message> message = agent.AllocateAndInitPriorityConfirmablePostMessage(ot::kUriActiveSet);
         MeshCoP::Dataset        dataset;
         MeshCoP::Dataset::Info  datasetInfo;
 
-        message.Reset(agent.AllocateAndInitPriorityConfirmablePostMessage(ot::kUriActiveSet));
         VerifyOrQuit(message != nullptr);
 
         SuccessOrQuit(router.Get<MeshCoP::ActiveDatasetManager>().Read(dataset));
@@ -391,14 +390,13 @@ void Test9_2_7(void)
      */
 
     {
-        Tmf::Agent             &agent = router.Get<Tmf::Agent>();
-        OwnedPtr<Coap::Message> message;
+        Tmf::Agent             &agent   = router.Get<Tmf::Agent>();
+        OwnedPtr<Coap::Message> message = agent.AllocateAndInitPriorityConfirmablePostMessage(ot::kUriPendingSet);
         MeshCoP::Dataset        dataset;
         MeshCoP::Timestamp      timestamp;
 
         timestamp.Clear();
 
-        message.Reset(agent.AllocateAndInitPriorityConfirmablePostMessage(ot::kUriPendingSet));
         VerifyOrQuit(message != nullptr);
 
         SuccessOrQuit(router.Get<MeshCoP::ActiveDatasetManager>().Read(dataset));

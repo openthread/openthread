@@ -56,7 +56,7 @@ void TestBorderAgent(void)
     Node                    &node3 = nexus.CreateNode();
     Ip6::SockAddr            sockAddr;
     Pskc                     pskc;
-    Coap::Message           *message;
+    OwnedPtr<Coap::Message>  message;
     Manager::SessionIterator iter;
     Manager::SessionInfo     sessionInfo;
 
@@ -167,7 +167,7 @@ void TestBorderAgent(void)
     message = node1.Get<Tmf::SecureAgent>().AllocateAndInitPriorityConfirmablePostMessage(kUriCommissionerPetition);
     VerifyOrQuit(message != nullptr);
     SuccessOrQuit(Tlv::Append<MeshCoP::CommissionerIdTlv>(*message, "node1"));
-    SuccessOrQuit(node1.Get<Tmf::SecureAgent>().SendMessage(*message));
+    SuccessOrQuit(node1.Get<Tmf::SecureAgent>().SendMessage(message.PassOwnership()));
 
     nexus.AdvanceTime(1 * Time::kOneSecondInMsec);
 
@@ -198,7 +198,7 @@ void TestBorderAgent(void)
     VerifyOrQuit(message != nullptr);
     SuccessOrQuit(Tlv::Append<MeshCoP::StateTlv>(*message, MeshCoP::StateTlv::kAccept));
     SuccessOrQuit(Tlv::Append<MeshCoP::CommissionerIdTlv>(*message, "node1"));
-    SuccessOrQuit(node1.Get<Tmf::SecureAgent>().SendMessage(*message));
+    SuccessOrQuit(node1.Get<Tmf::SecureAgent>().SendMessage(message.PassOwnership()));
 
     Log("  Wait for 49 seconds (TIMEOUT_LEAD_PET is 50 seconds) and check BA state");
 
@@ -227,7 +227,7 @@ void TestBorderAgent(void)
     message = node1.Get<Tmf::SecureAgent>().AllocateAndInitPriorityConfirmablePostMessage(kUriCommissionerPetition);
     VerifyOrQuit(message != nullptr);
     SuccessOrQuit(Tlv::Append<MeshCoP::CommissionerIdTlv>(*message, "node1"));
-    SuccessOrQuit(node1.Get<Tmf::SecureAgent>().SendMessage(*message));
+    SuccessOrQuit(node1.Get<Tmf::SecureAgent>().SendMessage(message.PassOwnership()));
 
     nexus.AdvanceTime(1 * Time::kOneSecondInMsec);
 
@@ -847,12 +847,12 @@ void TestHistoryTrackerBorderAgentEpskcEvent(void)
     static constexpr uint16_t kEphemeralKeySize = sizeof(kEphemeralKey) - 1;
     static constexpr uint16_t kUdpPort          = 49155;
 
-    Core           nexus;
-    Node          &node0 = nexus.CreateNode();
-    Node          &node1 = nexus.CreateNode();
-    Ip6::SockAddr  sockAddr;
-    Coap::Message *message;
-    EpskcEvent     epskcEvent;
+    Core                    nexus;
+    Node                   &node0 = nexus.CreateNode();
+    Node                   &node1 = nexus.CreateNode();
+    Ip6::SockAddr           sockAddr;
+    OwnedPtr<Coap::Message> message;
+    EpskcEvent              epskcEvent;
 
     Log("------------------------------------------------------------------------------------------------------");
     Log("TestHistoryTrackerBorderAgentEpskcEvent");
@@ -973,7 +973,7 @@ void TestHistoryTrackerBorderAgentEpskcEvent(void)
     message = node1.Get<Tmf::SecureAgent>().AllocateAndInitPriorityConfirmablePostMessage(kUriCommissionerPetition);
     VerifyOrQuit(message != nullptr);
     SuccessOrQuit(Tlv::Append<MeshCoP::CommissionerIdTlv>(*message, "node1"));
-    SuccessOrQuit(node1.Get<Tmf::SecureAgent>().SendMessage(*message));
+    SuccessOrQuit(node1.Get<Tmf::SecureAgent>().SendMessage(message.PassOwnership()));
 
     nexus.AdvanceTime(1 * Time::kOneSecondInMsec);
     epskcEvent = GetNewestEpskcEvent(node0);
@@ -1005,7 +1005,7 @@ void TestHistoryTrackerBorderAgentEpskcEvent(void)
     message = node1.Get<Tmf::SecureAgent>().AllocateAndInitPriorityConfirmablePostMessage(kUriCommissionerPetition);
     VerifyOrQuit(message != nullptr);
     SuccessOrQuit(Tlv::Append<MeshCoP::CommissionerIdTlv>(*message, "node1"));
-    SuccessOrQuit(node1.Get<Tmf::SecureAgent>().SendMessage(*message));
+    SuccessOrQuit(node1.Get<Tmf::SecureAgent>().SendMessage(message.PassOwnership()));
 
     nexus.AdvanceTime(1 * Time::kOneSecondInMsec);
     epskcEvent = GetNewestEpskcEvent(node0);
@@ -1014,7 +1014,7 @@ void TestHistoryTrackerBorderAgentEpskcEvent(void)
     message = node1.Get<Tmf::SecureAgent>().AllocateAndInitPriorityConfirmablePostMessage(kUriActiveGet);
     VerifyOrQuit(message != nullptr);
     SuccessOrQuit(Tlv::Append<MeshCoP::CommissionerIdTlv>(*message, "node1"));
-    SuccessOrQuit(node1.Get<Tmf::SecureAgent>().SendMessage(*message));
+    SuccessOrQuit(node1.Get<Tmf::SecureAgent>().SendMessage(message.PassOwnership()));
 
     nexus.AdvanceTime(1 * Time::kOneSecondInMsec);
     epskcEvent = GetNewestEpskcEvent(node0);
@@ -1046,7 +1046,7 @@ void TestHistoryTrackerBorderAgentEpskcEvent(void)
     message = node1.Get<Tmf::SecureAgent>().AllocateAndInitPriorityConfirmablePostMessage(kUriCommissionerPetition);
     VerifyOrQuit(message != nullptr);
     SuccessOrQuit(Tlv::Append<MeshCoP::CommissionerIdTlv>(*message, "node1"));
-    SuccessOrQuit(node1.Get<Tmf::SecureAgent>().SendMessage(*message));
+    SuccessOrQuit(node1.Get<Tmf::SecureAgent>().SendMessage(message.PassOwnership()));
 
     nexus.AdvanceTime(1 * Time::kOneSecondInMsec);
     epskcEvent = GetNewestEpskcEvent(node0);
@@ -1055,7 +1055,7 @@ void TestHistoryTrackerBorderAgentEpskcEvent(void)
     message = node1.Get<Tmf::SecureAgent>().AllocateAndInitPriorityConfirmablePostMessage(kUriActiveGet);
     VerifyOrQuit(message != nullptr);
     SuccessOrQuit(Tlv::Append<MeshCoP::CommissionerIdTlv>(*message, "node1"));
-    SuccessOrQuit(node1.Get<Tmf::SecureAgent>().SendMessage(*message));
+    SuccessOrQuit(node1.Get<Tmf::SecureAgent>().SendMessage(message.PassOwnership()));
 
     nexus.AdvanceTime(1 * Time::kOneSecondInMsec);
     epskcEvent = GetNewestEpskcEvent(node0);
@@ -1064,7 +1064,7 @@ void TestHistoryTrackerBorderAgentEpskcEvent(void)
     message = node1.Get<Tmf::SecureAgent>().AllocateAndInitPriorityConfirmablePostMessage(kUriPendingGet);
     VerifyOrQuit(message != nullptr);
     SuccessOrQuit(Tlv::Append<MeshCoP::CommissionerIdTlv>(*message, "node1"));
-    SuccessOrQuit(node1.Get<Tmf::SecureAgent>().SendMessage(*message));
+    SuccessOrQuit(node1.Get<Tmf::SecureAgent>().SendMessage(message.PassOwnership()));
 
     nexus.AdvanceTime(1 * Time::kOneSecondInMsec);
     epskcEvent = GetNewestEpskcEvent(node0);
@@ -1095,7 +1095,7 @@ void TestHistoryTrackerBorderAgentEpskcEvent(void)
     message = node1.Get<Tmf::SecureAgent>().AllocateAndInitPriorityConfirmablePostMessage(kUriCommissionerPetition);
     VerifyOrQuit(message != nullptr);
     SuccessOrQuit(Tlv::Append<MeshCoP::CommissionerIdTlv>(*message, "node1"));
-    SuccessOrQuit(node1.Get<Tmf::SecureAgent>().SendMessage(*message));
+    SuccessOrQuit(node1.Get<Tmf::SecureAgent>().SendMessage(message.PassOwnership()));
 
     nexus.AdvanceTime(1 * Time::kOneSecondInMsec);
     epskcEvent = GetNewestEpskcEvent(node0);
@@ -1104,7 +1104,7 @@ void TestHistoryTrackerBorderAgentEpskcEvent(void)
     message = node1.Get<Tmf::SecureAgent>().AllocateAndInitPriorityConfirmablePostMessage(kUriActiveGet);
     VerifyOrQuit(message != nullptr);
     SuccessOrQuit(Tlv::Append<MeshCoP::CommissionerIdTlv>(*message, "node1"));
-    SuccessOrQuit(node1.Get<Tmf::SecureAgent>().SendMessage(*message));
+    SuccessOrQuit(node1.Get<Tmf::SecureAgent>().SendMessage(message.PassOwnership()));
 
     nexus.AdvanceTime(1 * Time::kOneSecondInMsec);
     epskcEvent = GetNewestEpskcEvent(node0);
@@ -1113,7 +1113,7 @@ void TestHistoryTrackerBorderAgentEpskcEvent(void)
     message = node1.Get<Tmf::SecureAgent>().AllocateAndInitPriorityConfirmablePostMessage(kUriPendingGet);
     VerifyOrQuit(message != nullptr);
     SuccessOrQuit(Tlv::Append<MeshCoP::CommissionerIdTlv>(*message, "node1"));
-    SuccessOrQuit(node1.Get<Tmf::SecureAgent>().SendMessage(*message));
+    SuccessOrQuit(node1.Get<Tmf::SecureAgent>().SendMessage(message.PassOwnership()));
 
     nexus.AdvanceTime(1 * Time::kOneSecondInMsec);
     epskcEvent = GetNewestEpskcEvent(node0);
@@ -1144,7 +1144,7 @@ void TestHistoryTrackerBorderAgentEpskcEvent(void)
     message = node1.Get<Tmf::SecureAgent>().AllocateAndInitPriorityConfirmablePostMessage(kUriCommissionerPetition);
     VerifyOrQuit(message != nullptr);
     SuccessOrQuit(Tlv::Append<MeshCoP::CommissionerIdTlv>(*message, "node1"));
-    SuccessOrQuit(node1.Get<Tmf::SecureAgent>().SendMessage(*message));
+    SuccessOrQuit(node1.Get<Tmf::SecureAgent>().SendMessage(message.PassOwnership()));
     nexus.AdvanceTime(1 * Time::kOneSecondInMsec);
     epskcEvent = GetNewestEpskcEvent(node0);
     VerifyOrQuit(epskcEvent == OT_HISTORY_TRACKER_BORDER_AGENT_EPSKC_EVENT_PETITIONED);
@@ -1161,7 +1161,7 @@ void TestHistoryTrackerBorderAgentEpskcEvent(void)
         VerifyOrQuit(message != nullptr);
         SuccessOrQuit(Tlv::Append<MeshCoP::StateTlv>(*message, MeshCoP::StateTlv::kAccept));
         SuccessOrQuit(Tlv::Append<MeshCoP::CommissionerIdTlv>(*message, "node1"));
-        SuccessOrQuit(node1.Get<Tmf::SecureAgent>().SendMessage(*message));
+        SuccessOrQuit(node1.Get<Tmf::SecureAgent>().SendMessage(message.PassOwnership()));
         nexus.AdvanceTime(30 * Time::kOneSecondInMsec);
 
         epskcEvent = GetNewestEpskcEvent(node0);
@@ -1172,7 +1172,7 @@ void TestHistoryTrackerBorderAgentEpskcEvent(void)
     VerifyOrQuit(message != nullptr);
     SuccessOrQuit(Tlv::Append<MeshCoP::StateTlv>(*message, MeshCoP::StateTlv::kAccept));
     SuccessOrQuit(Tlv::Append<MeshCoP::CommissionerIdTlv>(*message, "node1"));
-    SuccessOrQuit(node1.Get<Tmf::SecureAgent>().SendMessage(*message));
+    SuccessOrQuit(node1.Get<Tmf::SecureAgent>().SendMessage(message.PassOwnership()));
     nexus.AdvanceTime(30 * Time::kOneSecondInMsec);
 
     VerifyOrQuit(node0.Get<EphemeralKeyManager>().GetState() == EphemeralKeyManager::kStateStopped);

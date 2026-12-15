@@ -289,10 +289,9 @@ Error Agent::SendMessageToLeaderAloc(OwnedPtr<Message> aMessage, ResponseHandler
 
 Error Agent::SendResponseWithStateTlv(const Msg &aRequest, uint8_t aState)
 {
-    Error             error = kErrorNone;
-    OwnedPtr<Message> message;
+    Error             error   = kErrorNone;
+    OwnedPtr<Message> message = AllocateAndInitPriorityResponseFor(aRequest.mMessage);
 
-    message.Reset(AllocateAndInitPriorityResponseFor(aRequest.mMessage));
     VerifyOrExit(message != nullptr, error = kErrorNoBufs);
 
     SuccessOrExit(error = Tlv::Append<MeshCoP::StateTlv>(*message, aState));

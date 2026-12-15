@@ -389,23 +389,23 @@ void TestBorderAdmitterEnrollerInteraction(void)
 
     static const uint8_t kEnrollerTimeoutInSec = 50;
 
-    Core                   nexus;
-    Node                  &admitter = nexus.CreateNode();
-    Node                  &enroller = nexus.CreateNode();
-    Ip6::SockAddr          sockAddr;
-    Pskc                   pskc;
-    Admitter::Iterator     iter;
-    Admitter::EnrollerInfo enrollerInfo;
-    Admitter::JoinerInfo   joinerInfo;
-    Coap::Message         *message;
-    uint8_t                mode;
-    MeshCoP::SteeringData  steeringData;
-    MeshCoP::SteeringData  leaderSteeringData;
-    ResponseContext        responseContext;
-    ReceiveContext         recvContext;
-    Manager::SessionInfo  *sessionInfo;
-    uint16_t               rloc16;
-    uint16_t               sessionId;
+    Core                    nexus;
+    Node                   &admitter = nexus.CreateNode();
+    Node                   &enroller = nexus.CreateNode();
+    Ip6::SockAddr           sockAddr;
+    Pskc                    pskc;
+    Admitter::Iterator      iter;
+    Admitter::EnrollerInfo  enrollerInfo;
+    Admitter::JoinerInfo    joinerInfo;
+    OwnedPtr<Coap::Message> message;
+    uint8_t                 mode;
+    MeshCoP::SteeringData   steeringData;
+    MeshCoP::SteeringData   leaderSteeringData;
+    ResponseContext         responseContext;
+    ReceiveContext          recvContext;
+    Manager::SessionInfo   *sessionInfo;
+    uint16_t                rloc16;
+    uint16_t                sessionId;
 
     Log("------------------------------------------------------------------------------------------------------");
     Log("TestBorderAdmitterEnrollerInteraction");
@@ -478,7 +478,8 @@ void TestBorderAdmitterEnrollerInteraction(void)
     SuccessOrQuit(MeshCoP::SteeringDataTlv::AppendTo(*message, steeringData));
 
     responseContext.Clear();
-    SuccessOrQuit(enroller.Get<Tmf::SecureAgent>().SendMessage(*message, HandleResponse, &responseContext));
+    SuccessOrQuit(
+        enroller.Get<Tmf::SecureAgent>().SendMessage(message.PassOwnership(), HandleResponse, &responseContext));
 
     nexus.AdvanceTime(Time::kOneSecondInMsec);
 
@@ -565,7 +566,8 @@ void TestBorderAdmitterEnrollerInteraction(void)
     SuccessOrQuit(Tlv::Append<MeshCoP::StateTlv>(*message, MeshCoP::StateTlv::kAccept));
 
     responseContext.Clear();
-    SuccessOrQuit(enroller.Get<Tmf::SecureAgent>().SendMessage(*message, HandleResponse, &responseContext));
+    SuccessOrQuit(
+        enroller.Get<Tmf::SecureAgent>().SendMessage(message.PassOwnership(), HandleResponse, &responseContext));
 
     nexus.AdvanceTime(Time::kOneSecondInMsec);
 
@@ -615,7 +617,8 @@ void TestBorderAdmitterEnrollerInteraction(void)
     SuccessOrQuit(Tlv::Append<MeshCoP::EnrollerModeTlv>(*message, mode));
 
     responseContext.Clear();
-    SuccessOrQuit(enroller.Get<Tmf::SecureAgent>().SendMessage(*message, HandleResponse, &responseContext));
+    SuccessOrQuit(
+        enroller.Get<Tmf::SecureAgent>().SendMessage(message.PassOwnership(), HandleResponse, &responseContext));
 
     nexus.AdvanceTime(Time::kOneSecondInMsec);
 
@@ -655,7 +658,8 @@ void TestBorderAdmitterEnrollerInteraction(void)
     SuccessOrQuit(MeshCoP::SteeringDataTlv::AppendTo(*message, steeringData));
 
     responseContext.Clear();
-    SuccessOrQuit(enroller.Get<Tmf::SecureAgent>().SendMessage(*message, HandleResponse, &responseContext));
+    SuccessOrQuit(
+        enroller.Get<Tmf::SecureAgent>().SendMessage(message.PassOwnership(), HandleResponse, &responseContext));
 
     nexus.AdvanceTime(Time::kOneSecondInMsec);
 
@@ -745,7 +749,8 @@ void TestBorderAdmitterEnrollerInteraction(void)
     SuccessOrQuit(MeshCoP::SteeringDataTlv::AppendTo(*message, steeringData));
 
     responseContext.Clear();
-    SuccessOrQuit(enroller.Get<Tmf::SecureAgent>().SendMessage(*message, HandleResponse, &responseContext));
+    SuccessOrQuit(
+        enroller.Get<Tmf::SecureAgent>().SendMessage(message.PassOwnership(), HandleResponse, &responseContext));
 
     nexus.AdvanceTime(Time::kOneSecondInMsec);
 
@@ -791,7 +796,8 @@ void TestBorderAdmitterEnrollerInteraction(void)
     SuccessOrQuit(Tlv::Append<MeshCoP::StateTlv>(*message, MeshCoP::StateTlv::kReject));
 
     responseContext.Clear();
-    SuccessOrQuit(enroller.Get<Tmf::SecureAgent>().SendMessage(*message, HandleResponse, &responseContext));
+    SuccessOrQuit(
+        enroller.Get<Tmf::SecureAgent>().SendMessage(message.PassOwnership(), HandleResponse, &responseContext));
 
     nexus.AdvanceTime(Time::kOneSecondInMsec);
 
@@ -819,7 +825,8 @@ void TestBorderAdmitterEnrollerInteraction(void)
     SuccessOrQuit(MeshCoP::SteeringDataTlv::AppendTo(*message, steeringData));
 
     responseContext.Clear();
-    SuccessOrQuit(enroller.Get<Tmf::SecureAgent>().SendMessage(*message, HandleResponse, &responseContext));
+    SuccessOrQuit(
+        enroller.Get<Tmf::SecureAgent>().SendMessage(message.PassOwnership(), HandleResponse, &responseContext));
 
     nexus.AdvanceTime(Time::kOneSecondInMsec);
 
@@ -854,7 +861,8 @@ void TestBorderAdmitterEnrollerInteraction(void)
     SuccessOrQuit(MeshCoP::SteeringDataTlv::AppendTo(*message, steeringData));
 
     responseContext.Clear();
-    SuccessOrQuit(enroller.Get<Tmf::SecureAgent>().SendMessage(*message, HandleResponse, &responseContext));
+    SuccessOrQuit(
+        enroller.Get<Tmf::SecureAgent>().SendMessage(message.PassOwnership(), HandleResponse, &responseContext));
 
     nexus.AdvanceTime(Time::kOneSecondInMsec);
 
@@ -913,7 +921,8 @@ void TestBorderAdmitterEnrollerInteraction(void)
     VerifyOrQuit(message != nullptr);
 
     responseContext.Clear();
-    SuccessOrQuit(enroller.Get<Tmf::SecureAgent>().SendMessage(*message, HandleResponse, &responseContext));
+    SuccessOrQuit(
+        enroller.Get<Tmf::SecureAgent>().SendMessage(message.PassOwnership(), HandleResponse, &responseContext));
 
     nexus.AdvanceTime(Time::kOneSecondInMsec);
 
@@ -968,7 +977,8 @@ void TestBorderAdmitterEnrollerInteraction(void)
         }
 
         responseContext.Clear();
-        SuccessOrQuit(enroller.Get<Tmf::SecureAgent>().SendMessage(*message, HandleResponse, &responseContext));
+        SuccessOrQuit(
+            enroller.Get<Tmf::SecureAgent>().SendMessage(message.PassOwnership(), HandleResponse, &responseContext));
 
         nexus.AdvanceTime(250);
 
@@ -1007,7 +1017,8 @@ void TestBorderAdmitterEnrollerInteraction(void)
         SuccessOrQuit(MeshCoP::SteeringDataTlv::AppendTo(*message, steeringData));
 
         responseContext.Clear();
-        SuccessOrQuit(enroller.Get<Tmf::SecureAgent>().SendMessage(*message, HandleResponse, &responseContext));
+        SuccessOrQuit(
+            enroller.Get<Tmf::SecureAgent>().SendMessage(message.PassOwnership(), HandleResponse, &responseContext));
 
         nexus.AdvanceTime(250);
 
@@ -1032,7 +1043,8 @@ void TestBorderAdmitterEnrollerInteraction(void)
     SuccessOrQuit(MeshCoP::SteeringDataTlv::AppendTo(*message, steeringData));
 
     responseContext.Clear();
-    SuccessOrQuit(enroller.Get<Tmf::SecureAgent>().SendMessage(*message, HandleResponse, &responseContext));
+    SuccessOrQuit(
+        enroller.Get<Tmf::SecureAgent>().SendMessage(message.PassOwnership(), HandleResponse, &responseContext));
 
     nexus.AdvanceTime(250);
 
@@ -1053,22 +1065,22 @@ void TestBorderAdmitterCommissionerConflictAndPetitionerRetry(void)
 {
     static const char kEnrollerId[] = "TestEnroller1234";
 
-    Core                   nexus;
-    Node                  &admitter   = nexus.CreateNode();
-    Node                  &enroller   = nexus.CreateNode();
-    Node                  &otherCommr = nexus.CreateNode();
-    Ip6::SockAddr          sockAddr;
-    Pskc                   pskc;
-    Admitter::Iterator     iter;
-    Admitter::EnrollerInfo enrollerInfo;
-    Coap::Message         *message;
-    uint8_t                mode;
-    MeshCoP::SteeringData  steeringData;
-    MeshCoP::SteeringData  leaderSteeringData;
-    ReceiveContext         recvContext;
-    uint16_t               rloc16;
-    uint16_t               sessionId;
-    uint16_t               numStateChanges;
+    Core                    nexus;
+    Node                   &admitter   = nexus.CreateNode();
+    Node                   &enroller   = nexus.CreateNode();
+    Node                   &otherCommr = nexus.CreateNode();
+    Ip6::SockAddr           sockAddr;
+    Pskc                    pskc;
+    Admitter::Iterator      iter;
+    Admitter::EnrollerInfo  enrollerInfo;
+    OwnedPtr<Coap::Message> message;
+    uint8_t                 mode;
+    MeshCoP::SteeringData   steeringData;
+    MeshCoP::SteeringData   leaderSteeringData;
+    ReceiveContext          recvContext;
+    uint16_t                rloc16;
+    uint16_t                sessionId;
+    uint16_t                numStateChanges;
 
     Log("------------------------------------------------------------------------------------------------------");
     Log("TestBorderAdmitterCommissionerConflictAndPetitionerRetry");
@@ -1154,7 +1166,7 @@ void TestBorderAdmitterCommissionerConflictAndPetitionerRetry(void)
     SuccessOrQuit(Tlv::Append<MeshCoP::EnrollerModeTlv>(*message, mode));
     SuccessOrQuit(MeshCoP::SteeringDataTlv::AppendTo(*message, steeringData));
 
-    SuccessOrQuit(enroller.Get<Tmf::SecureAgent>().SendMessage(*message));
+    SuccessOrQuit(enroller.Get<Tmf::SecureAgent>().SendMessage(message.PassOwnership()));
 
     nexus.AdvanceTime(Time::kOneSecondInMsec);
 
@@ -1246,7 +1258,7 @@ void TestBorderAdmitterCommissionerConflictAndPetitionerRetry(void)
 
         SuccessOrQuit(Tlv::Append<MeshCoP::StateTlv>(*message, MeshCoP::StateTlv::kAccept));
 
-        SuccessOrQuit(enroller.Get<Tmf::SecureAgent>().SendMessage(*message));
+        SuccessOrQuit(enroller.Get<Tmf::SecureAgent>().SendMessage(message.PassOwnership()));
 
         nexus.AdvanceTime(Time::kOneSecondInMsec);
 
@@ -1344,25 +1356,25 @@ void TestBorderAdmitterMultipleEnrollers(void)
 
     static const char *kEnrollerIds[kNumEnrollers] = {"earth", "water", "wind", "fire"};
 
-    Core                   nexus;
-    Node                  &admitter = nexus.CreateNode();
-    Node                  *enrollers[kNumEnrollers];
-    Ip6::SockAddr          sockAddr;
-    Pskc                   pskc;
-    Admitter::Iterator     iter;
-    Admitter::EnrollerInfo enrollerInfo;
-    Admitter::JoinerInfo   joinerInfo;
-    Coap::Message         *message;
-    uint8_t                mode;
-    MeshCoP::SteeringData  steeringData[kNumEnrollers];
-    ReceiveContext         recvContext[kNumEnrollers];
-    ResponseContext        responseContexts[kNumEnrollers];
-    BitSet<kNumEnrollers>  foundEnrollers;
-    MeshCoP::SteeringData  leaderSteeringData;
-    MeshCoP::SteeringData  combinedSteeringData;
-    uint16_t               rloc16;
-    uint16_t               sessionId;
-    Mac::ExtAddress        joinerIid;
+    Core                    nexus;
+    Node                   &admitter = nexus.CreateNode();
+    Node                   *enrollers[kNumEnrollers];
+    Ip6::SockAddr           sockAddr;
+    Pskc                    pskc;
+    Admitter::Iterator      iter;
+    Admitter::EnrollerInfo  enrollerInfo;
+    Admitter::JoinerInfo    joinerInfo;
+    OwnedPtr<Coap::Message> message;
+    uint8_t                 mode;
+    MeshCoP::SteeringData   steeringData[kNumEnrollers];
+    ReceiveContext          recvContext[kNumEnrollers];
+    ResponseContext         responseContexts[kNumEnrollers];
+    BitSet<kNumEnrollers>   foundEnrollers;
+    MeshCoP::SteeringData   leaderSteeringData;
+    MeshCoP::SteeringData   combinedSteeringData;
+    uint16_t                rloc16;
+    uint16_t                sessionId;
+    Mac::ExtAddress         joinerIid;
 
     Log("------------------------------------------------------------------------------------------------------");
     Log("TestBorderAdmitterMultipleEnrollers");
@@ -1466,8 +1478,8 @@ void TestBorderAdmitterMultipleEnrollers(void)
         SuccessOrQuit(MeshCoP::SteeringDataTlv::AppendTo(*message, steeringData[i]));
 
         responseContexts[i].Clear();
-        SuccessOrQuit(
-            enrollers[i]->Get<Tmf::SecureAgent>().SendMessage(*message, HandleResponse, &responseContexts[i]));
+        SuccessOrQuit(enrollers[i]->Get<Tmf::SecureAgent>().SendMessage(message.PassOwnership(), HandleResponse,
+                                                                        &responseContexts[i]));
     }
 
     nexus.AdvanceTime(Time::kOneSecondInMsec);
@@ -1546,7 +1558,8 @@ void TestBorderAdmitterMultipleEnrollers(void)
     SuccessOrQuit(Tlv::Append<MeshCoP::StateTlv>(*message, MeshCoP::StateTlv::kReject));
 
     responseContexts[0].Clear();
-    SuccessOrQuit(enrollers[0]->Get<Tmf::SecureAgent>().SendMessage(*message, HandleResponse, &responseContexts[0]));
+    SuccessOrQuit(enrollers[0]->Get<Tmf::SecureAgent>().SendMessage(message.PassOwnership(), HandleResponse,
+                                                                    &responseContexts[0]));
 
     nexus.AdvanceTime(Time::kOneSecondInMsec);
 
@@ -1613,8 +1626,8 @@ void TestBorderAdmitterMultipleEnrollers(void)
         SuccessOrQuit(Tlv::Append<MeshCoP::StateTlv>(*message, MeshCoP::StateTlv::kAccept));
 
         responseContexts[i].Clear();
-        SuccessOrQuit(
-            enrollers[i]->Get<Tmf::SecureAgent>().SendMessage(*message, HandleResponse, &responseContexts[i]));
+        SuccessOrQuit(enrollers[i]->Get<Tmf::SecureAgent>().SendMessage(message.PassOwnership(), HandleResponse,
+                                                                        &responseContexts[i]));
     }
 
     nexus.AdvanceTime(Time::kOneSecondInMsec);
@@ -1680,7 +1693,7 @@ void TestBorderAdmitterJoinerEnrollerInteraction(void)
     Node                    *joiners[kNumJoiners];
     Ip6::SockAddr            sockAddr;
     Pskc                     pskc;
-    Coap::Message           *message;
+    OwnedPtr<Coap::Message>  message;
     uint8_t                  modes[kNumEnrollers];
     ResponseContext          responseContexts[kNumEnrollers];
     ReceiveContext           recvContext[kNumEnrollers];
@@ -1790,8 +1803,8 @@ void TestBorderAdmitterJoinerEnrollerInteraction(void)
         SuccessOrQuit(MeshCoP::SteeringDataTlv::AppendTo(*message, steeringData));
 
         responseContexts[i].Clear();
-        SuccessOrQuit(
-            enrollers[i]->Get<Tmf::SecureAgent>().SendMessage(*message, HandleResponse, &responseContexts[i]));
+        SuccessOrQuit(enrollers[i]->Get<Tmf::SecureAgent>().SendMessage(message.PassOwnership(), HandleResponse,
+                                                                        &responseContexts[i]));
     }
 
     nexus.AdvanceTime(Time::kOneSecondInMsec);
@@ -1870,21 +1883,20 @@ void TestBorderAdmitterJoinerEnrollerInteraction(void)
     {
         Ip6::InterfaceIdentifier readIid;
         uint16_t                 joinerRouterRloc;
-
-        message = AsCoapMessagePtr(recvContext[i].mRelayRxMsgs.GetHead());
+        const Coap::Message     *rxMessage = AsCoapMessagePtr(recvContext[i].mRelayRxMsgs.GetHead());
 
         if ((modes[i] & MeshCoP::EnrollerModeTlv::kForwardJoinerRelayRx) == 0)
         {
-            VerifyOrQuit(message == nullptr);
+            VerifyOrQuit(rxMessage == nullptr);
             continue;
         }
 
-        VerifyOrQuit(message != nullptr);
+        VerifyOrQuit(rxMessage != nullptr);
 
-        VerifyOrQuit(message->ReadType() == Coap::kTypeNonConfirmable);
-        VerifyOrQuit(message->ReadCode() == Coap::kCodePost);
-        SuccessOrQuit(Tlv::Find<MeshCoP::JoinerIidTlv>(*message, readIid));
-        SuccessOrQuit(Tlv::Find<MeshCoP::JoinerRouterLocatorTlv>(*message, joinerRouterRloc));
+        VerifyOrQuit(rxMessage->ReadType() == Coap::kTypeNonConfirmable);
+        VerifyOrQuit(rxMessage->ReadCode() == Coap::kCodePost);
+        SuccessOrQuit(Tlv::Find<MeshCoP::JoinerIidTlv>(*rxMessage, readIid));
+        SuccessOrQuit(Tlv::Find<MeshCoP::JoinerRouterLocatorTlv>(*rxMessage, joinerRouterRloc));
 
         VerifyOrQuit(readIid == joinerIids[0]);
         VerifyOrQuit(joinerRouterRloc == admitter.Get<Mle::Mle>().GetRloc16());
@@ -1910,7 +1922,8 @@ void TestBorderAdmitterJoinerEnrollerInteraction(void)
     SuccessOrQuit(Tlv::Append<MeshCoP::JoinerIidTlv>(*message, joinerIids[0]));
 
     responseContexts[0].Clear();
-    SuccessOrQuit(enrollers[0]->Get<Tmf::SecureAgent>().SendMessage(*message, HandleResponse, &responseContexts[0]));
+    SuccessOrQuit(enrollers[0]->Get<Tmf::SecureAgent>().SendMessage(message.PassOwnership(), HandleResponse,
+                                                                    &responseContexts[0]));
 
     nexus.AdvanceTime(Time::kOneSecondInMsec);
 
@@ -1968,21 +1981,20 @@ void TestBorderAdmitterJoinerEnrollerInteraction(void)
     {
         Ip6::InterfaceIdentifier readIid;
         uint16_t                 joinerRouterRloc;
-
-        message = AsCoapMessagePtr(recvContext[i].mRelayRxMsgs.GetHead());
+        const Coap::Message     *rxMessage = AsCoapMessagePtr(recvContext[i].mRelayRxMsgs.GetHead());
 
         if (i != 0)
         {
-            VerifyOrQuit(message == nullptr);
+            VerifyOrQuit(rxMessage == nullptr);
             continue;
         }
 
-        VerifyOrQuit(message != nullptr);
+        VerifyOrQuit(rxMessage != nullptr);
 
-        VerifyOrQuit(message->ReadType() == Coap::kTypeNonConfirmable);
-        VerifyOrQuit(message->ReadCode() == Coap::kCodePost);
-        SuccessOrQuit(Tlv::Find<MeshCoP::JoinerIidTlv>(*message, readIid));
-        SuccessOrQuit(Tlv::Find<MeshCoP::JoinerRouterLocatorTlv>(*message, joinerRouterRloc));
+        VerifyOrQuit(rxMessage->ReadType() == Coap::kTypeNonConfirmable);
+        VerifyOrQuit(rxMessage->ReadCode() == Coap::kCodePost);
+        SuccessOrQuit(Tlv::Find<MeshCoP::JoinerIidTlv>(*rxMessage, readIid));
+        SuccessOrQuit(Tlv::Find<MeshCoP::JoinerRouterLocatorTlv>(*rxMessage, joinerRouterRloc));
 
         VerifyOrQuit(readIid == joinerIids[0]);
         VerifyOrQuit(joinerRouterRloc == admitter.Get<Mle::Mle>().GetRloc16());
@@ -2016,21 +2028,20 @@ void TestBorderAdmitterJoinerEnrollerInteraction(void)
     {
         Ip6::InterfaceIdentifier readIid;
         uint16_t                 joinerRouterRloc;
-
-        message = AsCoapMessagePtr(recvContext[i].mRelayRxMsgs.GetHead());
+        const Coap::Message     *rxMessage = AsCoapMessagePtr(recvContext[i].mRelayRxMsgs.GetHead());
 
         if ((modes[i] & MeshCoP::EnrollerModeTlv::kForwardJoinerRelayRx) == 0)
         {
-            VerifyOrQuit(message == nullptr);
+            VerifyOrQuit(rxMessage == nullptr);
             continue;
         }
 
-        VerifyOrQuit(message != nullptr);
+        VerifyOrQuit(rxMessage != nullptr);
 
-        VerifyOrQuit(message->ReadType() == Coap::kTypeNonConfirmable);
-        VerifyOrQuit(message->ReadCode() == Coap::kCodePost);
-        SuccessOrQuit(Tlv::Find<MeshCoP::JoinerIidTlv>(*message, readIid));
-        SuccessOrQuit(Tlv::Find<MeshCoP::JoinerRouterLocatorTlv>(*message, joinerRouterRloc));
+        VerifyOrQuit(rxMessage->ReadType() == Coap::kTypeNonConfirmable);
+        VerifyOrQuit(rxMessage->ReadCode() == Coap::kCodePost);
+        SuccessOrQuit(Tlv::Find<MeshCoP::JoinerIidTlv>(*rxMessage, readIid));
+        SuccessOrQuit(Tlv::Find<MeshCoP::JoinerRouterLocatorTlv>(*rxMessage, joinerRouterRloc));
 
         VerifyOrQuit(readIid == joinerIids[1]);
         VerifyOrQuit(joinerRouterRloc == admitter.Get<Mle::Mle>().GetRloc16());
@@ -2051,7 +2062,8 @@ void TestBorderAdmitterJoinerEnrollerInteraction(void)
     SuccessOrQuit(Tlv::Append<MeshCoP::EnrollerModeTlv>(*message, modes[0]));
 
     responseContexts[0].Clear();
-    SuccessOrQuit(enrollers[0]->Get<Tmf::SecureAgent>().SendMessage(*message, HandleResponse, &responseContexts[0]));
+    SuccessOrQuit(enrollers[0]->Get<Tmf::SecureAgent>().SendMessage(message.PassOwnership(), HandleResponse,
+                                                                    &responseContexts[0]));
 
     nexus.AdvanceTime(Time::kOneSecondInMsec);
 
@@ -2114,21 +2126,20 @@ void TestBorderAdmitterJoinerEnrollerInteraction(void)
     {
         Ip6::InterfaceIdentifier readIid;
         uint16_t                 joinerRouterRloc;
-
-        message = AsCoapMessagePtr(recvContext[i].mRelayRxMsgs.GetHead());
+        const Coap::Message     *rxMessage = AsCoapMessagePtr(recvContext[i].mRelayRxMsgs.GetHead());
 
         if (i != 0)
         {
-            VerifyOrQuit(message == nullptr);
+            VerifyOrQuit(rxMessage == nullptr);
             continue;
         }
 
-        VerifyOrQuit(message != nullptr);
+        VerifyOrQuit(rxMessage != nullptr);
 
-        VerifyOrQuit(message->ReadType() == Coap::kTypeNonConfirmable);
-        VerifyOrQuit(message->ReadCode() == Coap::kCodePost);
-        SuccessOrQuit(Tlv::Find<MeshCoP::JoinerIidTlv>(*message, readIid));
-        SuccessOrQuit(Tlv::Find<MeshCoP::JoinerRouterLocatorTlv>(*message, joinerRouterRloc));
+        VerifyOrQuit(rxMessage->ReadType() == Coap::kTypeNonConfirmable);
+        VerifyOrQuit(rxMessage->ReadCode() == Coap::kCodePost);
+        SuccessOrQuit(Tlv::Find<MeshCoP::JoinerIidTlv>(*rxMessage, readIid));
+        SuccessOrQuit(Tlv::Find<MeshCoP::JoinerRouterLocatorTlv>(*rxMessage, joinerRouterRloc));
 
         VerifyOrQuit(readIid == joinerIids[0]);
         VerifyOrQuit(joinerRouterRloc == admitter.Get<Mle::Mle>().GetRloc16());
@@ -2162,21 +2173,20 @@ void TestBorderAdmitterJoinerEnrollerInteraction(void)
     {
         Ip6::InterfaceIdentifier readIid;
         uint16_t                 joinerRouterRloc;
-
-        message = AsCoapMessagePtr(recvContext[i].mRelayRxMsgs.GetHead());
+        const Coap::Message     *rxMessage = AsCoapMessagePtr(recvContext[i].mRelayRxMsgs.GetHead());
 
         if ((modes[i] & MeshCoP::EnrollerModeTlv::kForwardJoinerRelayRx) == 0)
         {
-            VerifyOrQuit(message == nullptr);
+            VerifyOrQuit(rxMessage == nullptr);
             continue;
         }
 
-        VerifyOrQuit(message != nullptr);
+        VerifyOrQuit(rxMessage != nullptr);
 
-        VerifyOrQuit(message->ReadType() == Coap::kTypeNonConfirmable);
-        VerifyOrQuit(message->ReadCode() == Coap::kCodePost);
-        SuccessOrQuit(Tlv::Find<MeshCoP::JoinerIidTlv>(*message, readIid));
-        SuccessOrQuit(Tlv::Find<MeshCoP::JoinerRouterLocatorTlv>(*message, joinerRouterRloc));
+        VerifyOrQuit(rxMessage->ReadType() == Coap::kTypeNonConfirmable);
+        VerifyOrQuit(rxMessage->ReadCode() == Coap::kCodePost);
+        SuccessOrQuit(Tlv::Find<MeshCoP::JoinerIidTlv>(*rxMessage, readIid));
+        SuccessOrQuit(Tlv::Find<MeshCoP::JoinerRouterLocatorTlv>(*rxMessage, joinerRouterRloc));
 
         VerifyOrQuit(readIid == joinerIids[1]);
         VerifyOrQuit(joinerRouterRloc == admitter.Get<Mle::Mle>().GetRloc16());
@@ -2202,7 +2212,8 @@ void TestBorderAdmitterJoinerEnrollerInteraction(void)
     SuccessOrQuit(Tlv::Append<MeshCoP::EnrollerModeTlv>(*message, modes[0]));
 
     responseContexts[0].Clear();
-    SuccessOrQuit(enrollers[0]->Get<Tmf::SecureAgent>().SendMessage(*message, HandleResponse, &responseContexts[0]));
+    SuccessOrQuit(enrollers[0]->Get<Tmf::SecureAgent>().SendMessage(message.PassOwnership(), HandleResponse,
+                                                                    &responseContexts[0]));
 
     nexus.AdvanceTime(Time::kOneSecondInMsec);
 
@@ -2263,8 +2274,8 @@ void TestBorderAdmitterJoinerEnrollerInteraction(void)
         SuccessOrQuit(Tlv::Append<MeshCoP::StateTlv>(*message, MeshCoP::StateTlv::kAccept));
 
         responseContexts[i].Clear();
-        SuccessOrQuit(
-            enrollers[i]->Get<Tmf::SecureAgent>().SendMessage(*message, HandleResponse, &responseContexts[i]));
+        SuccessOrQuit(enrollers[i]->Get<Tmf::SecureAgent>().SendMessage(message.PassOwnership(), HandleResponse,
+                                                                        &responseContexts[i]));
     }
 
     nexus.AdvanceTime(Time::kOneSecondInMsec);
@@ -2286,7 +2297,8 @@ void TestBorderAdmitterJoinerEnrollerInteraction(void)
     SuccessOrQuit(Tlv::Append<MeshCoP::JoinerIidTlv>(*message, joinerIids[1]));
 
     responseContexts[0].Clear();
-    SuccessOrQuit(enrollers[0]->Get<Tmf::SecureAgent>().SendMessage(*message, HandleResponse, &responseContexts[0]));
+    SuccessOrQuit(enrollers[0]->Get<Tmf::SecureAgent>().SendMessage(message.PassOwnership(), HandleResponse,
+                                                                    &responseContexts[0]));
 
     nexus.AdvanceTime(Time::kOneSecondInMsec);
 
@@ -2367,21 +2379,20 @@ void TestBorderAdmitterJoinerEnrollerInteraction(void)
     {
         Ip6::InterfaceIdentifier readIid;
         uint16_t                 joinerRouterRloc;
-
-        message = AsCoapMessagePtr(recvContext[i].mRelayRxMsgs.GetHead());
+        const Coap::Message     *rxMessage = AsCoapMessagePtr(recvContext[i].mRelayRxMsgs.GetHead());
 
         if (i != 0)
         {
-            VerifyOrQuit(message == nullptr);
+            VerifyOrQuit(rxMessage == nullptr);
             continue;
         }
 
-        VerifyOrQuit(message != nullptr);
+        VerifyOrQuit(rxMessage != nullptr);
 
-        VerifyOrQuit(message->ReadType() == Coap::kTypeNonConfirmable);
-        VerifyOrQuit(message->ReadCode() == Coap::kCodePost);
-        SuccessOrQuit(Tlv::Find<MeshCoP::JoinerIidTlv>(*message, readIid));
-        SuccessOrQuit(Tlv::Find<MeshCoP::JoinerRouterLocatorTlv>(*message, joinerRouterRloc));
+        VerifyOrQuit(rxMessage->ReadType() == Coap::kTypeNonConfirmable);
+        VerifyOrQuit(rxMessage->ReadCode() == Coap::kCodePost);
+        SuccessOrQuit(Tlv::Find<MeshCoP::JoinerIidTlv>(*rxMessage, readIid));
+        SuccessOrQuit(Tlv::Find<MeshCoP::JoinerRouterLocatorTlv>(*rxMessage, joinerRouterRloc));
 
         VerifyOrQuit(readIid == joinerIids[1]);
         VerifyOrQuit(joinerRouterRloc == admitter.Get<Mle::Mle>().GetRloc16());
@@ -2399,7 +2410,8 @@ void TestBorderAdmitterJoinerEnrollerInteraction(void)
     SuccessOrQuit(Tlv::Append<MeshCoP::JoinerIidTlv>(*message, joinerIids[1]));
 
     responseContexts[1].Clear();
-    SuccessOrQuit(enrollers[1]->Get<Tmf::SecureAgent>().SendMessage(*message, HandleResponse, &responseContexts[1]));
+    SuccessOrQuit(enrollers[1]->Get<Tmf::SecureAgent>().SendMessage(message.PassOwnership(), HandleResponse,
+                                                                    &responseContexts[1]));
 
     nexus.AdvanceTime(Time::kOneSecondInMsec);
 
@@ -2482,21 +2494,20 @@ void TestBorderAdmitterJoinerEnrollerInteraction(void)
     {
         Ip6::InterfaceIdentifier readIid;
         uint16_t                 joinerRouterRloc;
-
-        message = AsCoapMessagePtr(recvContext[i].mRelayRxMsgs.GetHead());
+        const Coap::Message     *rxMessage = AsCoapMessagePtr(recvContext[i].mRelayRxMsgs.GetHead());
 
         if (i != 0)
         {
-            VerifyOrQuit(message == nullptr);
+            VerifyOrQuit(rxMessage == nullptr);
             continue;
         }
 
-        VerifyOrQuit(message != nullptr);
+        VerifyOrQuit(rxMessage != nullptr);
 
-        VerifyOrQuit(message->ReadType() == Coap::kTypeNonConfirmable);
-        VerifyOrQuit(message->ReadCode() == Coap::kCodePost);
-        SuccessOrQuit(Tlv::Find<MeshCoP::JoinerIidTlv>(*message, readIid));
-        SuccessOrQuit(Tlv::Find<MeshCoP::JoinerRouterLocatorTlv>(*message, joinerRouterRloc));
+        VerifyOrQuit(rxMessage->ReadType() == Coap::kTypeNonConfirmable);
+        VerifyOrQuit(rxMessage->ReadCode() == Coap::kCodePost);
+        SuccessOrQuit(Tlv::Find<MeshCoP::JoinerIidTlv>(*rxMessage, readIid));
+        SuccessOrQuit(Tlv::Find<MeshCoP::JoinerRouterLocatorTlv>(*rxMessage, joinerRouterRloc));
 
         VerifyOrQuit(readIid == joinerIids[1]);
         VerifyOrQuit(joinerRouterRloc == admitter.Get<Mle::Mle>().GetRloc16());
@@ -2514,7 +2525,8 @@ void TestBorderAdmitterJoinerEnrollerInteraction(void)
     SuccessOrQuit(Tlv::Append<MeshCoP::JoinerIidTlv>(*message, joinerIids[1]));
 
     responseContexts[0].Clear();
-    SuccessOrQuit(enrollers[0]->Get<Tmf::SecureAgent>().SendMessage(*message, HandleResponse, &responseContexts[0]));
+    SuccessOrQuit(enrollers[0]->Get<Tmf::SecureAgent>().SendMessage(message.PassOwnership(), HandleResponse,
+                                                                    &responseContexts[0]));
 
     nexus.AdvanceTime(Time::kOneSecondInMsec);
 
@@ -2581,7 +2593,8 @@ void TestBorderAdmitterJoinerEnrollerInteraction(void)
     SuccessOrQuit(Tlv::Append<MeshCoP::JoinerIidTlv>(*message, joinerIids[0]));
 
     responseContexts[0].Clear();
-    SuccessOrQuit(enrollers[0]->Get<Tmf::SecureAgent>().SendMessage(*message, HandleResponse, &responseContexts[0]));
+    SuccessOrQuit(enrollers[0]->Get<Tmf::SecureAgent>().SendMessage(message.PassOwnership(), HandleResponse,
+                                                                    &responseContexts[0]));
 
     nexus.AdvanceTime(Time::kOneSecondInMsec);
 
@@ -2630,7 +2643,8 @@ void TestBorderAdmitterJoinerEnrollerInteraction(void)
     SuccessOrQuit(Tlv::Append<MeshCoP::JoinerIidTlv>(*message, joinerIids[0]));
 
     responseContexts[0].Clear();
-    SuccessOrQuit(enrollers[0]->Get<Tmf::SecureAgent>().SendMessage(*message, HandleResponse, &responseContexts[0]));
+    SuccessOrQuit(enrollers[0]->Get<Tmf::SecureAgent>().SendMessage(message.PassOwnership(), HandleResponse,
+                                                                    &responseContexts[0]));
 
     Log("Validate that `EnrollerJoinerRelease` is accepted, even though the given IID is already removed");
 
@@ -2650,7 +2664,8 @@ void TestBorderAdmitterJoinerEnrollerInteraction(void)
     SuccessOrQuit(Tlv::Append<MeshCoP::JoinerIidTlv>(*message, joinerIids[1]));
 
     responseContexts[0].Clear();
-    SuccessOrQuit(enrollers[0]->Get<Tmf::SecureAgent>().SendMessage(*message, HandleResponse, &responseContexts[0]));
+    SuccessOrQuit(enrollers[0]->Get<Tmf::SecureAgent>().SendMessage(message.PassOwnership(), HandleResponse,
+                                                                    &responseContexts[0]));
 
     nexus.AdvanceTime(Time::kOneSecondInMsec);
 
@@ -2670,8 +2685,8 @@ void TestBorderAdmitterJoinerEnrollerInteraction(void)
         SuccessOrQuit(Tlv::Append<MeshCoP::JoinerIidTlv>(*message, joinerIids[j]));
 
         responseContexts[2].Clear();
-        SuccessOrQuit(
-            enrollers[2]->Get<Tmf::SecureAgent>().SendMessage(*message, HandleResponse, &responseContexts[2]));
+        SuccessOrQuit(enrollers[2]->Get<Tmf::SecureAgent>().SendMessage(message.PassOwnership(), HandleResponse,
+                                                                        &responseContexts[2]));
 
         nexus.AdvanceTime(Time::kOneSecondInMsec);
 
@@ -2740,7 +2755,8 @@ void TestBorderAdmitterJoinerEnrollerInteraction(void)
     SuccessOrQuit(Tlv::Append<MeshCoP::JoinerIidTlv>(*message, wildcardJoinerIid));
 
     responseContexts[2].Clear();
-    SuccessOrQuit(enrollers[2]->Get<Tmf::SecureAgent>().SendMessage(*message, HandleResponse, &responseContexts[2]));
+    SuccessOrQuit(enrollers[2]->Get<Tmf::SecureAgent>().SendMessage(message.PassOwnership(), HandleResponse,
+                                                                    &responseContexts[2]));
 
     nexus.AdvanceTime(Time::kOneSecondInMsec);
 
@@ -2779,7 +2795,8 @@ void TestBorderAdmitterJoinerEnrollerInteraction(void)
     SuccessOrQuit(Tlv::Append<MeshCoP::JoinerIidTlv>(*message, wildcardJoinerIid));
 
     responseContexts[2].Clear();
-    SuccessOrQuit(enrollers[2]->Get<Tmf::SecureAgent>().SendMessage(*message, HandleResponse, &responseContexts[2]));
+    SuccessOrQuit(enrollers[2]->Get<Tmf::SecureAgent>().SendMessage(message.PassOwnership(), HandleResponse,
+                                                                    &responseContexts[2]));
 
     Log("Validate that the invalid `EnrollerJoinerAccept` is correctly rejected");
 
@@ -2801,8 +2818,8 @@ void TestBorderAdmitterJoinerEnrollerInteraction(void)
         SuccessOrQuit(Tlv::Append<MeshCoP::JoinerIidTlv>(*message, joinerIids[j]));
 
         responseContexts[2].Clear();
-        SuccessOrQuit(
-            enrollers[2]->Get<Tmf::SecureAgent>().SendMessage(*message, HandleResponse, &responseContexts[2]));
+        SuccessOrQuit(enrollers[2]->Get<Tmf::SecureAgent>().SendMessage(message.PassOwnership(), HandleResponse,
+                                                                        &responseContexts[2]));
 
         nexus.AdvanceTime(Time::kOneSecondInMsec);
 
@@ -2878,8 +2895,8 @@ void TestBorderAdmitterJoinerEnrollerInteraction(void)
             SuccessOrQuit(Tlv::Append<MeshCoP::StateTlv>(*message, MeshCoP::StateTlv::kAccept));
 
             responseContexts[i].Clear();
-            SuccessOrQuit(
-                enrollers[i]->Get<Tmf::SecureAgent>().SendMessage(*message, HandleResponse, &responseContexts[i]));
+            SuccessOrQuit(enrollers[i]->Get<Tmf::SecureAgent>().SendMessage(message.PassOwnership(), HandleResponse,
+                                                                            &responseContexts[i]));
         }
 
         nexus.AdvanceTime(Time::kOneSecondInMsec);
@@ -2971,21 +2988,20 @@ void TestBorderAdmitterJoinerEnrollerInteraction(void)
     {
         Ip6::InterfaceIdentifier readIid;
         uint16_t                 joinerRouterRloc;
-
-        message = AsCoapMessagePtr(recvContext[i].mRelayRxMsgs.GetHead());
+        const Coap::Message     *rxMessage = AsCoapMessagePtr(recvContext[i].mRelayRxMsgs.GetHead());
 
         if (i != 2)
         {
-            VerifyOrQuit(message == nullptr);
+            VerifyOrQuit(rxMessage == nullptr);
             continue;
         }
 
-        VerifyOrQuit(message != nullptr);
+        VerifyOrQuit(rxMessage != nullptr);
 
-        VerifyOrQuit(message->ReadType() == Coap::kTypeNonConfirmable);
-        VerifyOrQuit(message->ReadCode() == Coap::kCodePost);
-        SuccessOrQuit(Tlv::Find<MeshCoP::JoinerIidTlv>(*message, readIid));
-        SuccessOrQuit(Tlv::Find<MeshCoP::JoinerRouterLocatorTlv>(*message, joinerRouterRloc));
+        VerifyOrQuit(rxMessage->ReadType() == Coap::kTypeNonConfirmable);
+        VerifyOrQuit(rxMessage->ReadCode() == Coap::kCodePost);
+        SuccessOrQuit(Tlv::Find<MeshCoP::JoinerIidTlv>(*rxMessage, readIid));
+        SuccessOrQuit(Tlv::Find<MeshCoP::JoinerRouterLocatorTlv>(*rxMessage, joinerRouterRloc));
 
         VerifyOrQuit(readIid == joinerIids[1]);
         VerifyOrQuit(joinerRouterRloc == admitter.Get<Mle::Mle>().GetRloc16());
@@ -3069,8 +3085,8 @@ void TestBorderAdmitterJoinerEnrollerInteraction(void)
             SuccessOrQuit(Tlv::Append<MeshCoP::StateTlv>(*message, MeshCoP::StateTlv::kAccept));
 
             responseContexts[i].Clear();
-            SuccessOrQuit(
-                enrollers[i]->Get<Tmf::SecureAgent>().SendMessage(*message, HandleResponse, &responseContexts[i]));
+            SuccessOrQuit(enrollers[i]->Get<Tmf::SecureAgent>().SendMessage(message.PassOwnership(), HandleResponse,
+                                                                            &responseContexts[i]));
         }
 
         nexus.AdvanceTime(Time::kOneSecondInMsec);
@@ -3131,8 +3147,8 @@ void TestBorderAdmitterJoinerEnrollerInteraction(void)
             SuccessOrQuit(Tlv::Append<MeshCoP::StateTlv>(*message, MeshCoP::StateTlv::kAccept));
 
             responseContexts[i].Clear();
-            SuccessOrQuit(
-                enrollers[i]->Get<Tmf::SecureAgent>().SendMessage(*message, HandleResponse, &responseContexts[i]));
+            SuccessOrQuit(enrollers[i]->Get<Tmf::SecureAgent>().SendMessage(message.PassOwnership(), HandleResponse,
+                                                                            &responseContexts[i]));
         }
 
         nexus.AdvanceTime(Time::kOneSecondInMsec);
@@ -3182,8 +3198,8 @@ void TestBorderAdmitterForwardingUdpProxy(void)
     Node                              *enrollers[kNumEnrollers];
     Ip6::SockAddr                      sockAddr;
     Pskc                               pskc;
-    Coap::Message                     *message;
-    Coap::Message                     *diagMessage;
+    OwnedPtr<Coap::Message>            message;
+    OwnedPtr<Coap::Message>            diagMessage;
     uint8_t                            modes[kNumEnrollers];
     ResponseContext                    responseContexts[kNumEnrollers];
     ReceiveContext                     recvContext[kNumEnrollers];
@@ -3286,8 +3302,8 @@ void TestBorderAdmitterForwardingUdpProxy(void)
         SuccessOrQuit(MeshCoP::SteeringDataTlv::AppendTo(*message, steeringData));
 
         responseContexts[i].Clear();
-        SuccessOrQuit(
-            enrollers[i]->Get<Tmf::SecureAgent>().SendMessage(*message, HandleResponse, &responseContexts[i]));
+        SuccessOrQuit(enrollers[i]->Get<Tmf::SecureAgent>().SendMessage(message.PassOwnership(), HandleResponse,
+                                                                        &responseContexts[i]));
     }
 
     nexus.AdvanceTime(Time::kOneSecondInMsec);
@@ -3363,11 +3379,11 @@ void TestBorderAdmitterForwardingUdpProxy(void)
                                        sizeof(udpEncapHeader) + diagMessage->GetLength()));
     SuccessOrQuit(message->Append(udpEncapHeader));
     SuccessOrQuit(message->AppendBytesFromMessage(*diagMessage, 0, diagMessage->GetLength()));
-    diagMessage->Free();
+    diagMessage.Free();
 
     SuccessOrQuit(Tlv::Append<MeshCoP::Ip6AddressTlv>(*message, admitter.Get<Mle::Mle>().GetMeshLocalRloc()));
 
-    SuccessOrQuit(enrollers[0]->Get<Tmf::SecureAgent>().SendMessage(*message));
+    SuccessOrQuit(enrollers[0]->Get<Tmf::SecureAgent>().SendMessage(message.PassOwnership()));
 
     nexus.AdvanceTime(Time::kOneSecondInMsec);
 
@@ -3377,26 +3393,25 @@ void TestBorderAdmitterForwardingUdpProxy(void)
 
     for (uint8_t i = 0; i < kNumEnrollers; i++)
     {
-        Ip6::Address senderAddr;
-        OffsetRange  offsetRange;
-
-        message = AsCoapMessagePtr(recvContext[i].mProxyRxMsgs.GetHead());
+        Ip6::Address         senderAddr;
+        OffsetRange          offsetRange;
+        const Coap::Message *rxMessage = AsCoapMessagePtr(recvContext[i].mProxyRxMsgs.GetHead());
 
         if ((modes[i] & MeshCoP::EnrollerModeTlv::kForwardUdpProxyRx) == 0)
         {
-            VerifyOrQuit(message == nullptr);
+            VerifyOrQuit(rxMessage == nullptr);
             Log("   Enroller %s does not set `kForwardUdpProxyRx` mode - so did not get `ProxyRx`", kEnrollerIds[i]);
             continue;
         }
 
-        VerifyOrQuit(message != nullptr);
+        VerifyOrQuit(rxMessage != nullptr);
 
-        VerifyOrQuit(message->ReadType() == Coap::kTypeNonConfirmable);
-        VerifyOrQuit(message->ReadCode() == Coap::kCodePost);
+        VerifyOrQuit(rxMessage->ReadType() == Coap::kTypeNonConfirmable);
+        VerifyOrQuit(rxMessage->ReadCode() == Coap::kCodePost);
 
-        SuccessOrQuit(Tlv::FindTlvValueOffsetRange(*message, MeshCoP::Tlv::kUdpEncapsulation, offsetRange));
+        SuccessOrQuit(Tlv::FindTlvValueOffsetRange(*rxMessage, MeshCoP::Tlv::kUdpEncapsulation, offsetRange));
 
-        SuccessOrQuit(Tlv::Find<MeshCoP::Ip6AddressTlv>(*message, senderAddr));
+        SuccessOrQuit(Tlv::Find<MeshCoP::Ip6AddressTlv>(*rxMessage, senderAddr));
         VerifyOrQuit(senderAddr == admitter.Get<Mle::Mle>().GetMeshLocalRloc());
 
         Log("   Enroller %s received `ProxyRx` from %s", kEnrollerIds[i], senderAddr.ToString().AsCString());

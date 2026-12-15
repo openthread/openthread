@@ -186,15 +186,15 @@ static void HandleServerRequest(void *aContext, otMessage *aMessage, const otMes
 {
     OT_UNUSED_VARIABLE(aMessageInfo);
 
-    ConnectedTestContext   *context = static_cast<ConnectedTestContext *>(aContext);
-    const Coap::Message    &request = AsCoapMessage(aMessage);
-    OwnedPtr<Coap::Message> response;
+    ConnectedTestContext *context = static_cast<ConnectedTestContext *>(aContext);
+    const Coap::Message  &request = AsCoapMessage(aMessage);
 
     context->mRequestCount++;
 
     if (request.ReadType() == Coap::kTypeConfirmable)
     {
-        response.Reset(context->mServer->AllocateAndInitResponseFor(request));
+        OwnedPtr<Coap::Message> response = context->mServer->AllocateAndInitResponseFor(request);
+
         VerifyOrQuit(response != nullptr);
         response->RegisterTxCallback(HandleMessageFreed, &context->mBase);
         SuccessOrQuit(context->mServer->SendMessage(response.PassOwnership()));

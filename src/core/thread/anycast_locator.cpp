@@ -47,24 +47,26 @@ AnycastLocator::AnycastLocator(Instance &aInstance)
 
 Error AnycastLocator::Locate(const Ip6::Address &aAnycastAddress, LocatorCallback aCallback, void *aContext)
 {
-    Error                   error = kErrorNone;
-    OwnedPtr<Coap::Message> message;
+    Error error = kErrorNone;
 
     VerifyOrExit((aCallback != nullptr) && Get<Mle::Mle>().IsAnycastLocator(aAnycastAddress),
                  error = kErrorInvalidArgs);
 
-    message.Reset(Get<Tmf::Agent>().AllocateAndInitConfirmablePostMessage(kUriAnycastLocate));
-    VerifyOrExit(message != nullptr, error = kErrorNoBufs);
-
-    if (mCallback.IsSet())
     {
-        IgnoreError(Get<Tmf::Agent>().AbortTransaction(HandleResponse, this));
+        OwnedPtr<Coap::Message> message = Get<Tmf::Agent>().AllocateAndInitConfirmablePostMessage(kUriAnycastLocate);
+
+        VerifyOrExit(message != nullptr, error = kErrorNoBufs);
+
+        if (mCallback.IsSet())
+        {
+            IgnoreError(Get<Tmf::Agent>().AbortTransaction(HandleResponse, this));
+        }
+
+        SuccessOrExit(
+            error = Get<Tmf::Agent>().SendMessageTo(message.PassOwnership(), aAnycastAddress, HandleResponse, this));
+
+        mCallback.Set(aCallback, aContext);
     }
-
-    SuccessOrExit(error =
-                      Get<Tmf::Agent>().SendMessageTo(message.PassOwnership(), aAnycastAddress, HandleResponse, this));
-
-    mCallback.Set(aCallback, aContext);
 
 exit:
     return error;
@@ -97,17 +99,18 @@ exit:
 
 template <> void AnycastLocator::HandleTmf<kUriAnycastLocate>(Coap::Msg &aMsg)
 {
-    OwnedPtr<Coap::Message> message;
-
     VerifyOrExit(aMsg.IsConfirmable());
 
-    message.Reset(Get<Tmf::Agent>().AllocateAndInitResponseFor(aMsg.mMessage));
-    VerifyOrExit(message != nullptr);
+    {
+        OwnedPtr<Coap::Message> message = Get<Tmf::Agent>().AllocateAndInitResponseFor(aMsg.mMessage);
 
-    SuccessOrExit(Tlv::Append<ThreadMeshLocalEidTlv>(*message, Get<Mle::Mle>().GetMeshLocalEid().GetIid()));
-    SuccessOrExit(Tlv::Append<ThreadRloc16Tlv>(*message, Get<Mle::Mle>().GetRloc16()));
+        VerifyOrExit(message != nullptr);
 
-    IgnoreError(Get<Tmf::Agent>().SendMessage(message.PassOwnership(), aMsg.mMessageInfo));
+        SuccessOrExit(Tlv::Append<ThreadMeshLocalEidTlv>(*message, Get<Mle::Mle>().GetMeshLocalEid().GetIid()));
+        SuccessOrExit(Tlv::Append<ThreadRloc16Tlv>(*message, Get<Mle::Mle>().GetRloc16()));
+
+        IgnoreError(Get<Tmf::Agent>().SendMessage(message.PassOwnership(), aMsg.mMessageInfo));
+    }
 
 exit:
     return;

@@ -92,7 +92,7 @@ Error AnswerBuilder::Allocate(void)
     }
 #endif
 
-    mAnswer = Get<Tmf::Agent>().AllocateAndInitConfirmablePostMessage(uri);
+    mAnswer = Get<Tmf::Agent>().AllocateAndInitConfirmablePostMessage(uri).Release();
     VerifyOrExit(mAnswer != nullptr, error = kErrorNoBufs);
 
     IgnoreError(mAnswer->SetPriority(mPriority));

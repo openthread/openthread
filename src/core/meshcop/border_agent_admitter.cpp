@@ -562,10 +562,7 @@ exit:
 
 void Admitter::CommissionerPetitioner::SendPetitionIfNoOtherCommissioner(void)
 {
-    Error                         error = kErrorNone;
-    OwnedPtr<Coap::Message>       message;
-    CommissionerIdTlv::StringType commissionerId;
-    StringWriter                  writer(commissionerId, sizeof(commissionerId));
+    Error error = kErrorNone;
 
     OT_ASSERT(mState == kToPetition || mState == kRejected);
 
@@ -575,19 +572,25 @@ void Admitter::CommissionerPetitioner::SendPetitionIfNoOtherCommissioner(void)
         ExitNow();
     }
 
-    message.Reset(Get<Tmf::Agent>().AllocateAndInitPriorityConfirmablePostMessage(kUriLeaderPetition));
-    VerifyOrExit(message != nullptr, error = kErrorNoBufs);
+    {
+        OwnedPtr<Coap::Message> message =
+            Get<Tmf::Agent>().AllocateAndInitPriorityConfirmablePostMessage(kUriLeaderPetition);
+        CommissionerIdTlv::StringType commissionerId;
+        StringWriter                  writer(commissionerId, sizeof(commissionerId));
 
-    writer.Append("otAdmitter");
-    writer.AppendHexBytes(Get<Mac::Mac>().GetExtAddress().m8, sizeof(Mac::ExtAddress));
-    SuccessOrExit(error = Tlv::Append<CommissionerIdTlv>(*message, commissionerId));
+        VerifyOrExit(message != nullptr, error = kErrorNoBufs);
 
-    IgnoreError(Get<Tmf::Agent>().AbortTransaction(HandlePetitionResponse, this));
+        writer.Append("otAdmitter");
+        writer.AppendHexBytes(Get<Mac::Mac>().GetExtAddress().m8, sizeof(Mac::ExtAddress));
+        SuccessOrExit(error = Tlv::Append<CommissionerIdTlv>(*message, commissionerId));
 
-    SuccessOrExit(error = SendToLeader(message.PassOwnership(), HandlePetitionResponse));
+        IgnoreError(Get<Tmf::Agent>().AbortTransaction(HandlePetitionResponse, this));
 
-    LogInfo("Send %s", UriToString<kUriLeaderPetition>());
-    SetState(kPetitioning);
+        SuccessOrExit(error = SendToLeader(message.PassOwnership(), HandlePetitionResponse));
+
+        LogInfo("Send %s", UriToString<kUriLeaderPetition>());
+        SetState(kPetitioning);
+    }
 
 exit:
     if (error != kErrorNone)
@@ -705,9 +708,9 @@ void Admitter::CommissionerPetitioner::RemoveAlocAndUdpReceiver(void)
 Error Admitter::CommissionerPetitioner::SendKeepAlive(StateTlv::State aState)
 {
     Error                   error = kErrorNone;
-    OwnedPtr<Coap::Message> message;
+    OwnedPtr<Coap::Message> message =
+        Get<Tmf::Agent>().AllocateAndInitPriorityConfirmablePostMessage(kUriLeaderKeepAlive);
 
-    message.Reset(Get<Tmf::Agent>().AllocateAndInitPriorityConfirmablePostMessage(kUriLeaderKeepAlive));
     VerifyOrExit(message != nullptr, error = kErrorNoBufs);
 
     SuccessOrExit(error = Tlv::Append<StateTlv>(*message, aState));
@@ -798,8 +801,7 @@ exit:
 
 void Admitter::CommissionerPetitioner::SendDataSet(void)
 {
-    Error                   error = kErrorNone;
-    OwnedPtr<Coap::Message> message;
+    Error error = kErrorNone;
 
     OT_ASSERT(mState == kAcceptedToSyncData);
 
@@ -807,21 +809,25 @@ void Admitter::CommissionerPetitioner::SendDataSet(void)
 
     IgnoreError(Get<Tmf::Agent>().AbortTransaction(HandleDataSetResponse, this));
 
-    message.Reset(Get<Tmf::Agent>().AllocateAndInitPriorityConfirmablePostMessage(kUriCommissionerSet));
-    VerifyOrExit(message != nullptr, error = kErrorNoBufs);
-
-    SuccessOrExit(error = Tlv::Append<CommissionerSessionIdTlv>(*message, mSessionId));
-    SuccessOrExit(error = SteeringDataTlv::AppendTo(*message, mSteeringData));
-
-    if (mJoinerUdpPort != 0)
     {
-        SuccessOrExit(error = Tlv::Append<JoinerUdpPortTlv>(*message, mJoinerUdpPort));
+        OwnedPtr<Coap::Message> message =
+            Get<Tmf::Agent>().AllocateAndInitPriorityConfirmablePostMessage(kUriCommissionerSet);
+
+        VerifyOrExit(message != nullptr, error = kErrorNoBufs);
+
+        SuccessOrExit(error = Tlv::Append<CommissionerSessionIdTlv>(*message, mSessionId));
+        SuccessOrExit(error = SteeringDataTlv::AppendTo(*message, mSteeringData));
+
+        if (mJoinerUdpPort != 0)
+        {
+            SuccessOrExit(error = Tlv::Append<JoinerUdpPortTlv>(*message, mJoinerUdpPort));
+        }
+
+        SuccessOrExit(error = SendToLeader(message.PassOwnership(), HandleDataSetResponse));
+
+        LogInfo("Send %s", UriToString<kUriCommissionerSet>());
+        SetState(kAcceptedSyncingData);
     }
-
-    SuccessOrExit(error = SendToLeader(message.PassOwnership(), HandleDataSetResponse));
-
-    LogInfo("Send %s", UriToString<kUriCommissionerSet>());
-    SetState(kAcceptedSyncingData);
 
 exit:
     if (error != kErrorNone)
@@ -1338,9 +1344,8 @@ void Manager::CoapDtlsSession::SendEnrollerResponse(Uri                  aUri,
                                                     StateTlv::State      aResponseState,
                                                     const Coap::Message &aRequest)
 {
-    OwnedPtr<Coap::Message> response;
+    OwnedPtr<Coap::Message> response = AllocateAndInitPriorityResponseFor(aRequest);
 
-    response.Reset(AllocateAndInitPriorityResponseFor(aRequest));
     VerifyOrExit(response != nullptr);
 
     SuccessOrExit(Tlv::Append<StateTlv>(*response, static_cast<uint8_t>(aResponseState)));
@@ -1358,9 +1363,8 @@ exit:
 
 void Manager::CoapDtlsSession::SendEnrollerReportState(uint8_t aAdmitterState)
 {
-    OwnedPtr<Coap::Message> message;
+    OwnedPtr<Coap::Message> message = AllocateAndInitNonConfirmablePostMessage(kUriEnrollerReportState);
 
-    message.Reset(AllocateAndInitNonConfirmablePostMessage(kUriEnrollerReportState));
     VerifyOrExit(message != nullptr);
 
     SuccessOrExit(AppendAdmitterTlvs(*message, aAdmitterState));
