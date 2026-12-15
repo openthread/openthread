@@ -121,7 +121,7 @@ public:
     Error Query(const QueryInfo &aQuery, ResponseHandler aHandler, void *aContext);
 
 private:
-    static constexpr uint32_t kTimeAt1970 = 2208988800UL; // num seconds between 1st Jan 1900 and 1st Jan 1970.
+    static constexpr uint32_t kTimeAt1970 = 2'208'988'800UL; // num seconds between 1st Jan 1900 and 1st Jan 1970.
 
     static constexpr uint32_t kResponseTimeout = OPENTHREAD_CONFIG_SNTP_CLIENT_RESPONSE_TIMEOUT;
     static constexpr uint8_t  kMaxRetransmit   = OPENTHREAD_CONFIG_SNTP_CLIENT_MAX_RETRANSMIT;

@@ -565,7 +565,7 @@ public:
         //  |1 1 0 0 0|    datagram_size    |         datagram_tag          |
         //  +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
 
-        static constexpr uint16_t kFirstDispatch = 0xc000; // 0b11000_0000_0000_0000
+        static constexpr uint16_t kFirstDispatch = 0b1100'0000'0000'0000;
 
         uint16_t mDispatchSize;
         uint16_t mTag;
@@ -598,7 +598,7 @@ public:
         //  |datagram_offset|
         //  +-+-+-+-+-+-+-+-+
 
-        static constexpr uint16_t kNextDispatch = 0xe000; // 0b11100_0000_0000_0000
+        static constexpr uint16_t kNextDispatch = 0b1110'0000'0000'0000;
 
         uint16_t mDispatchSize;
         uint16_t mTag;
@@ -667,11 +667,11 @@ public:
     uint16_t GetDatagramOffset(void) const { return mOffset; }
 
 private:
-    static constexpr uint8_t kDispatch     = 0xc0;   // 0b1100_0000
-    static constexpr uint8_t kDispatchMask = 0xd8;   // 0b1101_1000 accepts first (0b1100_0xxx) and next (0b1110_0xxx).
+    static constexpr uint8_t kDispatch     = 0b1100'0000;
+    static constexpr uint8_t kDispatchMask = 0b1101'1000; // Accepts first (0b1100'0xxx) and next (0b1110'0xxx).
     static constexpr uint8_t kOffsetFlag   = 1 << 5; // Indicate first (no offset) vs. next (offset present) fragment.
 
-    static constexpr uint16_t kSizeMask   = 0x7ff;  // 0b0111_1111_1111 (first 11 bits).
+    static constexpr uint16_t kSizeMask   = 0b0111'1111'1111; // Lower 11 bits.
     static constexpr uint16_t kOffsetMask = 0xfff8; // Clears the last 3 bits to ensure offset is a multiple of 8.
 
     static constexpr uint8_t kSizeIndex   = 0; // Start index of Size field in the Fragment Header byte sequence.

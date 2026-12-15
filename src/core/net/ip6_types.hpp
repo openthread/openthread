@@ -82,21 +82,21 @@ static constexpr uint16_t kMaxAssembledDatagramLength = OPENTHREAD_CONFIG_IP6_MA
  */
 enum IpDscpCs : uint8_t
 {
-    kDscpCs0    = 0,    ///< Class selector codepoint 0
-    kDscpCs1    = 8,    ///< Class selector codepoint 8
-    kDscpCs2    = 16,   ///< Class selector codepoint 16
-    kDscpCs3    = 24,   ///< Class selector codepoint 24
-    kDscpCs4    = 32,   ///< Class selector codepoint 32
-    kDscpCs5    = 40,   ///< Class selector codepoint 40
-    kDscpCs6    = 48,   ///< Class selector codepoint 48
-    kDscpCs7    = 56,   ///< Class selector codepoint 56
-    kDscpCsMask = 0x38, ///< Class selector mask (0b111000)
+    kDscpCs0    = 0,        ///< Class selector codepoint 0
+    kDscpCs1    = 8,        ///< Class selector codepoint 8
+    kDscpCs2    = 16,       ///< Class selector codepoint 16
+    kDscpCs3    = 24,       ///< Class selector codepoint 24
+    kDscpCs4    = 32,       ///< Class selector codepoint 32
+    kDscpCs5    = 40,       ///< Class selector codepoint 40
+    kDscpCs6    = 48,       ///< Class selector codepoint 48
+    kDscpCs7    = 56,       ///< Class selector codepoint 56
+    kDscpCsMask = 0b111000, ///< Class selector mask
 
     // DSCP values to use within Thread mesh (from local codepoint space 0bxxxx11 [RFC 2474 - section 6]).
 
-    kDscpTmfNetPriority    = 0x07, ///< TMF network priority (0b000111).
-    kDscpTmfNormalPriority = 0x0f, ///< TMF normal priority  (0b001111).
-    kDscpTmfLowPriority    = 0x17, ///< TMF low priority     (0b010111).
+    kDscpTmfNetPriority    = 0b000111, ///< TMF network priority.
+    kDscpTmfNormalPriority = 0b001111, ///< TMF normal priority.
+    kDscpTmfLowPriority    = 0b010111, ///< TMF low priority.
 };
 
 /**

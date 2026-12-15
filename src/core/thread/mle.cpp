@@ -3117,7 +3117,7 @@ uint64_t Mle::CalcParentCslMetric(const Mac::CslAccuracy &aCslAccuracy) const
     // window expansion per period (scaled by 10^6 to avoid integer division):
     //   Metric = (k + 1) * P * accuracy + 2 * uncertainty * 10^6
 
-    static constexpr uint64_t kPpmScale = 1000000u;
+    static constexpr uint64_t kPpmScale = 1'000'000u;
 
     uint64_t k = static_cast<uint64_t>(GetCslTimeout()) * Time::kOneSecondInUsec / Mac::kMinCslPeriodInUsec;
 

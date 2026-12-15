@@ -1065,9 +1065,9 @@ private:
     // - Value 11 indicates pointer label type (lower 14-bits indicates the pointer offset).
     // - Values 01,10 are reserved (RFC 6891 recommends to not use)
 
-    static constexpr uint8_t kLabelTypeMask    = 0xc0; // 0b1100_0000 (first two bits)
-    static constexpr uint8_t kTextLabelType    = 0x00; // Text label type (00)
-    static constexpr uint8_t kPointerLabelType = 0xc0; // Pointer label type - compressed name (11)
+    static constexpr uint8_t kLabelTypeMask    = 0b1100'0000; // First two bits.
+    static constexpr uint8_t kTextLabelType    = 0b0000'0000; // Text label type.
+    static constexpr uint8_t kPointerLabelType = 0b1100'0000; // Pointer label type (compressed name).
 
     static constexpr uint8_t kMaxEncodedLength = 255; ///< Max length of an encoded name.
 
