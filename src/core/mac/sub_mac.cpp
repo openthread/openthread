@@ -914,6 +914,12 @@ Error SubMac::EnergyScan(uint8_t aScanChannel, uint16_t aScanDuration)
         if (error != kErrorNone)
         {
             SetState(prevState);
+#if OT_CONFIG_MAC_TARGET_TIME_RX_ENABLE
+            if ((mState == kStateSleep) || (mState == kStateTimedReceive))
+            {
+                ProcessTimedRx();
+            }
+#endif
         }
     }
     else if (ShouldHandle(kCapEnergyScan))
@@ -954,12 +960,14 @@ void SubMac::SampleRssi(void)
     }
     else
     {
-        HandleEnergyScanDone(mEnergyScanMaxRssi);
+        SetState(kStateReceive);
+        mCallbacks.EnergyScanDone(mEnergyScanMaxRssi);
     }
 }
 
 void SubMac::HandleEnergyScanDone(int8_t aMaxRssi)
 {
+    VerifyOrExit(RadioSupports(kCapEnergyScan));
     VerifyOrExit(mState == kStateEnergyScan);
 
     SetState(kStateReceive);

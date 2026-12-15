@@ -40,6 +40,8 @@ static otRadioCaps  sRadioCaps          = OT_RADIO_CAPS_ENERGY_SCAN | OT_RADIO_C
 static otError      sEnergyScanError    = OT_ERROR_NONE;
 static bool         sSyncEnergyScanDone = false;
 static uint32_t     sEnergyScanCalls    = 0;
+static uint32_t     sSleepCalls         = 0;
+static uint32_t     sReceiveCalls       = 0;
 static uint32_t     sTransmitCalls      = 0;
 static uint8_t      sTxPsdu[OT_RADIO_FRAME_MAX_SIZE];
 static otRadioFrame sTxFrame;
@@ -49,9 +51,44 @@ static bool     sScanCompleted   = false;
 static uint8_t  sLastScanChannel = 0;
 static int8_t   sLastScanRssi    = Radio::kInvalidRssi;
 
+class UnitTester
+{
+public:
+    using State = Mac::SubMac::State;
+
+    static constexpr State kStateDisabled    = State::kStateDisabled;
+    static constexpr State kStateSleep       = State::kStateSleep;
+    static constexpr State kStateReceive     = State::kStateReceive;
+    static constexpr State kStateCsmaBackoff = State::kStateCsmaBackoff;
+    static constexpr State kStateTransmit    = State::kStateTransmit;
+    static constexpr State kStateEnergyScan  = State::kStateEnergyScan;
+#if OT_CONFIG_MAC_TARGET_TIME_RX_ENABLE
+    static constexpr State kStateTimedReceive = State::kStateTimedReceive;
+#endif
+
+    static State GetState(const Mac::SubMac &aSubMac) { return aSubMac.mState; }
+    static bool  IsTimerRunning(const Mac::SubMac &aSubMac) { return aSubMac.mTimer.IsRunning(); }
+};
+
 extern "C" {
 
 otRadioCaps otPlatRadioGetCaps(otInstance *) { return sRadioCaps; }
+
+otError otPlatRadioSleep(otInstance *)
+{
+    sSleepCalls++;
+    return OT_ERROR_NONE;
+}
+
+otError otPlatRadioReceive(otInstance *, uint8_t)
+{
+    sReceiveCalls++;
+    return OT_ERROR_NONE;
+}
+
+#if OT_CONFIG_MAC_TARGET_TIME_RX_ENABLE
+otRadioTime64 otPlatRadioGetNow(otInstance *) { return 1000000ULL; }
+#endif
 
 otRadioFrame *otPlatRadioGetTransmitBuffer(otInstance *) { return &sTxFrame; }
 
@@ -81,6 +118,8 @@ static void ResetState(otRadioCaps aCaps = OT_RADIO_CAPS_ENERGY_SCAN | OT_RADIO_
     sEnergyScanError    = OT_ERROR_NONE;
     sSyncEnergyScanDone = false;
     sEnergyScanCalls    = 0;
+    sSleepCalls         = 0;
+    sReceiveCalls       = 0;
     sTransmitCalls      = 0;
 
     ClearAllBytes(sTxPsdu);
@@ -133,30 +172,58 @@ void TestSpuriousEnergyScanDoneIgnored(void)
 
     // Disabled state must not transition to receive.
     SuccessOrQuit(subMac->Disable());
-    VerifyOrQuit(!subMac->IsTransmittingOrScanning());
+    VerifyOrQuit(UnitTester::GetState(*subMac) == UnitTester::kStateDisabled);
     VerifyOrQuit(subMac->EnergyScan(kScanChannel, kScanDuration) == kErrorInvalidState);
-    otPlatRadioEnergyScanDone(instance, kScanRssi);
-    VerifyOrQuit(!subMac->IsTransmittingOrScanning());
+    {
+        uint32_t sleepCalls   = sSleepCalls;
+        uint32_t receiveCalls = sReceiveCalls;
+
+        otPlatRadioEnergyScanDone(instance, kScanRssi);
+        VerifyOrQuit(UnitTester::GetState(*subMac) == UnitTester::kStateDisabled);
+        VerifyOrQuit(sSleepCalls == sleepCalls);
+        VerifyOrQuit(sReceiveCalls == receiveCalls);
+    }
     VerifyOrQuit(subMac->EnergyScan(kScanChannel, kScanDuration) == kErrorInvalidState);
 
     SuccessOrQuit(subMac->Enable());
     SuccessOrQuit(subMac->Sleep());
-    otPlatRadioEnergyScanDone(instance, kScanRssi);
-    VerifyOrQuit(!subMac->IsTransmittingOrScanning());
+    VerifyOrQuit(UnitTester::GetState(*subMac) == UnitTester::kStateSleep);
+    {
+        uint32_t sleepCalls   = sSleepCalls;
+        uint32_t receiveCalls = sReceiveCalls;
+
+        otPlatRadioEnergyScanDone(instance, kScanRssi);
+        VerifyOrQuit(UnitTester::GetState(*subMac) == UnitTester::kStateSleep);
+        VerifyOrQuit(sSleepCalls == sleepCalls);
+        VerifyOrQuit(sReceiveCalls == receiveCalls);
+    }
 
     SuccessOrQuit(subMac->Receive(kScanChannel));
-    otPlatRadioEnergyScanDone(instance, kScanRssi);
-    VerifyOrQuit(!subMac->IsTransmittingOrScanning());
+    VerifyOrQuit(UnitTester::GetState(*subMac) == UnitTester::kStateReceive);
+    {
+        uint32_t sleepCalls   = sSleepCalls;
+        uint32_t receiveCalls = sReceiveCalls;
 
-#if OPENTHREAD_CONFIG_MAC_SOFTWARE_CSMA_BACKOFF_ENABLE
+        otPlatRadioEnergyScanDone(instance, kScanRssi);
+        VerifyOrQuit(UnitTester::GetState(*subMac) == UnitTester::kStateReceive);
+        VerifyOrQuit(sSleepCalls == sleepCalls);
+        VerifyOrQuit(sReceiveCalls == receiveCalls);
+    }
+
     PrepareDummyTxFrame(*subMac);
     SuccessOrQuit(subMac->Send());
-    VerifyOrQuit(subMac->IsTransmittingOrScanning());
+    VerifyOrQuit(UnitTester::GetState(*subMac) == UnitTester::kStateCsmaBackoff);
     VerifyOrQuit(sTransmitCalls == 0);
+    {
+        uint32_t sleepCalls   = sSleepCalls;
+        uint32_t receiveCalls = sReceiveCalls;
 
-    otPlatRadioEnergyScanDone(instance, kScanRssi);
-    VerifyOrQuit(subMac->IsTransmittingOrScanning());
-#endif
+        otPlatRadioEnergyScanDone(instance, kScanRssi);
+        VerifyOrQuit(UnitTester::GetState(*subMac) == UnitTester::kStateCsmaBackoff);
+        VerifyOrQuit(sSleepCalls == sleepCalls);
+        VerifyOrQuit(sReceiveCalls == receiveCalls);
+        VerifyOrQuit(sTransmitCalls == 0);
+    }
 
     testFreeInstance(instance);
 
@@ -170,10 +237,16 @@ void TestSpuriousEnergyScanDoneIgnored(void)
     PrepareDummyTxFrame(*subMac);
     SuccessOrQuit(subMac->Send());
     VerifyOrQuit(sTransmitCalls == 1);
-    VerifyOrQuit(subMac->IsTransmittingOrScanning());
+    VerifyOrQuit(UnitTester::GetState(*subMac) == UnitTester::kStateTransmit);
+    {
+        uint32_t sleepCalls   = sSleepCalls;
+        uint32_t receiveCalls = sReceiveCalls;
 
-    otPlatRadioEnergyScanDone(instance, kScanRssi);
-    VerifyOrQuit(subMac->IsTransmittingOrScanning());
+        otPlatRadioEnergyScanDone(instance, kScanRssi);
+        VerifyOrQuit(UnitTester::GetState(*subMac) == UnitTester::kStateTransmit);
+        VerifyOrQuit(sSleepCalls == sleepCalls);
+        VerifyOrQuit(sReceiveCalls == receiveCalls);
+    }
 
     testFreeInstance(instance);
 }
@@ -204,9 +277,17 @@ void TestAsyncAndDuplicateEnergyScanDone(void)
     VerifyOrQuit(sScanCompleted);
 
     // Duplicate trailing callback must be ignored.
-    otPlatRadioEnergyScanDone(instance, kScanRssi);
-    VerifyOrQuit(!subMac->IsTransmittingOrScanning());
-    VerifyOrQuit(sResultCount == 1);
+    {
+        UnitTester::State state        = UnitTester::GetState(*subMac);
+        uint32_t          sleepCalls   = sSleepCalls;
+        uint32_t          receiveCalls = sReceiveCalls;
+
+        otPlatRadioEnergyScanDone(instance, kScanRssi);
+        VerifyOrQuit(UnitTester::GetState(*subMac) == state);
+        VerifyOrQuit(sSleepCalls == sleepCalls);
+        VerifyOrQuit(sReceiveCalls == receiveCalls);
+        VerifyOrQuit(sResultCount == 1);
+    }
 
     testFreeInstance(instance);
 }
@@ -252,21 +333,121 @@ void TestFailedEnergyScanRestoresState(void)
 
     SuccessOrQuit(subMac->Enable());
     SuccessOrQuit(subMac->Sleep());
+    VerifyOrQuit(UnitTester::GetState(*subMac) == UnitTester::kStateSleep);
     VerifyOrQuit(subMac->EnergyScan(kScanChannel, kScanDuration) == kErrorFailed);
     VerifyOrQuit(sEnergyScanCalls == 1);
-    VerifyOrQuit(!subMac->IsTransmittingOrScanning());
+    VerifyOrQuit(UnitTester::GetState(*subMac) == UnitTester::kStateSleep);
 
     // Subsequent spurious callback must be ignored since state was restored.
-    otPlatRadioEnergyScanDone(instance, kScanRssi);
-    VerifyOrQuit(!subMac->IsTransmittingOrScanning());
+    {
+        uint32_t sleepCalls   = sSleepCalls;
+        uint32_t receiveCalls = sReceiveCalls;
+
+        otPlatRadioEnergyScanDone(instance, kScanRssi);
+        VerifyOrQuit(UnitTester::GetState(*subMac) == UnitTester::kStateSleep);
+        VerifyOrQuit(sSleepCalls == sleepCalls);
+        VerifyOrQuit(sReceiveCalls == receiveCalls);
+    }
+
+    SuccessOrQuit(subMac->Receive(kScanChannel));
+    VerifyOrQuit(UnitTester::GetState(*subMac) == UnitTester::kStateReceive);
+    VerifyOrQuit(subMac->EnergyScan(kScanChannel, kScanDuration) == kErrorFailed);
+    VerifyOrQuit(sEnergyScanCalls == 2);
+    VerifyOrQuit(UnitTester::GetState(*subMac) == UnitTester::kStateReceive);
+
+    {
+        uint32_t sleepCalls   = sSleepCalls;
+        uint32_t receiveCalls = sReceiveCalls;
+
+        otPlatRadioEnergyScanDone(instance, kScanRssi);
+        VerifyOrQuit(UnitTester::GetState(*subMac) == UnitTester::kStateReceive);
+        VerifyOrQuit(sSleepCalls == sleepCalls);
+        VerifyOrQuit(sReceiveCalls == receiveCalls);
+    }
 
     // A subsequent scan after failure succeeds once the radio stops failing.
     sEnergyScanError = OT_ERROR_NONE;
     SuccessOrQuit(subMac->EnergyScan(kScanChannel, kScanDuration));
-    VerifyOrQuit(subMac->IsTransmittingOrScanning());
+    VerifyOrQuit(UnitTester::GetState(*subMac) == UnitTester::kStateEnergyScan);
 
     testFreeInstance(instance);
 }
+
+void TestSoftwareEnergyScanIgnoresPlatformDone(void)
+{
+    Instance    *instance;
+    Mac::SubMac *subMac;
+    uint32_t     sleepCalls;
+    uint32_t     receiveCalls;
+
+    printf("TestSoftwareEnergyScanIgnoresPlatformDone()\n");
+
+    ResetState(OT_RADIO_CAPS_ACK_TIMEOUT);
+    instance = testInitInstance();
+    subMac   = &instance->Get<Mac::SubMac>();
+
+    SuccessOrQuit(otLinkEnergyScan(instance, 1U << kScanChannel, kScanDuration, HandleEnergyScanResult, nullptr));
+    otTaskletsProcess(instance);
+
+    VerifyOrQuit(sEnergyScanCalls == 0);
+    VerifyOrQuit(UnitTester::GetState(*subMac) == UnitTester::kStateEnergyScan);
+    VerifyOrQuit(UnitTester::IsTimerRunning(*subMac));
+    VerifyOrQuit(sResultCount == 0);
+    VerifyOrQuit(!sScanCompleted);
+
+    sleepCalls   = sSleepCalls;
+    receiveCalls = sReceiveCalls;
+    otPlatRadioEnergyScanDone(instance, kScanRssi);
+
+    VerifyOrQuit(UnitTester::GetState(*subMac) == UnitTester::kStateEnergyScan);
+    VerifyOrQuit(UnitTester::IsTimerRunning(*subMac));
+    VerifyOrQuit(sSleepCalls == sleepCalls);
+    VerifyOrQuit(sReceiveCalls == receiveCalls);
+    VerifyOrQuit(sResultCount == 0);
+    VerifyOrQuit(!sScanCompleted);
+
+    testFreeInstance(instance);
+}
+
+#if OT_CONFIG_MAC_TARGET_TIME_RX_ENABLE
+void TestFailedEnergyScanRestoresTimedRx(void)
+{
+    Instance    *instance;
+    Mac::SubMac *subMac;
+    uint64_t     now;
+
+    printf("TestFailedEnergyScanRestoresTimedRx()\n");
+
+    ResetState();
+    sEnergyScanError = OT_ERROR_FAILED;
+    instance         = testInitInstance();
+    subMac           = &instance->Get<Mac::SubMac>();
+    now              = otPlatRadioGetNow(instance);
+
+    // Pending timed RX while sleeping.
+    SuccessOrQuit(subMac->Enable());
+    SuccessOrQuit(subMac->Sleep());
+    subMac->ReceiveAt(now + 100000, 10000, kScanChannel);
+    VerifyOrQuit(UnitTester::GetState(*subMac) == UnitTester::kStateSleep);
+    VerifyOrQuit(UnitTester::IsTimerRunning(*subMac));
+
+    VerifyOrQuit(subMac->EnergyScan(kScanChannel, kScanDuration) == kErrorFailed);
+    VerifyOrQuit(UnitTester::GetState(*subMac) == UnitTester::kStateSleep);
+    VerifyOrQuit(UnitTester::IsTimerRunning(*subMac));
+
+    // Active timed RX window.
+    subMac->CancelPendingReceiveAt();
+    subMac->ReceiveAt(now - 1000, 100000, kScanChannel);
+    VerifyOrQuit(UnitTester::GetState(*subMac) == UnitTester::kStateTimedReceive);
+    VerifyOrQuit(UnitTester::IsTimerRunning(*subMac));
+
+    VerifyOrQuit(subMac->EnergyScan(kScanChannel, kScanDuration) == kErrorFailed);
+    VerifyOrQuit(UnitTester::GetState(*subMac) == UnitTester::kStateTimedReceive);
+    VerifyOrQuit(UnitTester::IsTimerRunning(*subMac));
+
+    testFreeInstance(instance);
+}
+#endif
 
 #if OPENTHREAD_CONFIG_MAC_FILTER_ENABLE
 void TestRadioFilterEnergyScan(void)
@@ -301,6 +482,10 @@ int main(void)
     ot::TestAsyncAndDuplicateEnergyScanDone();
     ot::TestSyncEnergyScanDone();
     ot::TestFailedEnergyScanRestoresState();
+    ot::TestSoftwareEnergyScanIgnoresPlatformDone();
+#if OT_CONFIG_MAC_TARGET_TIME_RX_ENABLE
+    ot::TestFailedEnergyScanRestoresTimedRx();
+#endif
 #if OPENTHREAD_CONFIG_MAC_FILTER_ENABLE
     ot::TestRadioFilterEnergyScan();
 #endif
