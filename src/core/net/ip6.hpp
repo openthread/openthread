@@ -363,10 +363,9 @@ private:
         kCopyMessageToUse,
     };
 
-    static uint8_t PriorityToDscp(Message::Priority aPriority);
-    static Error   TakeOrCopyMessagePtr(OwnedPtr<Message> &aTargetPtr,
-                                        OwnedPtr<Message> &aMessagePtr,
-                                        MessageOwnership   aMessageOwnership);
+    static uint8_t                         PriorityToDscp(Message::Priority aPriority);
+    [[nodiscard]] static OwnedPtr<Message> TakeOrCopyMessagePtr(OwnedPtr<Message> &aMessagePtr,
+                                                                MessageOwnership   aMessageOwnership);
 
     void  EnqueueDatagram(Message &aMessage);
     void  HandleSendQueue(void);
