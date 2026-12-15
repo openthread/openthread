@@ -136,13 +136,14 @@ void Test9_2_2(void)
     Log("Step 2: Topology A Leader DUT");
 
     {
-        Tmf::Agent    &agent   = commissioner.Get<Tmf::Agent>();
-        Coap::Message *message = agent.AllocateAndInitPriorityConfirmablePostMessage(kUriCommissionerSet);
+        Tmf::Agent             &agent = commissioner.Get<Tmf::Agent>();
+        OwnedPtr<Coap::Message> message(agent.AllocateAndInitPriorityConfirmablePostMessage(kUriCommissionerSet));
+
         VerifyOrQuit(message != nullptr);
 
         AppendSteeringDataTlv(*message);
 
-        SuccessOrQuit(agent.SendMessageToLeaderAloc(*message));
+        SuccessOrQuit(agent.SendMessageToLeaderAloc(message.PassOwnership()));
     }
 
     /**
@@ -179,15 +180,16 @@ void Test9_2_2(void)
     Log("Step 4: Topology B Commissioner (DUT) / Topology A Leader DUT");
 
     {
-        Tmf::Agent    &agent   = commissioner.Get<Tmf::Agent>();
-        Coap::Message *message = agent.AllocateAndInitPriorityConfirmablePostMessage(kUriCommissionerSet);
+        Tmf::Agent             &agent = commissioner.Get<Tmf::Agent>();
+        OwnedPtr<Coap::Message> message(agent.AllocateAndInitPriorityConfirmablePostMessage(kUriCommissionerSet));
+
         VerifyOrQuit(message != nullptr);
 
         SuccessOrQuit(Tlv::Append<MeshCoP::CommissionerSessionIdTlv>(*message, sessionId));
 
         AppendSteeringDataTlv(*message);
 
-        SuccessOrQuit(agent.SendMessageToLeaderAloc(*message));
+        SuccessOrQuit(agent.SendMessageToLeaderAloc(message.PassOwnership()));
     }
 
     /**
@@ -224,14 +226,15 @@ void Test9_2_2(void)
     Log("Step 7: Topology A Leader DUT");
 
     {
-        Tmf::Agent    &agent   = commissioner.Get<Tmf::Agent>();
-        Coap::Message *message = agent.AllocateAndInitPriorityConfirmablePostMessage(kUriCommissionerSet);
+        Tmf::Agent             &agent = commissioner.Get<Tmf::Agent>();
+        OwnedPtr<Coap::Message> message(agent.AllocateAndInitPriorityConfirmablePostMessage(kUriCommissionerSet));
+
         VerifyOrQuit(message != nullptr);
 
         SuccessOrQuit(Tlv::Append<MeshCoP::CommissionerSessionIdTlv>(*message, sessionId));
         SuccessOrQuit(Tlv::Append<MeshCoP::BorderAgentLocatorTlv>(*message, kBorderAgentRloc));
 
-        SuccessOrQuit(agent.SendMessageToLeaderAloc(*message));
+        SuccessOrQuit(agent.SendMessageToLeaderAloc(message.PassOwnership()));
     }
 
     /**
@@ -257,8 +260,9 @@ void Test9_2_2(void)
     Log("Step 9: Topology A Leader DUT");
 
     {
-        Tmf::Agent    &agent   = commissioner.Get<Tmf::Agent>();
-        Coap::Message *message = agent.AllocateAndInitPriorityConfirmablePostMessage(kUriCommissionerSet);
+        Tmf::Agent             &agent = commissioner.Get<Tmf::Agent>();
+        OwnedPtr<Coap::Message> message(agent.AllocateAndInitPriorityConfirmablePostMessage(kUriCommissionerSet));
+
         VerifyOrQuit(message != nullptr);
 
         SuccessOrQuit(Tlv::Append<MeshCoP::CommissionerSessionIdTlv>(*message, sessionId));
@@ -267,7 +271,7 @@ void Test9_2_2(void)
 
         SuccessOrQuit(Tlv::Append<MeshCoP::BorderAgentLocatorTlv>(*message, kBorderAgentRloc));
 
-        SuccessOrQuit(agent.SendMessageToLeaderAloc(*message));
+        SuccessOrQuit(agent.SendMessageToLeaderAloc(message.PassOwnership()));
     }
 
     /**
@@ -292,15 +296,16 @@ void Test9_2_2(void)
     Log("Step 11: Topology A Leader DUT");
 
     {
-        Tmf::Agent    &agent   = commissioner.Get<Tmf::Agent>();
-        Coap::Message *message = agent.AllocateAndInitPriorityConfirmablePostMessage(kUriCommissionerSet);
+        Tmf::Agent             &agent = commissioner.Get<Tmf::Agent>();
+        OwnedPtr<Coap::Message> message(agent.AllocateAndInitPriorityConfirmablePostMessage(kUriCommissionerSet));
+
         VerifyOrQuit(message != nullptr);
 
         SuccessOrQuit(Tlv::Append<MeshCoP::CommissionerSessionIdTlv>(*message, kInvalidSessionId));
 
         AppendSteeringDataTlv(*message);
 
-        SuccessOrQuit(agent.SendMessageToLeaderAloc(*message));
+        SuccessOrQuit(agent.SendMessageToLeaderAloc(message.PassOwnership()));
     }
 
     /**
@@ -325,8 +330,9 @@ void Test9_2_2(void)
     Log("Step 13: Topology A Leader DUT");
 
     {
-        Tmf::Agent    &agent   = commissioner.Get<Tmf::Agent>();
-        Coap::Message *message = agent.AllocateAndInitPriorityConfirmablePostMessage(kUriCommissionerSet);
+        Tmf::Agent             &agent = commissioner.Get<Tmf::Agent>();
+        OwnedPtr<Coap::Message> message(agent.AllocateAndInitPriorityConfirmablePostMessage(kUriCommissionerSet));
+
         VerifyOrQuit(message != nullptr);
 
         SuccessOrQuit(Tlv::Append<MeshCoP::CommissionerSessionIdTlv>(*message, sessionId));
@@ -335,7 +341,7 @@ void Test9_2_2(void)
 
         SuccessOrQuit(Tlv::Append<MeshCoP::ChannelTlv>(*message, Mle::ChannelTlvValue(11)));
 
-        SuccessOrQuit(agent.SendMessageToLeaderAloc(*message));
+        SuccessOrQuit(agent.SendMessageToLeaderAloc(message.PassOwnership()));
     }
 
     /**

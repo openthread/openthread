@@ -101,8 +101,8 @@ static constexpr uint32_t kSedPollRate = 500;
 
 static void SendMgmtEnergyScanQuery(Node &aCommissioner, const Ip6::Address &aDestAddr, uint16_t aSessionId)
 {
-    Tmf::Agent    &agent   = aCommissioner.Get<Tmf::Agent>();
-    Coap::Message *message = agent.AllocateAndInitPriorityConfirmablePostMessage(kUriEnergyScan);
+    Tmf::Agent             &agent = aCommissioner.Get<Tmf::Agent>();
+    OwnedPtr<Coap::Message> message(agent.AllocateAndInitPriorityConfirmablePostMessage(kUriEnergyScan));
 
     VerifyOrQuit(message != nullptr);
 
@@ -112,7 +112,7 @@ static void SendMgmtEnergyScanQuery(Node &aCommissioner, const Ip6::Address &aDe
     SuccessOrQuit(Tlv::Append<MeshCoP::PeriodTlv>(*message, kScanPeriod));
     SuccessOrQuit(Tlv::Append<MeshCoP::ScanDurationTlv>(*message, kScanDuration));
 
-    SuccessOrQuit(agent.SendMessageTo(*message, aDestAddr));
+    SuccessOrQuit(agent.SendMessageTo(message.PassOwnership(), aDestAddr));
 }
 
 void Test9_2_13(void)

@@ -137,8 +137,9 @@ void SendPendingSet(Node           &aCommissioner,
                     uint32_t        aDelayTimer,
                     const uint16_t *aPanId = nullptr)
 {
-    Tmf::Agent    &agent   = aCommissioner.Get<Tmf::Agent>();
-    Coap::Message *message = agent.AllocateAndInitPriorityConfirmablePostMessage(kUriPendingSet);
+    Tmf::Agent             &agent = aCommissioner.Get<Tmf::Agent>();
+    OwnedPtr<Coap::Message> message(agent.AllocateAndInitPriorityConfirmablePostMessage(kUriPendingSet));
+
     VerifyOrQuit(message != nullptr);
 
     SuccessOrQuit(Tlv::Append<MeshCoP::CommissionerSessionIdTlv>(*message, aSessionId));
@@ -166,7 +167,7 @@ void SendPendingSet(Node           &aCommissioner,
         SuccessOrQuit(Tlv::Append<MeshCoP::PanIdTlv>(*message, *aPanId));
     }
 
-    SuccessOrQuit(agent.SendMessageToLeaderAloc(*message));
+    SuccessOrQuit(agent.SendMessageToLeaderAloc(message.PassOwnership()));
 }
 
 void Test9_2_15(void)
@@ -521,11 +522,12 @@ void Test9_2_15(void)
      */
 
     {
-        Tmf::Agent    &agent   = leader.Get<Tmf::Agent>();
-        Coap::Message *message = agent.AllocateAndInitPriorityConfirmablePostMessage(kUriActiveGet);
+        Tmf::Agent             &agent = leader.Get<Tmf::Agent>();
+        OwnedPtr<Coap::Message> message(agent.AllocateAndInitPriorityConfirmablePostMessage(kUriActiveGet));
+
         VerifyOrQuit(message != nullptr);
 
-        SuccessOrQuit(agent.SendMessageTo(*message, dut.Get<Mle::Mle>().GetMeshLocalEid()));
+        SuccessOrQuit(agent.SendMessageTo(message.PassOwnership(), dut.Get<Mle::Mle>().GetMeshLocalEid()));
     }
 
     Log("---------------------------------------------------------------------------------------");

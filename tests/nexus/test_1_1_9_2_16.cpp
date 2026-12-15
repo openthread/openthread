@@ -250,8 +250,9 @@ void Test9_2_16(void)
      */
 
     {
-        Tmf::Agent    &agent   = commissioner.Get<Tmf::Agent>();
-        Coap::Message *message = agent.AllocateAndInitPriorityConfirmablePostMessage(kUriPendingSet);
+        Tmf::Agent             &agent = commissioner.Get<Tmf::Agent>();
+        OwnedPtr<Coap::Message> message(agent.AllocateAndInitPriorityConfirmablePostMessage(kUriPendingSet));
+
         VerifyOrQuit(message != nullptr);
 
         SuccessOrQuit(Tlv::Append<MeshCoP::CommissionerSessionIdTlv>(*message, sessionId));
@@ -277,7 +278,7 @@ void Test9_2_16(void)
         }
         SuccessOrQuit(Tlv::Append<MeshCoP::DelayTimerTlv>(*message, kDelayTimerStep3));
 
-        SuccessOrQuit(agent.SendMessageToLeaderAloc(*message));
+        SuccessOrQuit(agent.SendMessageToLeaderAloc(message.PassOwnership()));
     }
 
     Log("---------------------------------------------------------------------------------------");
@@ -403,8 +404,9 @@ void Test9_2_16(void)
      */
 
     {
-        Tmf::Agent    &agent   = commissioner.Get<Tmf::Agent>();
-        Coap::Message *message = agent.AllocateAndInitPriorityConfirmablePostMessage(kUriPendingSet);
+        Tmf::Agent             &agent = commissioner.Get<Tmf::Agent>();
+        OwnedPtr<Coap::Message> message(agent.AllocateAndInitPriorityConfirmablePostMessage(kUriPendingSet));
+
         VerifyOrQuit(message != nullptr);
 
         SuccessOrQuit(Tlv::Append<MeshCoP::CommissionerSessionIdTlv>(*message, sessionId));
@@ -432,7 +434,7 @@ void Test9_2_16(void)
         SuccessOrQuit(Tlv::Append<MeshCoP::PanIdTlv>(*message, kPanIdStep11));
         SuccessOrQuit(Tlv::Append<MeshCoP::DelayTimerTlv>(*message, kDelayTimerStep11));
 
-        SuccessOrQuit(agent.SendMessageToLeaderAloc(*message));
+        SuccessOrQuit(agent.SendMessageToLeaderAloc(message.PassOwnership()));
     }
 
     Log("---------------------------------------------------------------------------------------");
@@ -466,8 +468,9 @@ void Test9_2_16(void)
      */
 
     {
-        Tmf::Agent    &agent   = commissioner.Get<Tmf::Agent>();
-        Coap::Message *message = agent.AllocateAndInitPriorityConfirmablePostMessage(kUriActiveSet);
+        Tmf::Agent             &agent = commissioner.Get<Tmf::Agent>();
+        OwnedPtr<Coap::Message> message(agent.AllocateAndInitPriorityConfirmablePostMessage(kUriActiveSet));
+
         VerifyOrQuit(message != nullptr);
 
         SuccessOrQuit(Tlv::Append<MeshCoP::CommissionerSessionIdTlv>(*message, sessionId));
@@ -484,7 +487,7 @@ void Test9_2_16(void)
             SuccessOrQuit(Tlv::Append<MeshCoP::PskcTlv>(*message, pskc));
         }
 
-        SuccessOrQuit(agent.SendMessageToLeaderAloc(*message));
+        SuccessOrQuit(agent.SendMessageToLeaderAloc(message.PassOwnership()));
     }
 
     Log("---------------------------------------------------------------------------------------");
@@ -607,11 +610,12 @@ void Test9_2_16(void)
      */
 
     {
-        Tmf::Agent    &agent   = leader.Get<Tmf::Agent>();
-        Coap::Message *message = agent.AllocateAndInitPriorityConfirmablePostMessage(kUriActiveGet);
+        Tmf::Agent             &agent = leader.Get<Tmf::Agent>();
+        OwnedPtr<Coap::Message> message(agent.AllocateAndInitPriorityConfirmablePostMessage(kUriActiveGet));
+
         VerifyOrQuit(message != nullptr);
 
-        SuccessOrQuit(agent.SendMessageToRloc(*message, router2.Get<Mle::Mle>().GetRloc16()));
+        SuccessOrQuit(agent.SendMessageToRloc(message.PassOwnership(), router2.Get<Mle::Mle>().GetRloc16()));
     }
 
     Log("---------------------------------------------------------------------------------------");

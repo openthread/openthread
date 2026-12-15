@@ -293,19 +293,19 @@ void Test_1_2_BBR_TC_2(void)
     Log("Step 10: Router_1 sends MLR.req to BR_1 (DUT)");
 
     {
-        Ip6::Address   ma1;
-        Coap::Message *message;
-        Ip6::Address   destAddr;
+        Ip6::Address            ma1;
+        OwnedPtr<Coap::Message> message;
+        Ip6::Address            destAddr;
 
         SuccessOrQuit(ma1.FromString(kMa1Address));
 
-        message = router1.Get<Tmf::Agent>().AllocateAndInitConfirmablePostMessage(kUriMlr);
+        message.Reset(router1.Get<Tmf::Agent>().AllocateAndInitConfirmablePostMessage(kUriMlr));
         VerifyOrQuit(message != nullptr);
 
         SuccessOrQuit(Ip6AddressesTlv::AppendTo(*message, &ma1, 1));
 
         destAddr = br1.Get<Mle::Mle>().GetMeshLocalEid();
-        SuccessOrQuit(router1.Get<Tmf::Agent>().SendMessageTo(*message, destAddr, nullptr, nullptr));
+        SuccessOrQuit(router1.Get<Tmf::Agent>().SendMessageTo(message.PassOwnership(), destAddr));
     }
     nexus.AdvanceTime(kStabilizationTime);
 

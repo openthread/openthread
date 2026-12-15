@@ -67,17 +67,17 @@ static void SendAnnounceBeginRequest(Node      &aSender,
                                      Coap::Code aExpectedCode,
                                      bool       aExpectedRunning)
 {
-    Tmf::Agent     &agent   = aSender.Get<Tmf::Agent>();
-    Coap::Message  *message = agent.AllocateAndInitPriorityConfirmablePostMessage(kUriAnnounceBegin);
-    ResponseContext context = {aExpectedCode, false};
+    Tmf::Agent             &agent = aSender.Get<Tmf::Agent>();
+    OwnedPtr<Coap::Message> message(agent.AllocateAndInitPriorityConfirmablePostMessage(kUriAnnounceBegin));
+    ResponseContext         context = {aExpectedCode, false};
 
     VerifyOrQuit(message != nullptr);
     SuccessOrQuit(MeshCoP::Tlv::Append<MeshCoP::CommissionerSessionIdTlv>(*message, kCommissionerSessionId));
     SuccessOrQuit(MeshCoP::ChannelMaskTlv::AppendTo(*message, aMask));
     SuccessOrQuit(MeshCoP::Tlv::Append<MeshCoP::CountTlv>(*message, aCount));
     SuccessOrQuit(MeshCoP::Tlv::Append<MeshCoP::PeriodTlv>(*message, aPeriod));
-    SuccessOrQuit(
-        agent.SendMessageTo(*message, aReceiver.Get<Mle::Mle>().GetMeshLocalRloc(), HandleResponse, &context));
+    SuccessOrQuit(agent.SendMessageTo(message.PassOwnership(), aReceiver.Get<Mle::Mle>().GetMeshLocalRloc(),
+                                      HandleResponse, &context));
 
     Core::Get().AdvanceTime(kResponseTime);
     VerifyOrQuit(context.mReceived);

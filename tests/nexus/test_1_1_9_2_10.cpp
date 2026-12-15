@@ -248,8 +248,9 @@ void Test9_2_10(void)
      */
 
     {
-        Tmf::Agent    &agent   = commissioner.Get<Tmf::Agent>();
-        Coap::Message *message = agent.AllocateAndInitPriorityConfirmablePostMessage(kUriPendingSet);
+        Tmf::Agent             &agent = commissioner.Get<Tmf::Agent>();
+        OwnedPtr<Coap::Message> message(agent.AllocateAndInitPriorityConfirmablePostMessage(kUriPendingSet));
+
         VerifyOrQuit(message != nullptr);
 
         SuccessOrQuit(Tlv::Append<MeshCoP::CommissionerSessionIdTlv>(*message, sessionId));
@@ -269,7 +270,7 @@ void Test9_2_10(void)
         SuccessOrQuit(Tlv::Append<MeshCoP::ChannelTlv>(*message, MeshCoP::ChannelTlvValue(0, kSecondaryChannel)));
         SuccessOrQuit(Tlv::Append<MeshCoP::PanIdTlv>(*message, kSecondaryPanId));
 
-        SuccessOrQuit(agent.SendMessageToLeaderAloc(*message));
+        SuccessOrQuit(agent.SendMessageToLeaderAloc(message.PassOwnership()));
     }
 
     Log("---------------------------------------------------------------------------------------");

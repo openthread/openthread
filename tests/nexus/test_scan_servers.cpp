@@ -133,9 +133,9 @@ static void SendRawEnergyScanExpectCode(Node      &aCommissioner,
                                         uint16_t   aScanDuration,
                                         Coap::Code aExpectedCode)
 {
-    Tmf::Agent         &agent   = aCommissioner.Get<Tmf::Agent>();
-    Coap::Message      *message = agent.AllocateAndInitPriorityConfirmablePostMessage(kUriEnergyScan);
-    CoapResponseContext context = {aExpectedCode, false};
+    Tmf::Agent             &agent = aCommissioner.Get<Tmf::Agent>();
+    OwnedPtr<Coap::Message> message(agent.AllocateAndInitPriorityConfirmablePostMessage(kUriEnergyScan));
+    CoapResponseContext     context = {aExpectedCode, false};
 
     VerifyOrQuit(message != nullptr);
     SuccessOrQuit(Tlv::Append<MeshCoP::CommissionerSessionIdTlv>(
@@ -144,8 +144,8 @@ static void SendRawEnergyScanExpectCode(Node      &aCommissioner,
     SuccessOrQuit(Tlv::Append<MeshCoP::CountTlv>(*message, aCount));
     SuccessOrQuit(Tlv::Append<MeshCoP::PeriodTlv>(*message, aPeriod));
     SuccessOrQuit(Tlv::Append<MeshCoP::ScanDurationTlv>(*message, aScanDuration));
-    SuccessOrQuit(
-        agent.SendMessageTo(*message, aTarget.Get<Mle::Mle>().GetMeshLocalRloc(), HandleCoapResponse, &context));
+    SuccessOrQuit(agent.SendMessageTo(message.PassOwnership(), aTarget.Get<Mle::Mle>().GetMeshLocalRloc(),
+                                      HandleCoapResponse, &context));
 
     Core::Get().AdvanceTime(kAckWaitTime);
     VerifyOrQuit(context.mReceived);

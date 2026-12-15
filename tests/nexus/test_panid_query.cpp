@@ -111,17 +111,17 @@ static void SendPanIdQueryRequest(Node      &aSender,
                                   uint32_t   aChannelMask,
                                   Coap::Code aExpectedCode)
 {
-    Tmf::Agent     &agent   = aSender.Get<Tmf::Agent>();
-    Coap::Message  *message = agent.AllocateAndInitPriorityConfirmablePostMessage(kUriPanIdQuery);
-    ResponseContext context = {aExpectedCode, false};
+    Tmf::Agent             &agent = aSender.Get<Tmf::Agent>();
+    OwnedPtr<Coap::Message> message(agent.AllocateAndInitPriorityConfirmablePostMessage(kUriPanIdQuery));
+    ResponseContext         context = {aExpectedCode, false};
 
     VerifyOrQuit(message != nullptr);
     SuccessOrQuit(
         Tlv::Append<MeshCoP::CommissionerSessionIdTlv>(*message, aSender.Get<MeshCoP::Commissioner>().GetSessionId()));
     SuccessOrQuit(MeshCoP::ChannelMaskTlv::AppendTo(*message, aChannelMask));
     SuccessOrQuit(Tlv::Append<MeshCoP::PanIdTlv>(*message, aPanId));
-    SuccessOrQuit(
-        agent.SendMessageTo(*message, aReceiver.Get<Mle::Mle>().GetMeshLocalRloc(), HandleResponse, &context));
+    SuccessOrQuit(agent.SendMessageTo(message.PassOwnership(), aReceiver.Get<Mle::Mle>().GetMeshLocalRloc(),
+                                      HandleResponse, &context));
 
     for (uint32_t step = 0; (step < kMaxResponseSteps) && !context.mReceived; step++)
     {

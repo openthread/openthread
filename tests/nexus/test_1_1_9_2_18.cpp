@@ -246,8 +246,9 @@ void Test9_2_18(void)
      */
 
     {
-        Tmf::Agent    &agent   = commissioner.Get<Tmf::Agent>();
-        Coap::Message *message = agent.AllocateAndInitPriorityConfirmablePostMessage(kUriActiveSet);
+        Tmf::Agent             &agent = commissioner.Get<Tmf::Agent>();
+        OwnedPtr<Coap::Message> message(agent.AllocateAndInitPriorityConfirmablePostMessage(kUriActiveSet));
+
         VerifyOrQuit(message != nullptr);
 
         SuccessOrQuit(Tlv::Append<MeshCoP::CommissionerSessionIdTlv>(
@@ -257,7 +258,7 @@ void Test9_2_18(void)
             dataset.SetFrom(activeDatasetInfo);
             SuccessOrQuit(message->AppendBytes(dataset.GetBytes(), dataset.GetLength()));
         }
-        SuccessOrQuit(agent.SendMessageToLeaderAloc(*message));
+        SuccessOrQuit(agent.SendMessageToLeaderAloc(message.PassOwnership()));
     }
     nexus.AdvanceTime(kStabilizationTime);
 
@@ -302,8 +303,9 @@ void Test9_2_18(void)
      */
 
     {
-        Tmf::Agent    &agent   = commissioner.Get<Tmf::Agent>();
-        Coap::Message *message = agent.AllocateAndInitPriorityConfirmablePostMessage(kUriPendingSet);
+        Tmf::Agent             &agent = commissioner.Get<Tmf::Agent>();
+        OwnedPtr<Coap::Message> message(agent.AllocateAndInitPriorityConfirmablePostMessage(kUriPendingSet));
+
         VerifyOrQuit(message != nullptr);
 
         SuccessOrQuit(Tlv::Append<MeshCoP::CommissionerSessionIdTlv>(
@@ -313,7 +315,7 @@ void Test9_2_18(void)
             dataset.SetFrom(pendingDatasetInfo1);
             SuccessOrQuit(message->AppendBytes(dataset.GetBytes(), dataset.GetLength()));
         }
-        SuccessOrQuit(agent.SendMessageToLeaderAloc(*message));
+        SuccessOrQuit(agent.SendMessageToLeaderAloc(message.PassOwnership()));
     }
     nexus.AdvanceTime(kStabilizationTime);
 
@@ -363,8 +365,9 @@ void Test9_2_18(void)
      */
 
     {
-        Tmf::Agent    &agent   = commissioner.Get<Tmf::Agent>();
-        Coap::Message *message = agent.AllocateAndInitPriorityConfirmablePostMessage(kUriPendingSet);
+        Tmf::Agent             &agent = commissioner.Get<Tmf::Agent>();
+        OwnedPtr<Coap::Message> message(agent.AllocateAndInitPriorityConfirmablePostMessage(kUriPendingSet));
+
         VerifyOrQuit(message != nullptr);
 
         SuccessOrQuit(Tlv::Append<MeshCoP::CommissionerSessionIdTlv>(
@@ -374,7 +377,7 @@ void Test9_2_18(void)
             dataset.SetFrom(pendingDatasetInfo2);
             SuccessOrQuit(message->AppendBytes(dataset.GetBytes(), dataset.GetLength()));
         }
-        SuccessOrQuit(agent.SendMessageToLeaderAloc(*message));
+        SuccessOrQuit(agent.SendMessageToLeaderAloc(message.PassOwnership()));
     }
     nexus.AdvanceTime(kStabilizationTime);
 
