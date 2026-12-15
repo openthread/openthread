@@ -63,7 +63,12 @@ void InfraIf::AfterInit(void)
     AddAddress(address);
 }
 
-void InfraIf::Reset(void) { mPendingTxQueue.DequeueAndFreeAll(); }
+void InfraIf::Reset(void)
+{
+    mRaTimer.Stop();
+    mDhcp6PdListening = false;
+    mPendingTxQueue.DequeueAndFreeAll();
+}
 
 bool InfraIf::HasAddress(const Ip6::Address &aAddress) const { return mAddresses.Contains(aAddress); }
 
@@ -185,8 +190,13 @@ void InfraIf::SendIcmp6Nd(const Ip6::Address &aDestAddress, const uint8_t *aBuff
 
 void InfraIf::EnqueueTxPacket(Message &aMessage)
 {
+    VerifyOrExit(Get<Node>().IsPowered(), aMessage.Free());
+
     mPendingTxQueue.Enqueue(aMessage);
     Core::Get().MarkPendingAction(Get<Node>());
+
+exit:
+    return;
 }
 
 void InfraIf::SendRouterAdvertisement(const Ip6::Address &aDestination,
@@ -440,6 +450,8 @@ void InfraIf::SendDhcp6(Message &aMessage, const Ip6::Address &aDestAddress)
 void InfraIf::Receive(Message &aMessage)
 {
     Ip6::Headers headers;
+
+    VerifyOrExit(Get<Node>().IsPowered());
 
     aMessage.SetOffset(0);
     SuccessOrExit(headers.ParseFrom(aMessage));

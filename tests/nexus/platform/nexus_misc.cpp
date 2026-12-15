@@ -46,8 +46,13 @@ void otTaskletsSignalPending(otInstance *aInstance)
 {
     Node &node = AsNode(aInstance);
 
+    VerifyOrExit(node.IsPowered());
+
     node.mPendingTasklet = true;
     Core::Get().MarkPendingAction(node);
+
+exit:
+    return;
 }
 
 //---------------------------------------------------------------------------------------------------------------------

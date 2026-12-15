@@ -49,6 +49,8 @@ namespace Nexus {
 
 class Platform
 {
+    friend class Core;
+
 public:
     Radio       mRadio;
     Alarm       mAlarmMilli;
@@ -70,8 +72,11 @@ protected:
         , mInfraIf(aInstance)
         , mUdp(aInstance)
         , mPendingTasklet(false)
+        , mPowered(true)
     {
     }
+
+    bool mPowered;
 };
 
 class Node : public Platform, public Heap::Allocatable<Node>, public LinkedListEntry<Node>, public Instance
@@ -100,6 +105,28 @@ public:
     };
 
     void Reset(void);
+
+    /**
+     * Sets the power state of the node.
+     *
+     * Powering off abruptly halts the node without graceful Thread detach by canceling pending alarms, scheduled
+     * transmissions, tasklets, and infrastructure interface packets, and disabling the radio. Powering back on
+     * performs a cold boot via `Reset()`, preserving persisted `Settings` and node properties.
+     *
+     * Calling this method with the node's current power state is a no-op.
+     *
+     * @param[in] aPowered  `true` to power on the node, `false` to abruptly power it off.
+     */
+    void SetPowered(bool aPowered);
+
+    /**
+     * Indicates whether the node is currently powered on.
+     *
+     * @retval TRUE   The node is powered on.
+     * @retval FALSE  The node is powered off.
+     */
+    bool IsPowered(void) const { return mPowered; }
+
     void Form(void);
     void Join(Node &aNode, JoinMode aJoinMode = kAsFtd);
     void AllowList(Node &aNode);

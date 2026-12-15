@@ -29,6 +29,7 @@
 #include "nexus_core.hpp"
 #include "nexus_sim.hpp"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
@@ -87,6 +88,10 @@ Core::Core(void)
     sInUse = true;
 
     ClearAllBytes(mLowpanContexts);
+
+#if OPENTHREAD_CONFIG_RADIO_LINK_TREL_ENABLE
+    Trel::ResetUdpPort();
+#endif
 
     InitRandomSeed();
 
@@ -440,6 +445,21 @@ void Core::AddOmrPrefixTestVar(const char *aName, Node &aNode)
 #endif
 }
 
+void Core::DestroyAllNodes(void)
+{
+    while (!mNodes.IsEmpty())
+    {
+        Node *node = mNodes.GetHead();
+
+        node->mPowered = false;
+        UpdateActiveInstance(&node->GetInstance());
+        node->mInfraIf.Reset();
+        mNodes.Pop();
+    }
+
+    UpdateActiveInstance(nullptr);
+}
+
 Core::~Core(void)
 {
     mScheduler.Clear();
@@ -451,15 +471,7 @@ Core::~Core(void)
     mSpatialIndex.Clear();
     mTxCandidates.clear();
 
-    while (!mNodes.IsEmpty())
-    {
-        Node *node = mNodes.GetHead();
-
-        UpdateActiveInstance(&node->GetInstance());
-        mNodes.Pop();
-    }
-
-    UpdateActiveInstance(nullptr);
+    DestroyAllNodes();
     sInUse = false;
 }
 
@@ -479,11 +491,19 @@ void Core::NotifyDumpState(void)
     }
 }
 
+void Core::NotifyNodeStateChanged(Node &aNode)
+{
+    for (Observer &observer : mObservers)
+    {
+        observer.OnNodeStateChanged(&aNode);
+    }
+}
+
 void Core::SetNodeEnabled(uint32_t aNodeId, bool aEnabled)
 {
     Node *node = FindNodeById(aNodeId);
 
-    if (node != nullptr)
+    if ((node != nullptr) && node->IsPowered())
     {
         Log("Core::SetNodeEnabled: Node %u found. Setting Thread enabled=%d", aNodeId, aEnabled);
 
@@ -498,6 +518,18 @@ void Core::SetNodeEnabled(uint32_t aNodeId, bool aEnabled)
             SuccessOrQuit(node->Get<Mle::Mle>().Start());
         }
     }
+}
+
+Error Core::SetNodePowered(uint32_t aNodeId, bool aPowered)
+{
+    Error error = kErrorNone;
+    Node *node  = FindNodeById(aNodeId);
+
+    VerifyOrExit(node != nullptr, error = kErrorNotFound);
+    node->SetPowered(aPowered);
+
+exit:
+    return error;
 }
 
 Node *Core::FindNodeById(uint32_t aNodeId)
@@ -598,12 +630,39 @@ Node &Core::CreateNode(void)
     node->Get<NeighborTable>().RegisterCallback(&Core::HandleNeighborTableChanged);
     SuccessOrQuit(node->Get<Notifier>().RegisterCallback(&Core::HandleStateChanged, node));
 
-    for (Observer &observer : mObservers)
-    {
-        observer.OnNodeStateChanged(node);
-    }
+    NotifyNodeStateChanged(*node);
 
     return *node;
+}
+
+Error Core::RemoveNode(uint32_t aNodeId)
+{
+    Error error = kErrorNone;
+    Node *node  = FindNodeById(aNodeId);
+
+    VerifyOrExit(node != nullptr, error = kErrorNotFound);
+
+    node->mPowered = false;
+
+    mNodesById.erase(aNodeId);
+#if OPENTHREAD_CONFIG_RADIO_LINK_IEEE_802_15_4_ENABLE
+    RemoveNodeExtAddress(*node);
+#endif
+    mSpatialIndex.Remove(aNodeId);
+
+    UpdateActiveInstance(&node->GetInstance());
+    node->mInfraIf.Reset();
+    node->mAlarmMilli.Reset();
+    node->mAlarmMicro.Reset();
+    node->mRadio.CancelScheduledTx();
+    node->mPendingTasklet = false;
+    ClearPendingAction(*node);
+
+    VerifyOrQuit(mNodes.RemoveAndFree(*node));
+    UpdateActiveInstance(nullptr);
+
+exit:
+    return error;
 }
 
 void Core::HandleNeighborTableChanged(otNeighborTableEvent aEvent, const otNeighborTableEntryInfo *aInfo)
@@ -798,7 +857,7 @@ void Core::ScheduleAlarmMilli(Node &aNode)
         alarm.mEventId = Scheduler::kInvalidEventId;
     }
 
-    VerifyOrExit(alarm.mScheduled);
+    VerifyOrExit(aNode.IsPowered() && alarm.mScheduled);
 
     if (GetNow() >= alarm.mAlarmTime)
     {
@@ -826,7 +885,7 @@ void Core::ScheduleAlarmMicro(Node &aNode)
         alarm.mEventId = Scheduler::kInvalidEventId;
     }
 
-    VerifyOrExit(alarm.mScheduled);
+    VerifyOrExit(aNode.IsPowered() && alarm.mScheduled);
 
     if (GetNowMicro() >= alarm.mAlarmTime)
     {
@@ -854,7 +913,7 @@ void Core::ScheduleRadioTx(Node &aNode)
         radio.mScheduledTxEventId = Scheduler::kInvalidEventId;
     }
 
-    VerifyOrExit(radio.mScheduledTxPending);
+    VerifyOrExit(aNode.IsPowered() && radio.mScheduledTxPending);
 
     txTime                    = Max(radio.mScheduledTxTime, mNow);
     radio.mScheduledTxEventId = mScheduler.ScheduleAt(txTime, HandleScheduledTx, &aNode);
@@ -865,10 +924,22 @@ exit:
 
 void Core::MarkPendingAction(Node &aNode)
 {
-    VerifyOrExit(!aNode.mHasPendingAction);
+    VerifyOrExit(aNode.IsPowered() && !aNode.mHasPendingAction);
 
     aNode.mHasPendingAction = true;
     mPendingActionNodes.push_back(&aNode);
+
+exit:
+    return;
+}
+
+void Core::ClearPendingAction(Node &aNode)
+{
+    VerifyOrExit(aNode.mHasPendingAction);
+
+    aNode.mHasPendingAction = false;
+    mPendingActionNodes.erase(std::remove(mPendingActionNodes.begin(), mPendingActionNodes.end(), &aNode),
+                              mPendingActionNodes.end());
 
 exit:
     return;
@@ -900,8 +971,15 @@ void Core::Reset(void)
 #endif
     mSpatialIndex.Clear();
     mTxCandidates.clear();
-    mNodes.Clear();
+
+    DestroyAllNodes();
+
+    mNetworkKeys.Clear();
+    mTestVars.Clear();
     ClearAllBytes(mLowpanContexts);
+#if OPENTHREAD_CONFIG_RADIO_LINK_TREL_ENABLE
+    Trel::ResetUdpPort();
+#endif
     mCurNodeId = 0;
     mNow       = 0;
     mPrng.Seed(mRandomSeed);
@@ -940,18 +1018,26 @@ void Core::ProcessPendingActions(void)
 
 void Core::ProcessPendingActions(Node &aNode)
 {
+    VerifyOrExit(aNode.IsPowered());
+
     if (aNode.mPendingTasklet)
     {
         aNode.mPendingTasklet = false;
         otTaskletsProcess(&aNode.GetInstance());
     }
 
-    if (aNode.mRadio.mState == Radio::kStateTransmit)
+    if (aNode.IsPowered() && (aNode.mRadio.mState == Radio::kStateTransmit))
     {
         ProcessRadioTx(aNode, aNode.mRadio.mTxFrame, kRegularTx);
     }
 
-    ProcessInfraIf(aNode);
+    if (aNode.IsPowered())
+    {
+        ProcessInfraIf(aNode);
+    }
+
+exit:
+    return;
 }
 
 void Core::HandleAlarmMilli(void *aContext)
@@ -960,7 +1046,13 @@ void Core::HandleAlarmMilli(void *aContext)
 
     node.mAlarmMilli.mScheduled = false;
     node.mAlarmMilli.mEventId   = Scheduler::kInvalidEventId;
+
+    VerifyOrExit(node.IsPowered());
+
     otPlatAlarmMilliFired(&node.GetInstance());
+
+exit:
+    return;
 }
 
 void Core::HandleAlarmMicro(void *aContext)
@@ -969,7 +1061,13 @@ void Core::HandleAlarmMicro(void *aContext)
 
     node.mAlarmMicro.mScheduled = false;
     node.mAlarmMicro.mEventId   = Scheduler::kInvalidEventId;
+
+    VerifyOrExit(node.IsPowered());
+
     otPlatAlarmMicroFired(&node.GetInstance());
+
+exit:
+    return;
 }
 
 void Core::HandleScheduledTx(void *aContext) { Core::Get().HandleScheduledTx(*static_cast<Node *>(aContext)); }
@@ -979,6 +1077,8 @@ void Core::HandleScheduledTx(Node &aNode)
     aNode.mRadio.mScheduledTxPending = false;
     aNode.mRadio.mScheduledTxEventId = Scheduler::kInvalidEventId;
 
+    VerifyOrExit(aNode.IsPowered());
+
     if (mNow > aNode.mRadio.mScheduledTxTime)
     {
         otPlatRadioScheduledTxDone(&aNode.GetInstance(), nullptr, kErrorAbort);
@@ -987,6 +1087,9 @@ void Core::HandleScheduledTx(Node &aNode)
     {
         ProcessRadioTx(aNode, aNode.mRadio.mScheduledTxFrame, kScheduledTx);
     }
+
+exit:
+    return;
 }
 
 Core::AckPriority Core::DetermineAckPriority(const Node &aTxNode, const Node &aRxNode, const Neighbor *aDstNeighbor)
@@ -1118,7 +1221,8 @@ void Core::ProcessRadioTx(Node &aNode, Radio::Frame &aTxFrame, TxType aTxType)
         Node *rxNode = FindNodeById(rxNodeId);
         bool  matchesDst;
 
-        if ((rxNode == nullptr) || (rxNode == &aNode) || !rxNode->mRadio.CanReceiveOnChannel(aTxFrame.GetChannel()))
+        if ((rxNode == nullptr) || (rxNode == &aNode) || !rxNode->IsPowered() ||
+            !rxNode->mRadio.CanReceiveOnChannel(aTxFrame.GetChannel()))
         {
             continue;
         }
@@ -1166,13 +1270,15 @@ void Core::ProcessRadioTx(Node &aNode, Radio::Frame &aTxFrame, TxType aTxType)
         }
     }
 
+    VerifyOrExit(aNode.IsPowered());
+
     if (aTxType == kRegularTx)
     {
         aNode.mRadio.mChannel = aTxFrame.mChannel;
         aNode.mRadio.mState   = Radio::kStateReceive;
     }
 
-    if (ackNode != nullptr)
+    if ((ackNode != nullptr) && ackNode->IsPowered())
     {
         const Mac::RxFrame &rxFrame = static_cast<const Mac::RxFrame &>(static_cast<const Mac::Frame &>(aTxFrame));
         int16_t             ackRssi;
@@ -1318,7 +1424,7 @@ void Core::ProcessInfraIf(Node &aNode)
 
         for (Node &rxNode : mNodes)
         {
-            if (&rxNode == &aNode)
+            if ((&rxNode == &aNode) || !rxNode.IsPowered())
             {
                 continue;
             }
