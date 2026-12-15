@@ -41,6 +41,7 @@
 #include "nexus_pcap.hpp"
 #include "nexus_prng.hpp"
 #include "nexus_radio.hpp"
+#include "nexus_radio_model.hpp"
 #include "nexus_scheduler.hpp"
 #include "nexus_spatial_index.hpp"
 #include "nexus_utils.hpp"
@@ -188,6 +189,20 @@ public:
      */
     Scheduler &GetScheduler(void) { return mScheduler; }
 
+    /**
+     * Returns the configurable RF radio model owned by the simulation core.
+     *
+     * @returns A reference to the `RadioModel` instance.
+     */
+    RadioModel &GetRadioModel(void) { return mRadioModel; }
+
+    /**
+     * Returns the configurable RF radio model owned by the simulation core.
+     *
+     * @returns A const reference to the `RadioModel` instance.
+     */
+    const RadioModel &GetRadioModel(void) const { return mRadioModel; }
+
     //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
     // Test specific helper methods
 
@@ -332,6 +347,7 @@ private:
     std::vector<uint32_t> mTxCandidates;
     Pcap                  mPcap;
     Prng                  mPrng;
+    RadioModel            mRadioModel;
     Scheduler             mScheduler;
     std::deque<Node *>    mPendingActionNodes;
     Array<NetworkKey, 16> mNetworkKeys;

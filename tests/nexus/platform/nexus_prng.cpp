@@ -28,10 +28,15 @@
 
 #include "nexus_prng.hpp"
 
+#include <cmath>
+#include <limits>
+
 #include "common/code_utils.hpp"
 
 namespace ot {
 namespace Nexus {
+
+static constexpr double kTwoPi = 6.283185307179586476925286766559;
 
 static uint64_t SplitMix64(uint64_t &aState)
 {
@@ -60,6 +65,9 @@ void Prng::Seed(uint64_t aSeed)
     {
         word = SplitMix64(state);
     }
+
+    mSpareGauss = 0.0;
+    mHasSpare   = false;
 }
 
 uint64_t Prng::NextU64(void)
@@ -97,6 +105,52 @@ void Prng::Fill(uint8_t *aBuffer, uint16_t aLength)
 
 exit:
     return;
+}
+
+double Prng::NextUnitDouble(void) { return static_cast<double>(NextU64() >> 11u) * (1.0 / 9007199254740992.0); }
+
+double Prng::NextGaussian(void)
+{
+    double result;
+
+    if (mHasSpare)
+    {
+        mHasSpare = false;
+        result    = mSpareGauss;
+    }
+    else
+    {
+        double u1 = NextUnitDouble();
+        double u2;
+        double radius;
+        double theta;
+
+        while (u1 <= std::numeric_limits<double>::min())
+        {
+            u1 = NextUnitDouble();
+        }
+
+        u2          = NextUnitDouble();
+        radius      = std::sqrt(-2.0 * std::log(u1));
+        theta       = kTwoPi * u2;
+        mSpareGauss = radius * std::sin(theta);
+        mHasSpare   = true;
+        result      = radius * std::cos(theta);
+    }
+
+    return result;
+}
+
+double Prng::NextExponential(void)
+{
+    double u = NextUnitDouble();
+
+    while (u <= std::numeric_limits<double>::min())
+    {
+        u = NextUnitDouble();
+    }
+
+    return -std::log(u);
 }
 
 } // namespace Nexus
