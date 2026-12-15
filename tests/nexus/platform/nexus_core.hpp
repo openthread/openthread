@@ -76,8 +76,8 @@ public:
     /**
      * Removes and destroys a simulated node by its ID.
      *
-     * Cancels any pending alarms, scheduled transmissions, and queued actions for the node, removes it from all
-     * lookup and spatial indices, and frees the node instance.
+     * Cancels any pending alarms, scheduled transmissions, energy scans, and queued actions for the node, removes it
+     * from all lookup and spatial indices, and frees the node instance.
      *
      * @note Must not be called reentrantly from simulation or observer callbacks during `AdvanceTime()`.
      *
@@ -244,6 +244,7 @@ public:
     void ScheduleAlarmMilli(Node &aNode);
     void ScheduleAlarmMicro(Node &aNode);
     void ScheduleRadioTx(Node &aNode);
+    void ScheduleEnergyScan(Node &aNode, uint16_t aScanDuration);
     void MarkPendingAction(Node &aNode);
     void ClearPendingAction(Node &aNode);
     void NotifyNodeStateChanged(Node &aNode);
@@ -323,10 +324,12 @@ private:
     void ProcessRadioTx(Node &aNode, Radio::Frame &aTxFrame, TxType aTxType);
     void ProcessInfraIf(Node &aNode);
     void HandleScheduledTx(Node &aNode);
+    void HandleEnergyScanDone(Node &aNode);
 
     static void HandleAlarmMilli(void *aContext);
     static void HandleAlarmMicro(void *aContext);
     static void HandleScheduledTx(void *aContext);
+    static void HandleEnergyScanDone(void *aContext);
 
     static AckPriority DetermineAckPriority(const Node &aTxNode, const Node &aRxNode, const Neighbor *aDstNeighbor);
 

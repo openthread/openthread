@@ -42,7 +42,8 @@ extern "C" {
 otRadioCaps otPlatRadioGetCaps(otInstance *aInstance)
 {
     OT_UNUSED_VARIABLE(aInstance);
-    return OT_RADIO_CAPS_TRANSMIT_SEC | OT_RADIO_CAPS_ALT_SHORT_ADDR | OT_RADIO_CAPS_SCHEDULED_TX;
+    return OT_RADIO_CAPS_TRANSMIT_SEC | OT_RADIO_CAPS_ALT_SHORT_ADDR | OT_RADIO_CAPS_SCHEDULED_TX |
+           OT_RADIO_CAPS_ENERGY_SCAN;
 }
 
 int8_t otPlatRadioGetReceiveSensitivity(otInstance *aInstance)
@@ -148,6 +149,7 @@ otError otPlatRadioDisable(otInstance *aInstance)
 
     radio.mState = Radio::kStateDisabled;
     radio.CancelScheduledTx();
+    radio.CancelEnergyScan();
 
     return kErrorNone;
 }
@@ -161,6 +163,7 @@ otError otPlatRadioSleep(otInstance *aInstance)
 
     VerifyOrExit(radio.mState != Radio::kStateDisabled, error = kErrorInvalidState);
     VerifyOrExit(radio.mState != Radio::kStateTransmit, error = kErrorBusy);
+    radio.CancelEnergyScan();
     radio.mState = Radio::kStateSleep;
 
 exit:
@@ -173,6 +176,7 @@ otError otPlatRadioReceive(otInstance *aInstance, uint8_t aChannel)
     Radio &radio = AsNode(aInstance).mRadio;
 
     VerifyOrExit(radio.mState != Radio::kStateDisabled, error = kErrorInvalidState);
+    VerifyOrExit(!radio.mEnergyScanning, error = kErrorInvalidState);
     radio.mState   = Radio::kStateReceive;
     radio.mChannel = aChannel;
 
@@ -192,6 +196,7 @@ otError otPlatRadioTransmit(otInstance *aInstance, otRadioFrame *aFrame)
 
     VerifyOrExit(node.IsPowered(), error = kErrorInvalidState);
     VerifyOrExit(radio.mState == Radio::kStateReceive, error = kErrorInvalidState);
+    VerifyOrExit(!radio.mEnergyScanning, error = kErrorInvalidState);
     OT_ASSERT(aFrame == &radio.mTxFrame);
 
     radio.mState = Radio::kStateTransmit;
@@ -241,8 +246,58 @@ otRadioTime64 otPlatRadioGetNow(otInstance *aInstance)
 
 int8_t otPlatRadioGetRssi(otInstance *aInstance)
 {
-    OT_UNUSED_VARIABLE(aInstance);
-    return Radio::kRadioSensitivity;
+    int8_t      rssi  = OT_RADIO_RSSI_INVALID;
+    Node       &node  = AsNode(aInstance);
+    Radio      &radio = node.mRadio;
+    Core       &core  = Core::Get();
+    RadioModel &model = core.GetRadioModel();
+
+    VerifyOrExit(node.IsPowered());
+    VerifyOrExit(radio.mState == Radio::kStateReceive);
+    VerifyOrExit(!radio.mEnergyScanning);
+    VerifyOrExit(ot::Radio::IsChannelValid(radio.mChannel));
+
+    if (model.IsTimedMode())
+    {
+        rssi = ClipRssiToInt8(model.SampleChannelRssi(node, radio.mChannel, core));
+    }
+    else
+    {
+        rssi = Radio::kRadioSensitivity;
+    }
+
+exit:
+    return rssi;
+}
+
+otError otPlatRadioEnergyScan(otInstance *aInstance, uint8_t aScanChannel, uint16_t aScanDuration)
+{
+    Error       error = kErrorNone;
+    Node       &node  = AsNode(aInstance);
+    Radio      &radio = node.mRadio;
+    Core       &core  = Core::Get();
+    RadioModel &model = core.GetRadioModel();
+    double      initialRssi;
+
+    VerifyOrExit(node.IsPowered(), error = kErrorInvalidState);
+    VerifyOrExit((radio.mState != Radio::kStateDisabled) && (radio.mState != Radio::kStateTransmit),
+                 error = kErrorInvalidState);
+    VerifyOrExit(!radio.mEnergyScanning, error = kErrorBusy);
+    VerifyOrExit(ot::Radio::IsChannelValid(aScanChannel), error = kErrorInvalidArgs);
+
+    initialRssi = model.SampleChannelRssi(node, aScanChannel, core);
+    VerifyOrExit(model.BeginEnergyScan(node.GetId(), aScanChannel, initialRssi), error = kErrorBusy);
+
+    radio.mState             = Radio::kStateReceive;
+    radio.mChannel           = aScanChannel;
+    radio.mEnergyScanning    = true;
+    radio.mEnergyScanChannel = aScanChannel;
+    radio.mEnergyScanNodeId  = node.GetId();
+
+    core.ScheduleEnergyScan(node, aScanDuration);
+
+exit:
+    return error;
 }
 
 void otPlatRadioEnableSrcMatch(otInstance *aInstance, bool aEnable)
@@ -375,8 +430,6 @@ void otPlatRadioSetMacFrameCounterIfLarger(otInstance *aInstance, uint32_t aMacF
 
 // Not supported
 
-otError otPlatRadioEnergyScan(otInstance *, uint8_t, uint16_t) { return kErrorNotImplemented; }
-
 otError otPlatRadioGetFemLnaGain(otInstance *, int8_t *) { return kErrorNotImplemented; }
 otError otPlatRadioSetFemLnaGain(otInstance *, int8_t) { return kErrorNotImplemented; }
 bool    otPlatRadioIsCoexEnabled(otInstance *) { return false; }
@@ -450,7 +503,9 @@ otError otPlatRadioConfigureEnhAckProbing(otInstance         *aInstance,
 // Radio
 
 Radio::Radio(void)
-    : mScheduledTxEventId(Scheduler::kInvalidEventId)
+    : mEnergyScanning(false)
+    , mScheduledTxEventId(Scheduler::kInvalidEventId)
+    , mEnergyScanEventId(Scheduler::kInvalidEventId)
 {
     Reset();
 }
@@ -458,6 +513,7 @@ Radio::Radio(void)
 void Radio::Reset(void)
 {
     CancelScheduledTx();
+    CancelEnergyScan();
     mState                    = kStateDisabled;
     mPromiscuous              = false;
     mSrcMatchEnabled          = false;
@@ -487,6 +543,24 @@ void Radio::CancelScheduledTx(void)
     }
 
     mScheduledTxPending = false;
+}
+
+void Radio::CancelEnergyScan(void)
+{
+    if (mEnergyScanEventId != Scheduler::kInvalidEventId)
+    {
+        Core::Get().GetScheduler().Cancel(mEnergyScanEventId);
+        mEnergyScanEventId = Scheduler::kInvalidEventId;
+    }
+
+    if (mEnergyScanning)
+    {
+        IgnoreReturnValue(Core::Get().GetRadioModel().EndEnergyScan(mEnergyScanNodeId, mEnergyScanChannel));
+        mEnergyScanning = false;
+    }
+
+    mEnergyScanChannel = 0;
+    mEnergyScanNodeId  = kInvalidNodeId;
 }
 
 Error Radio::ConfigureEnhAckProbing(Mac::ShortAddress      aShortAddress,

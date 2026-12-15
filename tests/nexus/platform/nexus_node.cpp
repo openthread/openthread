@@ -109,6 +109,7 @@ void Node::SetPowered(bool aPowered)
         mAlarmMilli.Reset();
         mAlarmMicro.Reset();
         mRadio.CancelScheduledTx();
+        mRadio.CancelEnergyScan();
         mRadio.mState   = Radio::kStateDisabled;
         mPendingTasklet = false;
         Core::Get().ClearPendingAction(*this);
