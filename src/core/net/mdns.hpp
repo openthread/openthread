@@ -702,7 +702,7 @@ public:
      *
      * @returns   A pointer to the newly allocated iterator or `nullptr` if it fails to allocate.
      */
-    Iterator *AllocateIterator(void);
+    [[nodiscard]] Iterator *AllocateIterator(void);
 
     /**
      * Frees a previously allocated iterator.

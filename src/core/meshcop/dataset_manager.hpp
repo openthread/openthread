@@ -222,7 +222,8 @@ public:
      *
      * @returns The prepared response, or `nullptr` if fails to parse the request or cannot allocate message.
      */
-    Coap::Message *ProcessGetRequest(const Coap::Message &aRequest, SecurityPolicyCheckMode aCheckMode) const;
+    [[nodiscard]] Coap::Message *ProcessGetRequest(const Coap::Message    &aRequest,
+                                                   SecurityPolicyCheckMode aCheckMode) const;
 
 private:
     static constexpr uint8_t  kMaxGetTypes  = 64;   // Max number of types in MGMT_GET.req

@@ -135,7 +135,9 @@ public:
      * @returns A pointer to the message or `nullptr` if malformed IPv6 header or insufficient message buffers are
      *          available.
      */
-    Message *NewMessageFromData(const uint8_t *aData, uint16_t aDataLength, const Message::Settings &aSettings);
+    [[nodiscard]] Message *NewMessageFromData(const uint8_t           *aData,
+                                              uint16_t                 aDataLength,
+                                              const Message::Settings &aSettings);
 
     /**
      * Converts the IPv6 DSCP value to message priority level.

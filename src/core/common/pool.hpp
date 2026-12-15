@@ -68,7 +68,7 @@ public:
      * @returns A pointer to the newly allocated object, or `nullptr` if all entries from the pool are already
      *          allocated.
      */
-    Type *Allocate(void) { return mFreeList.Pop(); }
+    [[nodiscard]] Type *Allocate(void) { return mFreeList.Pop(); }
 
     /**
      * Frees a previously allocated object.

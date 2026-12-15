@@ -2129,9 +2129,9 @@ public:
 private:
     static constexpr uint16_t kNumBuffers = OPENTHREAD_CONFIG_NUM_MESSAGE_BUFFERS;
 
-    Buffer *NewBuffer(Message::Priority aPriority);
-    void    FreeBuffers(Buffer *aBuffer);
-    Error   ReclaimBuffers(Message::Priority aPriority);
+    [[nodiscard]] Buffer *NewBuffer(Message::Priority aPriority);
+    void                  FreeBuffers(Buffer *aBuffer);
+    Error                 ReclaimBuffers(Message::Priority aPriority);
 
 #if !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT && !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE
     Pool<Buffer, kNumBuffers> mBufferPool;

@@ -176,7 +176,7 @@ public:
      *
      * @returns A pointer to the message buffer or NULL if no message buffers are available or parameters are invalid.
      */
-    Message *NewIp4Message(const Message::Settings &aSettings);
+    [[nodiscard]] Message *NewIp4Message(const Message::Settings &aSettings);
 
     /**
      * Translates an IPv4 message to an IPv6 message.
