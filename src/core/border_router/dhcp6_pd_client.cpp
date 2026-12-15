@@ -659,7 +659,8 @@ Dhcp6PdClient::PdPrefix *Dhcp6PdClient::SelectFavoredPrefix(PdPrefixArray &aPdPr
 
     for (PdPrefix &pdPrefix : aPdPrefixes)
     {
-        if (pdPrefix.mPrefix.GetLength() > kDesiredPrefixLength)
+        if (!IsValidPdPrefix(pdPrefix.mPrefix) ||
+            pdPrefix.mAdjustedPrefix.IsCoveredBy(Get<Mle::Mle>().GetMeshLocalPrefix()))
         {
             continue;
         }

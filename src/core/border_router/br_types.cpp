@@ -330,7 +330,17 @@ bool IsValidOmrPrefix(const NetworkData::OnMeshPrefixConfig &aOnMeshPrefixConfig
 bool IsValidOmrPrefix(const Ip6::Prefix &aPrefix)
 {
     // Accept ULA/GUA prefixes with 64-bit length.
-    return (aPrefix.GetLength() == OmrPrefix::kPrefixLength) && !aPrefix.IsLinkLocal() && !aPrefix.IsMulticast();
+    return (aPrefix.GetLength() == OmrPrefix::kPrefixLength) && (aPrefix.IsGlobalUnicast() || aPrefix.IsUniqueLocal());
+}
+
+bool IsValidPdPrefix(const Ip6::Prefix &aPrefix)
+{
+    Ip6::Prefix prefix = aPrefix;
+
+    prefix.Tidy();
+
+    // Accept ULA/GUA prefixes with length up to 64 bits (ULA may be used with infrastructure like NAT64).
+    return (prefix.GetLength() <= OmrPrefix::kPrefixLength) && (prefix.IsGlobalUnicast() || prefix.IsUniqueLocal());
 }
 
 TimeMilli CalculateClampedExpirationTime(TimeMilli aUpdateTime, uint32_t aLifetime)

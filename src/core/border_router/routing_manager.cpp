@@ -2948,6 +2948,12 @@ void RoutingManager::PdPrefixManager::EvaluateCandidatePrefix(PdPrefix &aPrefix,
     aPrefix.GetPrefix().Tidy();
     aPrefix.GetPrefix().SetLength(kOmrPrefixLength);
 
+    if (!IsValidOmrPrefix(aPrefix.GetPrefix()) || aPrefix.GetPrefix().IsCoveredBy(Get<Mle::Mle>().GetMeshLocalPrefix()))
+    {
+        LogWarn("Ignore invalid DHCPv6 PD prefix %s", aPrefix.GetPrefix().ToString().AsCString());
+        ExitNow();
+    }
+
     // Check if `aPrefix` matches the current `mPrefix`. Update it to
     // refresh and/or update its lifetime.
 
@@ -3082,10 +3088,7 @@ void RoutingManager::PdPrefixManager::HandleEventTask(void)
 
 bool RoutingManager::PdPrefixManager::PdPrefix::IsValidPdPrefix(void) const
 {
-    // We should accept ULA prefix since it could be used by the internet infrastructure like NAT64.
-
-    return !IsEmpty() && (GetPrefix().GetLength() <= kOmrPrefixLength) && !GetPrefix().IsLinkLocal() &&
-           !GetPrefix().IsMulticast();
+    return BorderRouter::IsValidPdPrefix(GetPrefix());
 }
 
 bool RoutingManager::PdPrefixManager::PdPrefix::IsFavoredOver(const PdPrefix &aOther) const

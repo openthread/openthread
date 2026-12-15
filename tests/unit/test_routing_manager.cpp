@@ -5384,6 +5384,55 @@ void TestDhcp6Pd(void)
         VerifyNoPdOmrPrefix();
     }
 
+    Log("Invalid OMR and DHCPv6-PD prefix scopes");
+    {
+        const Ip6::Prefix kInvalidPrefixes[] = {
+            PrefixFromString("::", 0),           PrefixFromString("::", 1),      PrefixFromString("::", 64),
+            PrefixFromString("0064:ff9b::", 64), PrefixFromString("0100::", 64), PrefixFromString("2000::", 2),
+            PrefixFromString("4000::", 64),      PrefixFromString("fc00::", 6),  PrefixFromString("fe00::", 64),
+            PrefixFromString("fe80::", 9),       PrefixFromString("fe80::", 10), PrefixFromString("fec0::", 64),
+            PrefixFromString("ff00::", 7),       PrefixFromString("ff00::", 8),  PrefixFromString("2001:db8::", 65),
+        };
+
+        for (const Ip6::Prefix &invalidPrefix : kInvalidPrefixes)
+        {
+            BorderRouter::Dhcp6PdPrefix pdEntry;
+
+            VerifyOrQuit(!BorderRouter::IsValidOmrPrefix(invalidPrefix));
+            VerifyOrQuit(!BorderRouter::IsValidPdPrefix(invalidPrefix));
+
+            ClearAllBytes(pdEntry);
+            pdEntry.mPrefix            = invalidPrefix;
+            pdEntry.mValidLifetime     = kValidLitime;
+            pdEntry.mPreferredLifetime = kPreferredLifetime;
+            sInstance->Get<BorderRouter::RoutingManager>().ProcessDhcp6PdPrefix(pdEntry);
+            VerifyNoPdOmrPrefix();
+        }
+
+        // Mesh-local prefix must be rejected as a delegated PD prefix.
+        {
+            BorderRouter::Dhcp6PdPrefix pdEntry;
+            Ip6::Prefix                 meshLocalPrefix;
+
+            meshLocalPrefix.InitFrom(sInstance->Get<Mle::Mle>().GetMeshLocalPrefix());
+            ClearAllBytes(pdEntry);
+            pdEntry.mPrefix            = meshLocalPrefix;
+            pdEntry.mValidLifetime     = kValidLitime;
+            pdEntry.mPreferredLifetime = kPreferredLifetime;
+            sInstance->Get<BorderRouter::RoutingManager>().ProcessDhcp6PdPrefix(pdEntry);
+            VerifyNoPdOmrPrefix();
+        }
+
+        // Valid GUA/ULA prefixes remain accepted.
+        VerifyOrQuit(BorderRouter::IsValidPdPrefix(PrefixFromString("2000:1234:5600::", 40)));
+        VerifyOrQuit(BorderRouter::IsValidPdPrefix(PrefixFromString("2001:db8::", 32)));
+        VerifyOrQuit(BorderRouter::IsValidPdPrefix(PrefixFromString("2002::", 16)));
+        VerifyOrQuit(BorderRouter::IsValidPdPrefix(PrefixFromString("fc00::", 7)));
+        VerifyOrQuit(BorderRouter::IsValidPdPrefix(PrefixFromString("fd12:3456:789a::", 48)));
+        VerifyOrQuit(BorderRouter::IsValidOmrPrefix(PrefixFromString("2001:db8:dead:beef::", 64)));
+        VerifyOrQuit(BorderRouter::IsValidOmrPrefix(PrefixFromString("fd12:3456:789a:1::", 64)));
+    }
+
     //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 
     Log("Single DHCPv6-PD prefix");

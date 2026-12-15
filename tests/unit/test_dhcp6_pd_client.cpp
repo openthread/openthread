@@ -1955,6 +1955,40 @@ void TestDhcp6PdInvalidOrUnusablePrefix(void)
     VerifyOrQuit(sDhcp6RxMsgs.GetLength() == 2);
 
     Log("- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - ");
+    Log("Send Advertisements with invalid prefix scopes or mesh-local prefix (Preference=255) and ensure rejected");
+    {
+        Ip6::Prefix meshLocalPrefix;
+
+        meshLocalPrefix.InitFrom(sInstance->Get<Mle::Mle>().GetMeshLocalPrefix());
+
+        const Ip6::Prefix kInvalidScopePrefixes[] = {
+            PrefixFromString("::", 0),           PrefixFromString("::", 1),      PrefixFromString("::", 64),
+            PrefixFromString("0064:ff9b::", 64), PrefixFromString("0100::", 64), PrefixFromString("2000::", 2),
+            PrefixFromString("4000::", 64),      PrefixFromString("fc00::", 6),  PrefixFromString("fe00::", 64),
+            PrefixFromString("fe80::", 9),       PrefixFromString("fe80::", 10), PrefixFromString("fec0::", 64),
+            PrefixFromString("ff00::", 7),       PrefixFromString("ff00::", 8),  meshLocalPrefix,
+        };
+
+        for (const Ip6::Prefix &invalidPrefix : kInvalidScopePrefixes)
+        {
+            txMsg.PrepareAdvertise(sDhcp6RxMsgs[0], serverMacAddr);
+            txMsg.mHasPreference          = true;
+            txMsg.mPreference             = 255;
+            prefixInfo.mIaid              = sDhcp6RxMsgs[0].mIaPds[0].mIaid;
+            prefixInfo.mT1                = 2000;
+            prefixInfo.mT2                = 3200;
+            prefixInfo.mPreferredLifetime = 3600;
+            prefixInfo.mValidLifetime     = 4000;
+            prefixInfo.mPrefix            = invalidPrefix;
+            txMsg.AddIaPrefix(prefixInfo);
+
+            txMsg.Send();
+            AdvanceTime(1);
+            VerifyOrQuit(sDhcp6RxMsgs.GetLength() == 2);
+        }
+    }
+
+    Log("- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - ");
     Log("Finally send Advertisement with everything valid and ensure it is accepted");
 
     txMsg.PrepareAdvertise(sDhcp6RxMsgs[0], serverMacAddr);
