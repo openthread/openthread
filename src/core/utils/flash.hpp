@@ -131,8 +131,8 @@ public:
 private:
     static constexpr uint32_t kSwapMarkerSize = 4; // in bytes
 
-    static const uint32_t sSwapActive   = 0xbe5cc5ee;
-    static const uint32_t sSwapInactive = 0xbe5cc5ec;
+    static constexpr uint32_t sSwapActive   = 0xbe5cc5ee;
+    static constexpr uint32_t sSwapInactive = 0xbe5cc5ec;
 
     OT_TOOL_PACKED_BEGIN
     class RecordHeader

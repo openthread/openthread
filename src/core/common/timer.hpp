@@ -185,7 +185,7 @@ public:
     /**
      * This constant defines maximum delay allowed when starting a timer.
      */
-    static const uint32_t kMaxDelay = (Time::kMaxDuration >> 1);
+    static constexpr uint32_t kMaxDelay = (Time::kMaxDuration >> 1);
 
     /**
      * Defines a function reference which is invoked when the timer expires.

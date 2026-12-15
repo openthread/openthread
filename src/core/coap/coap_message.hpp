@@ -213,8 +213,8 @@ class Token : public otCoapToken, public Clearable<Token>, public Unequatable<To
     friend class Message;
 
 public:
-    static const uint8_t kMaxLength     = OT_COAP_MAX_TOKEN_LENGTH;     ///< Maximum token length.
-    static const uint8_t kDefaultLength = OT_COAP_DEFAULT_TOKEN_LENGTH; ///< Default token length.
+    static constexpr uint8_t kMaxLength     = OT_COAP_MAX_TOKEN_LENGTH;     ///< Maximum token length.
+    static constexpr uint8_t kDefaultLength = OT_COAP_DEFAULT_TOKEN_LENGTH; ///< Default token length.
 
     /**
      * Indicates whether the Token is valid.
