@@ -696,7 +696,7 @@ private:
     void  PerformActiveScan(void);
     void  ReportActiveScanResult(const RxFrame::ParseInfo *aBeaconFrameInfo);
     void  PerformEnergyScan(void);
-    void  ReportEnergyScanResult(int8_t aRssi);
+    void  ReportEnergyScanResult(int8_t aRssi) const;
 
     void LogFrameRxFailure(const RxFrame::ParseInfo &aFrameInfo, Error aError) const;
     void LogFrameTxFailure(const TxFrame::ParseInfo &aFrameInfo,

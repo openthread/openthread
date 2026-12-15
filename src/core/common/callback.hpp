@@ -52,13 +52,44 @@ enum CallbackContextPosition : uint8_t
 };
 
 /**
- * Is the base class for `Callback` (a function pointer handler and a `void *` context).
+ * Represents a `Callback` (a function pointer handler and a `void *` context).
  *
- * @tparam HandlerType    The handler function pointer type.
+ * The context is passed as one of the arguments to the function pointer handler when invoked.
+ *
+ * The `Callback` supports passing the context either as the first argument or as the last argument based on
+ * `CallbackContextPosition`.
+ *
+ * The `kPosition` template parameter is automatically determined at compile-time based on the given `HandlerType`.
+ * So user can simply use `Callback<HandlerType>`. The `Invoke()` method will properly pass the context to the
+ * function handler.
+ *
+ * @tparam HandlerType  The function pointer handler type.
+ * @tparam kPosition    Context position (first or last). Automatically determined at compile-time.
  */
-template <typename HandlerType> class CallbackBase
+template <typename HandlerType,
+          CallbackContextPosition kPosition =
+              (TypeTraits::IsSame<typename TypeTraits::FirstArgTypeOf<HandlerType>::Type, void *>::kValue
+                   ? kContextAsFirstArg
+                   : kContextAsLastArg)>
+class Callback
 {
+    static_assert((kPosition == kContextAsFirstArg) || (kPosition == kContextAsLastArg),
+                  "kPosition MUST be either `kContextAsFirstArg` or `kContextAsLastArg`");
+
 public:
+    using ReturnType = typename TypeTraits::ReturnTypeOf<HandlerType>::Type; ///< Return type of `HandlerType`.
+
+    static constexpr CallbackContextPosition kContextPosition = kPosition; ///< Context position.
+
+    /**
+     * Initializes `Callback` as empty (`nullptr` handler function pointer).
+     */
+    Callback(void)
+        : mHandler(nullptr)
+        , mContext(nullptr)
+    {
+    }
+
     /**
      * Clears the `Callback` by setting the handler function pointer to `nullptr`.
      */
@@ -120,61 +151,10 @@ public:
      * @retval TRUE  The two callbacks are equal.
      * @retval FALSE The two callbacks are not equal.
      */
-    bool operator==(const CallbackBase &aOtherCallback) const
+    bool operator==(const Callback &aOtherCallback) const
     {
         return Matches(aOtherCallback.mHandler, aOtherCallback.mContext);
     }
-
-protected:
-    CallbackBase(void)
-        : mHandler(nullptr)
-        , mContext(nullptr)
-    {
-    }
-
-    HandlerType mHandler;
-    void       *mContext;
-};
-
-/**
- * Represents a `Callback` (a function pointer handler and a `void *` context).
- *
- * The context is passed as one of the arguments to the function pointer handler when invoked.
- *
- * The `Callback` provides two specializations based on `CallbackContextPosition` in the function pointer, i.e., whether
- * it is passed as the first argument or as the last argument.
- *
- * The `CallbackContextPosition` template parameter is automatically determined at compile-time based on the given
- * `HandlerType`. So user can simply use `Callback<HandlerType>`. The `Invoke()` method will properly pass the context
- * to the function handler.
- *
- * @tparam  HandlerType                The function pointer handler type.
- * @tparam  CallbackContextPosition    Context position (first or last). Automatically determined at compile-time.
- */
-template <typename HandlerType,
-          CallbackContextPosition =
-              (TypeTraits::IsSame<typename TypeTraits::FirstArgTypeOf<HandlerType>::Type, void *>::kValue
-                   ? kContextAsFirstArg
-                   : kContextAsLastArg)>
-class Callback
-{
-};
-
-// Specialization for `kContextAsLastArg`
-template <typename HandlerType> class Callback<HandlerType, kContextAsLastArg> : public CallbackBase<HandlerType>
-{
-    using CallbackBase<HandlerType>::mHandler;
-    using CallbackBase<HandlerType>::mContext;
-
-public:
-    using ReturnType = typename TypeTraits::ReturnTypeOf<HandlerType>::Type; ///< Return type of `HandlerType`.
-
-    static constexpr CallbackContextPosition kContextPosition = kContextAsLastArg; ///< Context position.
-
-    /**
-     * Initializes `Callback` as empty (`nullptr` handler function pointer).
-     */
-    Callback(void) = default;
 
     /**
      * Invokes the callback handler.
@@ -187,7 +167,14 @@ public:
      */
     template <typename... Args> ReturnType Invoke(Args &&...aArgs) const
     {
-        return mHandler(static_cast<Args &&>(aArgs)..., mContext);
+        if constexpr (kPosition == kContextAsFirstArg)
+        {
+            return mHandler(mContext, static_cast<Args &&>(aArgs)...);
+        }
+        else
+        {
+            return mHandler(static_cast<Args &&>(aArgs)..., mContext);
+        }
     }
 
     /**
@@ -220,59 +207,15 @@ public:
      */
     template <typename... Args> void InvokeAndClearIfSet(Args &&...aArgs)
     {
-        Callback<HandlerType, kContextAsLastArg> callbackCopy = *this;
+        Callback callbackCopy = *this;
 
-        CallbackBase<HandlerType>::Clear();
+        Clear();
         callbackCopy.InvokeIfSet(static_cast<Args &&>(aArgs)...);
     }
-};
 
-// Specialization for `kContextAsFirstArg`
-template <typename HandlerType> class Callback<HandlerType, kContextAsFirstArg> : public CallbackBase<HandlerType>
-{
-    using CallbackBase<HandlerType>::mHandler;
-    using CallbackBase<HandlerType>::mContext;
-
-public:
-    using ReturnType = typename TypeTraits::ReturnTypeOf<HandlerType>::Type;
-
-    static constexpr CallbackContextPosition kContextPosition = kContextAsFirstArg;
-
-    Callback(void) = default;
-
-    template <typename... Args> ReturnType Invoke(Args &&...aArgs) const
-    {
-        return mHandler(mContext, static_cast<Args &&>(aArgs)...);
-    }
-
-    template <typename... Args> void InvokeIfSet(Args &&...aArgs) const
-    {
-        static_assert(TypeTraits::IsSame<ReturnType, void>::kValue,
-                      "InvokeIfSet() MUST be used with `void` returning handler");
-
-        if (mHandler != nullptr)
-        {
-            Invoke(static_cast<Args &&>(aArgs)...);
-        }
-    }
-
-    /**
-     * Invokes the callback handler if it is set and clears it.
-     *
-     * The method MUST be used when the handler function returns `void`.
-     *
-     * The callback is cleared first before invoking its handler to allow it to be set again from the handler
-     * implementation.
-     *
-     * @param[in] aArgs   The args to pass to the callback handler.
-     */
-    template <typename... Args> void InvokeAndClearIfSet(Args &&...aArgs)
-    {
-        Callback<HandlerType, kContextAsFirstArg> callbackCopy = *this;
-
-        CallbackBase<HandlerType>::Clear();
-        callbackCopy.InvokeIfSet(static_cast<Args &&>(aArgs)...);
-    }
+private:
+    HandlerType mHandler;
+    void       *mContext;
 };
 
 } // namespace ot
