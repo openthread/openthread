@@ -72,7 +72,7 @@ inline uint64_t constexpr Swap64(uint64_t v)
            ((v & static_cast<uint64_t>(0xff00000000000000ULL)) >> 56);
 }
 
-inline uint32_t Reverse32(uint32_t v)
+inline constexpr uint32_t Reverse32(uint32_t v)
 {
     v = ((v & 0x55555555) << 1) | ((v & 0xaaaaaaaa) >> 1);
     v = ((v & 0x33333333) << 2) | ((v & 0xcccccccc) >> 2);

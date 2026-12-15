@@ -364,10 +364,10 @@ bool IsValidUtf8String(const char *aString);
 bool IsValidUtf8String(const char *aString, size_t aLength);
 
 /**
- * This `constexpr` function checks whether two given C strings are in order (alphabetical order).
+ * Checks whether two given C strings are in order (alphabetical order).
  *
- * This is intended for use from `static_assert`, e.g., checking if a lookup table entries are sorted. It is not
- * recommended to use this function in other situations as it uses recursion so that it can be `constexpr`.
+ * This function is `constexpr` and can be used both at compile time (e.g., in `static_assert` to check if lookup table
+ * entries are sorted) and at runtime.
  *
  * @param[in] aFirst    The first string.
  * @param[in] aSecond   The second string.
@@ -377,16 +377,20 @@ bool IsValidUtf8String(const char *aString, size_t aLength);
  */
 inline constexpr bool AreStringsInOrder(const char *aFirst, const char *aSecond)
 {
-    return (*aFirst < *aSecond)
-               ? true
-               : ((*aFirst > *aSecond) || (*aFirst == kNullChar) ? false : AreStringsInOrder(aFirst + 1, aSecond + 1));
+    while ((*aFirst == *aSecond) && (*aFirst != kNullChar))
+    {
+        aFirst++;
+        aSecond++;
+    }
+
+    return (static_cast<unsigned char>(*aFirst) < static_cast<unsigned char>(*aSecond));
 }
 
 /**
- * This `constexpr` function checks whether two given C strings are equal.
+ * Checks whether two given C strings are equal.
  *
- * This is intended for use from `static_assert`, e.g., checking if a lookup table entries are correct. It is not
- * recommended to use this function in other situations as it uses recursion so that it can be `constexpr`.
+ * This function is `constexpr` and can be used both at compile time (e.g., in `static_assert` to check if lookup table
+ * entries are correct) and at runtime.
  *
  * @param[in] aFirst    The first string.
  * @param[in] aSecond   The second string.
@@ -396,15 +400,20 @@ inline constexpr bool AreStringsInOrder(const char *aFirst, const char *aSecond)
  */
 inline constexpr bool AreConstStringsEqual(const char *aFirst, const char *aSecond)
 {
-    return (*aFirst == *aSecond) ? (*aFirst == kNullChar ? true : AreConstStringsEqual(aFirst + 1, aSecond + 1))
-                                 : false;
+    while ((*aFirst == *aSecond) && (*aFirst != kNullChar))
+    {
+        aFirst++;
+        aSecond++;
+    }
+
+    return (*aFirst == *aSecond);
 }
 
 /**
- * This `constexpr` function checks whether a given C string starts with a given prefix string.
+ * Checks whether a given C string starts with a given prefix string.
  *
- * This is intended for use in `static_assert`, e.g., checking the hardcoded vendor name on a reference device. It is
- * not recommended to use this function in other situations as it uses recursion so that it can be `constexpr`.
+ * This function is `constexpr` and can be used both at compile time (e.g., in `static_assert` to check the hardcoded
+ * vendor name on a reference device) and at runtime.
  *
  * @param[in] aString   The string to check.
  * @param[in] aPrefix   The prefix string.
@@ -414,9 +423,13 @@ inline constexpr bool AreConstStringsEqual(const char *aFirst, const char *aSeco
  */
 inline constexpr bool CheckConstStringPrefix(const char *aString, const char *aPrefix)
 {
-    return (*aPrefix == kNullChar)
-               ? true
-               : ((*aString == *aPrefix) ? CheckConstStringPrefix(aString + 1, aPrefix + 1) : false);
+    while ((*aPrefix != kNullChar) && (*aString == *aPrefix))
+    {
+        aString++;
+        aPrefix++;
+    }
+
+    return (*aPrefix == kNullChar);
 }
 
 /**

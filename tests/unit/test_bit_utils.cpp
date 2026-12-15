@@ -239,6 +239,54 @@ void TestMaskForBitSize(void)
     printf("TestMaskForBitSize() passed\n");
 }
 
+template <typename UintType> void VerifyBitOffsetOfMaskForAllBits(void)
+{
+    for (uint8_t bit = 0; bit < static_cast<uint8_t>(BitSizeOf(UintType)); bit++)
+    {
+        UintType singleBitMask = static_cast<UintType>(static_cast<UintType>(1) << bit);
+        UintType upperBitsMask = static_cast<UintType>(NumericLimits<UintType>::kMax << bit);
+
+        VerifyOrQuit(BitOffsetOfMask(singleBitMask) == bit);
+        VerifyOrQuit(BitOffsetOfMask(upperBitsMask) == bit);
+    }
+}
+
+void TestBitOffsetOfMask(void)
+{
+    static_assert(BitOffsetOfMask<uint8_t>(0x01) == 0, "BitOffsetOfMask<uint8_t>(0x01) failed");
+    static_assert(BitOffsetOfMask<uint8_t>(0x02) == 1, "BitOffsetOfMask<uint8_t>(0x02) failed");
+    static_assert(BitOffsetOfMask<uint8_t>(0x0c) == 2, "BitOffsetOfMask<uint8_t>(0x0c) failed");
+    static_assert(BitOffsetOfMask<uint8_t>(0xf0) == 4, "BitOffsetOfMask<uint8_t>(0xf0) failed");
+    static_assert(BitOffsetOfMask<uint8_t>(0x80) == 7, "BitOffsetOfMask<uint8_t>(0x80) failed");
+    static_assert(BitOffsetOfMask<uint8_t>(0xff) == 0, "BitOffsetOfMask<uint8_t>(0xff) failed");
+
+    static_assert(BitOffsetOfMask<uint16_t>(0x0001) == 0, "BitOffsetOfMask<uint16_t>(0x0001) failed");
+    static_assert(BitOffsetOfMask<uint16_t>(0x0080) == 7, "BitOffsetOfMask<uint16_t>(0x0080) failed");
+    static_assert(BitOffsetOfMask<uint16_t>(0x0100) == 8, "BitOffsetOfMask<uint16_t>(0x0100) failed");
+    static_assert(BitOffsetOfMask<uint16_t>(0xfc00) == 10, "BitOffsetOfMask<uint16_t>(0xfc00) failed");
+    static_assert(BitOffsetOfMask<uint16_t>(0x8000) == 15, "BitOffsetOfMask<uint16_t>(0x8000) failed");
+    static_assert(BitOffsetOfMask<uint16_t>(0xffff) == 0, "BitOffsetOfMask<uint16_t>(0xffff) failed");
+
+    static_assert(BitOffsetOfMask<uint32_t>(0x00000001U) == 0, "BitOffsetOfMask<uint32_t>(0x00000001U) failed");
+    static_assert(BitOffsetOfMask<uint32_t>(0x00010000U) == 16, "BitOffsetOfMask<uint32_t>(0x00010000U) failed");
+    static_assert(BitOffsetOfMask<uint32_t>(0x00f00000U) == 20, "BitOffsetOfMask<uint32_t>(0x00f00000U) failed");
+    static_assert(BitOffsetOfMask<uint32_t>(0x80000000U) == 31, "BitOffsetOfMask<uint32_t>(0x80000000U) failed");
+    static_assert(BitOffsetOfMask<uint32_t>(0xffffffffU) == 0, "BitOffsetOfMask<uint32_t>(0xffffffffU) failed");
+
+    static_assert(BitOffsetOfMask<uint64_t>(0x0000000000000001ULL) == 0, "BitOffsetOfMask<uint64_t>(lsb) failed");
+    static_assert(BitOffsetOfMask<uint64_t>(0x0000000100000000ULL) == 32, "BitOffsetOfMask<uint64_t>(bit 32) failed");
+    static_assert(BitOffsetOfMask<uint64_t>(0x00ff000000000000ULL) == 48, "BitOffsetOfMask<uint64_t>(bit 48) failed");
+    static_assert(BitOffsetOfMask<uint64_t>(0x8000000000000000ULL) == 63, "BitOffsetOfMask<uint64_t>(msb) failed");
+    static_assert(BitOffsetOfMask<uint64_t>(0xffffffffffffffffULL) == 0, "BitOffsetOfMask<uint64_t>(all) failed");
+
+    VerifyBitOffsetOfMaskForAllBits<uint8_t>();
+    VerifyBitOffsetOfMaskForAllBits<uint16_t>();
+    VerifyBitOffsetOfMaskForAllBits<uint32_t>();
+    VerifyBitOffsetOfMaskForAllBits<uint64_t>();
+
+    printf("TestBitOffsetOfMask() passed\n");
+}
+
 static bool GetMaskBit(const uint8_t *aMask, uint16_t aBitIndex)
 {
     return (aMask[aBitIndex / kBitsPerByte] & (0x80 >> (aBitIndex % kBitsPerByte))) != 0;
@@ -300,6 +348,7 @@ int main(void)
     ot::TestCountMatchingBitsExamples();
     ot::TestDetermineMinBitSize();
     ot::TestMaskForBitSize();
+    ot::TestBitOffsetOfMask();
     ot::TestRotateBitmask();
 
     printf("All tests passed\n");
