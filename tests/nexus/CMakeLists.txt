@@ -107,6 +107,7 @@ set(NEXUS_PLATFORM_SOURCES
     platform/nexus_dns.cpp
     platform/nexus_impairment.cpp
     platform/nexus_infra_if.cpp
+    platform/nexus_infra_if_link.cpp
     platform/nexus_kpi.cpp
     platform/nexus_logging.cpp
     platform/nexus_mdns.cpp
@@ -458,6 +459,7 @@ ot_nexus_test(form_join "core;nexus")
 ot_nexus_test(history_tracker "core;nexus")
 ot_nexus_test(indirect_tx_direct_fairness "core;nexus")
 ot_nexus_test(inform_previous_parent_on_reattach "core;nexus")
+ot_nexus_test(infra_if_link_model "core;nexus")
 ot_nexus_test(ip6_frag_reassembly "core;nexus")
 ot_nexus_test(ipv6_forward_ext_headers "core;nexus")
 ot_nexus_test(ipv6_fragmentation "core;nexus")

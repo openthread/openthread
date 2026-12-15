@@ -32,12 +32,14 @@
 #include "openthread-core-config.h"
 
 #include <deque>
+#include <map>
 #include <stdio.h>
 #include <unordered_map>
 #include <vector>
 
 #include "nexus_alarm.hpp"
 #include "nexus_impairment.hpp"
+#include "nexus_infra_if_link.hpp"
 #include "nexus_kpi.hpp"
 #include "nexus_observer.hpp"
 #include "nexus_pcap.hpp"
@@ -250,6 +252,27 @@ public:
      */
     void SetRadioImpairmentHook(RadioImpairmentHook aHook, void *aContext = nullptr);
 
+    /**
+     * Returns the configurable infrastructure interface WAN link model owned by the simulation core.
+     *
+     * @returns A reference to the `InfraIfLinkModel` instance.
+     */
+    InfraIfLinkModel &GetInfraIfLinkModel(void) { return mInfraIfLinkModel; }
+
+    /**
+     * Returns the configurable infrastructure interface WAN link model owned by the simulation core.
+     *
+     * @returns A const reference to the `InfraIfLinkModel` instance.
+     */
+    const InfraIfLinkModel &GetInfraIfLinkModel(void) const { return mInfraIfLinkModel; }
+
+    /**
+     * Updates the parameters for the infrastructure interface WAN link model.
+     *
+     * @param[in] aParams  The new link model parameter set.
+     */
+    void SetInfraIfLinkParams(const InfraIfLinkParams &aParams);
+
     //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
     // Test specific helper methods
 
@@ -330,7 +353,19 @@ public:
     static void HandleStateChanged(otChangedFlags aFlags, void *aContext);
 
 private:
-    static constexpr uint8_t kDefaultRxLqi = 255;
+    static constexpr uint8_t  kDefaultRxLqi        = 255;
+    static constexpr uint64_t kInfraIfLinkSeedSalt = 0x517cc1b727220a95ULL;
+
+    struct ScheduledInfraIfDelivery
+    {
+        uint64_t              mDeliveryId          = 0;
+        Scheduler::EventId    mEventId             = Scheduler::kInvalidEventId;
+        uint32_t              mSrcNodeId           = kInvalidNodeId;
+        uint32_t              mTargetNodeId        = kInvalidNodeId;
+        bool                  mLinkSecurityEnabled = true;
+        std::vector<uint8_t>  mData;
+        std::vector<uint32_t> mExcludedDstNodeIds;
+    };
 
     enum AckPriority : uint8_t
     {
@@ -411,6 +446,15 @@ private:
                            int8_t                         aAckRxRssi,
                            Radio::Frame                  &aAckFrame);
     void  ProcessInfraIf(Node &aNode);
+    bool  ShouldBypassInfraIfLinkModel(const uint8_t *aBytes, uint16_t aLength) const;
+    void  SubmitInfraIfLinkDelivery(uint32_t                     aSrcNodeId,
+                                    uint32_t                     aTargetNodeId,
+                                    bool                         aLinkSecurityEnabled,
+                                    const uint8_t               *aBytes,
+                                    uint16_t                     aLength,
+                                    const std::vector<uint32_t> *aExcludedDstNodeIds = nullptr);
+    void  CancelPendingInfraIfDeliveriesForTarget(uint32_t aNodeId);
+    void  HandleInfraIfDelivery(ScheduledInfraIfDelivery &aDelivery);
     void  HandleScheduledTx(Node &aNode);
     void  HandleEnergyScanDone(Node &aNode);
     void  HandleTimedTxCcaDone(Node &aNode);
@@ -429,6 +473,7 @@ private:
     static void          HandleTimedTxAckStart(void *aContext);
     static void          HandleTimedTxAckDone(void *aContext);
     static void          HandleTimedTxAckTimeout(void *aContext);
+    static void          HandleInfraIfDelivery(void *aContext);
 
     static AckPriority DetermineAckPriority(const Node &aTxNode, const Node &aRxNode, const Neighbor *aDstNeighbor);
 
@@ -445,22 +490,25 @@ private:
 #if OPENTHREAD_CONFIG_RADIO_LINK_IEEE_802_15_4_ENABLE
     std::unordered_multimap<uint64_t, Node *> mNodesByExtAddr;
 #endif
-    SpatialIndex          mSpatialIndex;
-    std::vector<uint32_t> mTxCandidates;
-    Pcap                  mPcap;
-    Prng                  mPrng;
-    RadioModel            mRadioModel;
-    KpiTracker            mKpiTracker;
-    Scheduler             mScheduler;
-    PacketImpairment      mImpairment;
-    std::deque<Node *>    mPendingActionNodes;
-    Array<NetworkKey, 16> mNetworkKeys;
-    Array<TestVar, 128>   mTestVars;
-    Ip6::Prefix           mLowpanContexts[16];
-    uint16_t              mCurNodeId;
-    bool                  mSaveNodeLogs;
-    uint64_t              mRandomSeed;
-    uint64_t              mNow;
+    SpatialIndex                                 mSpatialIndex;
+    std::vector<uint32_t>                        mTxCandidates;
+    Pcap                                         mPcap;
+    Prng                                         mPrng;
+    RadioModel                                   mRadioModel;
+    KpiTracker                                   mKpiTracker;
+    InfraIfLinkModel                             mInfraIfLinkModel;
+    Scheduler                                    mScheduler;
+    PacketImpairment                             mImpairment;
+    std::map<uint64_t, ScheduledInfraIfDelivery> mPendingInfraIfDeliveries;
+    std::deque<Node *>                           mPendingActionNodes;
+    Array<NetworkKey, 16>                        mNetworkKeys;
+    Array<TestVar, 128>                          mTestVars;
+    Ip6::Prefix                                  mLowpanContexts[16];
+    uint16_t                                     mCurNodeId;
+    bool                                         mSaveNodeLogs;
+    uint64_t                                     mRandomSeed;
+    uint64_t                                     mNow;
+    uint64_t                                     mNextInfraIfDeliveryId;
 
     LinkedList<Observer> mObservers;
 };
