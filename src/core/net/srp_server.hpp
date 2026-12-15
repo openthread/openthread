@@ -69,6 +69,7 @@
 #include "common/num_utils.hpp"
 #include "common/numeric_limits.hpp"
 #include "common/owned_ptr.hpp"
+#include "common/owning_list.hpp"
 #include "common/retain_ptr.hpp"
 #include "common/timer.hpp"
 #include "crypto/ecdsa.hpp"
@@ -254,6 +255,7 @@ public:
         friend class Server;
         friend class LinkedList<Service>;
         friend class LinkedListEntry<Service>;
+        friend class OwnedPtr<Service>;
         friend class Heap::Allocatable<Service>;
         friend class AdvertisingProxy;
 
@@ -457,6 +459,7 @@ public:
     {
         friend class Server;
         friend class LinkedListEntry<Host>;
+        friend class OwnedPtr<Host>;
         friend class Heap::Allocatable<Host>;
         friend class AdvertisingProxy;
 
@@ -535,12 +538,11 @@ public:
         bool  ShouldUseShortLeaseOption(void) const { return mUseShortLeaseOption; }
 
         Service       *AddNewService(const char *aInstanceName, const char *aInstanceLabel, TimeMilli aUpdateTime);
-        void           AddService(Service &aService);
-        void           RemoveService(Service *aService, RetainName aRetainName, NotifyMode aNotifyServiceHandler);
+        void           AddService(OwnedPtr<Service> &&aService);
+        void           RemoveService(Service &aService, RetainName aRetainName, NotifyMode aNotifyServiceHandler);
         bool           HasService(const char *aInstanceName) const;
         Service       *FindService(const char *aInstanceName);
         const Service *FindService(const char *aInstanceName) const;
-        void           FreeAllServices(void);
         void           ClearResources(void);
         Error          AddIp6Address(const Ip6::Address &aIp6Address);
 
@@ -548,7 +550,7 @@ public:
         Heap::String              mFullName;
         Heap::Array<Ip6::Address> mAddresses;
         Key                       mKey;
-        LinkedList<Service>       mServices;
+        OwningList<Service>       mServices;
         bool                      mParsedKey : 1;
         bool                      mUseShortLeaseOption : 1; // Use short lease option (lease only 4 bytes).
 #if OPENTHREAD_CONFIG_SRP_SERVER_ADVERTISING_PROXY_ENABLE
@@ -875,21 +877,23 @@ private:
         friend class Heap::Allocatable<UpdateMetadata>;
 
     public:
-        TimeMilli                GetExpireTime(void) const { return mExpireTime; }
-        const Dns::UpdateHeader &GetDnsHeader(void) const { return mDnsHeader; }
-        ServiceUpdateId          GetId(void) const { return mId; }
-        const TtlConfig         &GetTtlConfig(void) const { return mTtlConfig; }
-        const LeaseConfig       &GetLeaseConfig(void) const { return mLeaseConfig; }
-        Host                    &GetHost(void) { return mHost; }
-        const Host              &GetHost(void) const { return mHost; }
-        const Ip6::MessageInfo  &GetMessageInfo(void) const { return mMessageInfo; }
-        Error                    GetError(void) const { return mError; }
-        void                     SetError(Error aError) { mError = aError; }
-        bool                     IsDirectRxFromClient(void) const { return mIsDirectRxFromClient; }
-        bool                     Matches(ServiceUpdateId aId) const { return mId == aId; }
+        TimeMilli                      GetExpireTime(void) const { return mExpireTime; }
+        const Dns::UpdateHeader       &GetDnsHeader(void) const { return mDnsHeader; }
+        ServiceUpdateId                GetId(void) const { return mId; }
+        const TtlConfig               &GetTtlConfig(void) const { return mTtlConfig; }
+        const LeaseConfig             &GetLeaseConfig(void) const { return mLeaseConfig; }
+        const Host                    &GetHost(void) const { return *mHost; }
+        void                           SetHost(OwnedPtr<Host> &&aHost) { mHost = aHost.PassOwnership(); }
+        [[nodiscard]] OwnedPtr<Host> &&PassHostOwnership(void) OT_LIFETIME_BOUND { return mHost.PassOwnership(); }
+        const Ip6::MessageInfo        &GetMessageInfo(void) const { return mMessageInfo; }
+        Error                          GetError(void) const { return mError; }
+        void                           SetError(Error aError) { mError = aError; }
+        bool                           IsDirectRxFromClient(void) const { return mIsDirectRxFromClient; }
+        bool                           Matches(ServiceUpdateId aId) const { return mId == aId; }
+        bool Matches(const ExpirationChecker &aChecker) const { return aChecker.IsExpired(mExpireTime); }
 
     private:
-        UpdateMetadata(Instance &aInstance, Host &aHost, const MessageMetadata &aMessageMetadata);
+        UpdateMetadata(Instance &aInstance, const MessageMetadata &aMessageMetadata);
 
         UpdateMetadata   *mNext;
         TimeMilli         mExpireTime;
@@ -897,7 +901,7 @@ private:
         ServiceUpdateId   mId;          // The ID of this service update transaction.
         TtlConfig         mTtlConfig;   // TTL config to use when processing the message.
         LeaseConfig       mLeaseConfig; // Lease config to use when processing the message.
-        Host             &mHost;        // The `UpdateMetadata` has no ownership of this host.
+        OwnedPtr<Host>    mHost;
         Ip6::MessageInfo  mMessageInfo; // Valid when `mIsDirectRxFromClient` is true.
         Error             mError;
         bool              mIsDirectRxFromClient;
@@ -911,7 +915,7 @@ private:
     void              SelectPort(void);
     Error             PrepareSocket(void);
     Ip6::Udp::Socket &GetSocket(void);
-    LinkedList<Host> &GetHosts(void) { return mHosts; }
+    OwningList<Host> &GetHosts(void) { return mHosts; }
 
 #if OPENTHREAD_CONFIG_DNSSD_SERVER_ENABLE
     void  HandleDnssdServerStateChange(void);
@@ -928,11 +932,11 @@ private:
 
     ServiceUpdateId AllocateServiceUpdateId(void) { return mServiceUpdateId++; }
 
-    void  InformUpdateHandlerOrCommit(Error aError, Host &aHost, const MessageMetadata &aMetadata);
-    void  CommitSrpUpdate(Error aError, Host &aHost, const MessageMetadata &aMessageMetadata);
-    void  CommitSrpUpdate(UpdateMetadata &aUpdateMetadata);
+    void  InformUpdateHandlerOrCommit(Error aError, OwnedPtr<Host> &&aHost, const MessageMetadata &aMetadata);
+    void  CommitSrpUpdate(Error aError, OwnedPtr<Host> &&aHost, const MessageMetadata &aMessageMetadata);
+    void  CommitSrpUpdate(OwnedPtr<UpdateMetadata> &&aUpdateMetadata);
     void  CommitSrpUpdate(Error                    aError,
-                          Host                    &aHost,
+                          OwnedPtr<Host>         &&aHost,
                           const Dns::UpdateHeader &aDnsHeader,
                           const Ip6::MessageInfo  *aMessageInfo,
                           const TtlConfig         &aTtlConfig,
@@ -945,7 +949,7 @@ private:
                          const Ip6::MessageInfo *aMessageInfo);
     void  ProcessDnsUpdate(Message &aMessage, MessageMetadata &aMetadata);
     Error ProcessUpdateSection(Host &aHost, const Message &aMessage, MessageMetadata &aMetadata) const;
-    Error ProcessAdditionalSection(Host *aHost, const Message &aMessage, MessageMetadata &aMetadata) const;
+    Error ProcessAdditionalSection(Host &aHost, const Message &aMessage, MessageMetadata &aMetadata) const;
     Error VerifySignature(const Host::Key  &aKey,
                           const Message    &aMessage,
                           Dns::UpdateHeader aDnsHeader,
@@ -964,8 +968,8 @@ private:
 
     static bool IsValidDeleteAllRecord(const Dns::ResourceRecord &aRecord);
 
-    void        HandleUpdate(Host &aHost, const MessageMetadata &aMetadata);
-    void        RemoveHost(Host *aHost, RetainName aRetainName);
+    void        HandleUpdate(OwnedPtr<Host> &&aHost, const MessageMetadata &aMetadata);
+    void        RemoveHost(Host &aHost, RetainName aRetainName);
     bool        HasNameConflictsWith(const Host &aHost) const;
     bool        HasNameConflictsWithCommittedHosts(const Host &aHost) const;
     static bool HasNameConflictsWith(const Host &aHost, const Host &aExistingHost);
@@ -1003,12 +1007,12 @@ private:
     TtlConfig   mTtlConfig;
     LeaseConfig mLeaseConfig;
 
-    LinkedList<Host> mHosts;
+    OwningList<Host> mHosts;
     LeaseTimer       mLeaseTimer;
 
     UpdateTimer                mOutstandingUpdatesTimer;
-    LinkedList<UpdateMetadata> mOutstandingUpdates;
-    LinkedList<UpdateMetadata> mCompletedUpdates;
+    OwningList<UpdateMetadata> mOutstandingUpdates;
+    OwningList<UpdateMetadata> mCompletedUpdates;
     CompletedUpdatesTask       mCompletedUpdateTask;
 
     ServiceUpdateId mServiceUpdateId;
