@@ -584,15 +584,12 @@ public:
      * This method can only be used from a `ResponseHandler` callback. It returns a copy of the original request
      * message if the request was confirmable.
      *
-     * @param[out] aMessage    A reference to an `OwnedPtr` to return a copy of original request message.
-     *
-     * @retval kErrorNone      Successfully retrieved and cloned the request message.
-     * @retval kErrorNotFound  Not currently dispatching a confirmable request.
-     * @retval kErrorNoBufs    Failed to allocate a message for the clone.
+     * @returns An `OwnedPtr` to a copy of the original request message, or null if not currently dispatching a
+     *          confirmable request or if message allocation failed.
      */
-    Error GetDispatchingRequest(OwnedPtr<Message> &aMessage) const
+    [[nodiscard]] OwnedPtr<Message> GetDispatchingRequest(void) const
     {
-        return mPendingRequests.GetDispatchingRequest(aMessage);
+        return mPendingRequests.GetDispatchingRequest();
     }
 
     /**
@@ -923,8 +920,8 @@ private:
         Error AbortRequestsMatching(ResponseHandler aHandler, void *aContext);
         void  DispatchResponse(Request &aRequest, Error aResult, Msg *aResponse);
         void  DispatchResponse(Request &aRequest, Error aResult);
-        Error GetDispatchingRequest(OwnedPtr<Message> &aMessage) const;
-        void  GetInfo(MessageQueue::Info &aInfo) const { mRequestMessages.GetInfo(aInfo); }
+        [[nodiscard]] OwnedPtr<Message> GetDispatchingRequest(void) const;
+        void                            GetInfo(MessageQueue::Info &aInfo) const { mRequestMessages.GetInfo(aInfo); }
 
     private:
         class Matcher

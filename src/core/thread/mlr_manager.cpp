@@ -553,11 +553,10 @@ exit:
 
 void Manager::ProcessResponse(Coap::Msg *aMsg, Error aResult)
 {
-    Error                   error;
-    uint8_t                 status;
-    AddressArray            failedAddresses;
-    AddressArray            registeredAddresses;
-    OwnedPtr<Coap::Message> requestMsg;
+    Error        error;
+    uint8_t      status;
+    AddressArray failedAddresses;
+    AddressArray registeredAddresses;
 
     Get<DataPollSender>().CancelFastPolls(DataPollSender::kRequesterMlrManager);
 
@@ -582,8 +581,12 @@ void Manager::ProcessResponse(Coap::Msg *aMsg, Error aResult)
     // to find the list of addresses included in the request. Remove
     // addresses in `failedAddresses`.
 
-    SuccessOrExit(error = Get<Tmf::Agent>().GetDispatchingRequest(requestMsg));
-    SuccessOrExit(error = Ip6AddressesTlv::FindIn(*requestMsg, registeredAddresses));
+    {
+        OwnedPtr<Coap::Message> requestMsg = Get<Tmf::Agent>().GetDispatchingRequest();
+
+        VerifyOrExit(requestMsg != nullptr, error = kErrorFailed);
+        SuccessOrExit(error = Ip6AddressesTlv::FindIn(*requestMsg, registeredAddresses));
+    }
 
     for (const Ip6::Address &addr : failedAddresses)
     {

@@ -1663,21 +1663,18 @@ void CoapBase::PendingRequests::DispatchResponse(Request &aRequest, Error aResul
     mDispatchingRequest = prev;
 }
 
-Error CoapBase::PendingRequests::GetDispatchingRequest(OwnedPtr<Message> &aMessage) const
+OwnedPtr<Message> CoapBase::PendingRequests::GetDispatchingRequest(void) const
 {
-    Error error = kErrorNotFound;
+    Message *message = nullptr;
 
     VerifyOrExit(mDispatchingRequest != nullptr);
     VerifyOrExit(mDispatchingRequest->IsConfirmable());
     VerifyOrExit(mDispatchingRequest->HasMessage());
 
-    aMessage.Reset(mCoapBase.CloneMessageWithout<Request::Metadata>(mDispatchingRequest->GetMessage()));
-    VerifyOrExit(aMessage != nullptr, error = kErrorNoBufs);
-
-    error = kErrorNone;
+    message = mCoapBase.CloneMessageWithout<Request::Metadata>(mDispatchingRequest->GetMessage());
 
 exit:
-    return error;
+    return OwnedPtr<Message>(message);
 }
 
 void CoapBase::PendingRequests::AbortAllRequests(void)

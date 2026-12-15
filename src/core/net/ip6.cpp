@@ -1056,22 +1056,22 @@ exit:
     return error;
 }
 
-Error Ip6::TakeOrCopyMessagePtr(OwnedPtr<Message> &aTargetPtr,
-                                OwnedPtr<Message> &aMessagePtr,
-                                MessageOwnership   aMessageOwnership)
+OwnedPtr<Message> Ip6::TakeOrCopyMessagePtr(OwnedPtr<Message> &aMessagePtr, MessageOwnership aMessageOwnership)
 {
+    Message *message = nullptr;
+
     switch (aMessageOwnership)
     {
     case kTakeMessageCustody:
-        aTargetPtr = aMessagePtr.PassOwnership();
+        message = aMessagePtr.Release();
         break;
 
     case kCopyMessageToUse:
-        aTargetPtr.Reset(aMessagePtr->Clone<kNoReservedHeader>());
+        message = aMessagePtr->Clone<kNoReservedHeader>();
         break;
     }
 
-    return (aTargetPtr != nullptr) ? kErrorNone : kErrorNoBufs;
+    return OwnedPtr<Message>(message);
 }
 
 Error Ip6::Receive(Header            &aIp6Header,
@@ -1079,9 +1079,8 @@ Error Ip6::Receive(Header            &aIp6Header,
                    uint8_t            aIpProto,
                    MessageOwnership   aMessageOwnership)
 {
-    Error             error = kErrorNone;
-    OwnedPtr<Message> messagePtr;
-    MessageInfo       messageInfo;
+    Error       error = kErrorNone;
+    MessageInfo messageInfo;
 
     messageInfo.Clear();
     messageInfo.SetPeerAddr(aIp6Header.GetSource());
@@ -1102,25 +1101,29 @@ Error Ip6::Receive(Header            &aIp6Header,
         ExitNow();
     }
 
-    SuccessOrExit(error = TakeOrCopyMessagePtr(messagePtr, aMessagePtr, aMessageOwnership));
-
-    switch (aIpProto)
     {
+        OwnedPtr<Message> messagePtr = TakeOrCopyMessagePtr(aMessagePtr, aMessageOwnership);
+
+        VerifyOrExit(messagePtr != nullptr, error = kErrorNoBufs);
+
+        switch (aIpProto)
+        {
 #if OPENTHREAD_CONFIG_TCP_ENABLE
-    case kProtoTcp:
-        error = mTcp.HandleMessage(aIp6Header, *messagePtr, messageInfo);
-        break;
+        case kProtoTcp:
+            error = mTcp.HandleMessage(aIp6Header, *messagePtr, messageInfo);
+            break;
 #endif
-    case kProtoUdp:
-        error = mUdp.HandleMessage(*messagePtr, messageInfo);
-        break;
+        case kProtoUdp:
+            error = mUdp.HandleMessage(*messagePtr, messageInfo);
+            break;
 
-    case kProtoIcmp6:
-        error = mIcmp.HandleMessage(*messagePtr, messageInfo);
-        break;
+        case kProtoIcmp6:
+            error = mIcmp.HandleMessage(*messagePtr, messageInfo);
+            break;
 
-    default:
-        break;
+        default:
+            break;
+        }
     }
 
 exit:
@@ -1139,8 +1142,7 @@ Error Ip6::PassToHost(OwnedPtr<Message> &aMessagePtr,
     // may also perform translation and invoke IPv4 receive
     // callback.
 
-    Error             error = kErrorNone;
-    OwnedPtr<Message> messagePtr;
+    Error error = kErrorNone;
 
     switch (aMessagePtr->GetOrigin())
     {
@@ -1213,47 +1215,51 @@ Error Ip6::PassToHost(OwnedPtr<Message> &aMessagePtr,
         }
     }
 
-    SuccessOrExit(error = TakeOrCopyMessagePtr(messagePtr, aMessagePtr, aMessageOwnership));
+    {
+        OwnedPtr<Message> messagePtr = TakeOrCopyMessagePtr(aMessagePtr, aMessageOwnership);
 
-    IgnoreError(RemoveMplOption(*messagePtr));
-    VerifyOrExit(messagePtr->GetLength() <= kMinimalMtu, error = kErrorDrop);
+        VerifyOrExit(messagePtr != nullptr, error = kErrorNoBufs);
+
+        IgnoreError(RemoveMplOption(*messagePtr));
+        VerifyOrExit(messagePtr->GetLength() <= kMinimalMtu, error = kErrorDrop);
 
 #if OPENTHREAD_CONFIG_NAT64_TRANSLATOR_ENABLE
-    error = Get<Nat64::Translator>().TranslateIp6ToIp4(*messagePtr);
+        error = Get<Nat64::Translator>().TranslateIp6ToIp4(*messagePtr);
 
-    if (error == kErrorAbort) // `kErrorAbort` indicates no translation was needed or performed.
-    {
-        error = kErrorNone;
-    }
-    else
-    {
-        SuccessOrExit(error);
-        VerifyOrExit(mIp4ReceiveCallback.IsSet(), error = kErrorNoRoute);
-        // Pass message to callback transferring its ownership.
-        mIp4ReceiveCallback.Invoke(messagePtr.Release());
-        ExitNow();
-    }
+        if (error == kErrorAbort) // `kErrorAbort` indicates no translation was needed or performed.
+        {
+            error = kErrorNone;
+        }
+        else
+        {
+            SuccessOrExit(error);
+            VerifyOrExit(mIp4ReceiveCallback.IsSet(), error = kErrorNoRoute);
+            // Pass message to callback transferring its ownership.
+            mIp4ReceiveCallback.Invoke(messagePtr.Release());
+            ExitNow();
+        }
 #endif
 
 #if OPENTHREAD_CONFIG_IP6_BR_COUNTERS_ENABLE
-    UpdateBorderRoutingCounters(aHeader, messagePtr->GetLength(), /* aIsInbound */ false);
+        UpdateBorderRoutingCounters(aHeader, messagePtr->GetLength(), /* aIsInbound */ false);
 #endif
 
 #if OPENTHREAD_CONFIG_IP6_RESTRICT_FORWARDING_LARGER_SCOPE_MCAST_WITH_LOCAL_SRC
-    // Some platforms (e.g. Android) currently doesn't restrict link-local/mesh-local source
-    // addresses when forwarding multicast packets.
-    // For a multicast packet sent from link-local/mesh-local address to scope larger
-    // than realm-local, set the hop limit to 1 before sending to host, so this packet
-    // will not be forwarded by host.
-    if (aHeader.GetDestination().IsMulticastLargerThanRealmLocal() &&
-        (aHeader.GetSource().IsLinkLocalUnicast() || (Get<Mle::Mle>().IsMeshLocalAddress(aHeader.GetSource()))))
-    {
-        messagePtr->Write<uint8_t>(Header::kHopLimitFieldOffset, 1);
-    }
+        // Some platforms (e.g. Android) currently doesn't restrict link-local/mesh-local source
+        // addresses when forwarding multicast packets.
+        // For a multicast packet sent from link-local/mesh-local address to scope larger
+        // than realm-local, set the hop limit to 1 before sending to host, so this packet
+        // will not be forwarded by host.
+        if (aHeader.GetDestination().IsMulticastLargerThanRealmLocal() &&
+            (aHeader.GetSource().IsLinkLocalUnicast() || (Get<Mle::Mle>().IsMeshLocalAddress(aHeader.GetSource()))))
+        {
+            messagePtr->Write<uint8_t>(Header::kHopLimitFieldOffset, 1);
+        }
 #endif
 
-    // Pass message to callback transferring its ownership.
-    mReceiveCallback.Invoke(messagePtr.Release());
+        // Pass message to callback transferring its ownership.
+        mReceiveCallback.Invoke(messagePtr.Release());
+    }
 
 exit:
     return error;
@@ -1501,11 +1507,11 @@ Error Ip6::HandleDatagram(OwnedPtr<Message> aMessagePtr, bool aIsReassembled, ui
         // itself and use it directly. The encapsulating header is
         // then removed before processing the embedded message.
 
-        OwnedPtr<Message> messagePtr;
         bool              multicastLoop = aMessagePtr->GetMulticastLoop();
+        OwnedPtr<Message> messagePtr =
+            TakeOrCopyMessagePtr(aMessagePtr, forwardThread ? kCopyMessageToUse : kTakeMessageCustody);
 
-        SuccessOrExit(error = TakeOrCopyMessagePtr(messagePtr, aMessagePtr,
-                                                   forwardThread ? kCopyMessageToUse : kTakeMessageCustody));
+        VerifyOrExit(messagePtr != nullptr, error = kErrorNoBufs);
         messagePtr->SetMulticastLoop(multicastLoop);
         messagePtr->RemoveHeader(messagePtr->GetOffset());
 
