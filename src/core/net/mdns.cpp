@@ -79,12 +79,6 @@ extern "C" void otPlatMdnsHandleHostAddressRemoveAll(otInstance *aInstance, uint
 //----------------------------------------------------------------------------------------------------------------------
 // Core
 
-const char Core::kLocalDomain[]         = "local.";
-const char Core::kUdpServiceLabel[]     = "_udp";
-const char Core::kTcpServiceLabel[]     = "_tcp";
-const char Core::kSubServiceLabel[]     = "_sub";
-const char Core::kServicesDnssdLabels[] = "_services._dns-sd._udp";
-
 Core::Core(Instance &aInstance)
     : InstanceLocator(aInstance)
     , mIsEnabled(false)
@@ -2561,8 +2555,6 @@ void Core::HostEntry::AddrRecord::UpdateAddresses(const AddressArray &aAddresses
 
 //----------------------------------------------------------------------------------------------------------------------
 // Core::ServiceEntry
-
-const uint8_t Core::ServiceEntry::kEmptyTxtData[] = {0};
 
 Core::ServiceEntry::ServiceEntry(void)
     : mNext(nullptr)

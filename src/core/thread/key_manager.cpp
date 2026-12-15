@@ -41,18 +41,6 @@ namespace ot {
 
 RegisterLogModule("KeyManager");
 
-const uint8_t KeyManager::kThreadString[] = {
-    'T', 'h', 'r', 'e', 'a', 'd',
-};
-
-#if OPENTHREAD_CONFIG_RADIO_LINK_TREL_ENABLE
-const uint8_t KeyManager::kHkdfExtractSaltString[] = {'T', 'h', 'r', 'e', 'a', 'd', 'S', 'e', 'q', 'u', 'e', 'n',
-                                                      'c', 'e', 'M', 'a', 's', 't', 'e', 'r', 'K', 'e', 'y'};
-
-const uint8_t KeyManager::kTrelInfoString[] = {'T', 'h', 'r', 'e', 'a', 'd', 'O', 'v', 'e',
-                                               'r', 'I', 'n', 'f', 'r', 'a', 'K', 'e', 'y'};
-#endif
-
 //---------------------------------------------------------------------------------------------------------------------
 // SecurityPolicy
 

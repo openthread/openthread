@@ -227,7 +227,7 @@ private:
     static bool        NameMatch(const Heap::String &aHeapString, const char *aName);
     static const char *StateToString(State aState);
 
-    static const char kServiceType[];
+    static constexpr const char *kServiceType = "_meshcop._udp";
 
     State             mState;
     bool              mUserEnabled : 1;

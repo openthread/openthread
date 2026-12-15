@@ -410,7 +410,10 @@ private:
     void UpdateBorderRoutingCounters(const Header &aHeader, uint16_t aMessageLength, bool aIsInbound);
 #endif
 
-    static const uint8_t kAllowedIcmpTypes[];
+    static constexpr uint8_t kAllowedIcmpTypes[] = {
+        Icmp6Header::kTypeDstUnreach,       Icmp6Header::kTypePacketToBig, Icmp6Header::kTypeTimeExceeded,
+        Icmp6Header::kTypeParameterProblem, Icmp6Header::kTypeEchoRequest, Icmp6Header::kTypeEchoReply,
+    };
 
     using SendQueueTask = TaskletIn<Ip6, &Ip6::HandleSendQueue>;
 

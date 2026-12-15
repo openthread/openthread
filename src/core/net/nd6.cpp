@@ -192,8 +192,6 @@ void Nat64PrefixOption::Init(void)
     SetSize(sizeof(Nat64PrefixOption));
 }
 
-const uint8_t Nat64PrefixOption::kPrefixLengths[] = {96, 64, 56, 48, 40, 32};
-
 void Nat64PrefixOption::SetLifetime(uint32_t aLifetime)
 {
     uint32_t scaledLifetime = DivideAndRoundUp(aLifetime, kLifetimeScalingUnit);

@@ -420,11 +420,11 @@ private:
 #endif
 
 #if OPENTHREAD_CONFIG_BORDER_AGENT_MESHCOP_SERVICE_ENABLE
-    static const char kServiceType[];
-    static const char kDefaultBaseServiceName[];
+    static constexpr const char *kServiceType              = "_meshcop._udp";
+    static constexpr char        kDefaultBaseServiceName[] = OPENTHREAD_CONFIG_BORDER_AGENT_MESHCOP_SERVICE_BASE_NAME;
 #if OPENTHREAD_CONFIG_BORDER_AGENT_ADMITTER_ENABLE
-    static const char        kAdmitterSubType[];
-    static const char *const kServiceSubTypes[];
+    static constexpr const char       *kAdmitterSubType   = "_admitter";
+    static constexpr const char *const kServiceSubTypes[] = {kAdmitterSubType};
 #endif
 #endif
 

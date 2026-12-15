@@ -282,26 +282,26 @@ public:
 private:
     static constexpr uint16_t kMaxSizeNoVendorData = OT_BORDER_AGENT_MESHCOP_SERVICE_TXT_DATA_MAX_LENGTH;
 
-    static const char kRecordVersion[];
+    static constexpr const char *kRecordVersion = "1";
 
     struct Key
     {
-        static const char kRecordVersion[];
-        static const char kAgentId[];
-        static const char kThreadVersion[];
-        static const char kStateBitmap[];
-        static const char kNetworkName[];
-        static const char kExtendedPanId[];
-        static const char kActiveTimestamp[];
-        static const char kPartitionId[];
-        static const char kDomainName[];
-        static const char kBbrSeqNum[];
-        static const char kBbrPort[];
-        static const char kOmrPrefix[];
-        static const char kExtAddress[];
-        static const char kVendorName[];
-        static const char kModelName[];
-        static const char kVendorOui[];
+        static constexpr char kRecordVersion[]   = "rv";
+        static constexpr char kAgentId[]         = "id";
+        static constexpr char kThreadVersion[]   = "tv";
+        static constexpr char kStateBitmap[]     = "sb";
+        static constexpr char kNetworkName[]     = "nn";
+        static constexpr char kExtendedPanId[]   = "xp";
+        static constexpr char kActiveTimestamp[] = "at";
+        static constexpr char kPartitionId[]     = "pt";
+        static constexpr char kDomainName[]      = "dn";
+        static constexpr char kBbrSeqNum[]       = "sq";
+        static constexpr char kBbrPort[]         = "bb";
+        static constexpr char kOmrPrefix[]       = "omr";
+        static constexpr char kExtAddress[]      = "xa";
+        static constexpr char kVendorName[]      = "vn";
+        static constexpr char kModelName[]       = "mn";
+        static constexpr char kVendorOui[]       = "vo";
     };
 
     struct StateBitmap

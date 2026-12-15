@@ -43,18 +43,6 @@ namespace ServiceDiscovery {
 
 RegisterLogModule("DnssdServer");
 
-const char Server::kDefaultDomainName[] = "default.service.arpa.";
-const char Server::kSubLabel[]          = "_sub";
-const char Server::kMdnsDomainName[]    = "local.";
-
-#if OPENTHREAD_CONFIG_DNS_UPSTREAM_QUERY_ENABLE
-const char *Server::kBlockedDomains[] = {"ipv4only.arpa."};
-#endif
-
-#if OPENTHREAD_CONFIG_SRP_SERVER_ENABLE || OPENTHREAD_CONFIG_DNSSD_DISCOVERY_PROXY_ENABLE
-const char Server::kSoaRnameLabel[] = "postmaster";
-#endif
-
 Server::Server(Instance &aInstance)
     : InstanceLocator(aInstance)
     , mSocket(aInstance, *this)

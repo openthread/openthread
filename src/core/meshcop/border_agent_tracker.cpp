@@ -46,8 +46,6 @@ RegisterLogModule("BaTracker");
 //---------------------------------------------------------------------------------------------------------------------
 // Tracker
 
-const char Tracker::kServiceType[] = "_meshcop._udp";
-
 Tracker::Tracker(Instance &aInstance)
     : InstanceLocator(aInstance)
     , mState(kStateStopped)

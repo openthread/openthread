@@ -141,8 +141,8 @@ private:
         Error          Decode(Info &aInfo);
 
     protected:
-        static const char kExtAddressKey[]; // "xa"
-        static const char kExtPanIdKey[];   // "xp"
+        static constexpr const char *kExtAddressKey = "xa";
+        static constexpr const char *kExtPanIdKey   = "xp";
 
         const uint8_t *mData;
         uint16_t       mLength;
@@ -180,7 +180,7 @@ private:
         void        GenerateName(void);
 
     private:
-        static const char kNamePrefix[];
+        static constexpr const char *kNamePrefix = "otTREL";
 
         Dns::Name::LabelBuffer mName;
         uint8_t                mSuffixIndex;
@@ -271,7 +271,7 @@ private:
     using ServiceTask = TaskletIn<PeerDiscoverer, &PeerDiscoverer::HandleServiceTask>;
 
 #if OPENTHREAD_CONFIG_TREL_MANAGE_DNSSD_ENABLE
-    static const char kTrelServiceType[];
+    static constexpr const char *kTrelServiceType = "_trel._udp";
 #endif
 
     State       mState;

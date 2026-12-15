@@ -254,7 +254,18 @@ private:
         KeyRefType mPendingKeyRefType;
     };
 
-    static const SecurelyStoredTlv kSecurelyStoredTlvs[];
+    static constexpr SecurelyStoredTlv kSecurelyStoredTlvs[] = {
+        {
+            Tlv::kNetworkKey,
+            KeyRefManager::kActiveDatasetNetworkKey,
+            KeyRefManager::kPendingDatasetNetworkKey,
+        },
+        {
+            Tlv::kPskc,
+            KeyRefManager::kActiveDatasetPskc,
+            KeyRefManager::kPendingDatasetPskc,
+        },
+    };
 #endif
 
 #if OPENTHREAD_FTD

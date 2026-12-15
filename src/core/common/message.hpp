@@ -366,7 +366,7 @@ public:
         static const Settings &GetDefault(void) { return static_cast<const Settings &>(kDefault); }
 
     private:
-        static const otMessageSettings kDefault;
+        static constexpr otMessageSettings kDefault = {kWithLinkSecurity, kPriorityNormal};
     };
 
     /**

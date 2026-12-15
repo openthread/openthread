@@ -713,19 +713,6 @@ void DatasetManager::TlvList::Add(uint8_t aTlvType)
 
 #if OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE
 
-const DatasetManager::SecurelyStoredTlv DatasetManager::kSecurelyStoredTlvs[] = {
-    {
-        Tlv::kNetworkKey,
-        KeyRefManager::kActiveDatasetNetworkKey,
-        KeyRefManager::kPendingDatasetNetworkKey,
-    },
-    {
-        Tlv::kPskc,
-        KeyRefManager::kActiveDatasetPskc,
-        KeyRefManager::kPendingDatasetPskc,
-    },
-};
-
 void DatasetManager::DestroySecurelyStoredKeys(void) const
 {
     for (const SecurelyStoredTlv &entry : kSecurelyStoredTlvs)

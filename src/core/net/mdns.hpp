@@ -1455,7 +1455,7 @@ private:
 
         static void AppendEntryName(Entry &aEntry, TxMessage &aTxMessage, Section aSection);
 
-        static const uint8_t kEmptyTxtData[];
+        static constexpr uint8_t kEmptyTxtData[] = {0};
 
         ServiceEntry       *mNext;
         Heap::String        mServiceInstance;
@@ -2419,11 +2419,11 @@ private:
     using EntryTask  = TaskletIn<Core, &Core::HandleEntryTask>;
     using CacheTask  = TaskletIn<Core, &Core::HandleCacheTask>;
 
-    static const char kLocalDomain[];         // "local."
-    static const char kUdpServiceLabel[];     // "_udp"
-    static const char kTcpServiceLabel[];     // "_tcp"
-    static const char kSubServiceLabel[];     // "_sub"
-    static const char kServicesDnssdLabels[]; // "_services._dns-sd._udp"
+    static constexpr const char *kLocalDomain         = "local.";
+    static constexpr const char *kUdpServiceLabel     = "_udp";
+    static constexpr const char *kTcpServiceLabel     = "_tcp";
+    static constexpr const char *kSubServiceLabel     = "_sub";
+    static constexpr const char *kServicesDnssdLabels = "_services._dns-sd._udp";
 
     bool                     mIsEnabled;
     bool                     mAutoEnable;

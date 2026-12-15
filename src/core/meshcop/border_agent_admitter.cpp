@@ -46,8 +46,6 @@ RegisterLogModule("BorderAdmitter");
 //---------------------------------------------------------------------------------------------------------------------
 // Admitter
 
-const uint8_t Admitter::kEnrollerValidSteeringDataLengths[] = {1, 8, 16};
-
 Admitter::Admitter(Instance &aInstance)
     : InstanceLocator(aInstance)
     , mEnabled(kEnabledByDefault)

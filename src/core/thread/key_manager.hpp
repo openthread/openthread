@@ -605,11 +605,13 @@ private:
 
     using RotationTimer = TimerMilliIn<KeyManager, &KeyManager::HandleKeyRotationTimer>;
 
-    static const uint8_t kThreadString[];
+    static constexpr uint8_t kThreadString[] = {'T', 'h', 'r', 'e', 'a', 'd'};
 
 #if OPENTHREAD_CONFIG_RADIO_LINK_TREL_ENABLE
-    static const uint8_t kHkdfExtractSaltString[];
-    static const uint8_t kTrelInfoString[];
+    static constexpr uint8_t kHkdfExtractSaltString[] = {'T', 'h', 'r', 'e', 'a', 'd', 'S', 'e', 'q', 'u', 'e', 'n',
+                                                         'c', 'e', 'M', 'a', 's', 't', 'e', 'r', 'K', 'e', 'y'};
+    static constexpr uint8_t kTrelInfoString[]        = {'T', 'h', 'r', 'e', 'a', 'd', 'O', 'v', 'e',
+                                                         'r', 'I', 'n', 'f', 'r', 'a', 'K', 'e', 'y'};
 #endif
 
 #if OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE

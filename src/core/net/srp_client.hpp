@@ -978,7 +978,14 @@ private:
         uint32_t DetermineDelay(void);
 
     private:
-        static const uint32_t kMaxJitters[];
+        static constexpr uint32_t kMaxJitters[] = {
+            Client::kMaxTxJitterOnDeviceReboot,    // (0) kOnDeviceReboot
+            Client::kMaxTxJitterOnServerStart,     // (1) kOnServerStart
+            Client::kMaxTxJitterOnServerRestart,   // (2) kOnServerRestart
+            Client::kMaxTxJitterOnServerSwitch,    // (3) kOnServerSwitch
+            Client::kMaxTxJitterOnSlaacAddrAdd,    // (4) kOnSlaacAddrAdd
+            Client::kMaxTxJitterOnSlaacAddrRemove, // (5) kOnSlaacAddrRemove
+        };
 #if OT_SHOULD_LOG_AT(OT_LOG_LEVEL_INFO)
         static const char *ReasonToString(Reason aReason);
 #endif
@@ -1116,7 +1123,7 @@ private:
     void LogRetryWaitInterval(void) const {}
 #endif
 
-    static const char kDefaultDomainName[];
+    static constexpr const char *kDefaultDomainName = "default.service.arpa";
 
     static_assert(kMaxTxFailureRetries < 16, "kMaxTxFailureRetries exceed the range of mTxFailureRetryCount (4-bit)");
 

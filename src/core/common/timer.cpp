@@ -64,12 +64,6 @@ void NextFireTime::UpdateIfEarlierAndInFuture(Time aTime)
 //---------------------------------------------------------------------------------------------------------------------
 // `Timer`
 
-const Timer::Scheduler::AlarmApi TimerMilli::Scheduler::sAlarmMilliApi = {
-    &otPlatAlarmMilliStartAt,
-    &otPlatAlarmMilliStop,
-    &otPlatAlarmMilliGetNow,
-};
-
 bool Timer::DoesFireBefore(const Timer &aSecondTimer, Time aNow) const
 {
     // Indicates whether the fire time of this timer is strictly
@@ -260,12 +254,6 @@ extern "C" void otPlatAlarmMilliFired(otInstance *aInstance)
 // `TimerMicro`
 
 #if OPENTHREAD_CONFIG_PLATFORM_USEC_TIMER_ENABLE
-const Timer::Scheduler::AlarmApi TimerMicro::Scheduler::sAlarmMicroApi = {
-    &otPlatAlarmMicroStartAt,
-    &otPlatAlarmMicroStop,
-    &otPlatAlarmMicroGetNow,
-};
-
 void TimerMicro::Start(uint32_t aDelay) { StartAt(GetNow(), aDelay); }
 
 void TimerMicro::StartAt(TimeMicro aStartTime, uint32_t aDelay)

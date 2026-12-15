@@ -608,7 +608,8 @@ private:
     static constexpr uint16_t kScaledLifetimeOffset = 3;    // Scaled Lifetime offset in `mPrefixAttr`.
     static constexpr uint16_t kPrefixLengthCodeMask = 0x07; // Prefix Length Code mask in `mPrefixAttr`.
 
-    static const uint8_t kPrefixLengths[]; // Map from prefix length code to prefix length in bits.
+    // Map from prefix length code to prefix length in bits.
+    static constexpr uint8_t kPrefixLengths[] = {96, 64, 56, 48, 40, 32};
 
     /**
      * Returns the NAT64 prefix length code.
