@@ -521,21 +521,24 @@ exit:
 
 Error Manager::EvictActiveCommissioner(void)
 {
-    Error                   error = kErrorNone;
-    uint16_t                sessionId;
-    OwnedPtr<Coap::Message> message;
+    Error    error = kErrorNone;
+    uint16_t sessionId;
 
     VerifyOrExit(Get<NetworkData::Leader>().HasBorderAgentRloc(), error = kErrorNotFound);
 
     SuccessOrExit(error = Get<NetworkData::Leader>().FindCommissioningSessionId(sessionId));
 
-    message.Reset(Get<Tmf::Agent>().AllocateAndInitPriorityConfirmablePostMessage(kUriLeaderKeepAlive));
-    VerifyOrExit(message != nullptr, error = kErrorNoBufs);
+    {
+        OwnedPtr<Coap::Message> message =
+            Get<Tmf::Agent>().AllocateAndInitPriorityConfirmablePostMessage(kUriLeaderKeepAlive);
 
-    SuccessOrExit(error = Tlv::Append<StateTlv>(*message, StateTlv::kReject));
-    SuccessOrExit(error = Tlv::Append<CommissionerSessionIdTlv>(*message, sessionId));
+        VerifyOrExit(message != nullptr, error = kErrorNoBufs);
 
-    error = Get<Tmf::Agent>().SendMessageToLeaderAloc(message.PassOwnership());
+        SuccessOrExit(error = Tlv::Append<StateTlv>(*message, StateTlv::kReject));
+        SuccessOrExit(error = Tlv::Append<CommissionerSessionIdTlv>(*message, sessionId));
+
+        error = Get<Tmf::Agent>().SendMessageToLeaderAloc(message.PassOwnership());
+    }
 
 exit:
     return error;
@@ -705,8 +708,6 @@ Error Manager::CoapDtlsSession::ForwardToLeader(const Coap::Msg &aMsg, Uri aUri)
 {
     Error                    error = kErrorNone;
     OwnedPtr<ForwardContext> forwardContext;
-    OwnedPtr<Coap::Message>  message;
-    OffsetRange              offsetRange;
     Coap::Token              token;
 
     switch (aUri)
@@ -726,31 +727,35 @@ Error Manager::CoapDtlsSession::ForwardToLeader(const Coap::Msg &aMsg, Uri aUri)
     forwardContext.Reset(ForwardContext::Allocate(*this, aMsg.mMessage, aUri));
     VerifyOrExit(!forwardContext.IsNull(), error = kErrorNoBufs);
 
-    message.Reset(Get<Tmf::Agent>().AllocateAndInitPriorityConfirmablePostMessage(aUri));
-    VerifyOrExit(message != nullptr, error = kErrorNoBufs);
-
-    offsetRange.InitFromMessageOffsetToEnd(aMsg.mMessage);
-    SuccessOrExit(error = message->AppendBytesFromMessage(aMsg.mMessage, offsetRange));
-
-    SuccessOrExit(error = Get<Tmf::Agent>().SendMessageToLeaderAloc(
-                      message.PassOwnership(), HandleLeaderResponseToFwdTmf, forwardContext.Get()));
-
-    // Release the ownership of `forwardContext` since `SendMessage()`
-    // will own it. We take back ownership when the callback
-    // `HandleLeaderResponseToFwdTmf()` is invoked.
-
-    mForwardContexts.Push(*forwardContext.Release());
-
-    switch (aUri)
     {
-    case kUriLeaderPetition:
-        Log<kUriLeaderPetition>(kForward, " to leader");
-        break;
-    case kUriLeaderKeepAlive:
-        Log<kUriLeaderKeepAlive>(kForward, " to leader");
-        break;
-    default:
-        break;
+        OwnedPtr<Coap::Message> message = Get<Tmf::Agent>().AllocateAndInitPriorityConfirmablePostMessage(aUri);
+        OffsetRange             offsetRange;
+
+        VerifyOrExit(message != nullptr, error = kErrorNoBufs);
+
+        offsetRange.InitFromMessageOffsetToEnd(aMsg.mMessage);
+        SuccessOrExit(error = message->AppendBytesFromMessage(aMsg.mMessage, offsetRange));
+
+        SuccessOrExit(error = Get<Tmf::Agent>().SendMessageToLeaderAloc(
+                          message.PassOwnership(), HandleLeaderResponseToFwdTmf, forwardContext.Get()));
+
+        // Release the ownership of `forwardContext` since `SendMessage()`
+        // will own it. We take back ownership when the callback
+        // `HandleLeaderResponseToFwdTmf()` is invoked.
+
+        mForwardContexts.Push(*forwardContext.Release());
+
+        switch (aUri)
+        {
+        case kUriLeaderPetition:
+            Log<kUriLeaderPetition>(kForward, " to leader");
+            break;
+        case kUriLeaderKeepAlive:
+            Log<kUriLeaderKeepAlive>(kForward, " to leader");
+            break;
+        default:
+            break;
+        }
     }
 
 exit:
@@ -874,29 +879,31 @@ exit:
 
 Error Manager::CoapDtlsSession::ForwardUdpProxy(const Message &aMessage, const Ip6::MessageInfo &aMessageInfo)
 {
-    Error                     error = kErrorNone;
-    OwnedPtr<Coap::Message>   message;
-    UdpEncapsulationTlvHeader udpEncapHeader;
-    OffsetRange               offsetRange;
+    Error error = kErrorNone;
 
     VerifyOrExit(aMessage.GetLength() > 0);
 
-    message.Reset(AllocateAndInitPriorityNonConfirmablePostMessage(kUriProxyRx));
-    VerifyOrExit(message != nullptr, error = kErrorNoBufs);
+    {
+        OwnedPtr<Coap::Message>   message = AllocateAndInitPriorityNonConfirmablePostMessage(kUriProxyRx);
+        UdpEncapsulationTlvHeader udpEncapHeader;
+        OffsetRange               offsetRange;
 
-    offsetRange.InitFromMessageOffsetToEnd(aMessage);
+        VerifyOrExit(message != nullptr, error = kErrorNoBufs);
 
-    udpEncapHeader.SetSourcePort(aMessageInfo.GetPeerPort());
-    udpEncapHeader.SetDestinationPort(aMessageInfo.GetSockPort());
+        offsetRange.InitFromMessageOffsetToEnd(aMessage);
 
-    SuccessOrExit(error = Tlv::AppendTlvHeader(*message, Tlv::kUdpEncapsulation,
-                                               sizeof(UdpEncapsulationTlvHeader) + offsetRange.GetLength()));
-    SuccessOrExit(error = message->Append(udpEncapHeader));
-    SuccessOrExit(error = message->AppendBytesFromMessage(aMessage, offsetRange));
+        udpEncapHeader.SetSourcePort(aMessageInfo.GetPeerPort());
+        udpEncapHeader.SetDestinationPort(aMessageInfo.GetSockPort());
 
-    SuccessOrExit(error = Tlv::Append<Ip6AddressTlv>(*message, aMessageInfo.GetPeerAddr()));
+        SuccessOrExit(error = Tlv::AppendTlvHeader(*message, Tlv::kUdpEncapsulation,
+                                                   sizeof(UdpEncapsulationTlvHeader) + offsetRange.GetLength()));
+        SuccessOrExit(error = message->Append(udpEncapHeader));
+        SuccessOrExit(error = message->AppendBytesFromMessage(aMessage, offsetRange));
 
-    error = SendMessage(message.PassOwnership());
+        SuccessOrExit(error = Tlv::Append<Ip6AddressTlv>(*message, aMessageInfo.GetPeerAddr()));
+
+        error = SendMessage(message.PassOwnership());
+    }
 
 exit:
     return error;
@@ -915,10 +922,9 @@ exit:
 
 Error Manager::CoapDtlsSession::ForwardUdpRelay(const Message &aMessage)
 {
-    OwnedPtr<Coap::Message> forwardMessage;
-    Error                   error = kErrorNone;
+    Error                   error          = kErrorNone;
+    OwnedPtr<Coap::Message> forwardMessage = AllocateAndInitPriorityNonConfirmablePostMessage(kUriRelayRx);
 
-    forwardMessage.Reset(AllocateAndInitPriorityNonConfirmablePostMessage(kUriRelayRx));
     VerifyOrExit(forwardMessage != nullptr, error = kErrorNoBufs);
 
     error = ForwardToCommissioner(forwardMessage.PassOwnership(), aMessage);
@@ -1008,10 +1014,8 @@ exit:
 
 void Manager::CoapDtlsSession::HandleTmfRelayTx(Coap::Msg &aMsg)
 {
-    Error                   error = kErrorNone;
-    uint16_t                joinerRouterRloc;
-    OwnedPtr<Coap::Message> message;
-    OffsetRange             offsetRange;
+    Error    error = kErrorNone;
+    uint16_t joinerRouterRloc;
 
     VerifyOrExit(aMsg.IsNonConfirmable());
 
@@ -1030,15 +1034,20 @@ void Manager::CoapDtlsSession::HandleTmfRelayTx(Coap::Msg &aMsg)
 
     SuccessOrExit(error = Tlv::Find<JoinerRouterLocatorTlv>(aMsg.mMessage, joinerRouterRloc));
 
-    message.Reset(Get<Tmf::Agent>().AllocateAndInitPriorityNonConfirmablePostMessage(kUriRelayTx));
-    VerifyOrExit(message != nullptr, error = kErrorNoBufs);
+    {
+        OwnedPtr<Coap::Message> message =
+            Get<Tmf::Agent>().AllocateAndInitPriorityNonConfirmablePostMessage(kUriRelayTx);
+        OffsetRange offsetRange;
 
-    offsetRange.InitFromMessageOffsetToEnd(aMsg.mMessage);
-    SuccessOrExit(error = message->AppendBytesFromMessage(aMsg.mMessage, offsetRange));
+        VerifyOrExit(message != nullptr, error = kErrorNoBufs);
 
-    SuccessOrExit(error = Get<Tmf::Agent>().SendMessageToRloc(message.PassOwnership(), joinerRouterRloc));
+        offsetRange.InitFromMessageOffsetToEnd(aMsg.mMessage);
+        SuccessOrExit(error = message->AppendBytesFromMessage(aMsg.mMessage, offsetRange));
 
-    LogInfo("Forward %s to joiner router 0x%04x", UriToString<kUriRelayTx>(), joinerRouterRloc);
+        SuccessOrExit(error = Get<Tmf::Agent>().SendMessageToRloc(message.PassOwnership(), joinerRouterRloc));
+
+        LogInfo("Forward %s to joiner router 0x%04x", UriToString<kUriRelayTx>(), joinerRouterRloc);
+    }
 
 exit:
     LogWarnOnError(error, "forward to joiner router");

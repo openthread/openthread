@@ -77,31 +77,33 @@ exit:
 
 Error Client::SendQuery(Tlv::Type aTlvType, uint16_t aMaxEntries, uint32_t aMaxEntryAge, uint16_t aRloc16)
 {
-    Error                   error = kErrorNone;
-    OwnedPtr<Coap::Message> message;
-    RequestTlv              requestTlv;
+    Error error = kErrorNone;
 
     VerifyOrExit(Get<Mle::Mle>().IsAttached(), error = kErrorInvalidState);
 
-    message.Reset(Get<Tmf::Agent>().AllocateAndInitNonConfirmablePostMessage(kUriHistoryQuery));
-    VerifyOrExit(message != nullptr, error = kErrorNoBufs);
-    IgnoreError(message->SetPriority(Message::kPriorityLow));
+    {
+        OwnedPtr<Coap::Message> message = Get<Tmf::Agent>().AllocateAndInitNonConfirmablePostMessage(kUriHistoryQuery);
+        RequestTlv              requestTlv;
 
-    mQueryId++;
-    SuccessOrExit(error = Tlv::Append<QueryIdTlv>(*message, mQueryId));
+        VerifyOrExit(message != nullptr, error = kErrorNoBufs);
+        IgnoreError(message->SetPriority(Message::kPriorityLow));
 
-    requestTlv.Init(aTlvType, aMaxEntries, aMaxEntryAge);
-    SuccessOrExit(error = message->Append(requestTlv));
+        mQueryId++;
+        SuccessOrExit(error = Tlv::Append<QueryIdTlv>(*message, mQueryId));
 
-    SuccessOrExit(error = Get<Tmf::Agent>().SendMessageToRloc(message.PassOwnership(), aRloc16));
+        requestTlv.Init(aTlvType, aMaxEntries, aMaxEntryAge);
+        SuccessOrExit(error = message->Append(requestTlv));
 
-    LogInfo("Sent %s for TLV %u to 0x%04x", UriToString<kUriHistoryQuery>(), aTlvType, aRloc16);
+        SuccessOrExit(error = Get<Tmf::Agent>().SendMessageToRloc(message.PassOwnership(), aRloc16));
 
-    mActive      = true;
-    mTlvType     = aTlvType;
-    mQueryRloc16 = aRloc16;
-    mAnswerIndex = 0;
-    mTimer.Start(kResponseTimeout);
+        LogInfo("Sent %s for TLV %u to 0x%04x", UriToString<kUriHistoryQuery>(), aTlvType, aRloc16);
+
+        mActive      = true;
+        mTlvType     = aTlvType;
+        mQueryRloc16 = aRloc16;
+        mAnswerIndex = 0;
+        mTimer.Start(kResponseTimeout);
+    }
 
 exit:
     return error;

@@ -72,7 +72,7 @@ public:
     // Observer implementation
     void OnNodeStateChanged(Node *aNode) override;
     void OnLinkUpdate(uint32_t aSrcId, uint32_t aDstId, bool aIsActive) override;
-    void OnPacketEvent(uint32_t aSenderId, uint32_t aDestinationId, const uint8_t *aData, uint16_t aLen) override;
+    void OnPacketEvent(const PacketEvent &aEvent) override;
     void OnClearEvents(void) override;
     void OnHeartbeat(uint64_t aTimestampUs) override;
     void DumpState(void) override { DumpState(nullptr); }
@@ -182,17 +182,10 @@ private:
     /**
      * Pushes a packet capture event.
      *
-     * @param[in] aSenderId       The sender node ID.
-     * @param[in] aDestinationId  The destination node ID.
-     * @param[in] aData           A pointer to the packet data.
-     * @param[in] aLen            The length of the packet data.
-     * @param[in] aTargetQueue    An optional pointer to a specific client's event queue.
+     * @param[in] aEvent        The observed packet event.
+     * @param[in] aTargetQueue  An optional pointer to a specific client's event queue.
      */
-    void PushPacketEvent(uint32_t                            aSenderId,
-                         uint32_t                            aDestinationId,
-                         const uint8_t                      *aData,
-                         uint16_t                            aLen,
-                         std::queue<nexus::SimulationEvent> *aTargetQueue = nullptr);
+    void PushPacketEvent(const PacketEvent &aEvent, std::queue<nexus::SimulationEvent> *aTargetQueue = nullptr);
 
     /**
      * Clears the event queue.

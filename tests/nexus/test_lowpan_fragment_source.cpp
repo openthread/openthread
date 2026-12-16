@@ -45,10 +45,11 @@ namespace Nexus {
 static constexpr uint8_t kLargeTypeCount  = 180;
 static constexpr uint8_t kUnknownDiagType = 0xfe;
 
-static Coap::Message *BuildDiagnosticGetPayload(Node &aNode)
+static OwnedPtr<Coap::Message> BuildDiagnosticGetPayload(Node &aNode)
 {
-    Coap::Message *message = aNode.Get<Tmf::Agent>().AllocateAndInitConfirmablePostMessage(kUriDiagnosticGetRequest);
-    uint8_t        types[kLargeTypeCount];
+    OwnedPtr<Coap::Message> message =
+        aNode.Get<Tmf::Agent>().AllocateAndInitConfirmablePostMessage(kUriDiagnosticGetRequest);
+    uint8_t types[kLargeTypeCount];
 
     VerifyOrQuit(message != nullptr);
 

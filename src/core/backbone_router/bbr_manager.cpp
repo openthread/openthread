@@ -256,10 +256,9 @@ void Manager::SendMulticastListenerRegistrationResponse(const Coap::Msg &aMsg,
                                                         Ip6::Address    *aFailedAddresses,
                                                         uint8_t          aFailedAddressNum)
 {
-    Error                   error = kErrorNone;
-    OwnedPtr<Coap::Message> message;
+    Error                   error   = kErrorNone;
+    OwnedPtr<Coap::Message> message = Get<Tmf::Agent>().AllocateAndInitResponseFor(aMsg.mMessage);
 
-    message.Reset(Get<Tmf::Agent>().AllocateAndInitResponseFor(aMsg.mMessage));
     VerifyOrExit(message != nullptr, error = kErrorNoBufs);
 
     SuccessOrExit(error = Tlv::Append<ThreadStatusTlv>(*message, aStatus));
@@ -280,27 +279,30 @@ void Manager::SendBackboneMulticastListenerRegistration(const Ip6::Address *aAdd
                                                         uint8_t             aAddressNum,
                                                         uint32_t            aTimeout)
 {
-    Error                   error = kErrorNone;
-    OwnedPtr<Coap::Message> message;
-    Ip6::MessageInfo        messageInfo;
-    BackboneTmfAgent       &backboneTmf = Get<BackboneRouter::BackboneTmfAgent>();
+    Error             error       = kErrorNone;
+    BackboneTmfAgent &backboneTmf = Get<BackboneRouter::BackboneTmfAgent>();
 
     OT_ASSERT(aAddressNum >= Mlr::kMinIp6Addresses && aAddressNum <= Mlr::kMaxIp6Addresses);
 
-    message.Reset(backboneTmf.AllocateAndInitNonConfirmablePostMessage(kUriBackboneMlr));
-    VerifyOrExit(message != nullptr, error = kErrorNoBufs);
+    {
+        OwnedPtr<Coap::Message> message = backboneTmf.AllocateAndInitNonConfirmablePostMessage(kUriBackboneMlr);
+        Ip6::MessageInfo        messageInfo;
 
-    SuccessOrExit(error = Ip6AddressesTlv::AppendTo(*message, aAddresses, aAddressNum));
+        VerifyOrExit(message != nullptr, error = kErrorNoBufs);
 
-    SuccessOrExit(error = Tlv::Append<ThreadTimeoutTlv>(*message, aTimeout));
+        SuccessOrExit(error = Ip6AddressesTlv::AppendTo(*message, aAddresses, aAddressNum));
 
-    messageInfo.SetPeerAddr(Get<Local>().GetAllNetworkBackboneRoutersAddress());
-    messageInfo.SetPeerPort(BackboneRouter::kBackboneUdpPort); // TODO: Provide API for configuring Backbone COAP port.
+        SuccessOrExit(error = Tlv::Append<ThreadTimeoutTlv>(*message, aTimeout));
 
-    messageInfo.SetHopLimit(kDefaultHoplimit);
-    messageInfo.SetIsHostInterface(true);
+        messageInfo.SetPeerAddr(Get<Local>().GetAllNetworkBackboneRoutersAddress());
+        messageInfo.SetPeerPort(
+            BackboneRouter::kBackboneUdpPort); // TODO: Provide API for configuring Backbone COAP port.
 
-    SuccessOrExit(error = backboneTmf.SendMessage(message.PassOwnership(), messageInfo));
+        messageInfo.SetHopLimit(kDefaultHoplimit);
+        messageInfo.SetIsHostInterface(true);
+
+        SuccessOrExit(error = backboneTmf.SendMessage(message.PassOwnership(), messageInfo));
+    }
 
 exit:
     LogInfo("Sent BMLR.ntf: %s", ErrorToString(error));

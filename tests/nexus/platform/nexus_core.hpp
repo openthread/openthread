@@ -37,6 +37,7 @@
 #include <vector>
 
 #include "nexus_alarm.hpp"
+#include "nexus_kpi.hpp"
 #include "nexus_observer.hpp"
 #include "nexus_pcap.hpp"
 #include "nexus_prng.hpp"
@@ -77,7 +78,9 @@ public:
      * Removes and destroys a simulated node by its ID.
      *
      * Cancels any pending alarms, scheduled transmissions, energy scans, and queued actions for the node, removes it
-     * from all lookup and spatial indices, and frees the node instance.
+     * from all lookup and spatial indices, frees the node instance, and notifies attached observers via
+     * `Observer::OnNodeRemoved()`. Historical `KpiTracker` counters for @p aNodeId remain preserved until
+     * `Core::Reset()`.
      *
      * @note Must not be called reentrantly from simulation or observer callbacks during `AdvanceTime()`.
      *
@@ -202,6 +205,27 @@ public:
      * @returns A const reference to the `RadioModel` instance.
      */
     const RadioModel &GetRadioModel(void) const { return mRadioModel; }
+
+    /**
+     * Returns the KPI tracker owned by the simulation core.
+     *
+     * @returns A reference to the `KpiTracker` instance.
+     */
+    KpiTracker &GetKpiTracker(void) { return mKpiTracker; }
+
+    /**
+     * Returns the KPI tracker owned by the simulation core.
+     *
+     * @returns A const reference to the `KpiTracker` instance.
+     */
+    const KpiTracker &GetKpiTracker(void) const { return mKpiTracker; }
+
+    /**
+     * Returns a snapshot of global and per-node KPIs at the current simulation time.
+     *
+     * @returns The populated `KpiSummary` structure.
+     */
+    KpiSummary GetKpiSummary(void) const { return mKpiTracker.GetSummary(mNow); }
 
     //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
     // Test specific helper methods
@@ -333,11 +357,20 @@ private:
                           Radio::TxType aTxType,
                           Radio::Frame *aAckFrame,
                           Error         aError);
-    void  NotifyPacketObservers(Node               &aTxNode,
+    void  NotifyPacketObservers(const Node         &aTxNode,
                                 const Radio::Frame &aTxFrame,
+                                uint8_t             aChannel,
+                                uint64_t            aTimestampUs,
+                                uint64_t            aDurationUs,
                                 const Mac::Address &aDstAddr,
                                 uint16_t            aDstPanId,
                                 const Neighbor     *aDstNeighbor);
+    void  NotifyAckPacketObservers(const Node         &aAckNode,
+                                   uint32_t            aDstNodeId,
+                                   const Radio::Frame &aAckFrame,
+                                   uint8_t             aChannel,
+                                   uint64_t            aTimestampUs,
+                                   uint64_t            aDurationUs);
     Error GenerateAckFrame(Node                          &aAckNode,
                            const Radio::Frame            &aTxFrame,
                            const Mac::TxFrame::ParseInfo &aTxFrameInfo,
@@ -384,6 +417,7 @@ private:
     Pcap                  mPcap;
     Prng                  mPrng;
     RadioModel            mRadioModel;
+    KpiTracker            mKpiTracker;
     Scheduler             mScheduler;
     std::deque<Node *>    mPendingActionNodes;
     Array<NetworkKey, 16> mNetworkKeys;

@@ -45,9 +45,23 @@ set(COMMON_COMPILE_OPTIONS
 
 option(OT_NEXUS_BUILD_TESTS "Build Nexus test executables" ON)
 option(OT_NEXUS_GRPC "Enable Nexus gRPC" OFF)
+set(OT_NEXUS_NUM_MESSAGE_BUFFERS "" CACHE STRING "Override OPENTHREAD_CONFIG_NUM_MESSAGE_BUFFERS for Nexus")
 
 message(STATUS "OT_NEXUS_BUILD_TESTS=\"${OT_NEXUS_BUILD_TESTS}\"")
 message(STATUS "OT_NEXUS_GRPC=\"${OT_NEXUS_GRPC}\"")
+
+if(OT_NEXUS_NUM_MESSAGE_BUFFERS STREQUAL "")
+    message(STATUS "OT_NEXUS_NUM_MESSAGE_BUFFERS=\"\"")
+elseif(NOT OT_NEXUS_NUM_MESSAGE_BUFFERS MATCHES "^[1-9][0-9]*$")
+    message(FATAL_ERROR "OT_NEXUS_NUM_MESSAGE_BUFFERS=\"${OT_NEXUS_NUM_MESSAGE_BUFFERS}\" - invalid value, must be a positive integer")
+else()
+    string(LENGTH "${OT_NEXUS_NUM_MESSAGE_BUFFERS}" _ot_nexus_num_message_buffers_len)
+    if(_ot_nexus_num_message_buffers_len GREATER 5 OR OT_NEXUS_NUM_MESSAGE_BUFFERS GREATER_EQUAL 16384)
+        message(FATAL_ERROR "OT_NEXUS_NUM_MESSAGE_BUFFERS=\"${OT_NEXUS_NUM_MESSAGE_BUFFERS}\" - invalid value, must be less than 16384")
+    endif()
+    message(STATUS "OT_NEXUS_NUM_MESSAGE_BUFFERS=\"${OT_NEXUS_NUM_MESSAGE_BUFFERS}\" --> OPENTHREAD_CONFIG_NUM_MESSAGE_BUFFERS=${OT_NEXUS_NUM_MESSAGE_BUFFERS}")
+    target_compile_definitions(ot-config INTERFACE "OPENTHREAD_CONFIG_NUM_MESSAGE_BUFFERS=${OT_NEXUS_NUM_MESSAGE_BUFFERS}")
+endif()
 
 if(OT_NEXUS_GRPC AND NOT EMSCRIPTEN)
     find_package(gRPC CONFIG REQUIRED)
@@ -92,6 +106,7 @@ set(NEXUS_PLATFORM_SOURCES
     platform/nexus_core.cpp
     platform/nexus_dns.cpp
     platform/nexus_infra_if.cpp
+    platform/nexus_kpi.cpp
     platform/nexus_logging.cpp
     platform/nexus_mdns.cpp
     platform/nexus_misc.cpp
@@ -448,6 +463,7 @@ ot_nexus_test(ipv6_fragmentation "core;nexus")
 ot_nexus_test(ipv6_recursion "core;nexus")
 ot_nexus_test(ipv6_source_selection "core;nexus")
 ot_nexus_test(key_rotation_guard_time "core;nexus")
+ot_nexus_test(kpi "core;nexus")
 ot_nexus_test(leader_reboot_multiple_link_request "core;nexus")
 ot_nexus_test(link_metrics_series_router_upgrade "core;nexus")
 ot_nexus_test(log_override "core;nexus")
@@ -455,6 +471,7 @@ ot_nexus_test(lowpan_fragment_source "core;nexus")
 ot_nexus_test(mac_frame_tx_security "core;nexus")
 ot_nexus_test(mac_scan "core;nexus")
 ot_nexus_test(mesh_diag "core;nexus")
+ot_nexus_test(message_pool "core;nexus")
 ot_nexus_test(mle_router_role_allowed "core;nexus")
 ot_nexus_test(mle_blocking_downgrade "core;nexus")
 ot_nexus_test(mle_data_request_fast_polls "core;nexus")

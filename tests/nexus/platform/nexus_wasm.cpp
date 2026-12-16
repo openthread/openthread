@@ -158,14 +158,19 @@ public:
         PushEvent(kEventLinkUpdate, data);
     }
 
-    void OnPacketEvent(uint32_t aSrcId, uint32_t aDstId, const uint8_t *aFrame, uint16_t aLength) override
+    void OnPacketEvent(const PacketEvent &aEvent) override
     {
         val data = val::object();
 
-        data.set("srcId", aSrcId);
-        data.set("dstId", aDstId);
-        data.set("length", aLength);
-        data.set("frame", val(typed_memory_view(aLength, aFrame)).call<val>("slice"));
+        data.set("timestampUs", static_cast<double>(aEvent.mTimestampUs));
+        data.set("srcId", aEvent.mSenderId);
+        data.set("dstId", aEvent.mDestinationId);
+        data.set("channel", aEvent.mChannel);
+        data.set("durationUs", static_cast<double>(aEvent.mDurationUs));
+        data.set("txPowerDbm", aEvent.mTxPowerDbm);
+        data.set("length", aEvent.mLength);
+        data.set("isAck", aEvent.mIsAck);
+        data.set("frame", val(typed_memory_view(aEvent.mLength, aEvent.mData)).call<val>("slice"));
 
         PushEvent(kEventPacketEvent, data);
     }

@@ -611,9 +611,9 @@ exit:
 Error AddressResolver::SendAddressQuery(const Ip6::Address &aEid)
 {
     Error                   error;
-    OwnedPtr<Coap::Message> message;
+    OwnedPtr<Coap::Message> message =
+        Get<Tmf::Agent>().AllocateAndInitPriorityNonConfirmablePostMessage(kUriAddressQuery);
 
-    message.Reset(Get<Tmf::Agent>().AllocateAndInitPriorityNonConfirmablePostMessage(kUriAddressQuery));
     VerifyOrExit(message != nullptr, error = kErrorNoBufs);
 
     SuccessOrExit(error = Tlv::Append<ThreadTargetTlv>(*message, aEid));
@@ -706,9 +706,8 @@ void AddressResolver::SendAddressError(const Ip6::Address             &aTarget,
                                        const Ip6::Address             &aDestination)
 {
     Error                   error;
-    OwnedPtr<Coap::Message> message;
+    OwnedPtr<Coap::Message> message = Get<Tmf::Agent>().AllocateAndInitPostMessageTo(kUriAddressError, aDestination);
 
-    message.Reset(Get<Tmf::Agent>().AllocateAndInitPostMessageTo(kUriAddressError, aDestination));
     VerifyOrExit(message != nullptr, error = kErrorNoBufs);
 
     SuccessOrExit(error = Tlv::Append<ThreadTargetTlv>(*message, aTarget));
@@ -839,9 +838,9 @@ void AddressResolver::SendAddressQueryResponse(const Ip6::Address             &a
                                                const uint32_t                 *aLastTransactionTime,
                                                const Ip6::Address             &aDestination)
 {
-    OwnedPtr<Coap::Message> message;
+    OwnedPtr<Coap::Message> message =
+        Get<Tmf::Agent>().AllocateAndInitPriorityConfirmablePostMessage(kUriAddressNotify);
 
-    message.Reset(Get<Tmf::Agent>().AllocateAndInitPriorityConfirmablePostMessage(kUriAddressNotify));
     VerifyOrExit(message != nullptr);
 
     SuccessOrExit(Tlv::Append<ThreadTargetTlv>(*message, aTarget));

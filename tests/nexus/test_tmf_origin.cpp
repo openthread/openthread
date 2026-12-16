@@ -62,14 +62,14 @@ static Message *NewAddressErrorDatagram(Node               &aNode,
 
     static uint16_t sMessageId = 0;
 
-    Tmf::Message            *tmfMessage;
+    OwnedPtr<Tmf::Message> tmfMessage =
+        aNode.Get<Tmf::Agent>().AllocateAndInitPostMessageTo(kUriAddressError, aDestination);
     Message                 *message;
     Ip6::UdpHeader           udpHeader;
     Ip6::InterfaceIdentifier meshLocalIid;
 
     meshLocalIid.Clear();
 
-    tmfMessage = aNode.Get<Tmf::Agent>().AllocateAndInitPostMessageTo(kUriAddressError, aDestination);
     VerifyOrQuit(tmfMessage != nullptr);
     tmfMessage->WriteMessageId(++sMessageId);
     SuccessOrQuit(Tlv::Append<ThreadTargetTlv>(*tmfMessage, aTarget));
@@ -85,7 +85,6 @@ static Message *NewAddressErrorDatagram(Node               &aNode,
 
     SuccessOrQuit(message->Append(udpHeader));
     SuccessOrQuit(message->AppendBytesFromMessage(*tmfMessage, 0, tmfMessage->GetLength()));
-    tmfMessage->Free();
 
     Checksum::UpdateMessageChecksum(*message, aSource, aDestination, Ip6::kProtoUdp);
 
@@ -203,7 +202,8 @@ static Error SendUntrustedLargeAddressError(Node &aNode, const Ip6::Address &aDe
     static constexpr uint8_t  kUnknownTlvType = 0xfe;
     static constexpr uint16_t kPaddingLength  = 1280;
 
-    OwnedPtr<Tmf::Message>   message;
+    OwnedPtr<Tmf::Message> message =
+        aNode.Get<Tmf::Agent>().AllocateAndInitPostMessageTo(kUriAddressError, aDestination);
     Ip6::MessageInfo         messageInfo;
     Ip6::InterfaceIdentifier meshLocalIid;
     uint8_t                  padding[kPaddingLength];
@@ -212,7 +212,6 @@ static Error SendUntrustedLargeAddressError(Node &aNode, const Ip6::Address &aDe
     meshLocalIid.Clear();
     ClearAllBytes(padding);
 
-    message.Reset(aNode.Get<Tmf::Agent>().AllocateAndInitPostMessageTo(kUriAddressError, aDestination));
     VerifyOrQuit(message != nullptr);
     SuccessOrQuit(Tlv::Append<ThreadTargetTlv>(*message, aTarget));
     SuccessOrQuit(Tlv::Append<ThreadMeshLocalEidTlv>(*message, meshLocalIid));
