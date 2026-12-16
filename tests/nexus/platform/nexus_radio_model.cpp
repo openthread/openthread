@@ -614,7 +614,8 @@ bool RadioModel::EvaluateRxSuccess(const Node &aTxNode,
                                    uint8_t     aChannel,
                                    size_t      aPsduLenBytes,
                                    int16_t    &aOutRssi,
-                                   Core       &aCore)
+                                   Core       &aCore,
+                                   bool       *aOutFcsError)
 {
     bool   success = false;
     auto   txIt    = mActiveTx.find(aTxNode.GetId());
@@ -624,6 +625,11 @@ bool RadioModel::EvaluateRxSuccess(const Node &aTxNode,
     double sirDb;
 
     aOutRssi = kRssiOutOfRange;
+
+    if (aOutFcsError != nullptr)
+    {
+        *aOutFcsError = false;
+    }
 
     VerifyOrExit(&aTxNode != &aRxNode);
 
@@ -711,6 +717,11 @@ bool RadioModel::EvaluateRxSuccess(const Node &aTxNode,
 
     sirDb   = rawRssi - powIntfMax;
     success = BerModel::EvaluateFrameSuccess(sirDb, aPsduLenBytes, mRng);
+
+    if (!success && (aOutFcsError != nullptr))
+    {
+        *aOutFcsError = true;
+    }
 
 exit:
     return success;

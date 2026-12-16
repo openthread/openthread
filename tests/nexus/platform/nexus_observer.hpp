@@ -34,7 +34,11 @@
 #ifndef OT_NEXUS_PLATFORM_NEXUS_OBSERVER_HPP_
 #define OT_NEXUS_PLATFORM_NEXUS_OBSERVER_HPP_
 
+#include "openthread-core-config.h"
+
 #include <stdint.h>
+
+#include <openthread/platform/toolchain.h>
 
 #include "common/linked_list.hpp"
 
@@ -51,6 +55,22 @@ class Node;
 class Observer : public LinkedListEntry<Observer>
 {
 public:
+    /**
+     * Represents a transmitted radio packet event observed on the simulated medium.
+     */
+    struct PacketEvent
+    {
+        uint64_t       mTimestampUs;   ///< TX SFD timestamp in microseconds.
+        uint32_t       mSenderId;      ///< Sender node ID.
+        uint32_t       mDestinationId; ///< Destination node ID, or `0xffff` for broadcast/unresolved.
+        uint8_t        mChannel;       ///< IEEE 802.15.4 channel number.
+        uint64_t       mDurationUs;    ///< Frame air-time duration in microseconds.
+        int8_t         mTxPowerDbm;    ///< Transmit power in dBm.
+        const uint8_t *mData;          ///< Pointer to PSDU frame bytes (valid only during `OnPacketEvent()`).
+        uint16_t       mLength;        ///< Length of PSDU frame in bytes.
+        bool           mIsAck;         ///< `true` if this packet is an Imm-ACK or Enh-ACK frame.
+    };
+
     virtual ~Observer(void) = default;
 
     /**
@@ -59,6 +79,13 @@ public:
      * @param[in] aNode  A pointer to the node whose state has changed.
      */
     virtual void OnNodeStateChanged(Node *aNode) = 0;
+
+    /**
+     * This method is called when a simulated node has been removed.
+     *
+     * @param[in] aNodeId  The ID of the removed node.
+     */
+    virtual void OnNodeRemoved(uint32_t aNodeId) { OT_UNUSED_VARIABLE(aNodeId); }
 
     /**
      * This method is called when a link state between two nodes has been updated.
@@ -72,12 +99,9 @@ public:
     /**
      * This method is called when a packet event occurs.
      *
-     * @param[in] aSenderId       The ID of the node that sent the packet.
-     * @param[in] aDestinationId  The ID of the destination node, or 0xffff for broadcasts or unresolved nodes.
-     * @param[in] aData           A pointer to the packet data.
-     * @param[in] aLen            The length of the packet data.
+     * @param[in] aEvent  The observed packet event metadata and PSDU payload.
      */
-    virtual void OnPacketEvent(uint32_t aSenderId, uint32_t aDestinationId, const uint8_t *aData, uint16_t aLen) = 0;
+    virtual void OnPacketEvent(const PacketEvent &aEvent) = 0;
 
     /**
      * This method is called to clear all events.

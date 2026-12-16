@@ -249,6 +249,9 @@ public:
      * @param[in]  aPsduLenBytes  The PSDU length in bytes.
      * @param[out] aOutRssi       The computed signal RSSI in dBm (or `kRssiOutOfRange` if unreachable).
      * @param[in]  aCore          The simulation core used to resolve interfering nodes.
+     * @param[out] aOutFcsError   Optional pointer set to `true` only when a reachable, non-transmitting receiver
+     *                            fails `BerModel::EvaluateFrameSuccess()` due to noise or interference; `false`
+     *                            otherwise.
      *
      * @retval true   The frame is received cleanly.
      * @retval false  The frame is out of range, aborted by half-duplex TX, or corrupted by noise/interference.
@@ -258,7 +261,8 @@ public:
                            uint8_t     aChannel,
                            size_t      aPsduLenBytes,
                            int16_t    &aOutRssi,
-                           Core       &aCore);
+                           Core       &aCore,
+                           bool       *aOutFcsError = nullptr);
 
     /**
      * Starts tracking peak channel energy for an energy scan on @p aNodeId.
