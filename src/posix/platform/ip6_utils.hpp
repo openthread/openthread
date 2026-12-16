@@ -80,6 +80,78 @@ inline bool IsIp6AddressMulticast(const otIp6Address &aAddress) { return (aAddre
 inline bool IsIp6AddressUnspecified(const otIp6Address &aAddress) { return otIp6IsAddressUnspecified(&aAddress); }
 
 /**
+ * Indicates whether two IPv6 prefixes overlap (one contains the other).
+ *
+ * @param[in] aFirst   The first IPv6 prefix.
+ * @param[in] aSecond  The second IPv6 prefix.
+ *
+ * @retval TRUE   The two prefixes overlap.
+ * @retval FALSE  The two prefixes do not overlap.
+ */
+inline bool DoIp6PrefixesOverlap(const otIp6Prefix &aFirst, const otIp6Prefix &aSecond)
+{
+    uint8_t minLength = (aFirst.mLength < aSecond.mLength) ? aFirst.mLength : aSecond.mLength;
+
+    return otIp6PrefixMatch(&aFirst.mPrefix, &aSecond.mPrefix) >= minLength;
+}
+
+/**
+ * Indicates whether an IPv6 prefix is valid for installing as an external route in the host routing table.
+ *
+ * Allows the default route (`::/0`) and routable non-zero-length prefixes, while rejecting malformed lengths and
+ * non-routable ranges (link-local `fe80::/10`, multicast `ff00::/8`, loopback `::1/128`, unspecified `::/128`,
+ * and IPv4-mapped `::ffff:0:0/96`).
+ *
+ * @param[in] aPrefix  The IPv6 prefix to check.
+ *
+ * @retval TRUE   The prefix is valid for an external route.
+ * @retval FALSE  The prefix is not valid for an external route.
+ */
+inline bool IsValidExternalRoutePrefix(const otIp6Prefix &aPrefix)
+{
+    constexpr otIp6Prefix kLinkLocalPrefix = {
+        {{{0xfe, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}}},
+        10,
+    };
+    constexpr otIp6Prefix kMulticastPrefix = {
+        {{{0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}}},
+        8,
+    };
+    constexpr otIp6Prefix kLoopbackPrefix = {
+        {{{0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01}}},
+        128,
+    };
+    constexpr otIp6Prefix kUnspecPrefix = {
+        {{{0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}}},
+        128,
+    };
+    constexpr otIp6Prefix kIpv4MappedPrefix = {
+        {{{0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00}}},
+        96,
+    };
+
+    bool valid = false;
+
+    VerifyOrExit(aPrefix.mLength <= OT_IP6_ADDRESS_BITSIZE);
+
+    if (aPrefix.mLength == 0)
+    {
+        ExitNow(valid = true);
+    }
+
+    VerifyOrExit(!DoIp6PrefixesOverlap(aPrefix, kLinkLocalPrefix));
+    VerifyOrExit(!DoIp6PrefixesOverlap(aPrefix, kMulticastPrefix));
+    VerifyOrExit(!DoIp6PrefixesOverlap(aPrefix, kLoopbackPrefix));
+    VerifyOrExit(!DoIp6PrefixesOverlap(aPrefix, kUnspecPrefix));
+    VerifyOrExit(!DoIp6PrefixesOverlap(aPrefix, kIpv4MappedPrefix));
+
+    valid = true;
+
+exit:
+    return valid;
+}
+
+/**
  * Copies the IPv6 address bytes into a given buffer.
  *
  * @param[in] aAddress  The IPv6 address to copy.

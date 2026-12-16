@@ -154,6 +154,9 @@ extern int
 #endif // defined(__APPLE__) || defined(__NetBSD__) || defined(__FreeBSD__)
 
 #include <openthread/border_router.h>
+#if OPENTHREAD_CONFIG_BORDER_ROUTING_ENABLE
+#include <openthread/border_routing.h>
+#endif
 #include <openthread/icmp6.h>
 #include <openthread/instance.h>
 #include <openthread/ip6.h>
@@ -2028,7 +2031,69 @@ static otError DeleteRoute(const otIp6Prefix &aPrefix)
 }
 #endif
 
+#if OPENTHREAD_POSIX_CONFIG_INSTALL_OMR_ROUTES_ENABLE || OPENTHREAD_POSIX_CONFIG_INSTALL_EXTERNAL_ROUTES_ENABLE
+static bool OverlapsMeshLocalPrefix(otInstance *aInstance, const otIp6Prefix &aPrefix)
+{
+    bool                     overlaps = false;
+    const otMeshLocalPrefix *mlPrefix = otThreadGetMeshLocalPrefix(aInstance);
+    otIp6Prefix              meshLocalPrefix{};
+
+    VerifyOrExit(mlPrefix != nullptr);
+    memcpy(meshLocalPrefix.mPrefix.mFields.m8, mlPrefix->m8, sizeof(mlPrefix->m8));
+    meshLocalPrefix.mLength = OT_IP6_PREFIX_BITSIZE;
+    overlaps                = DoIp6PrefixesOverlap(aPrefix, meshLocalPrefix);
+
+exit:
+    return overlaps;
+}
+#endif
+
 #if OPENTHREAD_POSIX_CONFIG_INSTALL_OMR_ROUTES_ENABLE
+static bool OverlapsInfraOnLinkPrefix(otInstance *aInstance, const otIp6Prefix &aPrefix)
+{
+    bool overlaps = false;
+
+#if OPENTHREAD_CONFIG_BORDER_ROUTING_ENABLE
+    otIp6Prefix                        onLinkPrefix;
+    otBorderRoutingPrefixTableIterator iterator;
+    otBorderRoutingPrefixTableEntry    entry;
+
+    if ((otBorderRoutingGetOnLinkPrefix(aInstance, &onLinkPrefix) == OT_ERROR_NONE) && (onLinkPrefix.mLength > 0) &&
+        DoIp6PrefixesOverlap(aPrefix, onLinkPrefix))
+    {
+        ExitNow(overlaps = true);
+    }
+
+    if ((otBorderRoutingGetFavoredOnLinkPrefix(aInstance, &onLinkPrefix) == OT_ERROR_NONE) &&
+        (onLinkPrefix.mLength > 0) && DoIp6PrefixesOverlap(aPrefix, onLinkPrefix))
+    {
+        ExitNow(overlaps = true);
+    }
+
+    otBorderRoutingPrefixTableInitIterator(aInstance, &iterator);
+    while (otBorderRoutingGetNextPrefixTableEntry(aInstance, &iterator, &entry) == OT_ERROR_NONE)
+    {
+        if (entry.mIsOnLink && (entry.mPrefix.mLength > 0) && DoIp6PrefixesOverlap(aPrefix, entry.mPrefix))
+        {
+            ExitNow(overlaps = true);
+        }
+    }
+
+exit:
+#else
+    OT_UNUSED_VARIABLE(aInstance);
+    OT_UNUSED_VARIABLE(aPrefix);
+#endif
+
+    return overlaps;
+}
+
+static bool ShouldInstallOmrRoute(otInstance *aInstance, const otIp6Prefix &aPrefix)
+{
+    return otNetDataContainsOmrPrefix(aInstance, &aPrefix) && !OverlapsMeshLocalPrefix(aInstance, aPrefix) &&
+           !OverlapsInfraOnLinkPrefix(aInstance, aPrefix);
+}
+
 static bool HasAddedOmrRoute(const otIp6Prefix &aOmrPrefix)
 {
     bool found = false;
@@ -2063,10 +2128,10 @@ static void UpdateOmrRoutes(otInstance *aInstance)
     otBorderRouterConfig  config;
     char                  prefixString[OT_IP6_PREFIX_STRING_SIZE];
 
-    // Remove kernel routes if the OMR prefix is removed
+    // Remove kernel routes if the OMR prefix is removed or no longer eligible
     for (int i = 0; i < static_cast<int>(sAddedOmrRoutesNum); ++i)
     {
-        if (otNetDataContainsOmrPrefix(aInstance, &sAddedOmrRoutes[i]))
+        if (ShouldInstallOmrRoute(aInstance, sAddedOmrRoutes[i]))
         {
             continue;
         }
@@ -2088,7 +2153,7 @@ static void UpdateOmrRoutes(otInstance *aInstance)
     // Add kernel routes for OMR prefixes in Network Data
     while (otNetDataGetNextOnMeshPrefix(aInstance, &iterator, &config) == OT_ERROR_NONE)
     {
-        if (HasAddedOmrRoute(config.mPrefix))
+        if (HasAddedOmrRoute(config.mPrefix) || !ShouldInstallOmrRoute(aInstance, config.mPrefix))
         {
             continue;
         }
@@ -2108,6 +2173,12 @@ static void UpdateOmrRoutes(otInstance *aInstance)
 #endif // OPENTHREAD_POSIX_CONFIG_INSTALL_OMR_ROUTES_ENABLE
 
 #if OPENTHREAD_POSIX_CONFIG_INSTALL_EXTERNAL_ROUTES_ENABLE
+static bool ShouldInstallExternalRoute(otInstance *aInstance, const otIp6Prefix &aPrefix)
+{
+    return IsValidExternalRoutePrefix(aPrefix) &&
+           ((aPrefix.mLength == 0) || !OverlapsMeshLocalPrefix(aInstance, aPrefix));
+}
+
 static otError AddExternalRoute(const otIp6Prefix &aPrefix)
 {
     otError error;
@@ -2160,7 +2231,8 @@ static void UpdateExternalRoutes(otInstance *aInstance)
 
     for (int i = 0; i < static_cast<int>(sAddedExternalRoutesNum); ++i)
     {
-        if (HasExternalRouteInNetData(aInstance, sAddedExternalRoutes[i]))
+        if (HasExternalRouteInNetData(aInstance, sAddedExternalRoutes[i]) &&
+            ShouldInstallExternalRoute(aInstance, sAddedExternalRoutes[i]))
         {
             continue;
         }
@@ -2181,7 +2253,8 @@ static void UpdateExternalRoutes(otInstance *aInstance)
 
     while (otNetDataGetNextRoute(aInstance, &iterator, &config) == OT_ERROR_NONE)
     {
-        if (config.mRloc16 == otThreadGetRloc16(aInstance) || HasAddedExternalRoute(config.mPrefix))
+        if (config.mRloc16 == otThreadGetRloc16(aInstance) || HasAddedExternalRoute(config.mPrefix) ||
+            !ShouldInstallExternalRoute(aInstance, config.mPrefix))
         {
             continue;
         }
