@@ -75,6 +75,25 @@ TEST(Ip6Utils, DoIp6PrefixesOverlapDisjointAndTrailingHostBits)
     EXPECT_FALSE(DoIp6PrefixesOverlap(dirtyA, b));
 }
 
+TEST(Ip6Utils, IsIp6PrefixCoveredByMatchesEqualAndSubPrefixesOnly)
+{
+    const otIp6Prefix meshLocal   = MakePrefix("fd11:2233:4455::/64");
+    const otIp6Prefix subPrefix80 = MakePrefix("fd11:2233:4455:0:1234::/80");
+    const otIp6Prefix host128     = MakePrefix("fd11:2233:4455::1/128");
+    const otIp6Prefix sibling64   = MakePrefix("fd11:2233:4456::/64");
+    const otIp6Prefix ulaRoute    = MakePrefix("fc00::/7");
+    const otIp6Prefix defaultRt   = MakePrefix("::/0");
+
+    EXPECT_TRUE(IsIp6PrefixCoveredBy(meshLocal, meshLocal));
+    EXPECT_TRUE(IsIp6PrefixCoveredBy(subPrefix80, meshLocal));
+    EXPECT_TRUE(IsIp6PrefixCoveredBy(host128, meshLocal));
+
+    // Broader covering routes (fc00::/7, ::/0) and disjoint prefixes are not covered by the /64 mesh-local prefix.
+    EXPECT_FALSE(IsIp6PrefixCoveredBy(ulaRoute, meshLocal));
+    EXPECT_FALSE(IsIp6PrefixCoveredBy(defaultRt, meshLocal));
+    EXPECT_FALSE(IsIp6PrefixCoveredBy(sibling64, meshLocal));
+}
+
 TEST(Ip6Utils, IsValidExternalRoutePrefixAcceptsRoutableAndDefault)
 {
     EXPECT_TRUE(IsValidExternalRoutePrefix(MakePrefix("::/0")));

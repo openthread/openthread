@@ -96,6 +96,21 @@ inline bool DoIp6PrefixesOverlap(const otIp6Prefix &aFirst, const otIp6Prefix &a
 }
 
 /**
+ * Indicates whether an IPv6 prefix is covered by (equal to or a sub-prefix of) another prefix.
+ *
+ * @param[in] aPrefix       The IPv6 prefix to check.
+ * @param[in] aSuperPrefix  The covering IPv6 prefix.
+ *
+ * @retval TRUE   @p aPrefix is covered by @p aSuperPrefix.
+ * @retval FALSE  @p aPrefix is not covered by @p aSuperPrefix.
+ */
+inline bool IsIp6PrefixCoveredBy(const otIp6Prefix &aPrefix, const otIp6Prefix &aSuperPrefix)
+{
+    return (aPrefix.mLength >= aSuperPrefix.mLength) &&
+           (otIp6PrefixMatch(&aPrefix.mPrefix, &aSuperPrefix.mPrefix) >= aSuperPrefix.mLength);
+}
+
+/**
  * Indicates whether an IPv6 prefix is valid for installing as an external route in the host routing table.
  *
  * Allows the default route (`::/0`) and routable non-zero-length prefixes, while rejecting malformed lengths and
@@ -109,25 +124,12 @@ inline bool DoIp6PrefixesOverlap(const otIp6Prefix &aFirst, const otIp6Prefix &a
  */
 inline bool IsValidExternalRoutePrefix(const otIp6Prefix &aPrefix)
 {
-    constexpr otIp6Prefix kLinkLocalPrefix = {
-        {{{0xfe, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}}},
-        10,
-    };
-    constexpr otIp6Prefix kMulticastPrefix = {
-        {{{0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}}},
-        8,
-    };
-    constexpr otIp6Prefix kLoopbackPrefix = {
-        {{{0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01}}},
-        128,
-    };
-    constexpr otIp6Prefix kUnspecPrefix = {
-        {{{0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}}},
-        128,
-    };
-    constexpr otIp6Prefix kIpv4MappedPrefix = {
-        {{{0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00}}},
-        96,
+    static constexpr otIp6Prefix kNonRoutablePrefixes[] = {
+        {{{{0xfe, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}}}, 10},
+        {{{{0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}}}, 8},
+        {{{{0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01}}}, 128},
+        {{{{0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}}}, 128},
+        {{{{0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00}}}, 96},
     };
 
     bool valid = false;
@@ -139,11 +141,10 @@ inline bool IsValidExternalRoutePrefix(const otIp6Prefix &aPrefix)
         ExitNow(valid = true);
     }
 
-    VerifyOrExit(!DoIp6PrefixesOverlap(aPrefix, kLinkLocalPrefix));
-    VerifyOrExit(!DoIp6PrefixesOverlap(aPrefix, kMulticastPrefix));
-    VerifyOrExit(!DoIp6PrefixesOverlap(aPrefix, kLoopbackPrefix));
-    VerifyOrExit(!DoIp6PrefixesOverlap(aPrefix, kUnspecPrefix));
-    VerifyOrExit(!DoIp6PrefixesOverlap(aPrefix, kIpv4MappedPrefix));
+    for (const otIp6Prefix &prefix : kNonRoutablePrefixes)
+    {
+        VerifyOrExit(!DoIp6PrefixesOverlap(aPrefix, prefix));
+    }
 
     valid = true;
 

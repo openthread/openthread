@@ -2032,19 +2032,19 @@ static otError DeleteRoute(const otIp6Prefix &aPrefix)
 #endif
 
 #if OPENTHREAD_POSIX_CONFIG_INSTALL_OMR_ROUTES_ENABLE || OPENTHREAD_POSIX_CONFIG_INSTALL_EXTERNAL_ROUTES_ENABLE
-static bool OverlapsMeshLocalPrefix(otInstance *aInstance, const otIp6Prefix &aPrefix)
+static bool IsCoveredByMeshLocalPrefix(otInstance *aInstance, const otIp6Prefix &aPrefix)
 {
-    bool                     overlaps = false;
-    const otMeshLocalPrefix *mlPrefix = otThreadGetMeshLocalPrefix(aInstance);
+    bool                     isCovered = false;
+    const otMeshLocalPrefix *mlPrefix  = otThreadGetMeshLocalPrefix(aInstance);
     otIp6Prefix              meshLocalPrefix{};
 
     VerifyOrExit(mlPrefix != nullptr);
     memcpy(meshLocalPrefix.mPrefix.mFields.m8, mlPrefix->m8, sizeof(mlPrefix->m8));
     meshLocalPrefix.mLength = OT_IP6_PREFIX_BITSIZE;
-    overlaps                = DoIp6PrefixesOverlap(aPrefix, meshLocalPrefix);
+    isCovered               = IsIp6PrefixCoveredBy(aPrefix, meshLocalPrefix);
 
 exit:
-    return overlaps;
+    return isCovered;
 }
 #endif
 
@@ -2060,12 +2060,6 @@ static bool OverlapsInfraOnLinkPrefix(otInstance *aInstance, const otIp6Prefix &
 
     if ((otBorderRoutingGetOnLinkPrefix(aInstance, &onLinkPrefix) == OT_ERROR_NONE) && (onLinkPrefix.mLength > 0) &&
         DoIp6PrefixesOverlap(aPrefix, onLinkPrefix))
-    {
-        ExitNow(overlaps = true);
-    }
-
-    if ((otBorderRoutingGetFavoredOnLinkPrefix(aInstance, &onLinkPrefix) == OT_ERROR_NONE) &&
-        (onLinkPrefix.mLength > 0) && DoIp6PrefixesOverlap(aPrefix, onLinkPrefix))
     {
         ExitNow(overlaps = true);
     }
@@ -2090,7 +2084,7 @@ exit:
 
 static bool ShouldInstallOmrRoute(otInstance *aInstance, const otIp6Prefix &aPrefix)
 {
-    return otNetDataContainsOmrPrefix(aInstance, &aPrefix) && !OverlapsMeshLocalPrefix(aInstance, aPrefix) &&
+    return otNetDataContainsOmrPrefix(aInstance, &aPrefix) && !IsCoveredByMeshLocalPrefix(aInstance, aPrefix) &&
            !OverlapsInfraOnLinkPrefix(aInstance, aPrefix);
 }
 
@@ -2175,8 +2169,7 @@ static void UpdateOmrRoutes(otInstance *aInstance)
 #if OPENTHREAD_POSIX_CONFIG_INSTALL_EXTERNAL_ROUTES_ENABLE
 static bool ShouldInstallExternalRoute(otInstance *aInstance, const otIp6Prefix &aPrefix)
 {
-    return IsValidExternalRoutePrefix(aPrefix) &&
-           ((aPrefix.mLength == 0) || !OverlapsMeshLocalPrefix(aInstance, aPrefix));
+    return IsValidExternalRoutePrefix(aPrefix) && !IsCoveredByMeshLocalPrefix(aInstance, aPrefix);
 }
 
 static otError AddExternalRoute(const otIp6Prefix &aPrefix)
@@ -2464,6 +2457,18 @@ static void nat64Deinit(void)
 }
 #endif // OPENTHREAD_CONFIG_NAT64_TRANSLATOR_ENABLE
 
+void platformNetifUpdateOmrRoutes(otInstance *aInstance)
+{
+#if OPENTHREAD_POSIX_CONFIG_INSTALL_OMR_ROUTES_ENABLE
+    if (aInstance != nullptr)
+    {
+        UpdateOmrRoutes(aInstance);
+    }
+#else
+    OT_UNUSED_VARIABLE(aInstance);
+#endif
+}
+
 void platformNetifStateChange(otInstance *aInstance, otChangedFlags aFlags)
 {
     if (OT_CHANGED_THREAD_NETIF_STATE & aFlags)
@@ -2489,18 +2494,24 @@ void platformNetifStateChange(otInstance *aInstance, otChangedFlags aFlags)
         UpdateAddressLabels(aInstance);
     }
 #endif
-    if (OT_CHANGED_THREAD_NETDATA & aFlags)
-    {
 #if OPENTHREAD_POSIX_CONFIG_INSTALL_OMR_ROUTES_ENABLE
+    if ((OT_CHANGED_THREAD_NETDATA | OT_CHANGED_THREAD_ML_ADDR | OT_CHANGED_THREAD_EXT_PANID) & aFlags)
+    {
         UpdateOmrRoutes(aInstance);
+    }
 #endif
 #if OPENTHREAD_POSIX_CONFIG_INSTALL_EXTERNAL_ROUTES_ENABLE
+    if ((OT_CHANGED_THREAD_NETDATA | OT_CHANGED_THREAD_ML_ADDR) & aFlags)
+    {
         UpdateExternalRoutes(aInstance);
+    }
 #endif
 #if OPENTHREAD_POSIX_CONFIG_FIREWALL_ENABLE
+    if (OT_CHANGED_THREAD_NETDATA & aFlags)
+    {
         ot::Posix::UpdateIpSets(aInstance);
-#endif
     }
+#endif
 #if OPENTHREAD_CONFIG_NAT64_TRANSLATOR_ENABLE
     if ((OT_CHANGED_NAT64_TRANSLATOR_STATE | OT_CHANGED_THREAD_NETIF_STATE) & aFlags)
     {
