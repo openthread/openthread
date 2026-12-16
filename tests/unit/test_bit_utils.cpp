@@ -292,6 +292,45 @@ static bool GetMaskBit(const uint8_t *aMask, uint16_t aBitIndex)
     return (aMask[aBitIndex / kBitsPerByte] & (0x80 >> (aBitIndex % kBitsPerByte))) != 0;
 }
 
+void TestClearTrailingBits(void)
+{
+    static const uint8_t kPatterns[][8] = {
+        {0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff},
+        {0xb3, 0x81, 0x0d, 0x2b, 0x75, 0x17, 0x93, 0x1f},
+    };
+
+    uint8_t mask[sizeof(kPatterns[0])];
+
+    // Bit length 0 must be a no-op (safe even with `nullptr`).
+    ClearTrailingBits(nullptr, 0);
+
+    for (uint16_t bitLen = 0; bitLen <= static_cast<uint16_t>(BitSizeOf(kPatterns[0])); bitLen++)
+    {
+        uint16_t numBytes  = BytesForBitSize(bitLen);
+        uint16_t totalBits = numBytes * kBitsPerByte;
+
+        for (const auto &pattern : kPatterns)
+        {
+            memcpy(mask, pattern, sizeof(mask));
+            ClearTrailingBits(mask, bitLen);
+
+            for (uint16_t bitIndex = 0; bitIndex < bitLen; bitIndex++)
+            {
+                VerifyOrQuit(GetMaskBit(mask, bitIndex) == GetMaskBit(pattern, bitIndex));
+            }
+
+            for (uint16_t bitIndex = bitLen; bitIndex < totalBits; bitIndex++)
+            {
+                VerifyOrQuit(!GetMaskBit(mask, bitIndex));
+            }
+
+            VerifyOrQuit(memcmp(mask + numBytes, pattern + numBytes, sizeof(mask) - numBytes) == 0);
+        }
+    }
+
+    printf("TestClearTrailingBits() passed\n");
+}
+
 void TestRotateBitmask(void)
 {
     // We use a 64-bit De Bruijn sequence B(2, 6) where every 6-bit
@@ -349,6 +388,7 @@ int main(void)
     ot::TestDetermineMinBitSize();
     ot::TestMaskForBitSize();
     ot::TestBitOffsetOfMask();
+    ot::TestClearTrailingBits();
     ot::TestRotateBitmask();
 
     printf("All tests passed\n");

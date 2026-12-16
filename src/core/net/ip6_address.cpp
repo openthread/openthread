@@ -78,6 +78,8 @@ bool Prefix::IsMulticast(void) const { return (mLength >= 8) && (mPrefix.mFields
 
 bool Prefix::IsUniqueLocal(void) const { return (mLength >= 7) && ((mPrefix.mFields.m8[0] & 0xfe) == 0xfc); }
 
+bool Prefix::IsGlobalUnicast(void) const { return (mLength >= 3) && ((mPrefix.mFields.m8[0] & 0xe0) == 0x20); }
+
 bool Prefix::IsEqual(const uint8_t *aPrefixBytes, uint8_t aPrefixLength) const
 {
     return (mLength == aPrefixLength) && (CountMatchingBits(GetBytes(), aPrefixBytes, mLength) >= mLength);

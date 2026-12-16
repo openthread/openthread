@@ -104,6 +104,17 @@ public:
     bool IsRunning(void) const { return mState == kStateRunning; }
 
     /**
+     * Indicates whether a given SRP host or any of its services conflict in name (under a different key) with any
+     * non-failed outstanding advertisement request.
+     *
+     * @param[in] aHost  The SRP host to check.
+     *
+     * @retval TRUE   If a name conflict exists with a pending non-failed advertisement.
+     * @retval FALSE  Otherwise.
+     */
+    bool HasNameConflictsWith(const Host &aHost) const;
+
+    /**
      * Requests advertisement of a newly received SRP Update message.
      *
      * Once advertisement is completed, `AdvertisingProxy` notifies server by invoking `Server::CommitSrpUpdate()`

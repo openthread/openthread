@@ -240,10 +240,11 @@ enum UpdateHandlerMode
     kIgnore  // Ignore all updates (do not call `otSrpServerHandleServiceUpdateResult()`).
 };
 
-static UpdateHandlerMode    sUpdateHandlerMode       = kAccept;
-static bool                 sProcessedUpdateCallback = false;
-static otSrpServerLeaseInfo sUpdateHostLeaseInfo;
-static uint32_t             sUpdateHostKeyLease;
+static UpdateHandlerMode          sUpdateHandlerMode       = kAccept;
+static bool                       sProcessedUpdateCallback = false;
+static otSrpServerServiceUpdateId sLastUpdateId            = 0;
+static otSrpServerLeaseInfo       sUpdateHostLeaseInfo;
+static uint32_t                   sUpdateHostKeyLease;
 
 void HandleSrpServerUpdate(otSrpServerServiceUpdateId aId,
                            const otSrpServerHost     *aHost,
@@ -256,6 +257,7 @@ void HandleSrpServerUpdate(otSrpServerServiceUpdateId aId,
     VerifyOrQuit(aContext == sInstance);
 
     sProcessedUpdateCallback = true;
+    sLastUpdateId            = aId;
 
     otSrpServerHostGetLeaseInfo(aHost, &sUpdateHostLeaseInfo);
 
@@ -1665,11 +1667,11 @@ void SendRawSrpUpdate(Ip6::Udp::Socket       &aSocket,
                       const char             *aSubPtrRdataName           = nullptr,
                       const char             *aSubPtrFirstLabel          = nullptr,
                       const char             *aInstanceSecondLabel       = nullptr,
-                      bool                    aDuplicateServiceDeleteAll = false)
+                      bool                    aDuplicateServiceDeleteAll = false,
+                      const char             *aHostFullName              = "testhost.default.service.arpa.")
 {
     static constexpr uint32_t kTtl            = 300;
     static constexpr uint16_t kUdpPayloadSize = 1280;
-    static const char         kHostFullName[] = "testhost.default.service.arpa.";
 
     static uint16_t sMessageId = 1;
 
@@ -1775,7 +1777,7 @@ void SendRawSrpUpdate(Ip6::Udp::Socket       &aSocket,
     srv.SetPort(888);
     offset = msg->GetLength();
     SuccessOrQuit(msg->Append(srv));
-    SuccessOrQuit(Dns::Name::AppendName(kHostFullName, *msg));
+    SuccessOrQuit(Dns::Name::AppendName(aHostFullName, *msg));
     Dns::ResourceRecord::UpdateRecordLengthInMessage(*msg, offset);
     recordCount++;
 
@@ -1789,14 +1791,14 @@ void SendRawSrpUpdate(Ip6::Udp::Socket       &aSocket,
     recordCount++;
 
     // Host Description: Delete-All, AAAA, and KEY records
-    SuccessOrQuit(Dns::Name::AppendName(kHostFullName, *msg));
+    SuccessOrQuit(Dns::Name::AppendName(aHostFullName, *msg));
     rr.Init(Dns::ResourceRecord::kTypeAny, Dns::ResourceRecord::kClassAny);
     rr.SetTtl(0);
     rr.SetLength(0);
     SuccessOrQuit(msg->Append(rr));
     recordCount++;
 
-    SuccessOrQuit(Dns::Name::AppendName(kHostFullName, *msg));
+    SuccessOrQuit(Dns::Name::AppendName(aHostFullName, *msg));
     rr.Init(Dns::ResourceRecord::kTypeAaaa);
     rr.SetTtl(kTtl);
     rr.SetLength(sizeof(Ip6::Address));
@@ -1804,7 +1806,7 @@ void SendRawSrpUpdate(Ip6::Udp::Socket       &aSocket,
     SuccessOrQuit(msg->Append(sInstance->Get<Mle::Mle>().GetMeshLocalEid()));
     recordCount++;
 
-    SuccessOrQuit(Dns::Name::AppendName(kHostFullName, *msg));
+    SuccessOrQuit(Dns::Name::AppendName(aHostFullName, *msg));
     keyRecord.Init();
     keyRecord.SetTtl(kTtl);
     keyRecord.SetFlags(Dns::KeyRecord::kAuthConfidPermitted, Dns::KeyRecord::kOwnerNonZone,
@@ -1838,7 +1840,7 @@ void SendRawSrpUpdate(Ip6::Udp::Socket       &aSocket,
     sig.Init(Dns::ResourceRecord::kClassAny);
     sig.SetAlgorithm(Dns::KeyRecord::kAlgorithmEcdsaP256Sha256);
     SuccessOrQuit(msg->Append(sig));
-    SuccessOrQuit(Dns::Name::AppendName(kHostFullName, *msg));
+    SuccessOrQuit(Dns::Name::AppendName(aHostFullName, *msg));
 
     sha256.Start();
     sha256.Update(*msg, sigRecordOffset + sizeof(Dns::ResourceRecord),
@@ -2103,6 +2105,143 @@ void TestSrpServerDuplicateServiceDeleteAll(void)
     Log("End of TestSrpServerDuplicateServiceDeleteAll");
 }
 
+void TestSrpServerPendingNameConflicts(void)
+{
+    Srp::Server               *srpServer;
+    uint16_t                   heapAllocations;
+    uint16_t                   serverPort;
+    otSrpServerServiceUpdateId idA;
+    otSrpServerServiceUpdateId idARetry;
+    otSrpServerServiceUpdateId idD;
+    otSrpServerServiceUpdateId idE;
+
+    Log("--------------------------------------------------------------------------------------------");
+    Log("TestSrpServerPendingNameConflicts");
+
+    InitTest();
+
+    srpServer       = &sInstance->Get<Srp::Server>();
+    heapAllocations = sHeapAllocatedPtrs.GetLength();
+
+    SuccessOrQuit(srpServer->SetAddressMode(Srp::Server::kAddressModeUnicast));
+    srpServer->SetServiceHandler(HandleSrpServerUpdate, sInstance);
+    sUpdateHandlerMode = kIgnore;
+    srpServer->SetEnabled(true);
+
+    AdvanceTime(10000);
+    VerifyOrQuit(srpServer->GetState() == Srp::Server::kStateRunning);
+    serverPort = srpServer->GetPort();
+
+    {
+        Ip6::Udp::Socket clientSocket(*sInstance, HandleRawClientUdpReceive, nullptr);
+#if OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE
+        RawClientKeyPair keyA(
+            sInstance->Get<Crypto::Storage::KeyRefManager>().KeyRefFor(Crypto::Storage::KeyRefManager::kEcdsa));
+        RawClientKeyPair keyB(keyA.GetKeyRef() + 1);
+#else
+        RawClientKeyPair keyA;
+        RawClientKeyPair keyB;
+#endif
+
+        SuccessOrQuit(clientSocket.Open(Ip6::kNetifThreadInternal));
+        SuccessOrQuit(clientSocket.Bind());
+        SuccessOrQuit(keyA.Generate());
+        SuccessOrQuit(keyB.Generate());
+
+        // Client A registers hosta + insta; hold update pending in `mOutstandingUpdates`.
+        sProcessedUpdateCallback = false;
+        SendRawSrpUpdate(clientSocket, serverPort, keyA, "_srv._udp.default.service.arpa.",
+                         "insta._srv._udp.default.service.arpa.", nullptr, nullptr, nullptr, nullptr, false,
+                         "hosta.default.service.arpa.");
+        AdvanceTime(10);
+        VerifyOrQuit(sProcessedUpdateCallback);
+        idA = sLastUpdateId;
+        VerifyOrQuit(srpServer->GetNextHost(nullptr) == nullptr);
+        VerifyOrQuit(srpServer->GetResponseCounters()->mNameExists == 0);
+
+        // Client B racing on the same host name must get YXDOMAIN (`mNameExists`).
+        sProcessedUpdateCallback = false;
+        SendRawSrpUpdate(clientSocket, serverPort, keyB, "_srv._udp.default.service.arpa.",
+                         "instb._srv._udp.default.service.arpa.", nullptr, nullptr, nullptr, nullptr, false,
+                         "hosta.default.service.arpa.");
+        AdvanceTime(10);
+        VerifyOrQuit(!sProcessedUpdateCallback);
+        VerifyOrQuit(srpServer->GetResponseCounters()->mNameExists == 1);
+
+        // Client B racing on a different host name with the same service instance name must get YXDOMAIN.
+        sProcessedUpdateCallback = false;
+        SendRawSrpUpdate(clientSocket, serverPort, keyB, "_srv._udp.default.service.arpa.",
+                         "insta._srv._udp.default.service.arpa.", nullptr, nullptr, nullptr, nullptr, false,
+                         "hostb.default.service.arpa.");
+        AdvanceTime(10);
+        VerifyOrQuit(!sProcessedUpdateCallback);
+        VerifyOrQuit(srpServer->GetResponseCounters()->mNameExists == 2);
+
+        // Same-key retry by Client A remains allowed while update A is pending.
+        sProcessedUpdateCallback = false;
+        SendRawSrpUpdate(clientSocket, serverPort, keyA, "_srv._udp.default.service.arpa.",
+                         "insta._srv._udp.default.service.arpa.", nullptr, nullptr, nullptr, nullptr, false,
+                         "hosta.default.service.arpa.");
+        AdvanceTime(10);
+        VerifyOrQuit(sProcessedUpdateCallback);
+        idARetry = sLastUpdateId;
+        VerifyOrQuit(idARetry != idA);
+        VerifyOrQuit(srpServer->GetResponseCounters()->mNameExists == 2);
+
+        // Client B racing while A sits succeeded in `mCompletedUpdates` must still get YXDOMAIN.
+        // Queue Client B's packet before completing A so `Ip6::mSendQueueTask` runs ahead of
+        // `mCompletedUpdateTask` in FIFO tasklet order.
+        sProcessedUpdateCallback = false;
+        SendRawSrpUpdate(clientSocket, serverPort, keyB, "_srv._udp.default.service.arpa.",
+                         "instb._srv._udp.default.service.arpa.", nullptr, nullptr, nullptr, nullptr, false,
+                         "hosta.default.service.arpa.");
+        otSrpServerHandleServiceUpdateResult(sInstance, idA, kErrorNone);
+        otSrpServerHandleServiceUpdateResult(sInstance, idARetry, kErrorNone);
+        VerifyOrQuit(srpServer->GetNextHost(nullptr) == nullptr);
+        AdvanceTime(10);
+        VerifyOrQuit(!sProcessedUpdateCallback);
+        VerifyOrQuit(srpServer->GetResponseCounters()->mNameExists == 3);
+        VerifyOrQuit(srpServer->GetNextHost(nullptr) != nullptr);
+
+        // A failed update sitting in `mCompletedUpdates` must NOT block Client B.
+        sProcessedUpdateCallback = false;
+        SendRawSrpUpdate(clientSocket, serverPort, keyA, "_srv._udp.default.service.arpa.",
+                         "instd._srv._udp.default.service.arpa.", nullptr, nullptr, nullptr, nullptr, false,
+                         "hostd.default.service.arpa.");
+        AdvanceTime(10);
+        VerifyOrQuit(sProcessedUpdateCallback);
+        idD = sLastUpdateId;
+
+        sProcessedUpdateCallback = false;
+        SendRawSrpUpdate(clientSocket, serverPort, keyB, "_srv._udp.default.service.arpa.",
+                         "instd._srv._udp.default.service.arpa.", nullptr, nullptr, nullptr, nullptr, false,
+                         "hostd.default.service.arpa.");
+        otSrpServerHandleServiceUpdateResult(sInstance, idD, kErrorFailed);
+        AdvanceTime(10);
+        VerifyOrQuit(sProcessedUpdateCallback);
+        idE = sLastUpdateId;
+        VerifyOrQuit(idE != idD);
+        VerifyOrQuit(srpServer->GetResponseCounters()->mNameExists == 3);
+
+        otSrpServerHandleServiceUpdateResult(sInstance, idE, kErrorNone);
+        AdvanceTime(10);
+
+#if OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE
+        Crypto::Storage::DestroyKey(keyB.GetKeyRef());
+#endif
+        SuccessOrQuit(clientSocket.Close());
+    }
+
+    srpServer->SetEnabled(false);
+    AdvanceTime(100);
+    VerifyOrQuit(heapAllocations == sHeapAllocatedPtrs.GetLength());
+
+    FinalizeTest();
+    VerifyOrQuit(sHeapAllocatedPtrs.IsEmpty());
+
+    Log("End of TestSrpServerPendingNameConflicts");
+}
+
 void TestSrpServerAddressModeForceAdd(void)
 {
     Srp::Server *srpServer;
@@ -2302,6 +2441,7 @@ int main(void)
     ot::TestSrpServerRetainedServiceKeyLease();
     ot::TestSrpServerServiceNameValidation();
     ot::TestSrpServerDuplicateServiceDeleteAll();
+    ot::TestSrpServerPendingNameConflicts();
 #if OPENTHREAD_CONFIG_REFERENCE_DEVICE_ENABLE
     ot::TestUpdateLeaseShortVariant();
     ot::TestSrpClientDelayedResponse();

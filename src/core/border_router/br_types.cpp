@@ -330,7 +330,7 @@ bool IsValidOmrPrefix(const NetworkData::OnMeshPrefixConfig &aOnMeshPrefixConfig
 bool IsValidOmrPrefix(const Ip6::Prefix &aPrefix)
 {
     // Accept ULA/GUA prefixes with 64-bit length.
-    return (aPrefix.GetLength() == OmrPrefix::kPrefixLength) && !aPrefix.IsLinkLocal() && !aPrefix.IsMulticast();
+    return (aPrefix.GetLength() == OmrPrefix::kPrefixLength) && (aPrefix.IsGlobalUnicast() || aPrefix.IsUniqueLocal());
 }
 
 TimeMilli CalculateClampedExpirationTime(TimeMilli aUpdateTime, uint32_t aLifetime)

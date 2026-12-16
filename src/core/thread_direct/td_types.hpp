@@ -454,6 +454,8 @@ public:
      * All parameters are validated before modifying the object, so if an error is returned, the existing
      * `RadioAvailability` remains unchanged.
      *
+     * Any unused trailing bits in the last byte of @p aBitmap beyond @p aBitLength are cleared to `0`.
+     *
      * @param[in] aStartTime     The start time of the schedule.
      * @param[in] aSlotDuration  The duration of each slot.
      * @param[in] aBitLength     The number of slots (bits) in the schedule (`0` indicates always available).

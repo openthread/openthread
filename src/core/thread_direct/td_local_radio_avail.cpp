@@ -73,6 +73,7 @@ void LocalRadioAvailability::Update(void)
 
     ClearAllBytes(mPreferredBitmap);
     memcpy(mPreferredBitmap, radioAvail.mPreferredSlots, BytesForBitSize(radioAvail.mNumSlots));
+    ClearTrailingBits(mPreferredBitmap, radioAvail.mNumSlots);
 
 exit:
     return;

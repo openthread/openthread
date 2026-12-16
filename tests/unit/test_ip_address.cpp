@@ -597,6 +597,18 @@ void TestIp6Prefix(void)
     VerifyOrQuit(!PrefixFrom("fc00::", 6).IsUniqueLocal());
     VerifyOrQuit(!PrefixFrom("f800::", 7).IsUniqueLocal());
     VerifyOrQuit(!PrefixFrom("fe00::", 7).IsUniqueLocal());
+
+    // `IsGlobalUnicast()` - should contain `2000::/3`.
+    VerifyOrQuit(PrefixFrom("2000::", 3).IsGlobalUnicast());
+    VerifyOrQuit(PrefixFrom("2001:db8::", 32).IsGlobalUnicast());
+    VerifyOrQuit(PrefixFrom("3fff:ffff::", 32).IsGlobalUnicast());
+    VerifyOrQuit(!PrefixFrom("::", 0).IsGlobalUnicast());
+    VerifyOrQuit(!PrefixFrom("2000::", 2).IsGlobalUnicast());
+    VerifyOrQuit(!PrefixFrom("0000::", 3).IsGlobalUnicast());
+    VerifyOrQuit(!PrefixFrom("4000::", 3).IsGlobalUnicast());
+    VerifyOrQuit(!PrefixFrom("fc00::", 7).IsGlobalUnicast());
+    VerifyOrQuit(!PrefixFrom("fe80::", 10).IsGlobalUnicast());
+    VerifyOrQuit(!PrefixFrom("ff00::", 8).IsGlobalUnicast());
 }
 
 void TestIp6PrefixTidy(void)

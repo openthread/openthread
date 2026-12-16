@@ -130,18 +130,18 @@ public:
     /**
      * Sends a TMF message to a given destination address.
      *
-     * @param[in]  aMessage      An owned pointer to the message to send (ownership is transferred to the method).
+     * @param[in]  aMessage      An `OwnedPtr` rvalue reference to the message to send (always takes ownership).
      * @param[in]  aDest         The destination IPv6 address.
      *
      * @retval kErrorNone    Successfully sent the message.
      * @retval kErrorNoBufs  Insufficient buffers available to send the message.
      */
-    Error SendMessageTo(OwnedPtr<Message> aMessage, const Ip6::Address &aDest);
+    Error SendMessageTo(OwnedPtr<Message> &&aMessage, const Ip6::Address &aDest);
 
     /**
      * Sends a TMF message to a given destination address.
      *
-     * @param[in]  aMessage      An owned pointer to the message to send (ownership is transferred to the method).
+     * @param[in]  aMessage      An `OwnedPtr` rvalue reference to the message to send (always takes ownership).
      * @param[in]  aDest         The destination IPv6 address.
      * @param[in]  aHandler      The `ResponseHandler` callback function.
      * @param[in]  aContext      A pointer to arbitrary context information used with @p aHandler.
@@ -149,7 +149,7 @@ public:
      * @retval kErrorNone    Successfully sent the message.
      * @retval kErrorNoBufs  Insufficient buffers available to send the message.
      */
-    Error SendMessageTo(OwnedPtr<Message>   aMessage,
+    Error SendMessageTo(OwnedPtr<Message> &&aMessage,
                         const Ip6::Address &aDest,
                         ResponseHandler     aHandler,
                         void               *aContext);
@@ -157,18 +157,18 @@ public:
     /**
      * Sends a TMF message to a given destination address and allows multicast loop.
      *
-     * @param[in]  aMessage      An owned pointer to the message to send (ownership is transferred to the method).
+     * @param[in]  aMessage      An `OwnedPtr` rvalue reference to the message to send (always takes ownership).
      * @param[in]  aDest         The destination IPv6 address.
      *
      * @retval kErrorNone    Successfully sent the message.
      * @retval kErrorNoBufs  Insufficient buffers available to send the message.
      */
-    Error SendMessageAllowMulticastLoop(OwnedPtr<Message> aMessage, const Ip6::Address &aDest);
+    Error SendMessageAllowMulticastLoop(OwnedPtr<Message> &&aMessage, const Ip6::Address &aDest);
 
     /**
      * Sends a TMF message to a given destination address and allows multicast loop.
      *
-     * @param[in]  aMessage      An owned pointer to the message to send (ownership is transferred to the method).
+     * @param[in]  aMessage      An `OwnedPtr` rvalue reference to the message to send (always takes ownership).
      * @param[in]  aDest         The destination IPv6 address.
      * @param[in]  aHandler      The `ResponseHandler` callback function.
      * @param[in]  aContext      A pointer to arbitrary context information used with @p aHandler.
@@ -176,7 +176,7 @@ public:
      * @retval kErrorNone    Successfully sent the message.
      * @retval kErrorNoBufs  Insufficient buffers available to send the message.
      */
-    Error SendMessageAllowMulticastLoop(OwnedPtr<Message>   aMessage,
+    Error SendMessageAllowMulticastLoop(OwnedPtr<Message> &&aMessage,
                                         const Ip6::Address &aDest,
                                         ResponseHandler     aHandler,
                                         void               *aContext);
@@ -184,18 +184,18 @@ public:
     /**
      * Sends a TMF message to a router RLOC based on a given RLOC16.
      *
-     * @param[in]  aMessage      An owned pointer to the message to send (ownership is transferred to the method).
+     * @param[in]  aMessage      An `OwnedPtr` rvalue reference to the message to send (always takes ownership).
      * @param[in]  aRloc16       The RLOC16 to use for peer address.
      *
      * @retval kErrorNone    Successfully sent the message.
      * @retval kErrorNoBufs  Insufficient buffers available to send the message.
      */
-    Error SendMessageToRloc(OwnedPtr<Message> aMessage, uint16_t aRloc16);
+    Error SendMessageToRloc(OwnedPtr<Message> &&aMessage, uint16_t aRloc16);
 
     /**
      * Sends a TMF message to a router RLOC based on a given RLOC16.
      *
-     * @param[in]  aMessage      An owned pointer to the message to send (ownership is transferred to the method).
+     * @param[in]  aMessage      An `OwnedPtr` rvalue reference to the message to send (always takes ownership).
      * @param[in]  aRloc16       The RLOC16 to use for peer address.
      * @param[in]  aHandler      The `ResponseHandler` callback function.
      * @param[in]  aContext      A pointer to arbitrary context information used with @p aHandler.
@@ -203,29 +203,29 @@ public:
      * @retval kErrorNone    Successfully sent the message.
      * @retval kErrorNoBufs  Insufficient buffers available to send the message.
      */
-    Error SendMessageToRloc(OwnedPtr<Message> aMessage, uint16_t aRloc16, ResponseHandler aHandler, void *aContext);
+    Error SendMessageToRloc(OwnedPtr<Message> &&aMessage, uint16_t aRloc16, ResponseHandler aHandler, void *aContext);
 
     /**
      * Sends a TMF message to the Leader ALOC.
      *
-     * @param[in]  aMessage      An owned pointer to the message to send (ownership is transferred to the method).
+     * @param[in]  aMessage      An `OwnedPtr` rvalue reference to the message to send (always takes ownership).
      *
      * @retval kErrorNone    Successfully sent the message.
      * @retval kErrorNoBufs  Insufficient buffers available to send the message.
      */
-    Error SendMessageToLeaderAloc(OwnedPtr<Message> aMessage);
+    Error SendMessageToLeaderAloc(OwnedPtr<Message> &&aMessage);
 
     /**
      * Sends a TMF message to the Leader ALOC.
      *
-     * @param[in]  aMessage      An owned pointer to the message to send (ownership is transferred to the method).
+     * @param[in]  aMessage      An `OwnedPtr` rvalue reference to the message to send (always takes ownership).
      * @param[in]  aHandler      The `ResponseHandler` callback function.
      * @param[in]  aContext      A pointer to arbitrary context information used with @p aHandler.
      *
      * @retval kErrorNone    Successfully sent the message.
      * @retval kErrorNoBufs  Insufficient buffers available to send the message.
      */
-    Error SendMessageToLeaderAloc(OwnedPtr<Message> aMessage, ResponseHandler aHandler, void *aContext);
+    Error SendMessageToLeaderAloc(OwnedPtr<Message> &&aMessage, ResponseHandler aHandler, void *aContext);
 
     /**
      * Sends a TMF response containing a State TLV.
@@ -259,13 +259,13 @@ public:
 private:
     template <Uri kUri> void HandleTmf(Msg &aMsg);
 
-    Error Send(OwnedPtr<Message>  &aMessage,
+    Error Send(OwnedPtr<Message> &&aMessage,
                const Ip6::Address &aDest,
                bool                aAllowMulticastLoop,
                ResponseHandler     aHandler,
                void               *aContext);
-    Error Send(OwnedPtr<Message> &aMessage, Ip6::MessageInfo &aMessageInfo, ResponseHandler aHandler, void *aContext);
-    Error SendToLocator(OwnedPtr<Message> &aMessage, uint16_t aLocator16, ResponseHandler aHandler, void *aContext);
+    Error Send(OwnedPtr<Message> &&aMessage, Ip6::MessageInfo &aMessageInfo, ResponseHandler aHandler, void *aContext);
+    Error SendToLocator(OwnedPtr<Message> &&aMessage, uint16_t aLocator16, ResponseHandler aHandler, void *aContext);
     static bool  HandleResource(CoapBase &aCoapBase, const char *aUriPath, Msg &aMsg);
     bool         HandleResource(const char *aUriPath, Msg &aMsg);
     static Error Filter(void *aContext, const Msg &aRxMsg);
