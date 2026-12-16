@@ -102,7 +102,21 @@ public:
     TimeMilli GetNow(void) { return TimeMilli(static_cast<uint32_t>(mNow / 1000u)); }
     TimeMicro GetNowMicro(void) { return TimeMicro(static_cast<uint32_t>(mNow)); }
     uint64_t  GetNowMicro64(void) const { return mNow; }
-    void      AdvanceTime(uint32_t aDuration);
+
+    /**
+     * Sets the initial simulation clock in microseconds.
+     *
+     * Must be called while no nodes exist and no scheduler events are pending (e.g., on a fresh `Core` or
+     * immediately after `Reset()`). Resets the radio model state and synchronizes its clock to @p aStartTimeUs.
+     *
+     * @param[in] aStartTimeUs  The starting simulation time in microseconds.
+     *
+     * @retval kErrorNone          Successfully updated the simulation start time.
+     * @retval kErrorInvalidState  Nodes already exist or scheduler events are pending.
+     */
+    Error SetStartTimeUs(uint64_t aStartTimeUs);
+
+    void AdvanceTime(uint32_t aDuration);
 
     bool IsUiConnected(void) const;
 

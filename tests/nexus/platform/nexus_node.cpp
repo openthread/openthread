@@ -45,10 +45,6 @@ Node::Node(void)
     , mZ(0.0f)
     , mRadioRange(0.0f)
     , mLastParentId(0xffff)
-#if OPENTHREAD_CONFIG_RADIO_LINK_IEEE_802_15_4_ENABLE
-    , mIndexedExtAddr(0)
-    , mHasIndexedExtAddr(false)
-#endif
 {
     mCliInterpreter.SetPromptConfig(false);
 }

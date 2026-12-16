@@ -26,8 +26,18 @@
  *  POSSIBILITY OF SUCH DAMAGE.
  */
 
+#include <cmath>
 #include <stdio.h>
+#include <string.h>
 
+#include <openthread/platform/alarm-micro.h>
+#include <openthread/platform/alarm-milli.h>
+#include <openthread/platform/time.h>
+
+#include "common/numeric_limits.hpp"
+#if OPENTHREAD_CONFIG_TCP_ENABLE
+#include "net/tcp6.hpp"
+#endif
 #include "platform/nexus_core.hpp"
 #include "platform/nexus_node.hpp"
 #include "platform/nexus_scheduler.hpp"
@@ -115,6 +125,13 @@ public:
 private:
     void *mContext;
 };
+
+static void HandleCoreLoggedEvent(void *aContext)
+{
+    TimerRecordContext *context = static_cast<TimerRecordContext *>(aContext);
+
+    context->mLog->Record(context->mTag, Core::Get().GetNowMicro64());
+}
 
 static void HandleMilliTimer(Timer &aTimer)
 {
@@ -605,6 +622,715 @@ static void TestMultiNodeNetwork(void)
     nexus.SendAndVerifyEchoRequest(leader, sed.Get<Mle::Mle>().GetMeshLocalEid());
 }
 
+#if OPENTHREAD_CONFIG_RADIO_LINK_IEEE_802_15_4_ENABLE
+struct ScheduledTxRxContext : public Clearable<ScheduledTxRxContext>
+{
+    ScheduledTxRxContext(void) { Clear(); }
+
+    bool     mReceived;
+    uint64_t mTimestamp;
+    uint8_t  mChannel;
+};
+
+static void HandleScheduledTxPcapRx(const otRadioFrame *aFrame, bool aIsTx, void *aContext)
+{
+    ScheduledTxRxContext *context = static_cast<ScheduledTxRxContext *>(aContext);
+
+    if (!aIsTx)
+    {
+        context->mReceived  = true;
+        context->mTimestamp = aFrame->mInfo.mRxInfo.mTimestamp;
+        context->mChannel   = aFrame->mChannel;
+    }
+}
+#endif // OPENTHREAD_CONFIG_RADIO_LINK_IEEE_802_15_4_ENABLE
+
+#if OPENTHREAD_CONFIG_TCP_ENABLE
+struct TcpEndpointContext
+{
+    void Initialize(Node &aNode)
+    {
+        otTcpEndpointInitializeArgs args;
+
+        ClearAllBytes(mEndpoint);
+        ClearAllBytes(mReceiveBuffer);
+        ClearAllBytes(mReceivedData);
+        mReceivedLength = 0;
+        mEstablished    = false;
+        mSendDone       = false;
+        mDisconnected   = false;
+
+        ClearAllBytes(args);
+        args.mContext                  = this;
+        args.mEstablishedCallback      = HandleEstablished;
+        args.mSendDoneCallback         = HandleSendDone;
+        args.mReceiveAvailableCallback = HandleReceiveAvailable;
+        args.mDisconnectedCallback     = HandleDisconnected;
+        args.mReceiveBuffer            = mReceiveBuffer;
+        args.mReceiveBufferSize        = sizeof(mReceiveBuffer);
+
+        SuccessOrQuit(mEndpoint.Initialize(aNode, args));
+    }
+
+    static void HandleEstablished(otTcpEndpoint *aEndpoint)
+    {
+        TcpEndpointContext *context = static_cast<TcpEndpointContext *>(AsCoreType(aEndpoint).GetContext());
+
+        VerifyOrQuit(context != nullptr);
+        context->mEstablished = true;
+    }
+
+    static void HandleSendDone(otTcpEndpoint *aEndpoint, otLinkedBuffer *aData)
+    {
+        OT_UNUSED_VARIABLE(aData);
+
+        TcpEndpointContext *context = static_cast<TcpEndpointContext *>(AsCoreType(aEndpoint).GetContext());
+
+        VerifyOrQuit(context != nullptr);
+        context->mSendDone = true;
+    }
+
+    static void HandleReceiveAvailable(otTcpEndpoint *aEndpoint,
+                                       size_t         aBytesAvailable,
+                                       bool           aEndOfStream,
+                                       size_t         aBytesRemaining)
+    {
+        OT_UNUSED_VARIABLE(aEndOfStream);
+        OT_UNUSED_VARIABLE(aBytesRemaining);
+
+        TcpEndpointContext   *context = static_cast<TcpEndpointContext *>(AsCoreType(aEndpoint).GetContext());
+        const otLinkedBuffer *buffer  = nullptr;
+        size_t                total   = 0;
+
+        VerifyOrQuit(context != nullptr);
+
+        if (aBytesAvailable > 0)
+        {
+            SuccessOrQuit(context->mEndpoint.ReceiveByReference(buffer));
+
+            for (; buffer != nullptr; buffer = buffer->mNext)
+            {
+                VerifyOrQuit((context->mReceivedLength + buffer->mLength) <= sizeof(context->mReceivedData));
+                memcpy(&context->mReceivedData[context->mReceivedLength], buffer->mData, buffer->mLength);
+                context->mReceivedLength += buffer->mLength;
+                total += buffer->mLength;
+            }
+
+            VerifyOrQuit(total == aBytesAvailable);
+            SuccessOrQuit(context->mEndpoint.CommitReceive(total, 0));
+        }
+    }
+
+    static void HandleDisconnected(otTcpEndpoint *aEndpoint, otTcpDisconnectedReason aReason)
+    {
+        OT_UNUSED_VARIABLE(aReason);
+
+        TcpEndpointContext *context = static_cast<TcpEndpointContext *>(AsCoreType(aEndpoint).GetContext());
+
+        VerifyOrQuit(context != nullptr);
+        context->mDisconnected = true;
+    }
+
+    Ip6::Tcp::Endpoint mEndpoint;
+    uint8_t            mReceiveBuffer[OT_TCP_RECEIVE_BUFFER_SIZE_FEW_HOPS];
+    uint8_t            mReceivedData[64];
+    size_t             mReceivedLength;
+    bool               mEstablished;
+    bool               mSendDone;
+    bool               mDisconnected;
+};
+
+struct TcpListenerContext
+{
+    void Initialize(Node &aNode, TcpEndpointContext &aAcceptEndpoint)
+    {
+        otTcpListenerInitializeArgs args;
+
+        ClearAllBytes(mListener);
+        mAcceptEndpoint = &aAcceptEndpoint;
+        mAcceptDone     = false;
+
+        ClearAllBytes(args);
+        args.mContext             = this;
+        args.mAcceptReadyCallback = HandleAcceptReady;
+        args.mAcceptDoneCallback  = HandleAcceptDone;
+
+        SuccessOrQuit(mListener.Initialize(aNode, args));
+    }
+
+    static otTcpIncomingConnectionAction HandleAcceptReady(otTcpListener    *aListener,
+                                                           const otSockAddr *aPeer,
+                                                           otTcpEndpoint   **aAcceptInto)
+    {
+        OT_UNUSED_VARIABLE(aPeer);
+
+        TcpListenerContext *context = static_cast<TcpListenerContext *>(AsCoreType(aListener).GetContext());
+
+        VerifyOrQuit(context != nullptr);
+        VerifyOrQuit(context->mAcceptEndpoint != nullptr);
+        *aAcceptInto = &context->mAcceptEndpoint->mEndpoint;
+
+        return OT_TCP_INCOMING_CONNECTION_ACTION_ACCEPT;
+    }
+
+    static void HandleAcceptDone(otTcpListener *aListener, otTcpEndpoint *aEndpoint, const otSockAddr *aPeer)
+    {
+        OT_UNUSED_VARIABLE(aPeer);
+
+        TcpListenerContext *context = static_cast<TcpListenerContext *>(AsCoreType(aListener).GetContext());
+
+        VerifyOrQuit(context != nullptr);
+        VerifyOrQuit(aEndpoint == &context->mAcceptEndpoint->mEndpoint);
+        context->mAcceptDone = true;
+    }
+
+    Ip6::Tcp::Listener  mListener;
+    TcpEndpointContext *mAcceptEndpoint;
+    bool                mAcceptDone;
+};
+#endif // OPENTHREAD_CONFIG_TCP_ENABLE
+
+static void TestSetStartTimeUsApi(void)
+{
+    Core     nexus;
+    EventLog log;
+
+    Log("---------------------------------------------------------------------------------------");
+    Log("TestSetStartTimeUsApi");
+
+    VerifyOrQuit(nexus.GetNowMicro64() == 0);
+    VerifyOrQuit(nexus.GetNow().GetValue() == 0);
+    VerifyOrQuit(nexus.GetNowMicro().GetValue() == 0);
+
+    SuccessOrQuit(nexus.SetStartTimeUs(1234567ULL));
+    VerifyOrQuit(nexus.GetNowMicro64() == 1234567ULL);
+    VerifyOrQuit(nexus.GetNow().GetValue() == 1234u);
+    VerifyOrQuit(nexus.GetNowMicro().GetValue() == 1234567u);
+    VerifyOrQuit(otPlatTimeGet() == 1234567ULL);
+    VerifyOrQuit(otPlatAlarmMilliGetNow() == 1234u);
+    VerifyOrQuit(otPlatAlarmMicroGetNow() == 1234567u);
+
+    SuccessOrQuit(nexus.SetStartTimeUs(9876543210ULL));
+    VerifyOrQuit(nexus.GetNowMicro64() == 9876543210ULL);
+
+    {
+        TimerRecordContext eventCtx{&log, 1};
+        Scheduler::EventId eventId;
+
+        eventId = nexus.GetScheduler().ScheduleAt(9876544000ULL, HandleCoreLoggedEvent, &eventCtx);
+        VerifyOrQuit(eventId != Scheduler::kInvalidEventId);
+
+        VerifyOrQuit(nexus.SetStartTimeUs(5000ULL) == kErrorInvalidState);
+        VerifyOrQuit(nexus.GetNowMicro64() == 9876543210ULL);
+
+        nexus.GetScheduler().Cancel(eventId);
+        SuccessOrQuit(nexus.SetStartTimeUs(5000ULL));
+        VerifyOrQuit(nexus.GetNowMicro64() == 5000ULL);
+    }
+
+    {
+        Node    &node   = nexus.CreateNode();
+        uint32_t nodeId = node.GetId();
+
+        VerifyOrQuit(nexus.SetStartTimeUs(9999ULL) == kErrorInvalidState);
+        VerifyOrQuit(nexus.GetNowMicro64() == 5000ULL);
+
+        SuccessOrQuit(nexus.RemoveNode(nodeId));
+        SuccessOrQuit(nexus.SetStartTimeUs(7777ULL));
+        VerifyOrQuit(nexus.GetNowMicro64() == 7777ULL);
+    }
+
+    {
+        nexus.CreateNode();
+        nexus.AdvanceTime(15);
+        VerifyOrQuit(nexus.GetNowMicro64() == 22777ULL);
+
+        nexus.Reset();
+        VerifyOrQuit(nexus.GetNowMicro64() == 0);
+        VerifyOrQuit(nexus.GetNow().GetValue() == 0);
+        VerifyOrQuit(nexus.GetNowMicro().GetValue() == 0);
+
+        SuccessOrQuit(nexus.SetStartTimeUs(42000000ULL));
+        VerifyOrQuit(nexus.GetNowMicro64() == 42000000ULL);
+    }
+}
+
+static void TestTimerMicroWraparound(void)
+{
+    static constexpr uint64_t kMaxUint32 = NumericLimits<uint32_t>::kMax;
+    static constexpr uint64_t kStartUs   = kMaxUint32 - 50000ULL;
+
+    Core     nexus;
+    EventLog log;
+
+    Log("---------------------------------------------------------------------------------------");
+    Log("TestTimerMicroWraparound");
+
+    SuccessOrQuit(nexus.SetStartTimeUs(kStartUs));
+
+    {
+        Node              &node = nexus.CreateNode();
+        TimerRecordContext ctxBefore{&log, 1};
+        TimerRecordContext ctxAtMax{&log, 2};
+        TimerRecordContext ctxAtZero{&log, 3};
+        TimerRecordContext ctxAcross{&log, 4};
+        TestTimerMicro     timerBefore(node.GetInstance(), HandleMicroTimer, &ctxBefore);
+        TestTimerMicro     timerAtMax(node.GetInstance(), HandleMicroTimer, &ctxAtMax);
+        TestTimerMicro     timerAtZero(node.GetInstance(), HandleMicroTimer, &ctxAtZero);
+        TestTimerMicro     timerAcross(node.GetInstance(), HandleMicroTimer, &ctxAcross);
+
+        VerifyOrQuit(nexus.GetNowMicro64() == kStartUs);
+        VerifyOrQuit(TimerMicro::GetNow().GetValue() == static_cast<uint32_t>(kStartUs));
+
+        log.Clear();
+        timerBefore.Start(10000);
+        timerAtMax.Start(50000);
+        timerAtZero.Start(50001);
+        timerAcross.Start(75000);
+
+        nexus.AdvanceTime(80);
+
+        VerifyOrQuit(log.mCount == 4);
+        VerifyOrQuit((log.mTags[0] == 1) && (log.mTimestamps[0] == (kStartUs + 10000ULL)));
+        VerifyOrQuit((log.mTags[1] == 2) && (log.mTimestamps[1] == kMaxUint32));
+        VerifyOrQuit((log.mTags[2] == 3) && (log.mTimestamps[2] == (kMaxUint32 + 1ULL)));
+        VerifyOrQuit((log.mTags[3] == 4) && (log.mTimestamps[3] == (kStartUs + 75000ULL)));
+        VerifyOrQuit(TimerMicro::GetNow().GetValue() == static_cast<uint32_t>(kStartUs + 80000ULL));
+    }
+
+    nexus.Reset();
+    SuccessOrQuit(nexus.SetStartTimeUs(kStartUs));
+
+    {
+        static constexpr uint32_t kPreWrapT0    = 0xffffd8f0u;
+        static constexpr uint32_t kFutureDtUs   = 25000u;
+        static constexpr uint32_t kExpiredDtUs  = 10000u;
+        static constexpr uint32_t kPostWrapDtUs = 12345u;
+
+        Node              &node = nexus.CreateNode();
+        TimerRecordContext ctxPreWrapFuture{&log, 10};
+        TimerRecordContext ctxPreWrapExpired{&log, 11};
+        TimerRecordContext ctxPostWrap{&log, 12};
+        TestTimerMicro     timerPreWrapFuture(node.GetInstance(), HandleMicroTimer, &ctxPreWrapFuture);
+        TestTimerMicro     timerPreWrapExpired(node.GetInstance(), HandleMicroTimer, &ctxPreWrapExpired);
+        TestTimerMicro     timerPostWrap(node.GetInstance(), HandleMicroTimer, &ctxPostWrap);
+        uint64_t           nowAfterWrapUs;
+        uint32_t           nowAfterWrap32;
+        uint32_t           elapsedUs;
+        uint64_t           expectedFutureUs;
+        uint64_t           nextUs = 0;
+
+        nexus.AdvanceTime(55);
+        nowAfterWrapUs = nexus.GetNowMicro64();
+        nowAfterWrap32 = TimerMicro::GetNow().GetValue();
+        VerifyOrQuit(nowAfterWrap32 == 4999u);
+
+        elapsedUs        = nowAfterWrap32 - kPreWrapT0;
+        expectedFutureUs = nowAfterWrapUs + static_cast<uint64_t>(kFutureDtUs - elapsedUs);
+
+        log.Clear();
+        timerPreWrapFuture.StartAt(TimeMicro(kPreWrapT0), kFutureDtUs);
+        otPlatAlarmMicroStartAt(&node.GetInstance(), kPreWrapT0, kFutureDtUs);
+        VerifyOrQuit(nexus.GetScheduler().GetNextEventTimeUs(nextUs) && (nextUs == expectedFutureUs));
+
+        nexus.AdvanceTime(15);
+        VerifyOrQuit(log.mCount == 1);
+        VerifyOrQuit((log.mTags[0] == 10) && (log.mTimestamps[0] == expectedFutureUs));
+
+        log.Clear();
+        nowAfterWrapUs = nexus.GetNowMicro64();
+        timerPreWrapExpired.StartAt(TimeMicro(kPreWrapT0), kExpiredDtUs);
+        otPlatAlarmMicroStartAt(&node.GetInstance(), kPreWrapT0, kExpiredDtUs);
+        VerifyOrQuit(nexus.GetScheduler().GetNextEventTimeUs(nextUs) && (nextUs == nowAfterWrapUs));
+
+        nexus.AdvanceTime(0);
+        VerifyOrQuit(log.mCount == 1);
+        VerifyOrQuit((log.mTags[0] == 11) && (log.mTimestamps[0] == nowAfterWrapUs));
+
+        log.Clear();
+        nowAfterWrapUs = nexus.GetNowMicro64();
+        nowAfterWrap32 = TimerMicro::GetNow().GetValue();
+        timerPostWrap.StartAt(TimeMicro(nowAfterWrap32), kPostWrapDtUs);
+        otPlatAlarmMicroStartAt(&node.GetInstance(), nowAfterWrap32, kPostWrapDtUs);
+        VerifyOrQuit(nexus.GetScheduler().GetNextEventTimeUs(nextUs) && (nextUs == (nowAfterWrapUs + kPostWrapDtUs)));
+
+        nexus.AdvanceTime(15);
+        VerifyOrQuit(log.mCount == 1);
+        VerifyOrQuit((log.mTags[0] == 12) && (log.mTimestamps[0] == (nowAfterWrapUs + kPostWrapDtUs)));
+    }
+}
+
+static void TestTimerMilliWraparound(void)
+{
+    static constexpr uint64_t kMaxUint32 = NumericLimits<uint32_t>::kMax;
+    static constexpr uint64_t kStartUs   = (kMaxUint32 - 5000ULL) * 1000ULL;
+
+    Core     nexus;
+    EventLog log;
+
+    Log("---------------------------------------------------------------------------------------");
+    Log("TestTimerMilliWraparound");
+
+    SuccessOrQuit(nexus.SetStartTimeUs(kStartUs));
+
+    {
+        Node              &node = nexus.CreateNode();
+        TimerRecordContext ctxBefore{&log, 1};
+        TimerRecordContext ctxAtMax{&log, 2};
+        TimerRecordContext ctxAtZero{&log, 3};
+        TimerRecordContext ctxAcross{&log, 4};
+        TimerMilliContext  timerBefore(node.GetInstance(), HandleMilliTimer, &ctxBefore);
+        TimerMilliContext  timerAtMax(node.GetInstance(), HandleMilliTimer, &ctxAtMax);
+        TimerMilliContext  timerAtZero(node.GetInstance(), HandleMilliTimer, &ctxAtZero);
+        TimerMilliContext  timerAcross(node.GetInstance(), HandleMilliTimer, &ctxAcross);
+
+        VerifyOrQuit(nexus.GetNowMicro64() == kStartUs);
+        VerifyOrQuit(TimerMilli::GetNow().GetValue() == (NumericLimits<uint32_t>::kMax - 5000u));
+
+        log.Clear();
+        timerBefore.Start(2000);
+        timerAtMax.Start(5000);
+        timerAtZero.Start(5001);
+        timerAcross.Start(8000);
+
+        nexus.AdvanceTime(10000);
+
+        VerifyOrQuit(log.mCount == 4);
+        VerifyOrQuit((log.mTags[0] == 1) && (log.mTimestamps[0] == (kStartUs + 2000000ULL)));
+        VerifyOrQuit((log.mTags[1] == 2) && (log.mTimestamps[1] == (kMaxUint32 * 1000ULL)));
+        VerifyOrQuit((log.mTags[2] == 3) && (log.mTimestamps[2] == ((kMaxUint32 + 1ULL) * 1000ULL)));
+        VerifyOrQuit((log.mTags[3] == 4) && (log.mTimestamps[3] == (kStartUs + 8000000ULL)));
+        VerifyOrQuit(TimerMilli::GetNow().GetValue() == 4999u);
+    }
+
+    nexus.Reset();
+    SuccessOrQuit(nexus.SetStartTimeUs(kStartUs));
+
+    {
+        static constexpr uint32_t kPreWrapT0    = 0xfffffff0u;
+        static constexpr uint32_t kFutureDtMs   = 100u;
+        static constexpr uint32_t kExpiredDtMs  = 10u;
+        static constexpr uint32_t kPostWrapDtMs = 50u;
+
+        Node              &node = nexus.CreateNode();
+        TimerRecordContext ctxPreWrapFuture{&log, 10};
+        TimerRecordContext ctxPreWrapExpired{&log, 11};
+        TimerRecordContext ctxPostWrap{&log, 12};
+        TimerMilliContext  timerPreWrapFuture(node.GetInstance(), HandleMilliTimer, &ctxPreWrapFuture);
+        TimerMilliContext  timerPreWrapExpired(node.GetInstance(), HandleMilliTimer, &ctxPreWrapExpired);
+        TimerMilliContext  timerPostWrap(node.GetInstance(), HandleMilliTimer, &ctxPostWrap);
+        uint64_t           nowAfterWrapUs;
+        uint32_t           nowAfterWrapMs;
+        uint32_t           elapsedMs;
+        uint64_t           expectedFutureUs;
+        uint64_t           nextUs = 0;
+
+        nexus.AdvanceTime(5006);
+        nowAfterWrapUs = nexus.GetNowMicro64();
+        nowAfterWrapMs = TimerMilli::GetNow().GetValue();
+        VerifyOrQuit(nowAfterWrapMs == 5u);
+
+        elapsedMs        = nowAfterWrapMs - kPreWrapT0;
+        expectedFutureUs = nowAfterWrapUs + (static_cast<uint64_t>(kFutureDtMs - elapsedMs) * 1000ULL);
+
+        log.Clear();
+        timerPreWrapFuture.StartAt(TimeMilli(kPreWrapT0), kFutureDtMs);
+        otPlatAlarmMilliStartAt(&node.GetInstance(), kPreWrapT0, kFutureDtMs);
+        VerifyOrQuit(nexus.GetScheduler().GetNextEventTimeUs(nextUs) && (nextUs == expectedFutureUs));
+
+        nexus.AdvanceTime(100);
+        VerifyOrQuit(log.mCount == 1);
+        VerifyOrQuit((log.mTags[0] == 10) && (log.mTimestamps[0] == expectedFutureUs));
+
+        log.Clear();
+        nowAfterWrapUs = nexus.GetNowMicro64();
+        timerPreWrapExpired.StartAt(TimeMilli(kPreWrapT0), kExpiredDtMs);
+        otPlatAlarmMilliStartAt(&node.GetInstance(), kPreWrapT0, kExpiredDtMs);
+        VerifyOrQuit(nexus.GetScheduler().GetNextEventTimeUs(nextUs) && (nextUs == nowAfterWrapUs));
+
+        nexus.AdvanceTime(0);
+        VerifyOrQuit(log.mCount == 1);
+        VerifyOrQuit((log.mTags[0] == 11) && (log.mTimestamps[0] == nowAfterWrapUs));
+
+        log.Clear();
+        nowAfterWrapUs = nexus.GetNowMicro64();
+        nowAfterWrapMs = TimerMilli::GetNow().GetValue();
+        timerPostWrap.StartAt(TimeMilli(nowAfterWrapMs), kPostWrapDtMs);
+        otPlatAlarmMilliStartAt(&node.GetInstance(), nowAfterWrapMs, kPostWrapDtMs);
+        VerifyOrQuit(nexus.GetScheduler().GetNextEventTimeUs(nextUs) &&
+                     (nextUs == (nowAfterWrapUs + (static_cast<uint64_t>(kPostWrapDtMs) * 1000ULL))));
+
+        nexus.AdvanceTime(60);
+        VerifyOrQuit(log.mCount == 1);
+        VerifyOrQuit((log.mTags[0] == 12) &&
+                     (log.mTimestamps[0] == (nowAfterWrapUs + (static_cast<uint64_t>(kPostWrapDtMs) * 1000ULL))));
+    }
+
+#if OPENTHREAD_CONFIG_RADIO_LINK_IEEE_802_15_4_ENABLE
+    nexus.Reset();
+    SuccessOrQuit(nexus.SetStartTimeUs(kStartUs));
+
+    {
+        static constexpr uint8_t           kTxChannel      = 11;
+        static constexpr Mac::PanId        kPanId          = 0xabcd;
+        static constexpr Mac::ShortAddress kTxShortAddress = 0x1000;
+        static constexpr Mac::ShortAddress kRxShortAddress = 0x2000;
+
+        Node                   &txNode  = nexus.CreateNode();
+        Node                   &rxNode  = nexus.CreateNode();
+        Mac::TxFrame           &txFrame = txNode.Get<ot::Radio::Radio>().GetScheduledTxFrame();
+        Mac::TxFrame::BuildInfo buildInfo;
+        ScheduledTxRxContext    rxContext;
+        uint64_t                txTime;
+
+        AllowLinkBetween(txNode, rxNode);
+        nexus.AdvanceTime(4999);
+        VerifyOrQuit(TimerMilli::GetNow().GetValue() == (NumericLimits<uint32_t>::kMax - 1u));
+        VerifyOrQuit(otPlatRadioGetNow(&txNode.GetInstance()) == nexus.GetNowMicro64());
+
+        txNode.Get<ot::Radio::Radio>().SetPanId(kPanId);
+        txNode.Get<ot::Radio::Radio>().SetShortAddress(kTxShortAddress);
+        SuccessOrQuit(txNode.Get<ot::Radio::Radio>().Receive(kTxChannel));
+
+        rxNode.Get<ot::Radio::Radio>().SetPanId(kPanId);
+        rxNode.Get<ot::Radio::Radio>().SetShortAddress(kRxShortAddress);
+        rxNode.Get<Mac::SubMac>().SetPcapCallback(HandleScheduledTxPcapRx, &rxContext);
+        SuccessOrQuit(rxNode.Get<ot::Radio::Radio>().Receive(kTxChannel));
+
+        buildInfo.mType    = Mac::Frame::kTypeData;
+        buildInfo.mVersion = Mac::Frame::kVersion2006;
+        buildInfo.mAddrs.mSource.SetShort(kTxShortAddress);
+        buildInfo.mAddrs.mDestination.SetShort(kRxShortAddress);
+        buildInfo.mPanIds.SetBothSourceDestination(kPanId);
+        txFrame.PrepareHeadersWithEmptyPayload(buildInfo);
+        txFrame.SetChannel(kTxChannel);
+        txFrame.SetIsHeaderUpdated(true);
+        txFrame.SetIsSecurityProcessed(true);
+
+        txTime = otPlatRadioGetNow(&txNode.GetInstance()) + 3500ULL;
+        SuccessOrQuit(otPlatRadioScheduleTx(&txNode.GetInstance(), txTime));
+        VerifyOrQuit(txNode.mRadio.mScheduledTxPending);
+
+        nexus.AdvanceTime(3);
+        VerifyOrQuit(TimerMilli::GetNow().GetValue() == 1u);
+        VerifyOrQuit(txNode.mRadio.mScheduledTxPending);
+        VerifyOrQuit(!rxContext.mReceived);
+
+        nexus.AdvanceTime(1);
+        VerifyOrQuit(!txNode.mRadio.mScheduledTxPending);
+        VerifyOrQuit(rxContext.mReceived);
+        VerifyOrQuit(rxContext.mTimestamp == txTime);
+        VerifyOrQuit(rxContext.mChannel == kTxChannel);
+        VerifyOrQuit(txFrame.mInfo.mTxInfo.mTimestamp == txTime);
+        VerifyOrQuit(otPlatRadioGetNow(&txNode.GetInstance()) == nexus.GetNowMicro64());
+    }
+#endif // OPENTHREAD_CONFIG_RADIO_LINK_IEEE_802_15_4_ENABLE
+
+#if OPENTHREAD_CONFIG_TCP_ENABLE
+    nexus.Reset();
+    SuccessOrQuit(nexus.SetStartTimeUs((kMaxUint32 - 25000ULL) * 1000ULL));
+
+    {
+        static constexpr uint16_t kServerPort    = 12345;
+        static const char         kBeforeMsg[]   = "before-wrap";
+        static const char         kAfterMsg[]    = "after-wrap";
+        static const char         kAfterReply[]  = "reply-after-wrap";
+        static constexpr size_t   kBeforeLen     = sizeof(kBeforeMsg) - 1;
+        static constexpr size_t   kAfterLen      = sizeof(kAfterMsg) - 1;
+        static constexpr size_t   kAfterReplyLen = sizeof(kAfterReply) - 1;
+
+        Node              &leader = nexus.CreateNode();
+        Node              &child  = nexus.CreateNode();
+        TcpEndpointContext serverCtx;
+        TcpEndpointContext clientCtx;
+        TcpListenerContext listenerCtx;
+        Ip6::SockAddr      listenSockAddr;
+        Ip6::SockAddr      serverSockAddr;
+        otLinkedBuffer     sendBuffer;
+
+        nexus.AdvanceTime(0);
+
+#if !OPENTHREAD_CONFIG_RADIO_LINK_IEEE_802_15_4_ENABLE && OPENTHREAD_CONFIG_RADIO_LINK_TREL_ENABLE
+        for (Node &node : nexus.GetNodes())
+        {
+            SuccessOrQuit(node.Get<Dns::Multicast::Core>().SetEnabled(true, 1));
+        }
+#endif
+
+        leader.Form();
+        nexus.AdvanceTime(kFormTime);
+        VerifyOrQuit(leader.Get<Mle::Mle>().IsLeader());
+
+        child.Join(leader, Node::kAsMed);
+        nexus.AdvanceTime(kAttachAsChildTime);
+        VerifyOrQuit(child.Get<Mle::Mle>().IsChild());
+        VerifyOrQuit(TimerMilli::GetNow().GetValue() > 0xffff0000u);
+
+        serverCtx.Initialize(leader);
+        listenerCtx.Initialize(leader, serverCtx);
+
+        listenSockAddr.Clear();
+        listenSockAddr.SetPort(kServerPort);
+        SuccessOrQuit(listenerCtx.mListener.Listen(listenSockAddr));
+
+        clientCtx.Initialize(child);
+
+        serverSockAddr.Clear();
+        serverSockAddr.SetAddress(leader.Get<Mle::Mle>().GetMeshLocalEid());
+        serverSockAddr.SetPort(kServerPort);
+        SuccessOrQuit(clientCtx.mEndpoint.Connect(serverSockAddr, OT_TCP_CONNECT_NO_FAST_OPEN));
+
+        nexus.AdvanceTime(1000);
+        VerifyOrQuit(listenerCtx.mAcceptDone);
+        VerifyOrQuit(serverCtx.mEstablished);
+        VerifyOrQuit(clientCtx.mEstablished);
+        VerifyOrQuit(!serverCtx.mDisconnected);
+        VerifyOrQuit(!clientCtx.mDisconnected);
+
+        ClearAllBytes(sendBuffer);
+        sendBuffer.mData   = reinterpret_cast<const uint8_t *>(kBeforeMsg);
+        sendBuffer.mLength = kBeforeLen;
+        SuccessOrQuit(clientCtx.mEndpoint.SendByReference(sendBuffer, 0));
+
+        nexus.AdvanceTime(1000);
+        VerifyOrQuit(clientCtx.mSendDone);
+        VerifyOrQuit(serverCtx.mReceivedLength == kBeforeLen);
+        VerifyOrQuit(memcmp(serverCtx.mReceivedData, kBeforeMsg, kBeforeLen) == 0);
+        VerifyOrQuit(TimerMilli::GetNow().GetValue() > 0xffff0000u);
+
+        nexus.AdvanceTime(10000);
+        VerifyOrQuit(TimerMilli::GetNow().GetValue() < 0x00010000u);
+        VerifyOrQuit(leader.Get<Mle::Mle>().IsLeader());
+        VerifyOrQuit(child.Get<Mle::Mle>().IsChild());
+        VerifyOrQuit(!serverCtx.mDisconnected);
+        VerifyOrQuit(!clientCtx.mDisconnected);
+        VerifyOrQuit(!serverCtx.mEndpoint.IsClosed());
+        VerifyOrQuit(!clientCtx.mEndpoint.IsClosed());
+
+        clientCtx.mSendDone = false;
+        ClearAllBytes(sendBuffer);
+        sendBuffer.mData   = reinterpret_cast<const uint8_t *>(kAfterMsg);
+        sendBuffer.mLength = kAfterLen;
+        SuccessOrQuit(clientCtx.mEndpoint.SendByReference(sendBuffer, 0));
+
+        nexus.AdvanceTime(1000);
+        VerifyOrQuit(clientCtx.mSendDone);
+        VerifyOrQuit(serverCtx.mReceivedLength == (kBeforeLen + kAfterLen));
+        VerifyOrQuit(memcmp(&serverCtx.mReceivedData[kBeforeLen], kAfterMsg, kAfterLen) == 0);
+
+        serverCtx.mSendDone = false;
+        ClearAllBytes(sendBuffer);
+        sendBuffer.mData   = reinterpret_cast<const uint8_t *>(kAfterReply);
+        sendBuffer.mLength = kAfterReplyLen;
+        SuccessOrQuit(serverCtx.mEndpoint.SendByReference(sendBuffer, 0));
+
+        nexus.AdvanceTime(1000);
+        VerifyOrQuit(serverCtx.mSendDone);
+        VerifyOrQuit(clientCtx.mReceivedLength == kAfterReplyLen);
+        VerifyOrQuit(memcmp(clientCtx.mReceivedData, kAfterReply, kAfterReplyLen) == 0);
+
+        nexus.SendAndVerifyEchoRequest(child, leader.Get<Mle::Mle>().GetMeshLocalEid());
+        nexus.SendAndVerifyEchoRequest(leader, child.Get<Mle::Mle>().GetMeshLocalEid());
+
+        SuccessOrQuit(serverCtx.mEndpoint.Deinitialize());
+        SuccessOrQuit(clientCtx.mEndpoint.Deinitialize());
+        SuccessOrQuit(listenerCtx.mListener.Deinitialize());
+    }
+#endif // OPENTHREAD_CONFIG_TCP_ENABLE
+}
+
+static void TestFadingModelWithStartTimeUs(void)
+{
+    static constexpr uint64_t kMaxUint32 = NumericLimits<uint32_t>::kMax;
+    static constexpr uint64_t kStartUs   = (kMaxUint32 - 5000ULL) * 1000ULL;
+    static constexpr uint64_t kTestSeed  = 0x123456789abcdef0ULL;
+
+    Core    nexus;
+    int16_t refRssiAtStart;
+    int16_t refRssiAfterOneMs;
+
+    Log("---------------------------------------------------------------------------------------");
+    Log("TestFadingModelWithStartTimeUs");
+
+    nexus.SetRandomSeed(kTestSeed);
+    nexus.GetRadioModel().SetPreset(RadioModel::kMidisc);
+
+    {
+        Node &txNode = nexus.CreateNode();
+        Node &rxNode = nexus.CreateNode();
+
+        txNode.SetPosition(0.0f, 0.0f, 0.0f);
+        txNode.SetRadioRange(500.0f);
+        rxNode.SetPosition(100.0f, 0.0f, 0.0f);
+        rxNode.SetRadioRange(500.0f);
+
+        refRssiAtStart = nexus.GetRadioModel().ComputeRssi(txNode, rxNode);
+        VerifyOrQuit(refRssiAtStart != RadioModel::kRssiOutOfRange);
+        VerifyOrQuit((refRssiAtStart >= -127) && (refRssiAtStart <= 0));
+
+        nexus.AdvanceTime(1);
+        refRssiAfterOneMs = nexus.GetRadioModel().ComputeRssi(txNode, rxNode);
+        VerifyOrQuit(refRssiAfterOneMs == refRssiAtStart);
+    }
+
+    nexus.Reset();
+    nexus.SetRandomSeed(kTestSeed);
+    nexus.GetRadioModel().SetPreset(RadioModel::kMidisc);
+    SuccessOrQuit(nexus.SetStartTimeUs(kStartUs));
+
+    {
+        Node   &txNode = nexus.CreateNode();
+        Node   &rxNode = nexus.CreateNode();
+        int16_t rssi;
+        double  chRssi;
+
+        txNode.SetPosition(0.0f, 0.0f, 0.0f);
+        txNode.SetRadioRange(500.0f);
+        rxNode.SetPosition(100.0f, 0.0f, 0.0f);
+        rxNode.SetRadioRange(500.0f);
+
+        rssi   = nexus.GetRadioModel().ComputeRssi(txNode, rxNode);
+        chRssi = nexus.GetRadioModel().SampleChannelRssi(rxNode, 11, nexus);
+        VerifyOrQuit(rssi == refRssiAtStart);
+        VerifyOrQuit(std::isfinite(chRssi));
+
+        nexus.AdvanceTime(1);
+        rssi   = nexus.GetRadioModel().ComputeRssi(txNode, rxNode);
+        chRssi = nexus.GetRadioModel().SampleChannelRssi(rxNode, 11, nexus);
+        VerifyOrQuit(rssi == refRssiAfterOneMs);
+        VerifyOrQuit(std::isfinite(chRssi));
+
+        for (uint32_t step = 0; step < 20; step++)
+        {
+            nexus.AdvanceTime(30000);
+            rssi   = nexus.GetRadioModel().ComputeRssi(txNode, rxNode);
+            chRssi = nexus.GetRadioModel().SampleChannelRssi(rxNode, 11, nexus);
+            VerifyOrQuit(rssi != RadioModel::kRssiOutOfRange);
+            VerifyOrQuit((rssi >= -127) && (rssi <= 0));
+            VerifyOrQuit(std::isfinite(chRssi));
+        }
+
+        VerifyOrQuit(TimerMilli::GetNow().GetValue() < 0x00100000u);
+    }
+
+    {
+        FadingModel         fading(kTestSeed);
+        FadingModel::Params params = RadioModel::Params::FromPreset(RadioModel::kMidisc).GetFadingParams();
+        Position            src{0.0, 0.0, 0.0};
+        Position            dst{100.0, 0.0, 0.0};
+        double              fadeStart;
+        double              fadeAfterOneMs;
+
+        fading.AdvanceTime(kStartUs);
+        fadeStart = fading.ComputeFadingDb(src, dst, params);
+        VerifyOrQuit(std::isfinite(fadeStart));
+
+        fading.AdvanceTime(kStartUs + 1000ULL);
+        fadeAfterOneMs = fading.ComputeFadingDb(src, dst, params);
+        VerifyOrQuit(fadeAfterOneMs == fadeStart);
+    }
+}
+
 } // namespace Nexus
 } // namespace ot
 
@@ -614,6 +1340,10 @@ int main(void)
     ot::Nexus::TestSchedulerCancelAndClear();
     ot::Nexus::TestSchedulerRescheduleAndPastTimestamp();
     ot::Nexus::TestAlarmsAndResets();
+    ot::Nexus::TestSetStartTimeUsApi();
+    ot::Nexus::TestTimerMicroWraparound();
+    ot::Nexus::TestTimerMilliWraparound();
+    ot::Nexus::TestFadingModelWithStartTimeUs();
     ot::Nexus::TestMultiNodeNetwork();
     printf("All tests passed\n");
     return 0;
