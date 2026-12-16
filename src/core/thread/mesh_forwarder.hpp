@@ -437,6 +437,7 @@ private:
         void ResetLifetime(void) { mLifetime = kLifetime; }
         void DecrementLifetime(void) { mLifetime--; }
         bool IsExpired(void) const { return (mLifetime == 0); }
+        bool ShouldEvictBefore(const FwdFrameInfo &aOther) const;
 #if OPENTHREAD_CONFIG_DELAY_AWARE_QUEUE_MANAGEMENT_ENABLE
         bool ShouldDrop(void) const { return mShouldDrop; }
         void MarkToDrop(void) { mShouldDrop = true; }
