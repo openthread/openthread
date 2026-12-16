@@ -48,6 +48,8 @@ Coap::Coap(otInstance *aInstance, OutputImplementer &aOutputImplementer)
     : Utils(aInstance, aOutputImplementer)
     , mUseDefaultRequestTxParameters(true)
     , mUseDefaultResponseTxParameters(true)
+    , mLinkSecurityEnabled(true)
+    , mPort(OT_DEFAULT_COAP_PORT)
 #if OPENTHREAD_CONFIG_COAP_OBSERVE_API_ENABLE
     , mObserveSerial(0)
     , mSubscriberConfirmableNotifications(false)
@@ -74,19 +76,20 @@ Coap::Coap(otInstance *aInstance, OutputImplementer &aOutputImplementer)
 #if OPENTHREAD_CONFIG_COAP_OBSERVE_API_ENABLE
 otError Coap::CancelResourceSubscription(bool aSendCancelMessage)
 {
-    otError       error   = OT_ERROR_NONE;
-    otMessage    *message = nullptr;
-    otMessageInfo messageInfo;
+    otError           error   = OT_ERROR_NONE;
+    otMessage        *message = nullptr;
+    otMessageInfo     messageInfo;
+    otMessageSettings messageSettings = {mLinkSecurityEnabled, OT_MESSAGE_PRIORITY_NORMAL};
 
     ClearAllBytes(messageInfo);
     messageInfo.mPeerAddr = mRequestAddr;
-    messageInfo.mPeerPort = OT_DEFAULT_COAP_PORT;
+    messageInfo.mPeerPort = mPort;
 
     VerifyOrExit(mRequestToken.mLength != 0, error = OT_ERROR_INVALID_STATE);
 
     if (aSendCancelMessage)
     {
-        message = otCoapNewMessage(GetInstancePtr(), nullptr);
+        message = otCoapNewMessage(GetInstancePtr(), &messageSettings);
         VerifyOrExit(message != nullptr, error = OT_ERROR_NO_BUFS);
 
         SuccessOrExit(error = otCoapMessageInit(message, OT_COAP_TYPE_CONFIRMABLE, OT_COAP_CODE_GET));
@@ -239,8 +242,9 @@ exit:
 template <> otError Coap::Process<Cmd("set")>(Arg aArgs[])
 {
 #if OPENTHREAD_CONFIG_COAP_OBSERVE_API_ENABLE
-    otMessage    *notificationMessage = nullptr;
-    otMessageInfo messageInfo;
+    otMessage        *notificationMessage = nullptr;
+    otMessageInfo     messageInfo;
+    otMessageSettings messageSettings = {mLinkSecurityEnabled, OT_MESSAGE_PRIORITY_NORMAL};
 #endif
     otError error = OT_ERROR_NONE;
 
@@ -265,7 +269,7 @@ template <> otError Coap::Process<Cmd("set")>(Arg aArgs[])
             OutputFormat("sending coap notification to ");
             OutputIp6AddressLine(mSubscriberSock.mAddress);
 
-            notificationMessage = otCoapNewMessage(GetInstancePtr(), nullptr);
+            notificationMessage = otCoapNewMessage(GetInstancePtr(), &messageSettings);
             VerifyOrExit(notificationMessage != nullptr, error = OT_ERROR_NO_BUFS);
 
             SuccessOrExit(
@@ -329,15 +333,33 @@ exit:
  * coap start
  * Done
  * @endcode
+ * @code
+ * coap start 1234
+ * Done
+ * @endcode
+ * @cparam coap start @ca{port}
+ *   * `port`: The UDP port to use for the CoAP server.
  * @par
  * Starts the CoAP server. @moreinfo{@coap}.
  * @sa otCoapStart
  */
 template <> otError Coap::Process<Cmd("start")>(Arg aArgs[])
 {
-    OT_UNUSED_VARIABLE(aArgs);
+    otError error = OT_ERROR_NONE;
 
-    return otCoapStart(GetInstancePtr(), OT_DEFAULT_COAP_PORT);
+    if (aArgs[0].IsEmpty())
+    {
+        mPort = OT_DEFAULT_COAP_PORT;
+    }
+    else
+    {
+        SuccessOrExit(error = aArgs[0].ParseAsUint16(mPort));
+    }
+
+    SuccessOrExit(error = otCoapStart(GetInstancePtr(), mPort));
+
+exit:
+    return error;
 }
 
 /**
@@ -467,6 +489,46 @@ exit:
     return error;
 }
 
+template <> otError Coap::Process<Cmd("linksecurity")>(Arg aArgs[])
+{
+    otError error = OT_ERROR_NONE;
+
+    /**
+     * @cli coap linksecurity
+     * @code
+     * coap linksecurity
+     * Enabled
+     * Done
+     * @endcode
+     * @par
+     * Indicates whether link security is enabled or disabled.
+     */
+    if (aArgs[0].IsEmpty())
+    {
+        OutputEnabledDisabledStatus(mLinkSecurityEnabled);
+    }
+    /**
+     * @cli coap linksecurity (enable,disable)
+     * @code
+     * coap linksecurity enable
+     * Done
+     * @endcode
+     * @code
+     * coap linksecurity disable
+     * Done
+     * @endcode
+     * @par
+     * Enables or disables link security.
+     */
+    else
+    {
+        SuccessOrExit(error = ParseEnableOrDisable(aArgs[0], mLinkSecurityEnabled));
+    }
+
+exit:
+    return error;
+}
+
 /**
  * @cli coap get
  * @code
@@ -499,10 +561,14 @@ template <> otError Coap::Process<Cmd("get")>(Arg aArgs[]) { return ProcessReque
  * Done
  * @endcode
  * @code
+ * coap post fdde:ad00:beef:0:2780:9423:166c:1aac test-resource con -x 11223344
+ * Done
+ * @endcode
+ * @code
  * coap post fdde:ad00:beef:0:2780:9423:166c:1aac test-resource block-1024 10
  * Done
  * @endcode
- * @cparam coap post @ca{address} @ca{uri-path} [@ca{type}] [@ca{payload}]
+ * @cparam coap post @ca{address} @ca{uri-path} [@ca{type}] [@ca{encoding}] [@ca{payload}]
  *   * `address`: IPv6 address of the CoAP server.
  *   * `uri-path`: URI path of the resource.
  *   * `type`:
@@ -513,15 +579,17 @@ template <> otError Coap::Process<Cmd("get")>(Arg aArgs[]) { return ProcessReque
  *            for the payload. Valid values are:
  *            `block-16`, `block-32`, `block-64`, `block-128`,
  *            `block-256`, `block-512`, or `block-1024`.
- *   * `payload`: CoAP payload request, which if used is either a string or an
- *     integer, depending on the `type`. If the `type` is `con` or `non-con`,
- *     the `payload` parameter is optional. If you leave out the
- *     `payload` parameter, an empty payload is sent. However, If you use the
- *     `payload` parameter, its value must be a string, such as
- *     `hellothere`.  If the `type` is `block-`,
- *     the value of the`payload` parameter must be an integer that specifies
- *     the number of blocks to send. The `block-` type requires
- *     `OPENTHREAD_CONFIG_COAP_BLOCKWISE_TRANSFER_ENABLE` to be set.
+ *   * `encoding`:
+ *         * `-x`: Use this option to specify that the payload is a hex string
+ *   * `payload`: CoAP payload request, which if used is either a string,
+ *     a hex string or an integer, depending on the `type` and `encoding`.
+ *     If the `type` is `con` or `non-con`, the `payload` parameter is optional.
+ *     If you leave out the `payload` parameter, an empty payload is sent.
+ *     However, If you use the `payload` parameter, its value must be a string,
+ *     such as `hellothere` or a hex string such as `11223344` if the `encoding`
+ *     is `-x`. If the `type` is `block-`, the value of the`payload` parameter
+ *     must be an integer that specifies the number of blocks to send. The `block-`
+ *     type requires `OPENTHREAD_CONFIG_COAP_BLOCKWISE_TRANSFER_ENABLE` to be set.
  * @par
  * Creates the specified CoAP resource. @moreinfo{@coap}.
  */
@@ -534,10 +602,14 @@ template <> otError Coap::Process<Cmd("post")>(Arg aArgs[]) { return ProcessRequ
  * Done
  * @endcode
  * @code
+ * coap put fdde:ad00:beef:0:2780:9423:166c:1aac test-resource con -x 11223344
+ * Done
+ * @endcode
+ * @code
  * coap put fdde:ad00:beef:0:2780:9423:166c:1aac test-resource block-1024 10
  * Done
  * @endcode
- * @cparam coap put @ca{address} @ca{uri-path} [@ca{type}] [@ca{payload}]
+ * @cparam coap put @ca{address} @ca{uri-path} [@ca{type}] [@ca{encoding}] [@ca{payload}]
  *   * `address`: IPv6 address of the CoAP server.
  *   * `uri-path`: URI path of the resource.
  *   * `type`:
@@ -548,15 +620,17 @@ template <> otError Coap::Process<Cmd("post")>(Arg aArgs[]) { return ProcessRequ
  *            for the payload. Valid values are:
  *            `block-16`, `block-32`, `block-64`, `block-128`,
  *            `block-256`, `block-512`, or `block-1024`.
- *   * `payload`: CoAP payload request, which if used is either a string or an
- *     integer, depending on the `type`. If the `type` is `con` or `non-con`,
- *     the `payload` parameter is optional. If you leave out the
- *     `payload` parameter, an empty payload is sent. However, If you use the
- *     `payload` parameter, its value must be a string, such as
- *     `hellothere`. If the `type` is `block-`,
- *     the value of the`payload` parameter must be an integer that specifies
- *     the number of blocks to send. The `block-` type requires
- *     `OPENTHREAD_CONFIG_COAP_BLOCKWISE_TRANSFER_ENABLE` to be set.
+ *   * `encoding`:
+ *         * `-x`: Use this option to specify that the payload is a hex string
+ *   * `payload`: CoAP payload request, which if used is either a string,
+ *     a hex string or an integer, depending on the `type` and `encoding`.
+ *     If the `type` is `con` or `non-con`, the `payload` parameter is optional.
+ *     If you leave out the `payload` parameter, an empty payload is sent.
+ *     However, If you use the `payload` parameter, its value must be a string,
+ *     such as `hellothere` or a hex string such as `11223344` if the `encoding`
+ *     is `-x`. If the `type` is `block-`, the value of the`payload` parameter
+ *     must be an integer that specifies the number of blocks to send. The `block-`
+ *     type requires `OPENTHREAD_CONFIG_COAP_BLOCKWISE_TRANSFER_ENABLE` to be set.
  * @par
  * Modifies the specified CoAP resource. @moreinfo{@coap}.
  */
@@ -568,13 +642,19 @@ template <> otError Coap::Process<Cmd("put")>(Arg aArgs[]) { return ProcessReque
  * coap delete fdde:ad00:beef:0:2780:9423:166c:1aac test-resource con hellothere
  * Done
  * @endcode
- * @cparam coap delete @ca{address} @ca{uri-path} [@ca{type}] [@ca{payload}]
+ * @code
+ * coap delete fdde:ad00:beef:0:2780:9423:166c:1aac test-resource con -x 11223344
+ * Done
+ * @endcode
+ * @cparam coap delete @ca{address} @ca{uri-path} [@ca{type}] [@ca{encoding}] [@ca{payload}]
  *   * `address`: IPv6 address of the CoAP server.
  *   * `uri-path`: URI path of the resource.
  *   * `type`:
  *       * `con`: Confirmable
  *       * `non-con`: Non-confirmable (default)
- *   * `payload`: The CoAP payload string. For example, `hellothere`.
+ *   * `encoding`:
+ *         * `-x`: Use this option to specify that the payload is a hex string
+ *   * `payload`: The CoAP payload string or hex string. For example, `hellothere`.
  *  @par
  *  Deletes the specified CoAP resource.
  */
@@ -605,17 +685,42 @@ template <> otError Coap::Process<Cmd("observe")>(Arg aArgs[])
 }
 #endif
 
+otError Coap::PrepareHexStringPayload(otMessage &aMessage, const char *aHexString)
+{
+    static constexpr uint16_t kBufferSize = 50;
+
+    otError  error;
+    uint8_t  buf[kBufferSize];
+    uint16_t length;
+    bool     done = false;
+
+    while (!done)
+    {
+        length = sizeof(buf);
+        error  = ot::Utils::CmdLineParser::ParseAsHexStringSegment(aHexString, length, buf);
+
+        VerifyOrExit((error == OT_ERROR_NONE) || (error == OT_ERROR_PENDING));
+        done = (error == OT_ERROR_NONE);
+
+        SuccessOrExit(error = otMessageAppend(&aMessage, buf, length));
+    }
+
+exit:
+    return error;
+}
+
 #if OPENTHREAD_CONFIG_COAP_OBSERVE_API_ENABLE
 otError Coap::ProcessRequest(Arg aArgs[], otCoapCode aCoapCode, bool aCoapObserve)
 #else
 otError Coap::ProcessRequest(Arg aArgs[], otCoapCode aCoapCode)
 #endif
 {
-    otError       error   = OT_ERROR_NONE;
-    otMessage    *message = nullptr;
-    otMessageInfo messageInfo;
-    uint16_t      payloadLength    = 0;
-    char         *uriQueryStartPtr = nullptr;
+    otError           error   = OT_ERROR_NONE;
+    otMessage        *message = nullptr;
+    otMessageInfo     messageInfo;
+    otMessageSettings messageSettings  = {mLinkSecurityEnabled, OT_MESSAGE_PRIORITY_NORMAL};
+    uint16_t          payloadLength    = 0;
+    char             *uriQueryStartPtr = nullptr;
 
     // Default parameters
     char         coapUri[kMaxUriLength] = "test";
@@ -702,7 +807,7 @@ otError Coap::ProcessRequest(Arg aArgs[], otCoapCode aCoapCode)
     }
 #endif
 
-    message = otCoapNewMessage(GetInstancePtr(), nullptr);
+    message = otCoapNewMessage(GetInstancePtr(), &messageSettings);
     VerifyOrExit(message != nullptr, error = OT_ERROR_NO_BUFS);
 
     SuccessOrExit(error = otCoapMessageInit(message, coapType, aCoapCode));
@@ -744,36 +849,48 @@ otError Coap::ProcessRequest(Arg aArgs[], otCoapCode aCoapCode)
     }
 #endif
 
-    if (!aArgs[3].IsEmpty())
+    if (!aArgs[4].IsEmpty())
     {
 #if OPENTHREAD_CONFIG_COAP_BLOCKWISE_TRANSFER_ENABLE
-        if (coapBlock)
-        {
-            SuccessOrExit(error = aArgs[3].ParseAsUint32(mBlockCount));
-        }
-        else
-        {
+        VerifyOrExit(!coapBlock, error = OT_ERROR_INVALID_ARGS);
 #endif
-            payloadLength = aArgs[3].GetLength();
-
-            if (payloadLength > 0)
-            {
-                SuccessOrExit(error = otCoapMessageSetPayloadMarker(message));
-            }
-#if OPENTHREAD_CONFIG_COAP_BLOCKWISE_TRANSFER_ENABLE
-        }
-#endif
+        VerifyOrExit(aArgs[3] == "-x", error = OT_ERROR_INVALID_ARGS);
+        SuccessOrExit(error = otCoapMessageSetPayloadMarker(message));
+        SuccessOrExit(error = PrepareHexStringPayload(*message, aArgs[4].GetCString()));
     }
-
-    // Embed content into message if given
-    if (payloadLength > 0)
+    else
     {
-        SuccessOrExit(error = otMessageAppend(message, aArgs[3].GetCString(), payloadLength));
+        if (!aArgs[3].IsEmpty())
+        {
+#if OPENTHREAD_CONFIG_COAP_BLOCKWISE_TRANSFER_ENABLE
+            if (coapBlock)
+            {
+                SuccessOrExit(error = aArgs[3].ParseAsUint32(mBlockCount));
+            }
+            else
+            {
+#endif
+                payloadLength = aArgs[3].GetLength();
+
+                if (payloadLength > 0)
+                {
+                    SuccessOrExit(error = otCoapMessageSetPayloadMarker(message));
+                }
+#if OPENTHREAD_CONFIG_COAP_BLOCKWISE_TRANSFER_ENABLE
+            }
+#endif
+        }
+
+        // Embed content into message if given
+        if (payloadLength > 0)
+        {
+            SuccessOrExit(error = otMessageAppend(message, aArgs[3].GetCString(), payloadLength));
+        }
     }
 
     ClearAllBytes(messageInfo);
     messageInfo.mPeerAddr = coapDestinationIp;
-    messageInfo.mPeerPort = OT_DEFAULT_COAP_PORT;
+    messageInfo.mPeerPort = mPort;
 
 #if OPENTHREAD_CONFIG_COAP_OBSERVE_API_ENABLE
     if (aCoapObserve)
@@ -834,11 +951,11 @@ otError Coap::Process(Arg aArgs[])
 #if OPENTHREAD_CONFIG_COAP_OBSERVE_API_ENABLE
         CmdEntry("cancel"),
 #endif
-        CmdEntry("delete"),     CmdEntry("get"),
+        CmdEntry("delete"),     CmdEntry("get"),   CmdEntry("linksecurity"),
 #if OPENTHREAD_CONFIG_COAP_OBSERVE_API_ENABLE
         CmdEntry("observe"),
 #endif
-        CmdEntry("parameters"), CmdEntry("post"),  CmdEntry("put"),  CmdEntry("resource"),
+        CmdEntry("parameters"), CmdEntry("post"),  CmdEntry("put"),          CmdEntry("resource"),
         CmdEntry("set"),        CmdEntry("start"), CmdEntry("stop"),
     };
 
@@ -871,9 +988,10 @@ void Coap::HandleRequest(void *aContext, otMessage *aMessage, const otMessageInf
 
 void Coap::HandleRequest(otMessage *aMessage, const otMessageInfo *aMessageInfo)
 {
-    otError    error           = OT_ERROR_NONE;
-    otMessage *responseMessage = nullptr;
-    otCoapCode responseCode    = OT_COAP_CODE_EMPTY;
+    otError           error           = OT_ERROR_NONE;
+    otMessage        *responseMessage = nullptr;
+    otMessageSettings messageSettings = {mLinkSecurityEnabled, OT_MESSAGE_PRIORITY_NORMAL};
+    otCoapCode        responseCode    = OT_COAP_CODE_EMPTY;
 #if OPENTHREAD_CONFIG_COAP_OBSERVE_API_ENABLE
     uint64_t observe        = 0;
     bool     observePresent = false;
@@ -1019,7 +1137,7 @@ void Coap::HandleRequest(otMessage *aMessage, const otMessageInfo *aMessageInfo)
         responseCode = OT_COAP_CODE_CHANGED;
     }
 
-    responseMessage = otCoapNewMessage(GetInstancePtr(), nullptr);
+    responseMessage = otCoapNewMessage(GetInstancePtr(), &messageSettings);
     VerifyOrExit(responseMessage != nullptr, error = OT_ERROR_NO_BUFS);
 
     SuccessOrExit(error = otCoapMessageInitResponse(responseMessage, aMessage,

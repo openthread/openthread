@@ -49,13 +49,14 @@ coap response sent
 - [cancel](#cancel)
 - [delete](#delete-address-uri-path-type-payload)
 - [get](#get-address-uri-path-type)
+- [linksecurity](#linksecurity)
 - [observe](#observe-address-uri-path-type)
 - [parameters](#parameters)
-- [post](#post-address-uri-path-type-payload)
-- [put](#put-address-uri-path-type-payload)
+- [post](#post-address-uri-path-type-encoding-payload)
+- [put](#put-address-uri-path-type-encoding-payload)
 - [resource](#resource-uri-path)
 - [set](#set-new-content)
-- [start](#start)
+- [start](#start-port)
 - [stop](#stop)
 
 ## Command Details
@@ -68,6 +69,7 @@ help
 cancel
 delete
 get
+linksecurity
 observe
 parameters
 post
@@ -90,11 +92,12 @@ Request the cancellation of an existing observation subscription to a remote res
 Done
 ```
 
-### delete \<address\> \<uri-path\> \[type\] \[payload\]
+### delete \<address\> \<uri-path\> \[type\] \[encoding\] \[payload\]
 
 - address: IPv6 address of the CoAP server.
 - uri-path: URI path of the resource.
 - type: "con" for Confirmable or "non-con" for Non-confirmable (default).
+- encoding: "-x" for hexadecimal payload
 - payload: CoAP request payload.
 
 ```bash
@@ -115,6 +118,34 @@ Done
 
 ```bash
 > coap get fdde:ad00:beef:0:2780:9423:166c:1aac test-resource block-1024
+Done
+```
+
+### linksecurity
+
+Indicates whether the link security is enabled or disabled.
+
+```bash
+> coap linksecurity
+Enabled
+Done
+```
+
+### linksecurity enable
+
+Enable link security.
+
+```bash
+> coap linksecurity enable
+Done
+```
+
+### linksecurity disable
+
+Disable link security.
+
+```bash
+> coap linksecurity disable
 Done
 ```
 
@@ -168,11 +199,12 @@ ACK_TIMEOUT=1000 ms, ACK_RANDOM_FACTOR=255/254, MAX_RETRANSMIT=2
 Done
 ```
 
-### post \<address\> \<uri-path\> \[type\] \[payload\]
+### post \<address\> \<uri-path\> \[type\] \[encoding\] \[payload\]
 
 - address: IPv6 address of the CoAP server.
 - uri-path: URI path of the resource.
 - type: "con" for Confirmable or "non-con" for Non-confirmable (default). Use "block-<block-size>" to send blocks with random payload. ("block-16","block-32","block-64","block-128","block-256","block-512","block-1024")
+- encoding: "-x" for hexadecimal payload
 - payload: CoAP request payload. If \[type\] is "block-<block-size>", the amount of blocks to be sent can be set here.
 
 ```bash
@@ -181,19 +213,30 @@ Done
 ```
 
 ```bash
+> coap post fdde:ad00:beef:0:2780:9423:166c:1aac test-resource con -x 11223344
+Done
+```
+
+```bash
 > coap post fdde:ad00:beef:0:2780:9423:166c:1aac test-resource block-1024 10
 Done
 ```
 
-### put \<address\> \<uri-path\> \[type\] \[payload\]
+### put \<address\> \<uri-path\> \[type\] \[encoding\] \[payload\]
 
 - address: IPv6 address of the CoAP server.
 - uri-path: URI path of the resource.
 - type: "con" for Confirmable or "non-con" for Non-confirmable (default). Use "block-<block-size>" to send blocks with random payload. ("block-16","block-32","block-64","block-128","block-256","block-512","block-1024")
+- encoding: "-x" for hexadecimal payload
 - payload: CoAP request payload. If \[type\] is "block-<block-size>", the amount of blocks to be sent can be set here.
 
 ```bash
 > coap put fdde:ad00:beef:0:2780:9423:166c:1aac test-resource con payload
+Done
+```
+
+```bash
+> coap put fdde:ad00:beef:0:2780:9423:166c:1aac test-resource con -x 11223344
 Done
 ```
 
@@ -223,12 +266,19 @@ Sets the content sent by the test resource. If a CoAP client is observing the re
 Done
 ```
 
-### start
+### start \[port\]
 
 Starts the application coap service.
 
+- port: Use the specified port instead of the default CoAP port.
+
 ```bash
 > coap start
+Done
+```
+
+```bash
+> coap start 1234
 Done
 ```
 
