@@ -591,11 +591,10 @@ exit:
 
 Coap::Message *Leader::ProcessCommissionerGetRequest(const Coap::Message &aMessage) const
 {
-    OwnedPtr<Coap::Message> response;
-    Coap::Message          *result = nullptr;
+    OwnedPtr<Coap::Message> response = Get<Tmf::Agent>().AllocateAndInitPriorityResponseFor(aMessage);
+    Coap::Message          *result   = nullptr;
     OffsetRange             offsetRange;
 
-    response.Reset(Get<Tmf::Agent>().AllocateAndInitPriorityResponseFor(aMessage));
     VerifyOrExit(response != nullptr);
 
     if (Tlv::FindTlvValueOffsetRange(aMessage, MeshCoP::Tlv::kGet, offsetRange) == kErrorNone)

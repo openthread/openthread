@@ -506,10 +506,11 @@ void Test1_4_CS_TC_3(void)
      */
 
     {
-        Coap::Message *message;
-        message = comm1.Get<Tmf::SecureAgent>().AllocateAndInitPriorityConfirmablePostMessage(kUriActiveGet);
+        OwnedPtr<Coap::Message> message =
+            comm1.Get<Tmf::SecureAgent>().AllocateAndInitPriorityConfirmablePostMessage(kUriActiveGet);
+
         VerifyOrQuit(message != nullptr);
-        SuccessOrQuit(comm1.Get<Tmf::SecureAgent>().SendMessage(*message));
+        SuccessOrQuit(comm1.Get<Tmf::SecureAgent>().SendMessage(message.PassOwnership()));
     }
     nexus.AdvanceTime(kTmfExchangeTime);
 
@@ -527,10 +528,11 @@ void Test1_4_CS_TC_3(void)
      */
 
     {
-        Coap::Message *message;
-        message = comm1.Get<Tmf::SecureAgent>().AllocateAndInitPriorityConfirmablePostMessage(kUriPendingGet);
+        OwnedPtr<Coap::Message> message =
+            comm1.Get<Tmf::SecureAgent>().AllocateAndInitPriorityConfirmablePostMessage(kUriPendingGet);
+
         VerifyOrQuit(message != nullptr);
-        SuccessOrQuit(comm1.Get<Tmf::SecureAgent>().SendMessage(*message));
+        SuccessOrQuit(comm1.Get<Tmf::SecureAgent>().SendMessage(message.PassOwnership()));
     }
     nexus.AdvanceTime(kTmfExchangeTime);
 
@@ -712,10 +714,11 @@ void Test1_4_CS_TC_3(void)
      */
 
     {
-        Coap::Message *message;
-        message = comm1.Get<Tmf::SecureAgent>().AllocateAndInitPriorityConfirmablePostMessage(kUriActiveGet);
+        OwnedPtr<Coap::Message> message =
+            comm1.Get<Tmf::SecureAgent>().AllocateAndInitPriorityConfirmablePostMessage(kUriActiveGet);
+
         VerifyOrQuit(message != nullptr);
-        SuccessOrQuit(comm1.Get<Tmf::SecureAgent>().SendMessage(*message));
+        SuccessOrQuit(comm1.Get<Tmf::SecureAgent>().SendMessage(message.PassOwnership()));
     }
     nexus.AdvanceTime(kTmfExchangeTime);
 

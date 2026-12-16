@@ -116,27 +116,31 @@ void JoinerRouter::SetJoinerUdpPort(uint16_t aJoinerUdpPort)
 
 void JoinerRouter::HandleUdpReceive(Message &aMessage, const Ip6::MessageInfo &aMessageInfo)
 {
-    OwnedPtr<Coap::Message> message;
-    uint16_t                borderAgentRloc;
-    OffsetRange             offsetRange;
+    uint16_t borderAgentRloc;
 
     LogInfo("JoinerRouter::HandleUdpReceive");
 
     SuccessOrExit(Get<NetworkData::Leader>().FindBorderAgentRloc(borderAgentRloc));
 
-    message.Reset(Get<Tmf::Agent>().AllocateAndInitPriorityNonConfirmablePostMessage(kUriRelayRx));
-    VerifyOrExit(message != nullptr);
+    {
+        OwnedPtr<Coap::Message> message =
+            Get<Tmf::Agent>().AllocateAndInitPriorityNonConfirmablePostMessage(kUriRelayRx);
+        OffsetRange offsetRange;
 
-    SuccessOrExit(Tlv::Append<JoinerUdpPortTlv>(*message, aMessageInfo.GetPeerPort()));
-    SuccessOrExit(Tlv::Append<JoinerIidTlv>(*message, aMessageInfo.GetPeerAddr().GetIid()));
-    SuccessOrExit(Tlv::Append<JoinerRouterLocatorTlv>(*message, Get<Mle::Mle>().GetRloc16()));
+        VerifyOrExit(message != nullptr);
 
-    offsetRange.InitFromMessageOffsetToEnd(aMessage);
-    SuccessOrExit(Tlv::AppendTlvWithValueFromMessage(*message, Tlv::kJoinerDtlsEncapsulation, aMessage, offsetRange));
+        SuccessOrExit(Tlv::Append<JoinerUdpPortTlv>(*message, aMessageInfo.GetPeerPort()));
+        SuccessOrExit(Tlv::Append<JoinerIidTlv>(*message, aMessageInfo.GetPeerAddr().GetIid()));
+        SuccessOrExit(Tlv::Append<JoinerRouterLocatorTlv>(*message, Get<Mle::Mle>().GetRloc16()));
 
-    SuccessOrExit(Get<Tmf::Agent>().SendMessageToRloc(message.PassOwnership(), borderAgentRloc));
+        offsetRange.InitFromMessageOffsetToEnd(aMessage);
+        SuccessOrExit(
+            Tlv::AppendTlvWithValueFromMessage(*message, Tlv::kJoinerDtlsEncapsulation, aMessage, offsetRange));
 
-    LogInfo("Sent %s", UriToString<kUriRelayRx>());
+        SuccessOrExit(Get<Tmf::Agent>().SendMessageToRloc(message.PassOwnership(), borderAgentRloc));
+
+        LogInfo("Sent %s", UriToString<kUriRelayRx>());
+    }
 
 exit:
     return;
@@ -275,11 +279,11 @@ Coap::Message *JoinerRouter::PrepareJoinerEntrustMessage(void)
         Tlv::kActiveTimestamp, Tlv::kChannelMask,     Tlv::kPskc,          Tlv::kSecurityPolicy,
     };
 
-    OwnedPtr<Coap::Message> message;
-    Coap::Message          *result = nullptr;
-    Dataset                 dataset;
+    OwnedPtr<Coap::Message> message =
+        Get<Tmf::Agent>().AllocateAndInitPriorityConfirmablePostMessage(kUriJoinerEntrust);
+    Coap::Message *result = nullptr;
+    Dataset        dataset;
 
-    message.Reset(Get<Tmf::Agent>().AllocateAndInitPriorityConfirmablePostMessage(kUriJoinerEntrust));
     VerifyOrExit(message != nullptr);
 
     message->SetSubType(Message::kSubTypeJoinerEntrust);

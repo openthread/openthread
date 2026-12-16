@@ -366,9 +366,9 @@ public:
      *
      * @param[in] aUri      The URI.
      *
-     * @returns A pointer to the message or `nullptr` if failed to allocate message.
+     * @returns An `OwnedPtr` to the allocated and initialized message, or null if failed to allocate or initialize.
      */
-    Message *AllocateAndInitPriorityConfirmablePostMessage(Uri aUri);
+    [[nodiscard]] OwnedPtr<Message> AllocateAndInitPriorityConfirmablePostMessage(Uri aUri);
 
     /**
      * Allocates and initializes a new CoAP Confirmable Post message with normal priority level.
@@ -380,9 +380,9 @@ public:
      *
      * @param[in] aUri      The URI.
      *
-     * @returns A pointer to the message or `nullptr` if failed to allocate message.
+     * @returns An `OwnedPtr` to the allocated and initialized message, or null if failed to allocate or initialize.
      */
-    Message *AllocateAndInitConfirmablePostMessage(Uri aUri);
+    [[nodiscard]] OwnedPtr<Message> AllocateAndInitConfirmablePostMessage(Uri aUri);
 
     /**
      * Allocates and initializes a new CoAP Non-confirmable Post message with Network Control priority level.
@@ -394,9 +394,9 @@ public:
      *
      * @param[in] aUri      The URI.
      *
-     * @returns A pointer to the message or `nullptr` if failed to allocate message.
+     * @returns An `OwnedPtr` to the allocated and initialized message, or null if failed to allocate or initialize.
      */
-    Message *AllocateAndInitPriorityNonConfirmablePostMessage(Uri aUri);
+    [[nodiscard]] OwnedPtr<Message> AllocateAndInitPriorityNonConfirmablePostMessage(Uri aUri);
 
     /**
      * Allocates and initializes a new CoAP Non-confirmable Post message with normal priority level.
@@ -408,9 +408,9 @@ public:
      *
      * @param[in] aUri      The URI.
      *
-     * @returns A pointer to the message or `nullptr` if failed to allocate message.
+     * @returns An `OwnedPtr` to the allocated and initialized message, or null if failed to allocate or initialize.
      */
-    Message *AllocateAndInitNonConfirmablePostMessage(Uri aUri);
+    [[nodiscard]] OwnedPtr<Message> AllocateAndInitNonConfirmablePostMessage(Uri aUri);
 
     /**
      * Allocates and initializes a new CoAP Post message with normal priority level.
@@ -426,9 +426,9 @@ public:
      * @param[in] aUri         The URI.
      * @param[in] aDestination The destination IPv6 address.
      *
-     * @returns A pointer to the message or `nullptr` if failed to allocate message.
+     * @returns An `OwnedPtr` to the allocated and initialized message, or null if failed to allocate or initialize.
      */
-    Message *AllocateAndInitPostMessageTo(Uri aUri, const Ip6::Address &aDestination);
+    [[nodiscard]] OwnedPtr<Message> AllocateAndInitPostMessageTo(Uri aUri, const Ip6::Address &aDestination);
 
     /**
      * Allocates and initializes a new CoAP Post message with Network Control priority level.
@@ -444,9 +444,9 @@ public:
      * @param[in] aUri         The URI.
      * @param[in] aDestination The destination IPv6 address.
      *
-     * @returns A pointer to the message or `nullptr` if failed to allocate message.
+     * @returns An `OwnedPtr` to the allocated and initialized message, or null if failed to allocate or initialize.
      */
-    Message *AllocateAndInitPriorityPostMessageTo(Uri aUri, const Ip6::Address &aDestination);
+    [[nodiscard]] OwnedPtr<Message> AllocateAndInitPriorityPostMessageTo(Uri aUri, const Ip6::Address &aDestination);
 
     /**
      * Allocates and initializes a new CoAP response message with Network Control priority level for a
@@ -457,9 +457,11 @@ public:
      * no payload, calling `AppendPayloadMarker()` is harmless, since `SendMessage()` will check and remove the payload
      * marker when there is no payload.
      *
-     * @returns A pointer to the message or `nullptr` if failed to allocate message.
+     * @param[in] aRequest  The request message.
+     *
+     * @returns An `OwnedPtr` to the allocated and initialized message, or null if failed to allocate or initialize.
      */
-    Message *AllocateAndInitPriorityResponseFor(const Message &aRequest);
+    [[nodiscard]] OwnedPtr<Message> AllocateAndInitPriorityResponseFor(const Message &aRequest);
 
     /**
      * Allocates and initializes a new CoAP response message with regular priority level for a given
@@ -470,9 +472,11 @@ public:
      * no payload, calling `AppendPayloadMarker()` is harmless, since `SendMessage()` will check and remove the payload
      * marker when there is no payload.
      *
-     * @returns A pointer to the message or `nullptr` if failed to allocate message.
+     * @param[in] aRequest  The request message.
+     *
+     * @returns An `OwnedPtr` to the allocated and initialized message, or null if failed to allocate or initialize.
      */
-    Message *AllocateAndInitResponseFor(const Message &aRequest);
+    [[nodiscard]] OwnedPtr<Message> AllocateAndInitResponseFor(const Message &aRequest);
 
     /**
      * Sends a CoAP message with custom transmission parameters.
@@ -994,16 +998,16 @@ private:
         TimerMilliContext mTimer;
     };
 
-    Message *InitMessage(Message *aMessage, Type aType, Uri aUri);
-    Message *InitResponse(Message *aMessage, const Message &aRequest);
-    bool     InvokeResponseFallback(Msg &aRxMsg) const;
-    void     ProcessReceivedRequest(Msg &aRxMsg);
-    void     ProcessReceivedResponse(Msg &aRxMsg);
-    Error    SendMessage(Message                &aMessage,
-                         const Ip6::MessageInfo &aMessageInfo,
-                         const TxParameters     *aTxParameters,
-                         const SendCallbacks    &aCallbacks);
-    Error    Transmit(Message &aMessage, const Ip6::MessageInfo &aMessageInfo);
+    [[nodiscard]] OwnedPtr<Message> AllocateAndInitMessage(Message::Priority aPriority, Type aType, Uri aUri);
+    [[nodiscard]] OwnedPtr<Message> AllocateAndInitResponse(Message::Priority aPriority, const Message &aRequest);
+    bool                            InvokeResponseFallback(Msg &aRxMsg) const;
+    void                            ProcessReceivedRequest(Msg &aRxMsg);
+    void                            ProcessReceivedResponse(Msg &aRxMsg);
+    Error                           SendMessage(Message                &aMessage,
+                                                const Ip6::MessageInfo &aMessageInfo,
+                                                const TxParameters     *aTxParameters,
+                                                const SendCallbacks    &aCallbacks);
+    Error                           Transmit(Message &aMessage, const Ip6::MessageInfo &aMessageInfo);
 
 #if OPENTHREAD_CONFIG_COAP_BLOCKWISE_TRANSFER_ENABLE
 

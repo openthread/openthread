@@ -59,12 +59,11 @@ void EnergyScanServer::Stop(void)
 
 template <> void EnergyScanServer::HandleTmf<kUriEnergyScan>(Coap::Msg &aMsg)
 {
-    Error                   error;
-    OwnedPtr<Coap::Message> newMessage;
-    uint8_t                 count;
-    uint16_t                period;
-    uint16_t                scanDuration;
-    uint32_t                mask;
+    Error    error;
+    uint8_t  count;
+    uint16_t period;
+    uint16_t scanDuration;
+    uint32_t mask;
 
     VerifyOrExit(!IsRunning(), error = kErrorBusy);
 
@@ -77,25 +76,29 @@ template <> void EnergyScanServer::HandleTmf<kUriEnergyScan>(Coap::Msg &aMsg)
     SuccessOrExit(error = MeshCoP::ChannelMaskTlv::FindIn(aMsg.mMessage, mask));
     VerifyOrExit(mask != 0, error = kErrorInvalidArgs);
 
-    newMessage.Reset(Get<Tmf::Agent>().AllocateAndInitPriorityConfirmablePostMessage(kUriEnergyReport));
-    VerifyOrExit(newMessage != nullptr, error = kErrorNoBufs);
+    {
+        OwnedPtr<Coap::Message> newMessage =
+            Get<Tmf::Agent>().AllocateAndInitPriorityConfirmablePostMessage(kUriEnergyReport);
 
-    SuccessOrExit(error = MeshCoP::ChannelMaskTlv::AppendTo(*newMessage, mask));
+        VerifyOrExit(newMessage != nullptr, error = kErrorNoBufs);
 
-    SuccessOrExit(error = Tlv::StartTlv(*newMessage, MeshCoP::Tlv::kEnergyList, mEnergyListTlvBookmark));
+        SuccessOrExit(error = MeshCoP::ChannelMaskTlv::AppendTo(*newMessage, mask));
 
-    mChannelMask        = mask;
-    mChannelMaskCurrent = mChannelMask;
-    mCount              = count;
-    mPeriod             = period;
-    mScanDuration       = scanDuration;
-    mRetryCount         = 0;
-    mCommissioner       = aMsg.mMessageInfo.GetPeerAddr();
+        SuccessOrExit(error = Tlv::StartTlv(*newMessage, MeshCoP::Tlv::kEnergyList, mEnergyListTlvBookmark));
 
-    mReportMessage = newMessage.PassOwnership();
-    mTimer.Start(kScanDelay);
+        mReportMessage = newMessage.PassOwnership();
 
-    LogInfo("Received %s", UriToString<kUriEnergyScan>());
+        mChannelMask        = mask;
+        mChannelMaskCurrent = mChannelMask;
+        mCount              = count;
+        mPeriod             = period;
+        mScanDuration       = scanDuration;
+        mRetryCount         = 0;
+        mCommissioner       = aMsg.mMessageInfo.GetPeerAddr();
+        mTimer.Start(kScanDelay);
+
+        LogInfo("Received %s", UriToString<kUriEnergyScan>());
+    }
 
 exit:
     IgnoreError(Get<Tmf::Agent>().SendAckResponseIfUnicastRequest(aMsg, error));

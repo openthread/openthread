@@ -3404,35 +3404,39 @@ void Mle::SetRouterId(uint8_t aRouterId)
 
 Error Mle::SendAddressSolicit(RouterUpgradeReason aReason)
 {
-    Error                   error = kErrorNone;
-    OwnedPtr<Coap::Message> message;
-    Ip6::Address            leaderRloc;
+    Error error = kErrorNone;
 
     VerifyOrExit(!mAddressSolicitPending);
 
-    message.Reset(Get<Tmf::Agent>().AllocateAndInitPriorityConfirmablePostMessage(kUriAddressSolicit));
-    VerifyOrExit(message != nullptr, error = kErrorNoBufs);
-
-    SuccessOrExit(error = Tlv::Append<ThreadExtMacAddressTlv>(*message, Get<Mac::Mac>().GetExtAddress()));
-
-    if (IsRouterIdValid(mPreviousRouterId))
     {
-        SuccessOrExit(error = Tlv::Append<ThreadRloc16Tlv>(*message, Rloc16FromRouterId(mPreviousRouterId)));
-    }
+        OwnedPtr<Coap::Message> message =
+            Get<Tmf::Agent>().AllocateAndInitPriorityConfirmablePostMessage(kUriAddressSolicit);
+        Ip6::Address leaderRloc;
 
-    SuccessOrExit(error = Tlv::Append<ThreadStatusTlv>(*message, aReason));
+        VerifyOrExit(message != nullptr, error = kErrorNoBufs);
+
+        SuccessOrExit(error = Tlv::Append<ThreadExtMacAddressTlv>(*message, Get<Mac::Mac>().GetExtAddress()));
+
+        if (IsRouterIdValid(mPreviousRouterId))
+        {
+            SuccessOrExit(error = Tlv::Append<ThreadRloc16Tlv>(*message, Rloc16FromRouterId(mPreviousRouterId)));
+        }
+
+        SuccessOrExit(error = Tlv::Append<ThreadStatusTlv>(*message, aReason));
 
 #if OPENTHREAD_CONFIG_TIME_SYNC_ENABLE
-    SuccessOrExit(error = Tlv::Append<XtalAccuracyTlv>(*message, otPlatTimeGetXtalAccuracy()));
+        SuccessOrExit(error = Tlv::Append<XtalAccuracyTlv>(*message, otPlatTimeGetXtalAccuracy()));
 #endif
 
-    ComposeLeaderRloc(leaderRloc);
+        ComposeLeaderRloc(leaderRloc);
 
-    SuccessOrExit(error = Get<Tmf::Agent>().SendMessageTo(message.PassOwnership(), leaderRloc,
-                                                          HandleAddressSolicitResponse, this));
-    mAddressSolicitPending = true;
+        SuccessOrExit(error = Get<Tmf::Agent>().SendMessageTo(message.PassOwnership(), leaderRloc,
+                                                              HandleAddressSolicitResponse, this));
 
-    Log(kMessageSend, kTypeAddressSolicit, leaderRloc);
+        mAddressSolicitPending = true;
+
+        Log(kMessageSend, kTypeAddressSolicit, leaderRloc);
+    }
 
 exit:
     return error;
@@ -3441,10 +3445,10 @@ exit:
 void Mle::SendAddressRelease(void)
 {
     Error                   error = kErrorNone;
-    OwnedPtr<Coap::Message> message;
-    Ip6::Address            leaderRloc;
+    OwnedPtr<Coap::Message> message =
+        Get<Tmf::Agent>().AllocateAndInitPriorityConfirmablePostMessage(kUriAddressRelease);
+    Ip6::Address leaderRloc;
 
-    message.Reset(Get<Tmf::Agent>().AllocateAndInitPriorityConfirmablePostMessage(kUriAddressRelease));
     VerifyOrExit(message != nullptr, error = kErrorNoBufs);
 
     SuccessOrExit(error = Tlv::Append<ThreadRloc16Tlv>(*message, Rloc16FromRouterId(mRouterId)));
@@ -3740,8 +3744,7 @@ exit:
 
 template <> void Mle::HandleTmf<kUriAddressSolicit>(Coap::Msg &aMsg)
 {
-    OwnedPtr<Coap::Message> response;
-    AddrSolicitInfo         info;
+    AddrSolicitInfo info;
 
     VerifyOrExit(IsLeader() && !IsAttaching());
 
@@ -3753,22 +3756,25 @@ template <> void Mle::HandleTmf<kUriAddressSolicit>(Coap::Msg &aMsg)
 
     // Prepare and send response
 
-    response.Reset(Get<Tmf::Agent>().AllocateAndInitPriorityResponseFor(aMsg.mMessage));
-    VerifyOrExit(response != nullptr);
-
-    SuccessOrExit(Tlv::Append<ThreadStatusTlv>(*response, info.mResponse));
-
-    if (info.mRouter != nullptr)
     {
-        RouterIdMask routerIdMask;
+        OwnedPtr<Coap::Message> response = Get<Tmf::Agent>().AllocateAndInitPriorityResponseFor(aMsg.mMessage);
 
-        SuccessOrExit(Tlv::Append<ThreadRloc16Tlv>(*response, info.mRouter->GetRloc16()));
+        VerifyOrExit(response != nullptr);
 
-        mRouterTable.GetRouterIdMask(routerIdMask);
-        SuccessOrExit(Tlv::Append<ThreadRouterMaskTlv>(*response, routerIdMask));
+        SuccessOrExit(Tlv::Append<ThreadStatusTlv>(*response, info.mResponse));
+
+        if (info.mRouter != nullptr)
+        {
+            RouterIdMask routerIdMask;
+
+            SuccessOrExit(Tlv::Append<ThreadRloc16Tlv>(*response, info.mRouter->GetRloc16()));
+
+            mRouterTable.GetRouterIdMask(routerIdMask);
+            SuccessOrExit(Tlv::Append<ThreadRouterMaskTlv>(*response, routerIdMask));
+        }
+
+        SuccessOrExit(Get<Tmf::Agent>().SendMessage(response.PassOwnership(), aMsg.mMessageInfo));
     }
-
-    SuccessOrExit(Get<Tmf::Agent>().SendMessage(response.PassOwnership(), aMsg.mMessageInfo));
 
     Log(kMessageSend, kTypeAddressReply, aMsg.mMessageInfo.GetPeerAddr());
 

@@ -495,47 +495,50 @@ Error Manager::SendMessage(const Ip6::Address         *aAddresses,
 {
     OT_UNUSED_VARIABLE(aTimeout);
 
-    Error                   error = kErrorNone;
-    OwnedPtr<Coap::Message> message;
-    Ip6::Address            destAddr;
+    Error error = kErrorNone;
 
     VerifyOrExit(Get<BackboneRouter::Leader>().HasPrimary(), error = kErrorInvalidState);
 
-    message.Reset(Get<Tmf::Agent>().AllocateAndInitConfirmablePostMessage(kUriMlr));
-    VerifyOrExit(message != nullptr, error = kErrorNoBufs);
+    {
+        OwnedPtr<Coap::Message> message = Get<Tmf::Agent>().AllocateAndInitConfirmablePostMessage(kUriMlr);
+        Ip6::Address            destAddr;
 
-    SuccessOrExit(error = Ip6AddressesTlv::AppendTo(*message, aAddresses, aAddressNum));
+        VerifyOrExit(message != nullptr, error = kErrorNoBufs);
+
+        SuccessOrExit(error = Ip6AddressesTlv::AppendTo(*message, aAddresses, aAddressNum));
 
 #if OPENTHREAD_FTD && OPENTHREAD_CONFIG_TMF_PROXY_MLR_ENABLE && OPENTHREAD_CONFIG_COMMISSIONER_ENABLE
-    if (Get<MeshCoP::Commissioner>().IsActive())
-    {
-        SuccessOrExit(
-            error = Tlv::Append<ThreadCommissionerSessionIdTlv>(*message, Get<MeshCoP::Commissioner>().GetSessionId()));
-    }
+        if (Get<MeshCoP::Commissioner>().IsActive())
+        {
+            SuccessOrExit(error = Tlv::Append<ThreadCommissionerSessionIdTlv>(
+                              *message, Get<MeshCoP::Commissioner>().GetSessionId()));
+        }
 
-    if (aTimeout != nullptr)
-    {
-        SuccessOrExit(error = Tlv::Append<ThreadTimeoutTlv>(*message, *aTimeout));
-    }
+        if (aTimeout != nullptr)
+        {
+            SuccessOrExit(error = Tlv::Append<ThreadTimeoutTlv>(*message, *aTimeout));
+        }
 #else
-    OT_ASSERT(aTimeout == nullptr);
+        OT_ASSERT(aTimeout == nullptr);
 #endif
 
-    if (!Get<Mle::Mle>().IsFullThreadDevice() && Get<Mle::Mle>().GetParent().IsThreadVersion1p1())
-    {
-        uint8_t pbbrServiceId;
+        if (!Get<Mle::Mle>().IsFullThreadDevice() && Get<Mle::Mle>().GetParent().IsThreadVersion1p1())
+        {
+            uint8_t pbbrServiceId;
 
-        SuccessOrExit(error = Get<BackboneRouter::Leader>().GetServiceId(pbbrServiceId));
-        Get<Mle::Mle>().ComposeServiceAloc(pbbrServiceId, destAddr);
+            SuccessOrExit(error = Get<BackboneRouter::Leader>().GetServiceId(pbbrServiceId));
+            Get<Mle::Mle>().ComposeServiceAloc(pbbrServiceId, destAddr);
+        }
+        else
+        {
+            Get<Mle::Mle>().ComposeRloc(Get<BackboneRouter::Leader>().GetServer16(), destAddr);
+        }
+
+        SuccessOrExit(error =
+                          Get<Tmf::Agent>().SendMessageTo(message.PassOwnership(), destAddr, aResponseHandler, this));
+
+        LogInfo("Sent MLR.req: addressNum=%d", aAddressNum);
     }
-    else
-    {
-        Get<Mle::Mle>().ComposeRloc(Get<BackboneRouter::Leader>().GetServer16(), destAddr);
-    }
-
-    SuccessOrExit(error = Get<Tmf::Agent>().SendMessageTo(message.PassOwnership(), destAddr, aResponseHandler, this));
-
-    LogInfo("Sent MLR.req: addressNum=%d", aAddressNum);
 
 exit:
     LogInfoOnError(error, "SendMessage()");

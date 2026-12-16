@@ -142,74 +142,84 @@ void CoapBase::RemoveResource(Resource &aResource)
     aResource.SetNext(nullptr);
 }
 
-Message *CoapBase::AllocateAndInitPriorityConfirmablePostMessage(Uri aUri)
+OwnedPtr<Message> CoapBase::AllocateAndInitPriorityConfirmablePostMessage(Uri aUri)
 {
-    return InitMessage(NewNetPriorityMessage(), kTypeConfirmable, aUri);
+    return AllocateAndInitMessage(Message::kPriorityNet, kTypeConfirmable, aUri);
 }
 
-Message *CoapBase::AllocateAndInitConfirmablePostMessage(Uri aUri)
+OwnedPtr<Message> CoapBase::AllocateAndInitConfirmablePostMessage(Uri aUri)
 {
-    return InitMessage(NewMessage(), kTypeConfirmable, aUri);
+    return AllocateAndInitMessage(Message::kPriorityNormal, kTypeConfirmable, aUri);
 }
 
-Message *CoapBase::AllocateAndInitPriorityNonConfirmablePostMessage(Uri aUri)
+OwnedPtr<Message> CoapBase::AllocateAndInitPriorityNonConfirmablePostMessage(Uri aUri)
 {
-    return InitMessage(NewNetPriorityMessage(), kTypeNonConfirmable, aUri);
+    return AllocateAndInitMessage(Message::kPriorityNet, kTypeNonConfirmable, aUri);
 }
 
-Message *CoapBase::AllocateAndInitNonConfirmablePostMessage(Uri aUri)
+OwnedPtr<Message> CoapBase::AllocateAndInitNonConfirmablePostMessage(Uri aUri)
 {
-    return InitMessage(NewMessage(), kTypeNonConfirmable, aUri);
+    return AllocateAndInitMessage(Message::kPriorityNormal, kTypeNonConfirmable, aUri);
 }
 
-Message *CoapBase::AllocateAndInitPostMessageTo(Uri aUri, const Ip6::Address &aDestination)
+OwnedPtr<Message> CoapBase::AllocateAndInitPostMessageTo(Uri aUri, const Ip6::Address &aDestination)
 {
-    return InitMessage(NewMessage(), aDestination.IsMulticast() ? kTypeNonConfirmable : kTypeConfirmable, aUri);
+    return AllocateAndInitMessage(Message::kPriorityNormal,
+                                  aDestination.IsMulticast() ? kTypeNonConfirmable : kTypeConfirmable, aUri);
 }
 
-Message *CoapBase::AllocateAndInitPriorityPostMessageTo(Uri aUri, const Ip6::Address &aDestination)
+OwnedPtr<Message> CoapBase::AllocateAndInitPriorityPostMessageTo(Uri aUri, const Ip6::Address &aDestination)
 {
-    return InitMessage(NewNetPriorityMessage(), aDestination.IsMulticast() ? kTypeNonConfirmable : kTypeConfirmable,
-                       aUri);
+    return AllocateAndInitMessage(Message::kPriorityNet,
+                                  aDestination.IsMulticast() ? kTypeNonConfirmable : kTypeConfirmable, aUri);
 }
 
-Message *CoapBase::AllocateAndInitPriorityResponseFor(const Message &aRequest)
+OwnedPtr<Message> CoapBase::AllocateAndInitPriorityResponseFor(const Message &aRequest)
 {
-    return InitResponse(NewNetPriorityMessage(), aRequest);
+    return AllocateAndInitResponse(Message::kPriorityNet, aRequest);
 }
 
-Message *CoapBase::AllocateAndInitResponseFor(const Message &aRequest) { return InitResponse(NewMessage(), aRequest); }
-
-Message *CoapBase::InitMessage(Message *aMessage, Type aType, Uri aUri)
+OwnedPtr<Message> CoapBase::AllocateAndInitResponseFor(const Message &aRequest)
 {
-    OwnedPtr<Message> message(aMessage);
-    Message          *result = nullptr;
+    return AllocateAndInitResponse(Message::kPriorityNormal, aRequest);
+}
+
+OwnedPtr<Message> CoapBase::AllocateAndInitMessage(Message::Priority aPriority, Type aType, Uri aUri)
+{
+    Error             error = kErrorNone;
+    OwnedPtr<Message> message(NewMessage(Message::Settings(aPriority)));
 
     VerifyOrExit(message != nullptr);
 
-    SuccessOrExit(message->Init(aType, kCodePost, aUri));
-    SuccessOrExit(message->AppendPayloadMarker());
-
-    result = message.Release();
+    SuccessOrExit(error = message->Init(aType, kCodePost, aUri));
+    SuccessOrExit(error = message->AppendPayloadMarker());
 
 exit:
-    return result;
+    if (error != kErrorNone)
+    {
+        message.Free();
+    }
+
+    return message;
 }
 
-Message *CoapBase::InitResponse(Message *aMessage, const Message &aRequest)
+OwnedPtr<Message> CoapBase::AllocateAndInitResponse(Message::Priority aPriority, const Message &aRequest)
 {
-    OwnedPtr<Message> message(aMessage);
-    Message          *result = nullptr;
+    Error             error = kErrorNone;
+    OwnedPtr<Message> message(NewMessage(Message::Settings(aPriority)));
 
     VerifyOrExit(message != nullptr);
 
-    SuccessOrExit(message->InitAsResponse(kTypeAck, kCodeChanged, aRequest));
-    SuccessOrExit(message->AppendPayloadMarker());
-
-    result = message.Release();
+    SuccessOrExit(error = message->InitAsResponse(kTypeAck, kCodeChanged, aRequest));
+    SuccessOrExit(error = message->AppendPayloadMarker());
 
 exit:
-    return result;
+    if (error != kErrorNone)
+    {
+        message.Free();
+    }
+
+    return message;
 }
 
 Error CoapBase::Transmit(Message &aMessage, const Ip6::MessageInfo &aMessageInfo)
