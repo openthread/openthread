@@ -200,33 +200,33 @@ exit:
     return isTmf;
 }
 
-Error Agent::SendMessageTo(OwnedPtr<Message> aMessage, const Ip6::Address &aDest)
+Error Agent::SendMessageTo(OwnedPtr<Message> &&aMessage, const Ip6::Address &aDest)
 {
-    return Send(aMessage, aDest, /* aAllowMulticastLoop */ false, nullptr, nullptr);
+    return Send(aMessage.PassOwnership(), aDest, /* aAllowMulticastLoop */ false, nullptr, nullptr);
 }
 
-Error Agent::SendMessageTo(OwnedPtr<Message>   aMessage,
+Error Agent::SendMessageTo(OwnedPtr<Message> &&aMessage,
                            const Ip6::Address &aDest,
                            ResponseHandler     aHandler,
                            void               *aContext)
 {
-    return Send(aMessage, aDest, /* aAllowMulticastLoop */ false, aHandler, aContext);
+    return Send(aMessage.PassOwnership(), aDest, /* aAllowMulticastLoop */ false, aHandler, aContext);
 }
 
-Error Agent::SendMessageAllowMulticastLoop(OwnedPtr<Message> aMessage, const Ip6::Address &aDest)
+Error Agent::SendMessageAllowMulticastLoop(OwnedPtr<Message> &&aMessage, const Ip6::Address &aDest)
 {
-    return Send(aMessage, aDest, /* aAllowMulticastLoop */ true, nullptr, nullptr);
+    return Send(aMessage.PassOwnership(), aDest, /* aAllowMulticastLoop */ true, nullptr, nullptr);
 }
 
-Error Agent::SendMessageAllowMulticastLoop(OwnedPtr<Message>   aMessage,
+Error Agent::SendMessageAllowMulticastLoop(OwnedPtr<Message> &&aMessage,
                                            const Ip6::Address &aDest,
                                            ResponseHandler     aHandler,
                                            void               *aContext)
 {
-    return Send(aMessage, aDest, /* aAllowMulticastLoop */ true, aHandler, aContext);
+    return Send(aMessage.PassOwnership(), aDest, /* aAllowMulticastLoop */ true, aHandler, aContext);
 }
 
-Error Agent::Send(OwnedPtr<Message>  &aMessage,
+Error Agent::Send(OwnedPtr<Message> &&aMessage,
                   const Ip6::Address &aDest,
                   bool                aAllowMulticastLoop,
                   ResponseHandler     aHandler,
@@ -237,54 +237,58 @@ Error Agent::Send(OwnedPtr<Message>  &aMessage,
     messageInfo.SetPeerAddr(aDest);
     messageInfo.SetMulticastLoop(aAllowMulticastLoop);
 
-    return Send(aMessage, messageInfo, aHandler, aContext);
+    return Send(aMessage.PassOwnership(), messageInfo, aHandler, aContext);
 }
 
-Error Agent::Send(OwnedPtr<Message> &aMessage, Ip6::MessageInfo &aMessageInfo, ResponseHandler aHandler, void *aContext)
+Error Agent::Send(OwnedPtr<Message> &&aMessage,
+                  Ip6::MessageInfo   &aMessageInfo,
+                  ResponseHandler     aHandler,
+                  void               *aContext)
 {
-    Error error;
+    Error             error;
+    OwnedPtr<Message> message(aMessage.PassOwnership());
 
-    OT_ASSERT(aMessage != nullptr);
+    OT_ASSERT(message != nullptr);
 
     aMessageInfo.SetPeerPort(kUdpPort);
     aMessageInfo.SetSockAddr(aMessageInfo.GetPeerAddr().IsLinkLocalUnicastOrMulticast()
                                  ? Get<ThreadNetif>().GetLinkLocalAddress()
                                  : Get<Mle::Mle>().GetMeshLocalRloc());
 
-    SuccessOrExit(error = SendMessage(*aMessage, aMessageInfo, aHandler, aContext));
-    aMessage.Release();
+    SuccessOrExit(error = SendMessage(*message, aMessageInfo, aHandler, aContext));
+    message.Release();
 
 exit:
     return error;
 }
 
-Error Agent::SendToLocator(OwnedPtr<Message> &aMessage, uint16_t aLocator16, ResponseHandler aHandler, void *aContext)
+Error Agent::SendToLocator(OwnedPtr<Message> &&aMessage, uint16_t aLocator16, ResponseHandler aHandler, void *aContext)
 {
     Ip6::MessageInfo messageInfo;
 
     Get<Mle::Mle>().ComposeRloc(aLocator16, messageInfo.GetPeerAddr());
 
-    return Send(aMessage, messageInfo, aHandler, aContext);
+    return Send(aMessage.PassOwnership(), messageInfo, aHandler, aContext);
 }
 
-Error Agent::SendMessageToRloc(OwnedPtr<Message> aMessage, uint16_t aRloc16)
+Error Agent::SendMessageToRloc(OwnedPtr<Message> &&aMessage, uint16_t aRloc16)
 {
-    return SendToLocator(aMessage, aRloc16, nullptr, nullptr);
+    return SendToLocator(aMessage.PassOwnership(), aRloc16, nullptr, nullptr);
 }
 
-Error Agent::SendMessageToRloc(OwnedPtr<Message> aMessage, uint16_t aRloc16, ResponseHandler aHandler, void *aContext)
+Error Agent::SendMessageToRloc(OwnedPtr<Message> &&aMessage, uint16_t aRloc16, ResponseHandler aHandler, void *aContext)
 {
-    return SendToLocator(aMessage, aRloc16, aHandler, aContext);
+    return SendToLocator(aMessage.PassOwnership(), aRloc16, aHandler, aContext);
 }
 
-Error Agent::SendMessageToLeaderAloc(OwnedPtr<Message> aMessage)
+Error Agent::SendMessageToLeaderAloc(OwnedPtr<Message> &&aMessage)
 {
-    return SendToLocator(aMessage, Mle::Aloc16::ForLeader(), nullptr, nullptr);
+    return SendToLocator(aMessage.PassOwnership(), Mle::Aloc16::ForLeader(), nullptr, nullptr);
 }
 
-Error Agent::SendMessageToLeaderAloc(OwnedPtr<Message> aMessage, ResponseHandler aHandler, void *aContext)
+Error Agent::SendMessageToLeaderAloc(OwnedPtr<Message> &&aMessage, ResponseHandler aHandler, void *aContext)
 {
-    return SendToLocator(aMessage, Mle::Aloc16::ForLeader(), aHandler, aContext);
+    return SendToLocator(aMessage.PassOwnership(), Mle::Aloc16::ForLeader(), aHandler, aContext);
 }
 
 Error Agent::SendResponseWithStateTlv(const Msg &aRequest, uint8_t aState)
