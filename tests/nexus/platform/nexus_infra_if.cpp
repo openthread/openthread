@@ -68,6 +68,7 @@ void InfraIf::Reset(void)
     mRaTimer.Stop();
     mDhcp6PdListening = false;
     mPendingTxQueue.DequeueAndFreeAll();
+    mIp6Hook.Set(nullptr, nullptr);
 }
 
 bool InfraIf::HasAddress(const Ip6::Address &aAddress) const { return mAddresses.Contains(aAddress); }
@@ -363,6 +364,31 @@ void InfraIf::SendIp6(const Ip6::Header &aHeader, OwnedPtr<Message> aMessagePtr)
     EnqueueTxPacket(*aMessagePtr.Release());
 }
 
+Error InfraIf::SendRawIp6(const uint8_t *aBytes, uint16_t aLength)
+{
+    Error             error = kErrorNone;
+    Ip6::Header       header;
+    OwnedPtr<Message> messagePtr;
+    Message::Settings settings(Message::kPriorityNormal);
+
+    VerifyOrExit(Get<Node>().IsPowered(), error = kErrorInvalidState);
+    VerifyOrExit((aBytes != nullptr) && (aLength >= sizeof(Ip6::Header)), error = kErrorInvalidArgs);
+
+    memcpy(&header, aBytes, sizeof(header));
+    VerifyOrExit(header.IsVersion6(), error = kErrorInvalidArgs);
+
+    UpdateActiveInstance(&GetInstance());
+
+    settings.mPriority = Ip6::Ip6::DscpToPriority(header.GetDscp());
+    SuccessOrExit(error = Get<MessagePool>().Allocate(Message::kTypeIp6, /* aReserveHeader */ 0, settings, messagePtr));
+    SuccessOrExit(error = messagePtr->AppendBytes(aBytes, aLength));
+
+    EnqueueTxPacket(*messagePtr.Release());
+
+exit:
+    return error;
+}
+
 void InfraIf::SendEchoRequest(const Ip6::Address &aSrcAddress,
                               const Ip6::Address &aDestAddress,
                               uint16_t            aIdentifier,
@@ -574,6 +600,18 @@ void InfraIf::Receive(Message &aMessage)
         aMessage.SetOffset(0);
     }
 
+    if (mIp6Hook.IsSet())
+    {
+        aMessage.SetOffset(0);
+
+        if (mIp6Hook.Invoke(GetInstance(), aMessage))
+        {
+            ExitNow();
+        }
+
+        aMessage.SetOffset(0);
+    }
+
     {
         // We also deliver generic IPv6 packets to the stack if they are NOT ICMPv6 ND packets.
         // (ND packets were already delivered via otPlatInfraIfRecvIcmp6Nd above).
@@ -613,7 +651,15 @@ void InfraIf::HandleEchoRequest(const Ip6::Header &aHeader, Message &aMessage)
     Message         *replyMessage;
     Ip6::Header      replyHeader;
     Ip6::Icmp6Header replyIcmp;
+    Ip6::MessageInfo messageInfo;
     uint16_t         payloadLen = aMessage.GetLength() - sizeof(Ip6::Header);
+
+    messageInfo.Clear();
+    messageInfo.SetPeerAddr(aHeader.GetSource());
+    messageInfo.SetSockAddr(aHeader.GetDestination());
+
+    aMessage.SetOffset(sizeof(Ip6::Header));
+    SuccessOrExit(Checksum::VerifyMessageChecksum(aMessage, messageInfo, Ip6::kProtoIcmp6));
 
     replyMessage = Get<MessagePool>().Allocate(Message::kTypeIp6);
     VerifyOrQuit(replyMessage != nullptr);
@@ -641,14 +687,28 @@ void InfraIf::HandleEchoRequest(const Ip6::Header &aHeader, Message &aMessage)
     SuccessOrQuit(replyMessage->Prepend(replyHeader));
 
     EnqueueTxPacket(*replyMessage);
+
+exit:
+    return;
 }
 
 void InfraIf::HandleEchoReply(const Ip6::Header &aHeader, Message &aMessage)
 {
     Ip6::Icmp6Header icmpHeader;
+    Ip6::MessageInfo messageInfo;
+
+    messageInfo.Clear();
+    messageInfo.SetPeerAddr(aHeader.GetSource());
+    messageInfo.SetSockAddr(aHeader.GetDestination());
+
+    aMessage.SetOffset(sizeof(Ip6::Header));
+    SuccessOrExit(Checksum::VerifyMessageChecksum(aMessage, messageInfo, Ip6::kProtoIcmp6));
 
     SuccessOrQuit(aMessage.Read(sizeof(Ip6::Header), icmpHeader));
     mEchoReplyCallback.InvokeIfSet(aHeader.GetSource(), icmpHeader.GetId(), icmpHeader.GetSequence());
+
+exit:
+    return;
 }
 
 void InfraIf::GetLinkLayerAddress(LinkLayerAddress &aLinkLayerAddress) const

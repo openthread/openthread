@@ -71,16 +71,30 @@ public:
     void StartRouterAdvertisement(const Ip6::Prefix &aPioPrefix, const Ip6::Prefix *aRioPrefix = nullptr);
     void StopRouterAdvertisement(void);
     void SendIp6(const Ip6::Header &aHeader, OwnedPtr<Message> aMessagePtr);
-    void SendEchoRequest(const Ip6::Address &aSrcAddress,
-                         const Ip6::Address &aDestAddress,
-                         uint16_t            aIdentifier,
-                         uint16_t            aPayloadSize,
-                         uint8_t             aHopLimit = Ip6::kDefaultHopLimit);
-    void SendUdp(const Ip6::Address &aSrcAddress,
-                 const Ip6::Address &aDestAddress,
-                 uint16_t            aSourcePort,
-                 uint16_t            aDestPort,
-                 Message            &aPayload);
+
+    /**
+     * Enqueues a raw IPv6 packet for transmission on the infrastructure interface.
+     *
+     * @param[in] aBytes   A pointer to the raw IPv6 packet bytes.
+     * @param[in] aLength  The length of @p aBytes in bytes.
+     *
+     * @retval kErrorNone          Successfully enqueued the packet for transmission.
+     * @retval kErrorInvalidState  The node is not powered on.
+     * @retval kErrorInvalidArgs   @p aBytes is `nullptr`, @p aLength is smaller than `sizeof(Ip6::Header)`, or the
+     *                             IPv6 version field is not `6`.
+     * @retval kErrorNoBufs        Insufficient message buffers to allocate the packet.
+     */
+    Error SendRawIp6(const uint8_t *aBytes, uint16_t aLength);
+    void  SendEchoRequest(const Ip6::Address &aSrcAddress,
+                          const Ip6::Address &aDestAddress,
+                          uint16_t            aIdentifier,
+                          uint16_t            aPayloadSize,
+                          uint8_t             aHopLimit = Ip6::kDefaultHopLimit);
+    void  SendUdp(const Ip6::Address &aSrcAddress,
+                  const Ip6::Address &aDestAddress,
+                  uint16_t            aSourcePort,
+                  uint16_t            aDestPort,
+                  Message            &aPayload);
 
     void Receive(Message &aMessage);
     void GetLinkLayerAddress(LinkLayerAddress &aLinkLayerAddress) const;
@@ -95,6 +109,29 @@ public:
 
     typedef bool (*UdpHook)(Instance &aInstance, Message &aMessage, const Ip6::MessageInfo &aMessageInfo);
     void SetUdpHook(UdpHook aHook) { mUdpHook = aHook; }
+
+    /**
+     * Callback invoked when an infrastructure-interface IPv6 packet is not consumed by DHCPv6, ICMPv6 ND/Echo, mDNS,
+     * TREL, Upstream DNS, platform UDP sockets, or `UdpHook`, before generic forwarding to `Ip6::Ip6::SendRaw()`.
+     *
+     * @param[in] aInstance  The receiving OpenThread instance.
+     * @param[in] aMessage   The received raw IPv6 packet with its offset set to `0` (start of IPv6 header).
+     * @param[in] aContext   Opaque user context registered with `SetIp6Hook()`.
+     *
+     * @retval TRUE   The packet was consumed and should not be forwarded to the OpenThread IPv6 stack.
+     * @retval FALSE  The packet was not consumed and normal generic IPv6 forwarding should proceed.
+     */
+    using Ip6Hook = bool (*)(Instance &aInstance, Message &aMessage, void *aContext);
+
+    /**
+     * Sets or clears the raw IPv6 receive hook on this infrastructure interface.
+     *
+     * The hook is cleared automatically on `Reset()`.
+     *
+     * @param[in] aHook     The hook callback, or `nullptr` to disable.
+     * @param[in] aContext  Opaque user context passed to @p aHook.
+     */
+    void SetIp6Hook(Ip6Hook aHook, void *aContext = nullptr) { mIp6Hook.Set(aHook, aContext); }
 
 private:
     void EnqueueTxPacket(Message &aMessage);
@@ -113,6 +150,7 @@ private:
     Heap::Array<Ip6::Address>  mAddresses;
     Callback<EchoReplyHandler> mEchoReplyCallback;
     UdpHook                    mUdpHook;
+    Callback<Ip6Hook>          mIp6Hook;
 
     Ip6::Prefix mPioPrefix;
     Ip6::Prefix mRioPrefix;

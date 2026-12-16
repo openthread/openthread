@@ -45,7 +45,6 @@ Node::Node(void)
     , mZ(0.0f)
     , mRadioRange(0.0f)
     , mLastParentId(0xffff)
-    , mHasPendingAction(false)
 #if OPENTHREAD_CONFIG_RADIO_LINK_IEEE_802_15_4_ENABLE
     , mIndexedExtAddr(0)
     , mHasIndexedExtAddr(false)
@@ -73,6 +72,7 @@ void Node::Reset(void)
     mPendingTasklet = false;
     mLastParentId   = 0xffff;
     Core::Get().ClearPendingAction(*this);
+    Core::Get().CancelImpairmentEventsForNode(id);
 
 #if OPENTHREAD_CONFIG_RADIO_LINK_TREL_ENABLE
     mTrel.Reset();
@@ -115,6 +115,7 @@ void Node::SetPowered(bool aPowered)
         mRadio.mState   = Radio::kStateDisabled;
         mPendingTasklet = false;
         Core::Get().ClearPendingAction(*this);
+        Core::Get().CancelImpairmentEventsForNode(GetId());
         Core::Get().NotifyNodeStateChanged(*this);
     }
 
@@ -199,6 +200,38 @@ void Node::SendEchoRequest(const Ip6::Address &aDestination,
     }
 
     SuccessOrQuit(Get<Ip6::Icmp>().SendEchoRequest(*message, messageInfo, aIdentifier));
+}
+
+Error Node::InjectIp6(const uint8_t *aBytes, uint16_t aLength)
+{
+    Error             error = kErrorNone;
+    Ip6::Header       header;
+    OwnedPtr<Message> messagePtr;
+    Message::Settings settings(Message::kPriorityNormal);
+    uint32_t          nodeId = GetId();
+
+    VerifyOrExit(IsPowered(), error = kErrorInvalidState);
+    VerifyOrExit((aBytes != nullptr) && (aLength >= sizeof(Ip6::Header)), error = kErrorInvalidArgs);
+
+    memcpy(&header, aBytes, sizeof(header));
+    VerifyOrExit(header.IsVersion6(), error = kErrorInvalidArgs);
+
+    UpdateActiveInstance(&GetInstance());
+
+    settings.mPriority = Ip6::Ip6::DscpToPriority(header.GetDscp());
+    SuccessOrExit(error = Get<MessagePool>().Allocate(Message::kTypeIp6, /* aReserveHeader */ 0, settings, messagePtr));
+    messagePtr->SetOrigin(Message::kOriginThreadNetif);
+    SuccessOrExit(error = messagePtr->AppendBytes(aBytes, aLength));
+
+    error = Get<Ip6::Ip6>().HandleDatagram(messagePtr.PassOwnership());
+
+    if ((Core::Get().FindNodeById(nodeId) != nullptr) && IsPowered())
+    {
+        Core::Get().MarkPendingAction(*this);
+    }
+
+exit:
+    return error;
 }
 
 void Node::SetName(const char *aPrefix, uint16_t aIndex) { mName.Clear().Append("%s_%u", aPrefix, aIndex); }
