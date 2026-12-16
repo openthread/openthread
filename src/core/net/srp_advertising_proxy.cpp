@@ -381,7 +381,7 @@ void AdvertisingProxy::Advertise(Host &aHost, const Server::MessageMetadata &aMe
 
     for (AdvInfo &adv : mAdvInfoList)
     {
-        if (!aHost.Matches(adv.mHost.GetFullName()))
+        if (!aHost.Matches(adv.mHost.GetFullName()) || (aHost.GetKey() != adv.mHost.GetKey()))
         {
             continue;
         }
@@ -1267,6 +1267,22 @@ void AdvertisingProxy::HandleTimer(void)
 
 exit:
     return;
+}
+
+bool AdvertisingProxy::HasNameConflictsWith(const Host &aHost) const
+{
+    bool hasConflicts = false;
+
+    for (const AdvInfo &adv : mAdvInfoList)
+    {
+        if (adv.mError == kErrorNone)
+        {
+            VerifyOrExit(!Server::HasNameConflictsWith(aHost, adv.mHost), hasConflicts = true);
+        }
+    }
+
+exit:
+    return hasConflicts;
 }
 
 void AdvertisingProxy::HandleTasklet(void)

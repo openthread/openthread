@@ -498,34 +498,67 @@ exit:
     return;
 }
 
-bool Server::HasNameConflictsWith(Host &aHost) const
+bool Server::HasNameConflictsWith(const Host &aHost, const Host &aExistingHost)
 {
-    bool        hasConflicts = false;
-    const Host *existingHost = mHosts.FindMatching(aHost.GetFullName());
+    bool hasConflicts = false;
 
-    if ((existingHost != nullptr) && (aHost.mKey != existingHost->mKey))
+    VerifyOrExit(aHost.mKey != aExistingHost.mKey);
+
+    if (aExistingHost.Matches(aHost.GetFullName()))
     {
         LogWarn("Name conflict: host name %s has already been allocated", aHost.GetFullName());
         ExitNow(hasConflicts = true);
     }
 
-    for (const Host &host : mHosts)
+    // Verify that no allocated services have the same instance name.
+    for (const Service &service : aHost.mServices)
     {
-        if (aHost.mKey == host.mKey)
+        if (aExistingHost.HasService(service.GetInstanceName()))
         {
-            continue;
-        }
-
-        // Verify that no allocated services have the same instance name.
-        for (const Service &service : aHost.mServices)
-        {
-            if (host.HasService(service.GetInstanceName()))
-            {
-                LogWarn("Name conflict: service name %s has already been allocated", service.GetInstanceName());
-                ExitNow(hasConflicts = true);
-            }
+            LogWarn("Name conflict: service name %s has already been allocated", service.GetInstanceName());
+            ExitNow(hasConflicts = true);
         }
     }
+
+exit:
+    return hasConflicts;
+}
+
+bool Server::HasNameConflictsWithCommittedHosts(const Host &aHost) const
+{
+    bool hasConflicts = false;
+
+    for (const Host &host : mHosts)
+    {
+        VerifyOrExit(!HasNameConflictsWith(aHost, host), hasConflicts = true);
+    }
+
+exit:
+    return hasConflicts;
+}
+
+bool Server::HasNameConflictsWith(const Host &aHost) const
+{
+    bool hasConflicts = false;
+
+    VerifyOrExit(!HasNameConflictsWithCommittedHosts(aHost), hasConflicts = true);
+
+    for (const UpdateMetadata &update : mOutstandingUpdates)
+    {
+        VerifyOrExit(!HasNameConflictsWith(aHost, update.GetHost()), hasConflicts = true);
+    }
+
+    for (const UpdateMetadata &update : mCompletedUpdates)
+    {
+        if (update.GetError() == kErrorNone)
+        {
+            VerifyOrExit(!HasNameConflictsWith(aHost, update.GetHost()), hasConflicts = true);
+        }
+    }
+
+#if OPENTHREAD_CONFIG_SRP_SERVER_ADVERTISING_PROXY_ENABLE
+    VerifyOrExit(!Get<AdvertisingProxy>().HasNameConflictsWith(aHost), hasConflicts = true);
+#endif
 
 exit:
     return hasConflicts;
@@ -606,6 +639,11 @@ void Server::CommitSrpUpdate(Error                    aError,
     uint32_t grantedLease    = 0;
     uint32_t grantedKeyLease = 0;
     bool     useShortLease   = aHost.ShouldUseShortLeaseOption();
+
+    if ((aError == kErrorNone) && (mState == kStateRunning) && HasNameConflictsWithCommittedHosts(aHost))
+    {
+        aError = kErrorDuplicated;
+    }
 
     if (aError != kErrorNone || (mState != kStateRunning))
     {
