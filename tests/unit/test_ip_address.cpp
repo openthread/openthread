@@ -1014,6 +1014,7 @@ void TestIp6AddressSetMulticastNetworkPrefix(void)
 
             mAddress.mFields.m8[0]  = 0xff;
             mAddress.mFields.m8[1]  = 0x32;
+            mAddress.mFields.m8[3]  = 0xff;
             mAddress.mFields.m8[15] = kGroupId;
 
             // Fill the network prefix field with all ones to detect any

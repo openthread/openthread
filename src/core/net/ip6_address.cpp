@@ -372,7 +372,10 @@ void Address::CopyBits(uint8_t *aDst, const uint8_t *aSrc, uint8_t aNumBits)
     uint8_t numBytes  = aNumBits / kBitsPerByte;
     uint8_t extraBits = aNumBits % kBitsPerByte;
 
-    memcpy(aDst, aSrc, numBytes);
+    if (numBytes > 0)
+    {
+        memcpy(aDst, aSrc, numBytes);
+    }
 
     if (extraBits > 0)
     {
@@ -396,12 +399,7 @@ void Address::SetMulticastNetworkPrefix(const uint8_t *aPrefix, uint8_t aPrefixL
     aPrefixLength = Min(aPrefixLength, NetworkPrefix::kLength);
 
     memset(&mFields.m8[kMulticastNetworkPrefixOffset], 0, NetworkPrefix::kSize);
-
-    if (aPrefixLength > 0)
-    {
-        CopyBits(&mFields.m8[kMulticastNetworkPrefixOffset], aPrefix, aPrefixLength);
-    }
-
+    CopyBits(&mFields.m8[kMulticastNetworkPrefixOffset], aPrefix, aPrefixLength);
     mFields.m8[kMulticastNetworkPrefixLengthOffset] = aPrefixLength;
 }
 
