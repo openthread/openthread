@@ -28,6 +28,13 @@ By default, the script builds for IEEE 802.15.4. To build for TREL tests, use th
 top_builddir=nexus_test ./tests/nexus/build.sh trel
 ```
 
+To build with a fixed `MessagePool` instead of heap-allocated message buffers for constrained memory testing, use the `fixed_pool` argument. Optionally set `OT_NEXUS_NUM_MESSAGE_BUFFERS` to override the pool size (defaults to `256`):
+
+```bash
+top_builddir=nexus_test ./tests/nexus/build.sh fixed_pool
+OT_NEXUS_NUM_MESSAGE_BUFFERS=65 top_builddir=nexus_test ./tests/nexus/build.sh fixed_pool
+```
+
 #### Automated testing and packet verification
 
 The `tests/nexus/run_nexus_tests.sh` script automates the process of running tests and performing packet verification using corresponding Python scripts.
