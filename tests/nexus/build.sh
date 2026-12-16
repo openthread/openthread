@@ -39,6 +39,7 @@ display_usage()
     echo "        wasm            : Build OpenThread Nexus platform for WebAssembly"
     echo "        long_routes     : Build OpenThread Nexus platform with LONG_ROUTES feature enabled"
     echo "        time_sync       : Build OpenThread Nexus platform with TIME_SYNC feature enabled"
+    echo "        fixed_pool      : Build OpenThread Nexus platform with fixed MessagePool (override size via OT_NEXUS_NUM_MESSAGE_BUFFERS)"
     echo "        no_tests        : Build OpenThread Nexus platform without test executables"
     echo ""
 }
@@ -68,6 +69,8 @@ fi
 long_routes=OFF
 time_sync=OFF
 build_tests=ON
+message_use_heap=""
+num_message_buffers=""
 
 case $1 in
     trel)
@@ -87,6 +90,12 @@ case $1 in
         fifteenfour=ON
         wasm=OFF
         time_sync=ON
+        ;;
+    fixed_pool)
+        fifteenfour=ON
+        wasm=OFF
+        message_use_heap=OFF
+        num_message_buffers="${OT_NEXUS_NUM_MESSAGE_BUFFERS:-}"
         ;;
     no_tests)
         fifteenfour=ON
@@ -124,6 +133,8 @@ CMAKE_ARGS=(
     -DOT_15_4="${fifteenfour}"
     -DOT_MLE_LONG_ROUTES="${long_routes}"
     -DOT_TIME_SYNC="${time_sync}"
+    -DOT_MESSAGE_USE_HEAP="${message_use_heap}"
+    -DOT_NEXUS_NUM_MESSAGE_BUFFERS="${num_message_buffers}"
     -DOT_NEXUS_BUILD_TESTS="${build_tests}"
     -DOT_PROJECT_CONFIG="${top_srcdir}/tests/nexus/openthread-core-nexus-config.h"
 )
