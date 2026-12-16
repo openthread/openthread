@@ -223,6 +223,14 @@ public:
     bool IsUniqueLocal(void) const;
 
     /**
+     * Indicates whether the prefix is a Global Unicast prefix (`2000::/3`).
+     *
+     * @retval TRUE   The prefix is a Global Unicast prefix.
+     * @retval FALSE  The prefix is not a Global Unicast prefix.
+     */
+    bool IsGlobalUnicast(void) const;
+
+    /**
      * Indicates whether the prefix is equal to a given prefix.
      *
      * @param[in] aPrefixBytes   A pointer to buffer containing the prefix bytes to compare with.

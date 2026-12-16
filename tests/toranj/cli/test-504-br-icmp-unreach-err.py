@@ -69,7 +69,7 @@ IF_INDEX = 1
 br1.form('net1')
 verify(br1.get_state() == 'leader')
 
-br1.add_prefix('1000::/64', 'paors')
+br1.add_prefix('2001::/64', 'paors')
 br1.register_netdata()
 
 br1.br_init(IF_INDEX, 1)
@@ -87,7 +87,7 @@ verify(br1_local_onlink == '2000:0:0:0::/64')
 
 br1_local_omr = br1.br_get_local_omrprefix()
 br1_favored_omr = br1.br_get_favored_omrprefix().split()[0]
-verify(br1_favored_omr == '1000:0:0:0::/64')
+verify(br1_favored_omr == '2001:0:0:0::/64')
 
 #- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 # Start `br2` on its own Thread network.
@@ -140,7 +140,7 @@ verify(len(rx_history) == 0)
 # received and forwarded by BR2 and again no ICMPv6 error is
 # sent.
 
-router2.ping('1000::1', verify_success=False)
+router2.ping('2001::1', verify_success=False)
 
 verify(br2.get_br_counter_unicast_outbound_packets() == 2)
 
