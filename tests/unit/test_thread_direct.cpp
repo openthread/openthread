@@ -242,6 +242,28 @@ void TestRadioAvailabilityInitAndUnspecified(void)
     VerifyOrQuit(avail.GetBitLength() == 0);
     VerifyOrQuit(avail.GetStartTime() == 0);
 
+    // Verify unused trailing bits in the last byte and remaining bytes are cleared to 0.
+    for (uint8_t bitLen = RadioAvailability::kMaxBitmapLength; bitLen >= 1; bitLen--)
+    {
+        uint8_t allOnes[RadioAvailability::kMaxBitmapSize];
+        uint8_t expected[RadioAvailability::kMaxBitmapSize];
+        uint8_t numBytes     = BytesForBitSize(bitLen);
+        uint8_t numExtraBits = bitLen % kBitsPerByte;
+
+        memset(allOnes, 0xff, sizeof(allOnes));
+        ClearAllBytes(expected);
+        memset(expected, 0xff, numBytes);
+
+        if (numExtraBits != 0)
+        {
+            expected[numBytes - 1] = static_cast<uint8_t>(0xff << (kBitsPerByte - numExtraBits));
+        }
+
+        SuccessOrQuit(avail.Init(1000, RadioAvailability::kSlotDuration625Usec, bitLen, allOnes));
+        VerifyOrQuit(avail.GetBitLength() == bitLen);
+        VerifyOrQuit(memcmp(avail.GetBitmap(), expected, sizeof(expected)) == 0);
+    }
+
     printf("TestRadioAvailabilityInitAndUnspecified() passed\n");
 }
 
@@ -1104,6 +1126,22 @@ void TestLocalRadioAvailability(void)
     VerifyOrQuit(!localAvail->IsPreferredAt(20000 + 1250));
     VerifyOrQuit(localAvail->IsPreferredAt(20000 + 2 * 1250));
     VerifyOrQuit(!localAvail->IsPreferredAt(20000 + 4 * 1250));
+
+    // Non-byte-aligned `mNumSlots` clears unused trailing bits and remaining bytes in both bitmaps.
+    memset(sRadioAvailability.mAvailableSlots, 0xff, sizeof(sRadioAvailability.mAvailableSlots));
+    memset(sRadioAvailability.mPreferredSlots, 0xff, sizeof(sRadioAvailability.mPreferredSlots));
+    sRadioAvailability.mSlotDuration = OT_RADIO_AVAILABILITY_SLOT_DURATION_625_US;
+    sRadioAvailability.mNumSlots     = 13;
+    otPlatRadioAvailabilityUpdated(instance);
+
+    VerifyOrQuit(localAvail->GetAvailability().IsSpecified());
+    VerifyOrQuit(localAvail->GetAvailability().GetBitLength() == 13);
+    VerifyOrQuit(localAvail->GetAvailability().GetBitmap()[0] == 0xff);
+    VerifyOrQuit(localAvail->GetAvailability().GetBitmap()[1] == 0xf8);
+    VerifyOrQuit(memcmp(localAvail->GetAvailability().GetBitmap() + 2, kZeroBitmap, sizeof(kZeroBitmap) - 2) == 0);
+    VerifyOrQuit(localAvail->GetPreferredBitmap()[0] == 0xff);
+    VerifyOrQuit(localAvail->GetPreferredBitmap()[1] == 0xf8);
+    VerifyOrQuit(memcmp(localAvail->GetPreferredBitmap() + 2, kZeroBitmap, sizeof(kZeroBitmap) - 2) == 0);
 
     testFreeInstance(instance);
 

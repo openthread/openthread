@@ -106,6 +106,16 @@ uint8_t DetermineMinBitSizeFor(uint32_t aValue)
     return bitSize;
 }
 
+void ClearTrailingBits(uint8_t *aMask, uint16_t aBitLength)
+{
+    uint8_t numExtraBits = static_cast<uint8_t>(aBitLength % kBitsPerByte);
+
+    if (numExtraBits != 0)
+    {
+        aMask[aBitLength / kBitsPerByte] &= ~MaskForBitSize<uint8_t>(kBitsPerByte - numExtraBits);
+    }
+}
+
 static void ReverseBytes(uint8_t *aBytes, uint16_t aLength)
 {
     for (uint16_t i = 0; i < aLength / 2; i++)
@@ -193,10 +203,7 @@ void RotateBitmask(uint8_t *aMask, uint16_t aBitLength, uint16_t aBitShift)
         ShiftBitmask(aMask, numBytes, extraBitShift, static_cast<uint8_t>(bits));
     }
 
-    if (numExtraBits != 0)
-    {
-        aMask[numBytes - 1] &= ~MaskForBitSize<uint8_t>(kBitsPerByte - numExtraBits);
-    }
+    ClearTrailingBits(aMask, aBitLength);
 
 exit:
     return;
