@@ -591,6 +591,8 @@ public:
     /**
      * Enable the radio.
      *
+     * Applies the MAC properties that were set while the radio was disabled.
+     *
      * @param[in]   aInstance   A pointer to the OpenThread instance.
      *
      * @retval OT_ERROR_NONE     Successfully enabled.
@@ -600,6 +602,9 @@ public:
 
     /**
      * Disable the radio.
+     *
+     * While the radio is disabled, the RCP rejects MAC properties (e.g. PAN ID, addresses, MAC key, frame counter,
+     * source match table), so their setters only update the values cached on the host, which `Enable()` applies.
      *
      * @retval  OT_ERROR_NONE               Successfully transitioned to Disabled.
      * @retval  OT_ERROR_BUSY               Failed due to another operation is on going.
@@ -1197,6 +1202,14 @@ private:
     void HandleRcpTimeout(void);
     void RecoverFromRcpFailure(void);
 
+    enum RcpRestoreMode : uint8_t
+    {
+        kRcpReset,    ///< The RCP was reset and lost its properties.
+        kRcpRetained, ///< The RCP retained its properties while the radio was disabled.
+    };
+
+    otError RestoreMacProperties(RcpRestoreMode aMode);
+
     static void HandleReceivedFrame(const uint8_t *aFrame,
                                     uint16_t       aLength,
                                     uint8_t        aHeader,
@@ -1294,6 +1307,7 @@ private:
 
     otExtAddress        mExtendedAddress;
     uint16_t            mShortAddress;
+    uint16_t            mAltShortAddress;
     uint16_t            mPanId;
     uint8_t             mChannel;
     int8_t              mRxSensitivity;
@@ -1303,10 +1317,27 @@ private:
     uint32_t            mBusLatency;
 
     State mState;
-    bool  mIsPromiscuous : 1; ///< Promiscuous mode.
-    bool  mRxOnWhenIdle : 1;  ///< RxOnWhenIdle mode.
-    bool  mIsTimeSynced : 1;  ///< Host has calculated the time difference between host and RCP.
-    bool  mIsBusLatencySet : 1;
+    bool  mIsPromiscuous : 1;      ///< Promiscuous mode.
+    bool  mRxOnWhenIdle : 1;       ///< RxOnWhenIdle mode.
+    bool  mIsTimeSynced : 1;       ///< Host has calculated the time difference between host and RCP.
+    bool  mIsBusLatencySet : 1;    ///< Whether the bus latency has been set.
+    bool  mSrcMatchEnabled : 1;    ///< Whether the source match feature is enabled.
+    bool  mSrcMatchSet : 1;        ///< Whether the source match feature has been set.
+    bool  mMacKeySet : 1;          ///< Whether MAC key has been set.
+    bool  mMacFrameCounterSet : 1; ///< Whether the MAC frame counter has been set.
+
+    // MAC properties set by core, restored by `RestoreMacProperties()`.
+    uint8_t  mKeyIdMode;
+    uint8_t  mKeyIndex;
+    otMacKey mPrevKey;
+    otMacKey mCurrKey;
+    otMacKey mNextKey;
+    static_assert(OPENTHREAD_SPINEL_CONFIG_MAX_SRC_MATCH_ENTRIES >= OPENTHREAD_CONFIG_MLE_MAX_CHILDREN,
+                  "SPINEL_CONFIG_MAX_SRC_MATCH_ENTRIES is not large enough to cover MLE_MAX_CHILDREN");
+    uint16_t     mSrcMatchShortEntries[OPENTHREAD_SPINEL_CONFIG_MAX_SRC_MATCH_ENTRIES];
+    int16_t      mSrcMatchShortEntryCount;
+    otExtAddress mSrcMatchExtEntries[OPENTHREAD_SPINEL_CONFIG_MAX_SRC_MATCH_ENTRIES];
+    int16_t      mSrcMatchExtEntryCount;
 
     static bool sSupportsLogStream; ///< RCP supports `LOG_STREAM` property with OpenThread log meta-data format.
     static bool sSupportsResetToBootloader; ///< RCP supports resetting into bootloader mode.
@@ -1326,27 +1357,14 @@ private:
     uint8_t mRcpFailure : 2;          ///< RCP failure reason, should recover and retry operation.
 
     // Properties set by core.
-    uint8_t  mKeyIdMode;
-    uint8_t  mKeyIndex;
-    otMacKey mPrevKey;
-    otMacKey mCurrKey;
-    otMacKey mNextKey;
-    static_assert(OPENTHREAD_SPINEL_CONFIG_MAX_SRC_MATCH_ENTRIES >= OPENTHREAD_CONFIG_MLE_MAX_CHILDREN,
-                  "SPINEL_CONFIG_MAX_SRC_MATCH_ENTRIES is not large enough to cover MLE_MAX_CHILDREN");
-    uint16_t     mSrcMatchShortEntries[OPENTHREAD_SPINEL_CONFIG_MAX_SRC_MATCH_ENTRIES];
-    int16_t      mSrcMatchShortEntryCount;
-    otExtAddress mSrcMatchExtEntries[OPENTHREAD_SPINEL_CONFIG_MAX_SRC_MATCH_ENTRIES];
-    int16_t      mSrcMatchExtEntryCount;
-    uint8_t      mScanChannel;
-    uint16_t     mScanDuration;
-    int8_t       mCcaEnergyDetectThreshold;
-    int8_t       mTransmitPower;
-    int8_t       mFemLnaGain;
-    bool         mCoexEnabled : 1;
-    bool         mSrcMatchEnabled : 1;
-    bool         mRcpRestorationEnabled : 1;
+    uint8_t  mScanChannel;
+    uint16_t mScanDuration;
+    int8_t   mCcaEnergyDetectThreshold;
+    int8_t   mTransmitPower;
+    int8_t   mFemLnaGain;
+    bool     mCoexEnabled : 1;
+    bool     mRcpRestorationEnabled : 1;
 
-    bool mMacKeySet : 1;                   ///< Whether MAC key has been set.
     bool mCcaEnergyDetectThresholdSet : 1; ///< Whether CCA energy detect threshold has been set.
     bool mTransmitPowerSet : 1;            ///< Whether transmit power has been set.
     bool mMaxPowerTableSet : 1;            ///< Whether any channel's max transmit power has been set.
@@ -1355,8 +1373,7 @@ private:
     bool mEnergyScanning : 1;              ///< Whether an energy scan is active.
     bool mEnergyScanStarted : 1;           ///< A scan was accepted and requires a completion callback.
     bool mEnergyScanDonePending : 1;       ///< An invalid scan result must be reported.
-    bool mMacFrameCounterSet : 1;          ///< Whether the MAC frame counter has been set.
-    bool mSrcMatchSet : 1;                 ///< Whether the source match feature has been set.
+    bool mRcpResetWhileDisabled : 1;       ///< The RCP was reset while disabled and lost all properties.
 
 #endif // OPENTHREAD_SPINEL_CONFIG_RCP_RESTORATION_MAX_COUNT > 0
 

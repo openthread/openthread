@@ -34,6 +34,8 @@
 #include <map>
 #include <vector>
 
+#include <openthread/link.h>
+#include <openthread/link_raw.h>
 #include <openthread/platform/radio.h>
 
 #include "common/error.hpp"
@@ -50,6 +52,15 @@ using namespace ot;
 
 using ::testing::AnyNumber;
 using ::testing::Truly;
+
+// Overrides the weak definition in `fake_coprocessor_platform.cpp` to catch
+// `RadioSpinel` reading the frame counter of a null instance.
+uint32_t otLinkGetFrameCounter(otInstance *aInstance)
+{
+    EXPECT_NE(aInstance, nullptr);
+
+    return 0;
+}
 
 TEST(RadioSpinelTransmit, shouldPassDesiredTxPowerToRadioPlatform)
 {
@@ -2543,4 +2554,233 @@ TEST(RadioSpinelExitHandler, invokesExitHandlerOnResetCoprocessorFailure)
             platform.mSpinelDriver.Init(platform.mSpinelInterface, true, iids, OT_ARRAY_LENGTH(iids));
         },
         ::testing::ExitedWithCode(OT_EXIT_FAILURE), ::testing::HasSubstr("SPINEL_EXIT_HANDLER:code=1:tag=42"));
+}
+
+class RadioDisablePlatform : public FakeCoprocessorPlatform
+{
+public:
+    RadioDisablePlatform(void)
+        : FakeCoprocessorPlatform(OT_RADIO_CAPS_ALT_SHORT_ADDR | OT_RADIO_CAPS_RX_ON_WHEN_IDLE,
+                                  /* aSoftwareReset */ true)
+    {
+        mSpinelInterface.mFrameObserver = [this](const uint8_t *aFrame, uint16_t aLength) {
+            uint8_t      header;
+            unsigned int command;
+            unsigned int key;
+            unsigned int status;
+
+            if (spinel_datatype_unpack(aFrame, aLength, "Cii", &header, &command, &key) <= 0 ||
+                SPINEL_HEADER_GET_TID(header) == 0)
+            {
+                return;
+            }
+
+            mResponseCount++;
+            mResponseCountByKey[key]++;
+
+            if (key == SPINEL_PROP_LAST_STATUS &&
+                spinel_datatype_unpack(aFrame, aLength, "Ciii", &header, &command, &key, &status) > 0 &&
+                status == SPINEL_STATUS_INVALID_STATE)
+            {
+                mInvalidStateCount++;
+            }
+        };
+    }
+
+    void ReceiveRcpReset(void)
+    {
+        uint8_t                 frame[16];
+        Spinel::FrameBuffer<64> buffer;
+        Hdlc::Encoder           encoder(buffer);
+        spinel_ssize_t          length;
+
+        length = spinel_datatype_pack(frame, sizeof(frame), "Ciii", SPINEL_HEADER_FLAG, SPINEL_CMD_PROP_VALUE_IS,
+                                      SPINEL_PROP_LAST_STATUS, SPINEL_STATUS_RESET_POWER_ON);
+        ASSERT_GT(length, 0);
+        ASSERT_EQ(encoder.BeginFrame(), kErrorNone);
+        ASSERT_EQ(encoder.Encode(frame, static_cast<uint16_t>(length)), kErrorNone);
+        ASSERT_EQ(encoder.EndFrame(), kErrorNone);
+        mSpinelInterface.Receive(buffer.GetFrame(), buffer.GetLength());
+        mSpinelDriver.Process(nullptr);
+        mRadioSpinel.Process(nullptr);
+    }
+
+    uint32_t                         mResponseCount     = 0; ///< Number of RCP responses to host commands.
+    uint32_t                         mInvalidStateCount = 0; ///< Number of `SPINEL_STATUS_INVALID_STATE` responses.
+    std::map<unsigned int, uint32_t> mResponseCountByKey;    ///< Number of RCP responses per property key.
+};
+
+TEST(RadioSpinelDisable, shouldDisableRcpPhy)
+{
+    RadioDisablePlatform platform;
+    otInstance          *rcp = FakePlatform::CurrentInstance();
+
+    ASSERT_EQ(platform.mRadioSpinel.Enable(rcp), kErrorNone);
+    EXPECT_TRUE(otLinkRawIsEnabled(rcp));
+
+    ASSERT_EQ(platform.mRadioSpinel.Disable(), kErrorNone);
+    EXPECT_FALSE(platform.mRadioSpinel.IsEnabled());
+    EXPECT_FALSE(otLinkRawIsEnabled(rcp));
+
+    // The RCP rejects MAC properties while its PHY is disabled.
+    EXPECT_EQ(platform.mRadioSpinel.Set(SPINEL_PROP_MAC_SRC_MATCH_ENABLED, SPINEL_DATATYPE_BOOL_S, true),
+              kErrorInvalidState);
+}
+
+TEST(RadioSpinelDisable, shouldCacheMacPropertiesWhileDisabledAndRestoreThemOnEnable)
+{
+    constexpr uint16_t     kPanId             = 0x1234;
+    constexpr uint16_t     kShortAddr         = 0x5678;
+    constexpr uint16_t     kAltShortAddr      = 0x4321;
+    constexpr uint16_t     kSrcMatchShortAddr = 0x9abc;
+    constexpr otExtAddress kExtAddr{0x10, 0x20, 0x30, 0x40, 0x50, 0x60, 0x70, 0x80};
+    constexpr otExtAddress kSrcMatchExtAddr{0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88};
+    constexpr otExtAddress kSrcMatchExtAddrReversed{0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11};
+
+    RadioDisablePlatform platform;
+    otInstance          *rcp = FakePlatform::CurrentInstance();
+
+    ASSERT_EQ(platform.mRadioSpinel.Enable(rcp), kErrorNone);
+    ASSERT_EQ(platform.mRadioSpinel.Disable(), kErrorNone);
+    platform.mResponseCount = 0;
+
+    EXPECT_EQ(platform.mRadioSpinel.SetPanId(kPanId), kErrorNone);
+    EXPECT_EQ(platform.mRadioSpinel.SetShortAddress(kShortAddr), kErrorNone);
+    EXPECT_EQ(platform.mRadioSpinel.SetAlternateShortAddress(kAltShortAddr), kErrorNone);
+    EXPECT_EQ(platform.mRadioSpinel.SetExtendedAddress(kExtAddr), kErrorNone);
+#if !OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE
+    {
+        otMacKeyMaterial key{};
+
+        memset(key.mKeyMaterial.mKey.m8, 0xa5, sizeof(key.mKeyMaterial.mKey.m8));
+        EXPECT_EQ(platform.mRadioSpinel.SetMacKey(Mac::Frame::kKeyIdMode1, 1, &key, &key, &key), kErrorNone);
+    }
+#endif
+    EXPECT_EQ(platform.mRadioSpinel.SetMacFrameCounter(100, /* aSetIfLarger */ false), kErrorNone);
+    EXPECT_EQ(platform.mRadioSpinel.SetRxOnWhenIdle(false), kErrorNone);
+    EXPECT_EQ(platform.mRadioSpinel.SetPromiscuous(true), kErrorNone);
+    EXPECT_EQ(platform.mRadioSpinel.EnableSrcMatch(true), kErrorNone);
+    EXPECT_EQ(platform.mRadioSpinel.AddSrcMatchShortEntry(kSrcMatchShortAddr), kErrorNone);
+    EXPECT_EQ(platform.mRadioSpinel.AddSrcMatchExtEntry(kSrcMatchExtAddr), kErrorNone);
+    EXPECT_EQ(platform.mRadioSpinel.ClearSrcMatchShortEntry(kShortAddr), kErrorNoAddress);
+
+    // Nothing is sent to the RCP while disabled.
+    EXPECT_EQ(platform.mResponseCount, 0u);
+    EXPECT_NE(otLinkGetPanId(rcp), kPanId);
+    EXPECT_NE(platform.GetAlternateShortAddress(), kAltShortAddr);
+    EXPECT_TRUE(platform.GetRxOnWhenIdle());
+    EXPECT_FALSE(platform.SrcMatchHasShortEntry(kSrcMatchShortAddr));
+
+    ASSERT_EQ(platform.mRadioSpinel.Enable(rcp), kErrorNone);
+
+    EXPECT_EQ(platform.mInvalidStateCount, 0u);
+    EXPECT_EQ(platform.GetAlternateShortAddress(), kAltShortAddr);
+    EXPECT_FALSE(platform.GetRxOnWhenIdle());
+    EXPECT_EQ(otLinkGetPanId(rcp), kPanId);
+    EXPECT_EQ(otLinkGetShortAddress(rcp), kShortAddr);
+    EXPECT_EQ(memcmp(otLinkGetExtendedAddress(rcp), &kExtAddr, sizeof(kExtAddr)), 0);
+    EXPECT_TRUE(platform.SrcMatchIsEnabled());
+    EXPECT_TRUE(platform.SrcMatchHasShortEntry(kSrcMatchShortAddr));
+    EXPECT_TRUE(platform.SrcMatchHasExtEntry(kSrcMatchExtAddrReversed));
+}
+
+#if OPENTHREAD_SPINEL_CONFIG_RCP_RESTORATION_MAX_COUNT > 0
+TEST(RadioSpinelDisable, shouldKeepRcpPhyDisabledAfterRcpRecoveryWhileDisabled)
+{
+    constexpr uint16_t kPanId = 0x1234;
+
+    RadioDisablePlatform platform;
+    otInstance          *rcp             = FakePlatform::CurrentInstance();
+    bool                 droppedResponse = false;
+
+    ASSERT_EQ(platform.mRadioSpinel.Enable(rcp), kErrorNone);
+
+    // Makes the restoration read the frame counter of the instance.
+    ASSERT_EQ(platform.mRadioSpinel.SetMacFrameCounter(100, /* aSetIfLarger */ false), kErrorNone);
+
+    ASSERT_EQ(platform.mRadioSpinel.Disable(), kErrorNone);
+    ASSERT_EQ(platform.mRadioSpinel.SetPanId(kPanId), kErrorNone);
+
+    // Drop the response to a property allowed while disabled, so the RCP times
+    // out and is recovered while the radio is disabled.
+    platform.mSpinelInterface.mFrameFilter = [&](const uint8_t *aFrame, uint16_t aLength) {
+        uint8_t      header;
+        unsigned int command;
+        unsigned int key;
+
+        if (!droppedResponse && spinel_datatype_unpack(aFrame, aLength, "Cii", &header, &command, &key) > 0 &&
+            SPINEL_HEADER_GET_TID(header) != 0 && key == SPINEL_PROP_PHY_CHAN_SUPPORTED)
+        {
+            droppedResponse = true;
+            return false;
+        }
+
+        return true;
+    };
+
+    EXPECT_NE(platform.mRadioSpinel.GetRadioChannelMask(/* aPreferred */ false), 0u);
+    EXPECT_TRUE(droppedResponse);
+    EXPECT_EQ(platform.mRadioSpinel.GetRadioSpinelMetrics().mRcpRestorationCount, 1u);
+
+    // The MAC properties are restored, but the RCP PHY ends up disabled again.
+    EXPECT_FALSE(platform.mRadioSpinel.IsEnabled());
+    EXPECT_FALSE(otLinkRawIsEnabled(rcp));
+    EXPECT_EQ(otLinkGetPanId(rcp), kPanId);
+    EXPECT_EQ(platform.mInvalidStateCount, 0u);
+
+    ASSERT_EQ(platform.mRadioSpinel.Enable(rcp), kErrorNone);
+    EXPECT_TRUE(otLinkRawIsEnabled(rcp));
+    EXPECT_EQ(platform.mInvalidStateCount, 0u);
+}
+
+TEST(RadioSpinelDisable, shouldRestoreAllPropertiesOnEnableAfterRcpResetWhileDisabled)
+{
+    constexpr int8_t   kCcaThreshold = -70;
+    constexpr uint16_t kPanId        = 0x1234;
+
+    RadioDisablePlatform platform;
+    otInstance          *rcp = FakePlatform::CurrentInstance();
+
+    ASSERT_EQ(platform.mRadioSpinel.Enable(rcp), kErrorNone);
+    ASSERT_EQ(platform.mRadioSpinel.SetCcaEnergyDetectThreshold(kCcaThreshold), kErrorNone);
+    ASSERT_EQ(platform.mRadioSpinel.SetPanId(kPanId), kErrorNone);
+    ASSERT_EQ(platform.mRadioSpinel.Disable(), kErrorNone);
+
+    platform.ReceiveRcpReset();
+
+    EXPECT_EQ(platform.mRadioSpinel.GetRadioSpinelMetrics().mRcpRestorationCount, 0u);
+    EXPECT_FALSE(otLinkRawIsEnabled(rcp));
+
+    platform.mResponseCountByKey.clear();
+    ASSERT_EQ(platform.mRadioSpinel.Enable(rcp), kErrorNone);
+
+    EXPECT_EQ(platform.mResponseCountByKey[SPINEL_PROP_PHY_CCA_THRESHOLD], 1u);
+    EXPECT_EQ(platform.mResponseCountByKey[SPINEL_PROP_MAC_15_4_PANID], 1u);
+    EXPECT_EQ(otLinkGetPanId(rcp), kPanId);
+    EXPECT_EQ(platform.mInvalidStateCount, 0u);
+
+    // Later enables only restore the MAC properties.
+    ASSERT_EQ(platform.mRadioSpinel.Disable(), kErrorNone);
+    platform.mResponseCountByKey.clear();
+    ASSERT_EQ(platform.mRadioSpinel.Enable(rcp), kErrorNone);
+
+    EXPECT_EQ(platform.mResponseCountByKey[SPINEL_PROP_PHY_CCA_THRESHOLD], 0u);
+    EXPECT_EQ(platform.mResponseCountByKey[SPINEL_PROP_MAC_15_4_PANID], 1u);
+}
+#endif // OPENTHREAD_SPINEL_CONFIG_RCP_RESTORATION_MAX_COUNT > 0
+
+TEST(RadioSpinelDisable, shouldOnlyRestoreMacPropertiesOnEnableWithoutRcpReset)
+{
+    RadioDisablePlatform platform;
+    otInstance          *rcp = FakePlatform::CurrentInstance();
+
+    ASSERT_EQ(platform.mRadioSpinel.Enable(rcp), kErrorNone);
+    ASSERT_EQ(platform.mRadioSpinel.SetCcaEnergyDetectThreshold(-70), kErrorNone);
+    ASSERT_EQ(platform.mRadioSpinel.Disable(), kErrorNone);
+
+    platform.mResponseCountByKey.clear();
+    ASSERT_EQ(platform.mRadioSpinel.Enable(rcp), kErrorNone);
+
+    EXPECT_EQ(platform.mResponseCountByKey[SPINEL_PROP_PHY_CCA_THRESHOLD], 0u);
+    EXPECT_EQ(platform.mResponseCountByKey[SPINEL_PROP_MAC_15_4_PANID], 1u);
 }
