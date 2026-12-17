@@ -75,7 +75,14 @@ public:
 private:
     using Command = CommandEntry<Tcat>;
 
+    static constexpr uint16_t kCommissionerCertMaxLength = 1024;
+
     template <CommandId kCommandId> otError Process(Arg aArgs[]);
+
+    otError OutputCertificateInfo(const uint8_t *aCert, uint16_t aCertLength);
+    otError OutputCertificatePem(const uint8_t *aCert, uint16_t aCertLength);
+    otError OutputCertificateThreadAttributes(void);
+    void    OutputAuthorizationFlags(const char *aLabel, uint8_t aFlags);
 
     otTcatVendorInfo mVendorInfo;
     uint8_t          mSelectedCert;
