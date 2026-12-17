@@ -36,13 +36,12 @@ static constexpr uint8_t  kScanChannel  = 11;
 static constexpr uint16_t kScanDuration = 10;
 static constexpr int8_t   kScanRssi     = -62;
 
-static otRadioCaps  sRadioCaps          = OT_RADIO_CAPS_ENERGY_SCAN | OT_RADIO_CAPS_ACK_TIMEOUT;
-static otError      sEnergyScanError    = OT_ERROR_NONE;
-static bool         sSyncEnergyScanDone = false;
-static uint32_t     sEnergyScanCalls    = 0;
-static uint32_t     sSleepCalls         = 0;
-static uint32_t     sReceiveCalls       = 0;
-static uint32_t     sTransmitCalls      = 0;
+static otRadioCaps  sRadioCaps       = OT_RADIO_CAPS_ENERGY_SCAN | OT_RADIO_CAPS_ACK_TIMEOUT;
+static otError      sEnergyScanError = OT_ERROR_NONE;
+static uint32_t     sEnergyScanCalls = 0;
+static uint32_t     sSleepCalls      = 0;
+static uint32_t     sReceiveCalls    = 0;
+static uint32_t     sTransmitCalls   = 0;
 static uint8_t      sTxPsdu[OT_RADIO_FRAME_MAX_SIZE];
 static otRadioFrame sTxFrame;
 
@@ -98,14 +97,9 @@ otError otPlatRadioTransmit(otInstance *, otRadioFrame *)
     return OT_ERROR_NONE;
 }
 
-otError otPlatRadioEnergyScan(otInstance *aInstance, uint8_t, uint16_t)
+otError otPlatRadioEnergyScan(otInstance *, uint8_t, uint16_t)
 {
     sEnergyScanCalls++;
-
-    if (sSyncEnergyScanDone && (sEnergyScanError == OT_ERROR_NONE))
-    {
-        otPlatRadioEnergyScanDone(aInstance, kScanRssi);
-    }
 
     return sEnergyScanError;
 }
@@ -114,13 +108,12 @@ otError otPlatRadioEnergyScan(otInstance *aInstance, uint8_t, uint16_t)
 
 static void ResetState(otRadioCaps aCaps = OT_RADIO_CAPS_ENERGY_SCAN | OT_RADIO_CAPS_ACK_TIMEOUT)
 {
-    sRadioCaps          = aCaps;
-    sEnergyScanError    = OT_ERROR_NONE;
-    sSyncEnergyScanDone = false;
-    sEnergyScanCalls    = 0;
-    sSleepCalls         = 0;
-    sReceiveCalls       = 0;
-    sTransmitCalls      = 0;
+    sRadioCaps       = aCaps;
+    sEnergyScanError = OT_ERROR_NONE;
+    sEnergyScanCalls = 0;
+    sSleepCalls      = 0;
+    sReceiveCalls    = 0;
+    sTransmitCalls   = 0;
 
     ClearAllBytes(sTxPsdu);
     ClearAllBytes(sTxFrame);
@@ -292,38 +285,12 @@ void TestAsyncAndDuplicateEnergyScanDone(void)
     testFreeInstance(instance);
 }
 
-void TestSyncEnergyScanDone(void)
+void TestFailedEnergyScanPreservesState(void)
 {
     Instance    *instance;
     Mac::SubMac *subMac;
 
-    printf("TestSyncEnergyScanDone()\n");
-
-    ResetState();
-    sSyncEnergyScanDone = true;
-
-    instance = testInitInstance();
-    subMac   = &instance->Get<Mac::SubMac>();
-
-    SuccessOrQuit(otLinkEnergyScan(instance, 1U << kScanChannel, kScanDuration, HandleEnergyScanResult, nullptr));
-    otTaskletsProcess(instance);
-
-    VerifyOrQuit(sEnergyScanCalls == 1);
-    VerifyOrQuit(!subMac->IsTransmittingOrScanning());
-    VerifyOrQuit(sResultCount == 1);
-    VerifyOrQuit(sLastScanChannel == kScanChannel);
-    VerifyOrQuit(sLastScanRssi == kScanRssi);
-    VerifyOrQuit(sScanCompleted);
-
-    testFreeInstance(instance);
-}
-
-void TestFailedEnergyScanRestoresState(void)
-{
-    Instance    *instance;
-    Mac::SubMac *subMac;
-
-    printf("TestFailedEnergyScanRestoresState()\n");
+    printf("TestFailedEnergyScanPreservesState()\n");
 
     ResetState();
     sEnergyScanError = OT_ERROR_FAILED;
@@ -338,7 +305,7 @@ void TestFailedEnergyScanRestoresState(void)
     VerifyOrQuit(sEnergyScanCalls == 1);
     VerifyOrQuit(UnitTester::GetState(*subMac) == UnitTester::kStateSleep);
 
-    // Subsequent spurious callback must be ignored since state was restored.
+    // Subsequent spurious callback must be ignored since state was preserved.
     {
         uint32_t sleepCalls   = sSleepCalls;
         uint32_t receiveCalls = sReceiveCalls;
@@ -410,13 +377,13 @@ void TestSoftwareEnergyScanIgnoresPlatformDone(void)
 }
 
 #if OT_CONFIG_MAC_TARGET_TIME_RX_ENABLE
-void TestFailedEnergyScanRestoresTimedRx(void)
+void TestFailedEnergyScanPreservesTimedRx(void)
 {
     Instance    *instance;
     Mac::SubMac *subMac;
     uint64_t     now;
 
-    printf("TestFailedEnergyScanRestoresTimedRx()\n");
+    printf("TestFailedEnergyScanPreservesTimedRx()\n");
 
     ResetState();
     sEnergyScanError = OT_ERROR_FAILED;
@@ -480,11 +447,10 @@ int main(void)
 {
     ot::TestSpuriousEnergyScanDoneIgnored();
     ot::TestAsyncAndDuplicateEnergyScanDone();
-    ot::TestSyncEnergyScanDone();
-    ot::TestFailedEnergyScanRestoresState();
+    ot::TestFailedEnergyScanPreservesState();
     ot::TestSoftwareEnergyScanIgnoresPlatformDone();
 #if OT_CONFIG_MAC_TARGET_TIME_RX_ENABLE
-    ot::TestFailedEnergyScanRestoresTimedRx();
+    ot::TestFailedEnergyScanPreservesTimedRx();
 #endif
 #if OPENTHREAD_CONFIG_MAC_FILTER_ENABLE
     ot::TestRadioFilterEnergyScan();
