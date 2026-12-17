@@ -268,19 +268,19 @@ void Dso::Connection::MarkSessionEstablished(void)
     SetState(kStateSessionEstablished);
 }
 
-Error Dso::Connection::SendRequestMessage(Message &aMessage, MessageId &aMessageId, uint32_t aResponseTimeout)
+Error Dso::Connection::SendRequestMessage(OwnedPtr<Message> aMessage, MessageId &aMessageId, uint32_t aResponseTimeout)
 {
     return SendMessage(aMessage, kRequestMessage, aMessageId, Dns::Header::kResponseSuccess, aResponseTimeout);
 }
 
-Error Dso::Connection::SendUnidirectionalMessage(Message &aMessage)
+Error Dso::Connection::SendUnidirectionalMessage(OwnedPtr<Message> aMessage)
 {
     MessageId messageId = 0;
 
     return SendMessage(aMessage, kUnidirectionalMessage, messageId);
 }
 
-Error Dso::Connection::SendResponseMessage(Message &aMessage, MessageId aResponseId)
+Error Dso::Connection::SendResponseMessage(OwnedPtr<Message> aMessage, MessageId aResponseId)
 {
     return SendMessage(aMessage, kResponseMessage, aResponseId);
 }
@@ -330,8 +330,7 @@ Error Dso::Connection::SendRetryDelayMessage(uint32_t aDelay, Dns::Header::Respo
     retryDelayTlv.Init();
     retryDelayTlv.SetRetryDelay(aDelay);
     SuccessOrExit(error = message->Append(retryDelayTlv));
-    SuccessOrExit(error = SendMessage(*message, kUnidirectionalMessage, messageId, aResponseCode));
-    message.Release();
+    error = SendMessage(message, kUnidirectionalMessage, messageId, aResponseCode);
 
 exit:
     return error;
@@ -457,14 +456,13 @@ Error Dso::Connection::SendKeepAliveMessage(MessageType aMessageType, MessageId 
 
     SuccessOrExit(error = message->Append(keepAliveTlv));
 
-    SuccessOrExit(error = SendMessage(*message, aMessageType, aResponseId));
-    message.Release();
+    error = SendMessage(message, aMessageType, aResponseId);
 
 exit:
     return error;
 }
 
-Error Dso::Connection::SendMessage(Message              &aMessage,
+Error Dso::Connection::SendMessage(OwnedPtr<Message>    &aMessage,
                                    MessageType           aMessageType,
                                    MessageId            &aMessageId,
                                    Dns::Header::Response aResponseCode,
@@ -473,6 +471,8 @@ Error Dso::Connection::SendMessage(Message              &aMessage,
     Error       error          = kErrorNone;
     Tlv::Type   primaryTlvType = Tlv::kReservedType;
     Dns::Header header;
+
+    OT_ASSERT(aMessage != nullptr);
 
     switch (mState)
     {
@@ -514,8 +514,8 @@ Error Dso::Connection::SendMessage(Message              &aMessage,
     // one or more TLVs. Response Primary TLV(s) MUST appear first
     // in a DSO response message.
 
-    aMessage.SetOffset(0);
-    IgnoreError(ReadPrimaryTlv(aMessage, primaryTlvType));
+    aMessage->SetOffset(0);
+    IgnoreError(ReadPrimaryTlv(*aMessage, primaryTlvType));
 
     switch (aMessageType)
     {
@@ -549,9 +549,9 @@ Error Dso::Connection::SendMessage(Message              &aMessage,
     header.SetMessageId(aMessageId);
     header.SetQueryType(Dns::Header::kQueryTypeDso);
     header.SetResponseCode(aResponseCode);
-    SuccessOrExit(error = aMessage.Prepend(header));
+    SuccessOrExit(error = aMessage->Prepend(header));
 
-    SuccessOrExit(error = AppendPadding(aMessage));
+    SuccessOrExit(error = AppendPadding(*aMessage));
 
     // Update `mPendingRequests` list with the new request info
 
@@ -596,7 +596,7 @@ Error Dso::Connection::SendMessage(Message              &aMessage,
 
     ResetTimeouts(/* aIsKeepAliveMessage*/ (primaryTlvType == KeepAliveTlv::kType));
 
-    otPlatDsoSend(this, &aMessage);
+    otPlatDsoSend(this, aMessage.Release());
 
     // Signal any state changes. This is done at the very end when the
     // `SendMessage()` is fully processed (all state and local
