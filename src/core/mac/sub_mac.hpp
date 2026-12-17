@@ -365,7 +365,7 @@ public:
     /**
      * Disables the radio.
      *
-     * @retval kErrorNone     Successfully disabled the radio.
+     * @retval kErrorNone     Successfully disabled the radio, or the radio was already disabled.
      */
     Error Disable(void);
 

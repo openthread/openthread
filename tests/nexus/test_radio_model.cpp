@@ -1283,11 +1283,12 @@ static void TestLinkEnergyScanEndToEnd(void)
         VerifyOrQuit(scanner.mRadio.mEnergyScanning);
         VerifyOrQuit(scanCtx.mCallbackCount == 0);
         scanner.Get<Mac::Mac>().SetEnabled(false);
-        VerifyOrQuit(!scanner.mRadio.mEnergyScanning);
-        VerifyOrQuit(model.EndEnergyScan(scanner.GetId(), kChannel11) == OT_RADIO_RSSI_INVALID);
+        VerifyOrQuit(scanner.mRadio.mEnergyScanning);
         nexus.AdvanceTime(200);
-        VerifyOrQuit(scanCtx.mCallbackCount == 0);
-        VerifyOrQuit(!scanCtx.mDone);
+        VerifyOrQuit(scanCtx.mDone);
+        VerifyOrQuit(scanCtx.mResults.GetLength() == 1);
+        VerifyOrQuit(!scanner.mRadio.mEnergyScanning);
+        VerifyOrQuit(scanner.mRadio.mState == Radio::kStateDisabled);
 
         scanner.Reset();
         scanner.Get<Mac::Mac>().SetEnabled(true);

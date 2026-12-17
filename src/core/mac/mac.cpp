@@ -111,11 +111,32 @@ void Mac::SetEnabled(bool aEnable)
 
     if (aEnable)
     {
+        // Links may still be enabled if an earlier disable was
+        // deferred (`Enable()` is then a no-op). Idle mode updates
+        // are ignored while disabled, so re-apply the idle mode.
+
         mLinks.Enable();
+        UpdateIdleMode();
     }
     else
     {
-        mLinks.Disable();
+        // `WaitingForData` is aborted. An active scan waiting for the
+        // scan duration is finished from the timer handler. For any
+        // other ongoing operation (e.g., a frame transmission)
+        // `PerformNextOperation()` defers disabling the links until
+        // the operation is finished.
+
+        if (mOperation == kOperationWaitingForData)
+        {
+            mTimer.Stop();
+            FinishOperation();
+        }
+        else if ((mOperation == kOperationActiveScan) && mTimer.IsRunning())
+        {
+            mTimer.Start(0);
+        }
+
+        PerformNextOperation();
     }
 
 #if OPENTHREAD_CONFIG_MAC_CSL_TRANSMITTER_ENABLE
@@ -237,12 +258,17 @@ void Mac::PerformActiveScan(void)
     }
     else
     {
-        mLinks.SetRxOnWhenIdle(mRxOnWhenIdle);
-        mLinks.ResumePanIdFiltering();
-        FinishOperation();
-        ReportActiveScanResult(nullptr);
-        PerformNextOperation();
+        FinishActiveScan();
     }
+}
+
+void Mac::FinishActiveScan(void)
+{
+    mLinks.SetRxOnWhenIdle(mRxOnWhenIdle);
+    mLinks.ResumePanIdFiltering();
+    FinishOperation();
+    ReportActiveScanResult(nullptr);
+    PerformNextOperation();
 }
 
 void Mac::ReportActiveScanResult(const RxFrame::ParseInfo *aBeaconFrameInfo)
@@ -504,6 +530,7 @@ void Mac::UpdateIdleMode(void)
 {
     bool shouldSleep = !mRxOnWhenIdle && !mPromiscuous;
 
+    VerifyOrExit(IsEnabled());
     VerifyOrExit(mOperation == kOperationIdle);
 
     if (!mRxOnWhenIdle)
@@ -604,6 +631,7 @@ void Mac::PerformNextOperation(void)
         mDelayingSleep    = false;
         mShouldDelaySleep = false;
 #endif
+        mLinks.Disable();
         ExitNow();
     }
 
@@ -1430,7 +1458,18 @@ void Mac::HandleTransmitDone(TxFrame::ParseInfo &aFrameInfo, RxFrame *aAckFrame,
     {
     case kOperationActiveScan:
         mCounters.mTxBeaconRequest++;
-        mTimer.Start(mScanDuration);
+
+        if (IsEnabled())
+        {
+            mTimer.Start(mScanDuration);
+        }
+        else
+        {
+            // Received frames are dropped while disabled, so there
+            // is no need to wait for the scan duration.
+            FinishActiveScan();
+        }
+
         ExitNow();
 
     case kOperationTransmitPoll:
