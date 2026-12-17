@@ -77,7 +77,32 @@ public:
     void NotifyHeartbeat(void);
     void NotifyDumpState(void);
 
+    /**
+     * Creates a new simulated node with the next available auto-assigned node ID.
+     *
+     * Auto-assigned IDs start at `0`, advance from the current auto-allocation cursor (wrapping to `0` after
+     * `kInvalidNodeId - 1`), and skip reserved sentinel IDs (`kBroadcastNodeId`, `kInvalidNodeId`) as well as any IDs
+     * already in use.
+     *
+     * @returns A reference to the newly created `Node`.
+     */
     Node &CreateNode(void);
+
+    /**
+     * Creates a new simulated node with a caller-specified node ID.
+     *
+     * If @p aNodeId is greater than or equal to the current auto-allocation cursor, the cursor advances to the next
+     * valid ID after @p aNodeId (wrapping to `0` after `kInvalidNodeId - 1`) so subsequent `CreateNode()` calls do not
+     * collide.
+     *
+     * @param[in]  aNodeId   The explicit node ID to assign. Must not be `kBroadcastNodeId` or `kInvalidNodeId`.
+     * @param[out] aOutNode  A reference to a pointer that receives the newly created `Node`, or `nullptr` on error.
+     *
+     * @retval kErrorNone         Successfully created the node.
+     * @retval kErrorInvalidArgs  @p aNodeId is a reserved ID (`kBroadcastNodeId` or `kInvalidNodeId`).
+     * @retval kErrorAlready      A node with @p aNodeId already exists.
+     */
+    Error CreateNodeWithId(uint32_t aNodeId, Node *&aOutNode);
 
     /**
      * Removes and destroys a simulated node by its ID.
@@ -418,6 +443,7 @@ private:
 
     void     InitRandomSeed(void);
     void     DestroyAllNodes(void);
+    Node    &CreateNodeInternal(uint32_t aNodeId);
     TestVar &NewTestVar(const char *aName);
     void     UpdateLowpanContexts(Node &aNode);
 
@@ -477,6 +503,8 @@ private:
     void  HandleTimedTxAckDone(Node &aNode);
     void  HandleTimedTxAckTimeout(Node &aNode);
 
+    static bool          IsValidNodeId(uint32_t aNodeId);
+    static uint32_t      NextValidNodeId(uint32_t aNodeId);
     static Radio::Frame &GetTimedTxFrame(Node &aNode, Radio::TxType aTxType);
     static void          HandleAlarmMilli(void *aContext);
     static void          HandleAlarmMicro(void *aContext);
@@ -518,7 +546,7 @@ private:
     Array<NetworkKey, 16>                        mNetworkKeys;
     Array<TestVar, 128>                          mTestVars;
     Ip6::Prefix                                  mLowpanContexts[16];
-    uint16_t                                     mCurNodeId;
+    uint32_t                                     mCurNodeId;
     bool                                         mSaveNodeLogs;
     uint64_t                                     mRandomSeed;
     uint64_t                                     mNow;

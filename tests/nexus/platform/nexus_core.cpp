@@ -625,14 +625,26 @@ void Core::UpdateNodePosition(const Node &aNode)
                                   static_cast<double>(aNode.GetPositionZ())});
 }
 
-Node &Core::CreateNode(void)
+bool Core::IsValidNodeId(uint32_t aNodeId) { return (aNodeId != kBroadcastNodeId) && (aNodeId != kInvalidNodeId); }
+
+uint32_t Core::NextValidNodeId(uint32_t aNodeId)
+{
+    do
+    {
+        aNodeId++;
+    } while (!IsValidNodeId(aNodeId));
+
+    return aNodeId;
+}
+
+Node &Core::CreateNodeInternal(uint32_t aNodeId)
 {
     Node *node;
 
     node = Node::Allocate();
     VerifyOrQuit(node != nullptr);
 
-    node->GetInstance().SetId(mCurNodeId++);
+    node->GetInstance().SetId(aNodeId);
 
     if (mSaveNodeLogs)
     {
@@ -660,6 +672,42 @@ Node &Core::CreateNode(void)
     NotifyNodeStateChanged(*node);
 
     return *node;
+}
+
+Node &Core::CreateNode(void)
+{
+    uint32_t startId = mCurNodeId;
+    uint32_t nodeId  = mCurNodeId;
+
+    while (!IsValidNodeId(nodeId) || (FindNodeById(nodeId) != nullptr))
+    {
+        nodeId++;
+        VerifyOrQuit(nodeId != startId);
+    }
+
+    mCurNodeId = NextValidNodeId(nodeId);
+
+    return CreateNodeInternal(nodeId);
+}
+
+Error Core::CreateNodeWithId(uint32_t aNodeId, Node *&aOutNode)
+{
+    Error error = kErrorNone;
+
+    aOutNode = nullptr;
+
+    VerifyOrExit(IsValidNodeId(aNodeId), error = kErrorInvalidArgs);
+    VerifyOrExit(FindNodeById(aNodeId) == nullptr, error = kErrorAlready);
+
+    if (aNodeId >= mCurNodeId)
+    {
+        mCurNodeId = NextValidNodeId(aNodeId);
+    }
+
+    aOutNode = &CreateNodeInternal(aNodeId);
+
+exit:
+    return error;
 }
 
 Error Core::RemoveNode(uint32_t aNodeId)

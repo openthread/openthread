@@ -30,6 +30,7 @@
 
 #include "nexus_core.hpp"
 #include "nexus_node.hpp"
+#include "common/encoding.hpp"
 
 namespace ot {
 namespace Nexus {
@@ -57,9 +58,7 @@ void otPlatRadioGetIeeeEui64(otInstance *aInstance, uint8_t *aIeeeEui64)
     uint32_t nodeId = AsNode(aInstance).GetInstance().GetId();
 
     memset(aIeeeEui64, 0, sizeof(Mac::ExtAddress));
-
-    aIeeeEui64[6] = (nodeId >> 8) & 0xff;
-    aIeeeEui64[7] = nodeId & 0xff;
+    BigEndian::WriteUint32(nodeId, &aIeeeEui64[4]);
 }
 
 void otPlatRadioSetPanId(otInstance *aInstance, otPanId aPanId) { AsNode(aInstance).mRadio.mPanId = aPanId; }
