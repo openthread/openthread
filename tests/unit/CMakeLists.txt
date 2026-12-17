@@ -299,6 +299,7 @@ if(OT_FTD)
     ot_unit_test(tmf "tmf;unit")
     ot_unit_test(toolchain "common;unit" test_toolchain_c.c)
     ot_unit_test(trickle_timer "common;unit")
+    ot_unit_test(udp "net;unit")
     ot_unit_test(url "common;unit")
     ot_unit_test(vendor_oui "common;unit")
 

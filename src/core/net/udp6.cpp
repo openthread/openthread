@@ -211,7 +211,6 @@ Error Udp::Plat::LeaveMulticastGroup(SocketHandle &aSocket, NetifIdentifier aNet
 
 Udp::Udp(Instance &aInstance)
     : InstanceLocator(aInstance)
-    , mEphemeralPort(kDynamicPortMin)
 {
 }
 
@@ -269,13 +268,25 @@ Error Udp::Bind(SocketHandle &aSocket, const SockAddr &aSockAddr)
 
     if (!aSocket.IsBound())
     {
-        do
+#if OPENTHREAD_CONFIG_PLATFORM_UDP_ENABLE
+        for (uint16_t attempts = 0; attempts < kMaxEphemeralPortAttempts; attempts++)
         {
             aSocket.mSockName.mPort = GetEphemeralPort();
-#if OPENTHREAD_CONFIG_PLATFORM_UDP_ENABLE
+            VerifyOrExit(aSocket.mSockName.mPort != 0, error = kErrorFailed);
+
             error = Plat::Bind(aSocket);
+
+            if (error == kErrorNone)
+            {
+                break;
+            }
+
+            aSocket.mSockName.mPort = 0;
+        }
+#else
+        aSocket.mSockName.mPort = GetEphemeralPort();
+        VerifyOrExit(aSocket.mSockName.mPort != 0, error = kErrorFailed);
 #endif
-        } while (error != kErrorNone);
     }
 #if OPENTHREAD_CONFIG_PLATFORM_UDP_ENABLE
     else
@@ -395,21 +406,35 @@ exit:
     return;
 }
 
-uint16_t Udp::GetEphemeralPort(void)
+uint16_t Udp::GetEphemeralPort(void) const
 {
-    do
-    {
-        if (mEphemeralPort < kDynamicPortMax)
-        {
-            mEphemeralPort++;
-        }
-        else
-        {
-            mEphemeralPort = kDynamicPortMin;
-        }
-    } while (IsPortReserved(mEphemeralPort));
+    static constexpr uint16_t kPortRangeMask = kDynamicPortMax - kDynamicPortMin;
 
-    return mEphemeralPort;
+    static_assert(((kDynamicPortMax - kDynamicPortMin) & (kDynamicPortMax - kDynamicPortMin + 1)) == 0,
+                  "Dynamic port range size must be a power of 2");
+
+    uint16_t port = 0;
+
+    for (uint16_t attempts = 0; attempts < kMaxEphemeralPortAttempts; attempts++)
+    {
+        uint16_t randomValue;
+        uint16_t candidate;
+
+        if (Random::Crypto::Fill(randomValue) != kErrorNone)
+        {
+            randomValue = Random::NonCrypto::Generate<uint16_t>();
+        }
+
+        candidate = static_cast<uint16_t>(kDynamicPortMin + (randomValue & kPortRangeMask));
+
+        if (!IsPortReserved(candidate) && !IsPortInUse(candidate))
+        {
+            port = candidate;
+            break;
+        }
+    }
+
+    return port;
 }
 
 Error Udp::SendDatagram(Message &aMessage, MessageInfo &aMessageInfo)

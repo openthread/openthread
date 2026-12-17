@@ -478,11 +478,11 @@ public:
     Error SendTo(SocketHandle &aSocket, Message &aMessage, const MessageInfo &aMessageInfo);
 
     /**
-     * Returns a new ephemeral port.
+     * Returns a new random ephemeral port.
      *
-     * @returns A new ephemeral port.
+     * @returns A new ephemeral port, or 0 if no free port could be allocated.
      */
-    uint16_t GetEphemeralPort(void);
+    uint16_t GetEphemeralPort(void) const;
 
     /**
      * Sends an IPv6 datagram.
@@ -566,6 +566,8 @@ private:
 
     typedef UdpHeader Header;
 
+    static constexpr uint16_t kMaxEphemeralPortAttempts = 128;
+
 #if OPENTHREAD_CONFIG_PLATFORM_UDP_ENABLE
     struct Plat
     {
@@ -585,7 +587,6 @@ private:
     void AddSocket(SocketHandle &aSocket);
     void RemoveSocket(SocketHandle &aSocket);
 
-    uint16_t                 mEphemeralPort;
     LinkedList<Receiver>     mReceivers;
     LinkedList<SocketHandle> mSockets;
 #if OPENTHREAD_CONFIG_UDP_FORWARD_ENABLE
