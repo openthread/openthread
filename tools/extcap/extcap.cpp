@@ -27,6 +27,7 @@
  */
 
 // C++ Standard Library headers
+#include <algorithm>
 #include <atomic>
 #include <string>
 
@@ -58,7 +59,12 @@
 // Local headers
 #include "interfaces.hpp"
 #include "pcapng.hpp"
+#include "time_sync.hpp"
 #include "common/code_utils.hpp"
+#include "lib/spinel/radio_spinel.hpp"
+
+// Implemented by the OpenThread POSIX platform.
+extern ot::Spinel::RadioSpinel &GetRadioSpinel(void);
 
 using namespace ot::Extcap;
 
@@ -67,6 +73,7 @@ namespace {
 // Translation-unit-local State (prefixed with s to denote static duration)
 std::atomic<bool> sShouldQuit{false};
 PcapngWriter      sPcapngWriter;
+TimeSyncMapper    sTimeSync;
 bool              sDebugEnabled = false;
 
 void Log(const char *aFormat, ...) OT_TOOL_PRINTF_STYLE_FORMAT_ARG_CHECK(1, 2);
@@ -109,60 +116,99 @@ void SignalHandler(int aSignal)
     }
 }
 
-uint64_t GetRealTimeUs(void)
+/**
+ * Gets the RCP time with a `SPINEL_PROP_RCP_TIMESTAMP` request, and the host `CLOCK_MONOTONIC` time it corresponds
+ * to.
+ */
+otError ProbeRcpTime(TimeSyncSample &aSample)
 {
-    struct timespec now = {0, 0};
+    otError        error;
+    uint64_t       rcpTimeUs = 0;
+    uint64_t       sendTimeUs;
+    uint64_t       receiveTimeUs;
+    uint8_t        buffer[sizeof(rcpTimeUs)];
+    spinel_ssize_t packed;
 
-    clock_gettime(CLOCK_REALTIME, &now);
+    // Dummy timestamp payload to make the request as long as the response, as `RadioSpinel` does.
+    packed = spinel_datatype_pack(buffer, sizeof(buffer), SPINEL_DATATYPE_UINT64_S, rcpTimeUs);
+    VerifyOrExit((packed > 0) && (static_cast<size_t>(packed) <= sizeof(buffer)), error = OT_ERROR_NO_BUFS);
 
-    return static_cast<uint64_t>(now.tv_sec) * 1000000 + static_cast<uint64_t>(now.tv_nsec) / 1000;
+    sendTimeUs    = GetMonotonicTimeUs();
+    error         = GetRadioSpinel().GetWithParam(SPINEL_PROP_RCP_TIMESTAMP, buffer, static_cast<spinel_size_t>(packed),
+                                                  SPINEL_DATATYPE_UINT64_S, &rcpTimeUs);
+    receiveTimeUs = GetMonotonicTimeUs();
+    SuccessOrExit(error);
+
+    // `otPlatTimeGet()` returns `UINT64_MAX` on RCP platforms that do not implement it.
+    VerifyOrExit(rcpTimeUs != UINT64_MAX, error = OT_ERROR_NOT_IMPLEMENTED);
+
+    aSample.mRcpTimeUs  = rcpTimeUs;
+    aSample.mHostMonoUs = sendTimeUs + (receiveTimeUs - sendTimeUs) / 2;
+    aSample.mRttUs      = receiveTimeUs - sendTimeUs;
+
+exit:
+    return error;
 }
 
 /**
- * Maps radio timestamps (the RCP's local clock in microseconds) to microseconds since the Unix epoch, as
- * expected by PCAPNG.
+ * Runs a burst of RCP time probes and updates the time sync with the minimum round-trip time sample.
  *
- * A constant offset, anchored on the first received frame (so it includes that frame's delivery latency), is
- * applied to all frames, so the inter-frame timing measured by the RCP is preserved exactly. The offset is
- * re-anchored only if the radio clock goes backwards (e.g. after an RCP reset, or when an RCP reporting 32-bit
- * timestamps wraps around).
+ * Must not be called from a `RadioSpinel` callback, as it sends Spinel requests and waits for their responses.
  */
-class EpochTimeMapper
+void RunTimeSyncBurst(void)
 {
-public:
-    uint64_t Map(uint64_t aRadioTimeUs)
+    bool     startup     = !sTimeSync.IsSynced();
+    uint8_t  maxProbes   = startup ? TimeSyncMapper::kStartupMaxProbes : TimeSyncMapper::kPeriodicMaxProbes;
+    uint64_t maxDuration = startup ? TimeSyncMapper::kStartupMaxDurationUs : TimeSyncMapper::kPeriodicMaxDurationUs;
+    uint64_t startTimeUs = GetMonotonicTimeUs();
+    TimeSyncSample samples[TimeSyncMapper::kStartupMaxProbes];
+    size_t         count = 0;
+
+    static_assert(TimeSyncMapper::kPeriodicMaxProbes <= TimeSyncMapper::kStartupMaxProbes, "samples[] is too small");
+
+    for (uint8_t i = 0; i < maxProbes; i++)
     {
-        if (aRadioTimeUs == 0)
+        otError error;
+
+        VerifyOrExit(!sShouldQuit);
+
+        if ((i >= TimeSyncMapper::kMinProbes) && (GetMonotonicTimeUs() - startTimeUs >= maxDuration))
         {
-            // The RCP did not provide a timestamp
-            return GetRealTimeUs();
+            break;
         }
 
-        if (aRadioTimeUs < mLastRadioTimeUs)
+        error = ProbeRcpTime(samples[count]);
+
+        // A missing property is reported as `SPINEL_STATUS_PROP_NOT_FOUND`, which maps to `OT_ERROR_NOT_IMPLEMENTED`.
+        if ((error == OT_ERROR_NOT_FOUND) || (error == OT_ERROR_NOT_IMPLEMENTED))
         {
-            Log("Radio clock went backwards (RCP reset?), re-anchoring capture timestamps");
-            mAnchored = false;
+            syslog(
+                LOG_WARNING,
+                "RCP time is not available (SPINEL_PROP_RCP_TIMESTAMP), using first-frame anchored capture timestamps");
+            sTimeSync.SetLegacyFallback();
+            ExitNow();
         }
 
-        if (!mAnchored)
+        if (error == OT_ERROR_NONE)
         {
-            mOffsetUs = GetRealTimeUs() - aRadioTimeUs;
-            mAnchored = true;
+            count++;
         }
-
-        mLastRadioTimeUs = aRadioTimeUs;
-
-        // Unsigned arithmetic (modulo 2^64) also handles a negative offset.
-        return aRadioTimeUs + mOffsetUs;
     }
 
-private:
-    bool     mAnchored{false};
-    uint64_t mOffsetUs{0};
-    uint64_t mLastRadioTimeUs{0};
-};
+    if (count == 0)
+    {
+        syslog(LOG_WARNING, "Time sync: no valid RCP time sample, retrying later");
+    }
+    else
+    {
+        IgnoreReturnValue(sTimeSync.UpdateSync(*SelectMinRttSample(samples, count)));
+    }
 
-EpochTimeMapper sEpochTime;
+    sTimeSync.ScheduleNextSync(GetMonotonicTimeUs());
+
+exit:
+    return;
+}
 
 void HandlePcapCallback(const otRadioFrame *aFrame, bool aIsTx, void *aContext)
 {
@@ -173,7 +219,7 @@ void HandlePcapCallback(const otRadioFrame *aFrame, bool aIsTx, void *aContext)
     // The sniffer never transmits, so only received frames are captured.
     VerifyOrExit(aFrame != nullptr && !aIsTx && sPcapngWriter.IsOpen());
 
-    error = sPcapngWriter.WriteFrame(*aFrame, sEpochTime.Map(aFrame->mInfo.mRxInfo.mTimestamp),
+    error = sPcapngWriter.WriteFrame(*aFrame, sTimeSync.Map(aFrame->mInfo.mRxInfo.mTimestamp, GetMonotonicTimeUs()),
                                      aFrame->mInfo.mRxInfo.mRssi, aFrame->mInfo.mRxInfo.mLqi);
 
     if (error != OT_ERROR_NONE)
@@ -202,6 +248,8 @@ exit:
 constexpr uint32_t kDefaultBaudrate   = 460800;
 constexpr uint32_t kSerialBaudrates[] = {115200, 230400, kDefaultBaudrate, 921600, 1000000};
 
+constexpr uint64_t kMaxMainloopTimeoutUs = 10000000;
+
 // Capture options that specify how to reach the RCP. Which ones are used depends on the interface type.
 struct RadioOptions
 {
@@ -222,6 +270,9 @@ void ListInterfaces(const InterfaceList &aInterfaces)
 
 void ListConfig(const Interface &aInterface)
 {
+    // Argument numbers must be unique, the time sync argument follows the interface type specific ones.
+    unsigned timeSyncArg = 2;
+
     printf("arg {number=0}{call=--channel}{display=Channel}{tooltip=IEEE 802.15.4 "
            "channel}{type=selector}{required=true}{default=11}\n");
     // TODO: Retrieve the supported channel mask from the sniffer.
@@ -240,6 +291,7 @@ void ListConfig(const Interface &aInterface)
     case Interface::kTypeRadioUrl:
         printf("arg {number=2}{call=--radio-url}{display=Radio URL}{tooltip=Enter full Radio URL, e.g. "
                "spinel+hdlc+forkpty://[path_to_rcp] or spinel+hdlc+uart://[port]}{type=string}{required=true}\n");
+        timeSyncArg = 3;
         break;
 
     case Interface::kTypeSerial:
@@ -253,12 +305,18 @@ void ListConfig(const Interface &aInterface)
         }
         printf("arg {number=3}{call=--flow-control}{display=Hardware Flow Control}{tooltip=Enable RTS/CTS hardware "
                "flow control (uart-flow-control)}{type=boolflag}{default=false}\n");
+        timeSyncArg = 4;
         break;
 
     case Interface::kTypeConfigured:
         // The transport and its parameters are part of the configured Radio URL.
         break;
     }
+
+    printf(
+        "arg {number=%u}{call=--time-sync}{display=RCP Time Sync}{tooltip=Synchronize RCP timestamps to the host clock "
+        "to align captures from several RCPs (requires SPINEL_PROP_RCP_TIMESTAMP)}{type=boolflag}{default=false}\n",
+        timeSyncArg);
 }
 
 void ListDlts(void) { printf("dlt {number=283}{name=IEEE802_15_4_TAP}{display=IEEE 802.15.4 TAP}\n"); }
@@ -288,7 +346,11 @@ exit:
     return radioUrl;
 }
 
-int RunCapture(const Interface &aInterface, const char *aFifo, uint8_t aChannel, const RadioOptions &aRadioOptions)
+int RunCapture(const Interface    &aInterface,
+               const char         *aFifo,
+               uint8_t             aChannel,
+               const RadioOptions &aRadioOptions,
+               bool                aTimeSync)
 {
     int              rval     = EXIT_FAILURE;
     otError          error    = OT_ERROR_NONE;
@@ -337,7 +399,16 @@ int RunCapture(const Interface &aInterface, const char *aFifo, uint8_t aChannel,
     IgnoreError(otLoggingSetLevel(sDebugEnabled ? OT_LOG_LEVEL_DEBG : OT_LOG_LEVEL_WARN));
 
     // 4. Capture all received frames on the channel: enable the link layer (the interface stays down), set
-    //    the channel and enable promiscuous mode.
+    //    the channel and enable promiscuous mode. With time sync, the main loop synchronizes the RCP clock to the
+    //    host clock, so that frames captured by different RCPs (in different ot-extcap processes) are aligned.
+    sTimeSync.Init(SampleEpochBiasUs());
+
+    if (!aTimeSync)
+    {
+        // Without time sync, no `SPINEL_PROP_RCP_TIMESTAMP` requests are sent.
+        sTimeSync.SetLegacyFallback();
+    }
+
     otLinkSetPcapCallback(instance, HandlePcapCallback, nullptr);
 
     step = "enable link layer";
@@ -354,13 +425,32 @@ int RunCapture(const Interface &aInterface, const char *aFifo, uint8_t aChannel,
     while (!sShouldQuit)
     {
         otSysMainloopContext mainloopContext;
+        uint64_t             nowUs = GetMonotonicTimeUs();
+        uint64_t             timeoutUs;
+
+        if (nowUs >= sTimeSync.GetNextSyncTimeUs())
+        {
+            RunTimeSyncBurst();
+
+            if (sShouldQuit)
+            {
+                break;
+            }
+
+            nowUs = GetMonotonicTimeUs();
+        }
+
+        // Wake up for the next burst.
+        timeoutUs = (sTimeSync.GetNextSyncTimeUs() > nowUs)
+                        ? std::min(sTimeSync.GetNextSyncTimeUs() - nowUs, kMaxMainloopTimeoutUs)
+                        : 0;
 
         mainloopContext.mMaxFd = -1;
         FD_ZERO(&mainloopContext.mReadFdSet);
         FD_ZERO(&mainloopContext.mWriteFdSet);
         FD_ZERO(&mainloopContext.mErrorFdSet);
-        mainloopContext.mTimeout.tv_sec  = 10;
-        mainloopContext.mTimeout.tv_usec = 0;
+        mainloopContext.mTimeout.tv_sec  = static_cast<time_t>(timeoutUs / 1000000);
+        mainloopContext.mTimeout.tv_usec = static_cast<suseconds_t>(timeoutUs % 1000000);
 
         otTaskletsProcess(instance);
         otSysMainloopUpdate(instance, &mainloopContext);
@@ -423,7 +513,9 @@ void PrintHelp(void)
     printf("  --fifo <path>                   Write captured PCAPNG packets to a FIFO or file, or - for stdout\n");
     printf("  --flow-control                  Enable hardware flow control for serial interfaces\n");
     printf("  -h, --help                      Display this help message\n");
-    printf("  --radio-url <url>               Specify the Radio URL for generic custom interface\n\n");
+    printf("  --radio-url <url>               Specify the Radio URL for generic custom interface\n");
+    printf("  --time-sync                     Synchronize RCP timestamps to the host clock to align captures from\n");
+    printf("                                  several RCPs (requires SPINEL_PROP_RCP_TIMESTAMP)\n\n");
     printf("Interfaces:\n");
     printf("  %-31s Captures from the Radio URL given by --radio-url\n", kRadioUrlInterface);
     printf("  %-31s Captures from a USB serial device (e.g. /dev/ttyACM0)\n", "spinel_uart_<device>");
@@ -469,6 +561,7 @@ int main(int argc, char *argv[])
         kOptFifo,
         kOptFlowControl,
         kOptRadioUrl,
+        kOptTimeSync,
     };
 
     static const struct option sLongOptions[] = {
@@ -485,6 +578,7 @@ int main(int argc, char *argv[])
         {"flow-control", no_argument, nullptr, kOptFlowControl},
         {"help", no_argument, nullptr, kOptHelp},
         {"radio-url", required_argument, nullptr, kOptRadioUrl},
+        {"time-sync", no_argument, nullptr, kOptTimeSync},
         {nullptr, 0, nullptr, 0},
     };
 
@@ -492,6 +586,7 @@ int main(int argc, char *argv[])
     bool             optConfig     = false;
     bool             optDlts       = false;
     bool             optCapture    = false;
+    bool             optTimeSync   = false;
     bool             optHelp       = false;
     const char      *optInterface  = kRadioUrlInterface;
     const char      *optFifo       = nullptr;
@@ -577,6 +672,9 @@ int main(int argc, char *argv[])
         case kOptRadioUrl:
             radioOptions.mRadioUrl = optarg;
             break;
+        case kOptTimeSync:
+            optTimeSync = true;
+            break;
         default:
             fprintf(stderr, "Invalid option\n");
             exit(EXIT_FAILURE);
@@ -586,10 +684,10 @@ int main(int argc, char *argv[])
     InitLogging();
 
     Log("Command line options parsed. Interfaces=%d, Config=%d, Dlts=%d, Capture=%d, Interface='%s', "
-        "Fifo='%s', Channel=%d, RadioUrl='%s', Baudrate=%lu, FlowControl=%d, Debug=%d",
+        "Fifo='%s', Channel=%d, RadioUrl='%s', Baudrate=%lu, FlowControl=%d, TimeSync=%d, Debug=%d",
         optInterfaces, optConfig, optDlts, optCapture, optInterface, optFifo ? optFifo : "", optChannel,
         radioOptions.mRadioUrl ? radioOptions.mRadioUrl : "", static_cast<unsigned long>(radioOptions.mBaudrate),
-        radioOptions.mFlowControl, sDebugEnabled);
+        radioOptions.mFlowControl, optTimeSync, sDebugEnabled);
 
     if (optHelp || argc == 1)
     {
@@ -619,7 +717,7 @@ int main(int argc, char *argv[])
         }
         else
         {
-            rval = RunCapture(*interface, optFifo, optChannel, radioOptions);
+            rval = RunCapture(*interface, optFifo, optChannel, radioOptions, optTimeSync);
         }
     }
     else

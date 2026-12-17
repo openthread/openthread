@@ -80,6 +80,7 @@ Click the **gear icon** ⚙️ next to the OpenThread interface to open the conf
 - **Radio URL** (`spinel_radio_url` only): Enter the connection string (e.g., `spinel+hdlc+forkpty:///path/to/ot-rcp?forkpty-arg=1` or `spinel+hdlc+uart:///dev/ttyUSB0?uart-baudrate=460800`).
 - **Baudrate** and **Hardware Flow Control** (USB serial devices only): The UART baudrate (default: `460800`) and whether to use RTS/CTS flow control.
 - **Verbose Debugging**: Check this box to enable OpenThread debug-level logging (`OT_LOG_LEVEL_DEBG`) and driver diagnostics to syslog (viewable via `journalctl -t ot-extcap` or `/var/log/syslog` on Linux, or `log stream --debug --predicate 'process == "ot-extcap"'` on macOS).
+- **RCP Time Sync**: Check this box to synchronize the RCP timestamps to the host clock, to align captures from several RCPs (see [Capture Timestamps](#capture-timestamps)).
 
 ### 3. Starting Capture
 
@@ -116,6 +117,29 @@ tshark -i sim_rcp_1 -o extcap.sim_rcp_1.channel:11 \
 ```
 
 Each frame records the interface it was captured on (`frame.interface_name`) and its channel (`wpan-tap.ch_num`).
+
+---
+
+## Capture Timestamps
+
+Frames are timestamped by the RCP. By default, `ot-extcap` maps them to the host clock with a constant offset, set when the first frame is received. This preserves the time between frames measured by the RCP, but different RCPs have different offsets (the delivery latency of their first frame) and drift apart.
+
+With `--time-sync` (**RCP Time Sync** in Wireshark), each `ot-extcap` process synchronizes the RCP clock to the host clock, so frames captured by different RCPs on the same host can be compared directly (e.g. the same frame captured on two interfaces):
+
+- At startup and every 30 seconds, `ot-extcap` reads the RCP time (`SPINEL_PROP_RCP_TIMESTAMP`) a few times and keeps the reading with the shortest round trip, which is the least affected by bus latency.
+- These readings drive a linear clock model that tracks the drift of the RCP clock. The model is adjusted gradually (by at most 200 ppm), so the time between frames measured by the RCP is preserved. Timestamps only step when the model is re-anchored, e.g. after an RCP reset.
+
+The offset between RCPs is bounded by the asymmetry of the bus delays between the host and each RCP. RCPs that do not support `SPINEL_PROP_RCP_TIMESTAMP` fall back to the constant offset. As with any Spinel request, `ot-extcap` exits if the RCP does not respond to a time request.
+
+```bash
+# tshark: two USB RCPs on the same channel, with time sync
+tshark -i spinel_uart_ttyACM0 -o extcap.spinel_uart_ttyacm0.channel:15 -o extcap.spinel_uart_ttyacm0.timesync:true \
+    -i spinel_uart_ttyACM1 -o extcap.spinel_uart_ttyacm1.channel:15 -o extcap.spinel_uart_ttyacm1.timesync:true \
+    -w capture.pcapng
+
+# Standalone
+./build/extcap/ot-extcap --radio-url 'spinel+hdlc+uart:///dev/ttyUSB0?uart-baudrate=460800' --channel 15 --time-sync --fifo capture.pcapng
+```
 
 ---
 

@@ -35,6 +35,7 @@ readonly OT_RCP_PATH="${OT_SRCDIR}/build/simulation/examples/apps/ncp/ot-rcp"
 readonly OT_CLI_FTD_PATH="${OT_SRCDIR}/build/simulation/examples/apps/cli/ot-cli-ftd"
 readonly OT_EXTCAP_BIN="${OT_SRCDIR}/build/extcap/ot-extcap"
 readonly OT_EXTCAP_TEST_BIN="${OT_SRCDIR}/build/extcap/ot-extcap-test-interfaces"
+readonly OT_EXTCAP_TEST_TIME_SYNC_BIN="${OT_SRCDIR}/build/extcap/ot-extcap-test-time-sync"
 readonly FIXED_NETWORK_KEY="00112233445566778899aabbccddeeff"
 
 TEST_TEMP_DIR="$(mktemp -d)"
@@ -179,12 +180,43 @@ build_binaries()
 }
 
 #
-# Test Case: Unit Tests of Interface Discovery
+# Test Case: Unit Tests of Interface Discovery and Time Sync
 #
 test_unit()
 {
     echo "=== Test Case: Unit Tests of Interface Discovery ==="
     "${OT_EXTCAP_TEST_BIN}"
+
+    echo "=== Test Case: Unit Tests of Time Sync ==="
+    "${OT_EXTCAP_TEST_TIME_SYNC_BIN}"
+}
+
+#
+# Test Case: Extcap Configuration Arguments
+#
+# Verifies that each interface type advertises the opt-in --time-sync flag, with unique argument numbers. Serial
+# interfaces are only listed when a USB serial device is present, so they are not covered.
+#
+test_extcap_config()
+{
+    echo "=== Test Case: Extcap Configuration Arguments ==="
+    local config_file="${XDG_CONFIG_HOME}/ot-extcap/interfaces.conf"
+    local config=""
+    local iface=""
+
+    mkdir -p "$(dirname "${config_file}")"
+    echo "sim_rcp_1 spinel+hdlc+forkpty://${OT_RCP_PATH}?forkpty-arg=2" >"${config_file}"
+
+    for iface in spinel_radio_url sim_rcp_1; do
+        config=$("${OT_EXTCAP_BIN}" --extcap-config --extcap-interface "${iface}")
+        grep -qE '^arg \{number=[0-9]+\}\{call=--time-sync\}.*\{type=boolflag\}\{default=false\}$' <<<"${config}" \
+            || die "${iface} does not advertise --time-sync"
+        [[ -z "$(grep -oE '^arg \{number=[0-9]+\}' <<<"${config}" | sort | uniq -d)" ]] \
+            || die "${iface} has duplicate argument numbers"
+    done
+
+    rm -f "${config_file}"
+    echo "Extcap configuration arguments PASSED."
 }
 
 #
@@ -374,6 +406,104 @@ EOF
 }
 
 #
+# Test Case: Same-Channel Timestamp Alignment Across Interfaces
+#
+# Captures the same Thread network with two simulated RCPs on channel 11 with --time-sync, and verifies that each
+# frame captured by both RCPs has (nearly) the same timestamp on both interfaces. The simulated RCPs share the host
+# clock, so the offset comes from the time sync error and from the delivery of each frame to the simulated RCPs.
+# This guards the time sync path end to end, but does not prove that it aligns RCPs with different clocks: the
+# first-frame anchor also aligns the simulated RCPs closely. Traffic is generated again after the first periodic time
+# sync burst (30 seconds after the capture starts).
+#
+test_same_channel_alignment()
+{
+    echo "=== Test Case: Same-Channel Timestamp Alignment Across Interfaces ==="
+    local capture_file="${TEST_TEMP_DIR}/capture_alignment.pcapng"
+    local config_file="${XDG_CONFIG_HOME}/ot-extcap/interfaces.conf"
+    local max_offset_us=1000
+    local max_mean_offset_us=200
+    local tshark_pid=""
+    local start_time=""
+    local resync_time=""
+
+    rm -f "${capture_file}"
+
+    mkdir -p "$(dirname "${config_file}")"
+    cat >"${config_file}" <<EOF
+sim_rcp_1 spinel+hdlc+forkpty://${OT_RCP_PATH}?forkpty-arg=2
+sim_rcp_2 spinel+hdlc+forkpty://${OT_RCP_PATH}?forkpty-arg=3
+EOF
+
+    echo "Starting tshark capture with time sync on sim_rcp_1 and sim_rcp_2 (both on channel 11)..."
+    tshark -i sim_rcp_1 -o extcap.sim_rcp_1.channel:11 -o extcap.sim_rcp_1.debug:true -o extcap.sim_rcp_1.timesync:true \
+        -i sim_rcp_2 -o extcap.sim_rcp_2.channel:11 -o extcap.sim_rcp_2.debug:true -o extcap.sim_rcp_2.timesync:true \
+        -a duration:50 -w "${capture_file}" >"${TEST_TEMP_DIR}/tshark_alignment.log" 2>&1 &
+    tshark_pid=$!
+    start_time=${SECONDS}
+    g_spawned_pids+=("${tshark_pid}")
+    sleep 3
+
+    if ! kill -0 "${tshark_pid}" 2>/dev/null; then
+        die "tshark process died unexpectedly"
+    fi
+
+    gen_traffic 1 11
+    if ((SECONDS - start_time < 35)); then
+        sleep $((35 - (SECONDS - start_time)))
+    fi
+
+    # Frames captured from now on are mapped after the first periodic time sync burst.
+    if ! kill -0 "${tshark_pid}" 2>/dev/null; then
+        die "tshark process died unexpectedly"
+    fi
+    resync_time=$(date +%s)
+    gen_traffic 1 11
+
+    wait "${tshark_pid}" || true
+
+    sleep 1
+
+    [[ -s ${capture_file} ]] || die "Capture file ${capture_file} is missing or empty"
+
+    # Matches the data frames captured exactly once on each interface by source address, sequence number and length
+    # (retransmitted frames are ambiguous and skipped), and checks the timestamp offset between both interfaces, with
+    # frames matched after the first periodic time sync burst.
+    echo "Matching frames captured on both interfaces..."
+    if ! tshark -r "${capture_file}" -Y 'wpan.frame_type == 1' -T fields -E separator=, -E occurrence=f \
+        -e frame.interface_name -e frame.time_relative -e frame.time_epoch -e wpan.src64 -e wpan.src16 \
+        -e wpan.seq_no -e frame.len \
+        | awk -F, -v max_offset_us="${max_offset_us}" -v max_mean_offset_us="${max_mean_offset_us}" \
+            -v resync_time="${resync_time}" '
+            {
+                key = $4 "|" $5 "|" $6 "|" $7
+                keys[key] = 1
+                time[$1, key] = $2
+                epoch[$1, key] = $3
+                count[$1, key]++
+            }
+            END {
+                for (key in keys) {
+                    if (count["sim_rcp_1", key] == 1 && count["sim_rcp_2", key] == 1) {
+                        offset = (time["sim_rcp_1", key] - time["sim_rcp_2", key]) * 1000000
+                        offset = (offset < 0) ? -offset : offset
+                        matched++
+                        resynced += (epoch["sim_rcp_1", key] >= resync_time)
+                        sum += offset
+                        max = (offset > max) ? offset : max
+                    }
+                }
+                printf("Matched frames: %d (%d after resync), mean offset: %.1f us, max offset: %.1f us\n", matched,
+                       resynced, matched ? sum / matched : 0, max)
+                exit !(matched >= 3 && resynced >= 1 && max <= max_offset_us && sum / matched <= max_mean_offset_us)
+            }'; then
+        die "Frames captured by both interfaces are not aligned (max ${max_offset_us} us, mean ${max_mean_offset_us} us)"
+    fi
+
+    rm -f "${config_file}"
+    echo "Same-channel timestamp alignment PASSED."
+}
+
+#
 # Main entry point for functional test execution sequence.
 #
 main()
@@ -389,9 +519,11 @@ main()
     install_extcap
 
     test_unit
+    test_extcap_config
     test_forkpty_capture
     test_standalone_capture
     test_multi_interface_capture
+    test_same_channel_alignment
 
     echo "=============================================="
     echo "ALL OT-EXTCAP FUNCTIONAL TESTS PASSED!"
