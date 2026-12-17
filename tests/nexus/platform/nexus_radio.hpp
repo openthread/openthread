@@ -163,6 +163,7 @@ struct Radio
     uint32_t                                mAckSelfNodeId;
     uint16_t                                mPendingAckCount;
     uint16_t                                mAckOnAirCount;
+    uint64_t                                mDisableCount;
     uint64_t                                mScheduledTxTime;
     Scheduler::EventId                      mScheduledTxEventId;
     Scheduler::EventId                      mEnergyScanEventId;

@@ -867,6 +867,129 @@ static void TestPlatRadioEnergyScanPlatform(void)
     }
 }
 
+static void TestRadioEndpoint(void)
+{
+    static constexpr uint8_t kChannel11 = 11;
+    static constexpr size_t  kPsduLen   = 60;
+
+    static const RadioModel::Preset kPresets[] = {
+        RadioModel::kInstantDefault,     RadioModel::kIdeal,  RadioModel::kIdealRssi,
+        RadioModel::kMutualInterference, RadioModel::kMidisc, RadioModel::kOutdoor,
+    };
+
+    Core               nexus;
+    Node              &txNode   = nexus.CreateNode();
+    Node              &rxNode   = nexus.CreateNode();
+    Node              &intfNode = nexus.CreateNode();
+    RadioModel        &model    = nexus.GetRadioModel();
+    RadioEndpoint      defaultEp;
+    RadioEndpoint      txEp;
+    RadioEndpoint      rxEp;
+    RadioEndpoint      unknownEp;
+    RadioModel::Params params;
+    int16_t            nodeRssi;
+    int16_t            epRssi;
+    bool               nodeFcsError;
+    bool               epFcsError;
+    uint32_t           removedId;
+
+    Log("---------------------------------------------------------------------------------------");
+    Log("TestRadioEndpoint");
+
+    VerifyOrQuit(defaultEp.mId == kInvalidNodeId);
+    VerifyOrQuit(defaultEp.mX == 0.0f);
+    VerifyOrQuit(defaultEp.mY == 0.0f);
+    VerifyOrQuit(defaultEp.mZ == 0.0f);
+    VerifyOrQuit(defaultEp.mRadioRange == 0.0f);
+    VerifyOrQuit(defaultEp.mTxPower == 0);
+    VerifyOrQuit(!defaultEp.mPowered);
+
+    txNode.SetPosition(1.0f, 2.0f, 3.0f);
+    rxNode.SetPosition(41.0f, 2.0f, 3.0f);
+    intfNode.SetPosition(42.0f, 2.0f, 3.0f);
+    txNode.SetRadioRange(100.0f);
+    SuccessOrQuit(otPlatRadioSetTransmitPower(&txNode.GetInstance(), 4));
+
+    txEp = RadioEndpoint::FromNode(txNode);
+    VerifyOrQuit(txEp.mId == txNode.GetId());
+    VerifyOrQuit(txEp.mX == 1.0f);
+    VerifyOrQuit(txEp.mY == 2.0f);
+    VerifyOrQuit(txEp.mZ == 3.0f);
+    VerifyOrQuit(txEp.mRadioRange == 100.0f);
+    VerifyOrQuit(txEp.mTxPower == 4);
+    VerifyOrQuit(txEp.mPowered);
+
+    VerifyOrQuit(nexus.FindRadioEndpoint(txNode.GetId(), rxEp));
+    VerifyOrQuit(rxEp.mId == txEp.mId);
+    VerifyOrQuit(rxEp.mX == txEp.mX);
+    VerifyOrQuit(rxEp.mY == txEp.mY);
+    VerifyOrQuit(rxEp.mZ == txEp.mZ);
+    VerifyOrQuit(rxEp.mRadioRange == txEp.mRadioRange);
+    VerifyOrQuit(rxEp.mTxPower == txEp.mTxPower);
+    VerifyOrQuit(rxEp.mPowered == txEp.mPowered);
+
+    VerifyOrQuit(nexus.FindRadioEndpoint(rxNode.GetId(), rxEp));
+    VerifyOrQuit(!nexus.FindRadioEndpoint(kInvalidNodeId, unknownEp));
+    VerifyOrQuit(!nexus.FindRadioEndpoint(intfNode.GetId() + 1000, unknownEp));
+    VerifyOrQuit(unknownEp.mId == kInvalidNodeId);
+
+    for (RadioModel::Preset preset : kPresets)
+    {
+        params                       = RadioModel::Params::FromPreset(preset);
+        params.mShadowFadingSigmaDb  = 0.0;
+        params.mTimeFadingSigmaMaxDb = 0.0;
+        model.SetParams(params);
+
+        nodeRssi = model.ComputeRssi(txNode, rxNode);
+        epRssi   = model.ComputeRssi(txEp, rxEp);
+        VerifyOrQuit(epRssi == nodeRssi);
+        VerifyOrQuit(model.ShouldDropPacket(txEp, rxEp, epRssi) == model.ShouldDropPacket(txNode, rxNode, nodeRssi));
+        VerifyOrQuit(model.GetMaxSearchRadius(txEp) == model.GetMaxSearchRadius(txNode));
+    }
+
+    VerifyOrQuit(RadioModel::CalculateRssi(txEp, rxEp) == RadioModel::CalculateRssi(txNode, rxNode));
+    VerifyOrQuit(RadioModel::GetMaxReachableDistance(txEp) == RadioModel::GetMaxReachableDistance(txNode));
+
+    params                       = RadioModel::Params::FromPreset(RadioModel::kMutualInterference);
+    params.mShadowFadingSigmaDb  = 0.0;
+    params.mTimeFadingSigmaMaxDb = 0.0;
+    model.SetParams(params);
+
+    model.BeginTx(txNode.GetId(), kChannel11, txEp.mTxPower);
+    VerifyOrQuit(model.SampleChannelRssi(rxEp, kChannel11, nexus) ==
+                 model.SampleChannelRssi(rxNode, kChannel11, nexus));
+    VerifyOrQuit(model.EvaluateRxSuccess(txEp, rxEp, kChannel11, kPsduLen, epRssi, nexus, &epFcsError));
+    VerifyOrQuit(model.EvaluateRxSuccess(txNode, rxNode, kChannel11, kPsduLen, nodeRssi, nexus, &nodeFcsError));
+    VerifyOrQuit(epRssi == nodeRssi);
+    VerifyOrQuit(!epFcsError && !nodeFcsError);
+
+    VerifyOrQuit(!model.EvaluateRxSuccess(txEp, txEp, kChannel11, kPsduLen, epRssi, nexus, &epFcsError));
+    VerifyOrQuit(epRssi == RadioModel::kRssiOutOfRange);
+    VerifyOrQuit(!epFcsError);
+
+    model.BeginTx(intfNode.GetId(), kChannel11, 0);
+    VerifyOrQuit(model.SampleChannelRssi(rxEp, kChannel11, nexus) ==
+                 model.SampleChannelRssi(rxNode, kChannel11, nexus));
+    VerifyOrQuit(!model.EvaluateRxSuccess(txEp, rxEp, kChannel11, kPsduLen, epRssi, nexus, &epFcsError));
+    VerifyOrQuit(!model.EvaluateRxSuccess(txNode, rxNode, kChannel11, kPsduLen, nodeRssi, nexus, &nodeFcsError));
+    VerifyOrQuit(epRssi == nodeRssi);
+    VerifyOrQuit(epFcsError && nodeFcsError);
+
+    model.EndTx(intfNode.GetId(), kChannel11);
+    model.EndTx(txNode.GetId(), kChannel11);
+
+    SuccessOrQuit(nexus.SetNodePowered(txNode.GetId(), false));
+    VerifyOrQuit(nexus.FindRadioEndpoint(txNode.GetId(), txEp));
+    VerifyOrQuit(!txEp.mPowered);
+    model.BeginTx(txNode.GetId(), kChannel11, 4);
+    VerifyOrQuit(ApproxEqual(model.SampleChannelRssi(rxEp, kChannel11, nexus), params.mNoiseFloorDbm));
+    model.EndTx(txNode.GetId(), kChannel11);
+
+    removedId = intfNode.GetId();
+    SuccessOrQuit(nexus.RemoveNode(removedId));
+    VerifyOrQuit(!nexus.FindRadioEndpoint(removedId, unknownEp));
+}
+
 #if OPENTHREAD_CONFIG_RADIO_LINK_IEEE_802_15_4_ENABLE
 struct EnergyScanContext
 {
@@ -2526,6 +2649,7 @@ int main(void)
     ot::Nexus::TestMediumInterferenceAndEnergyScan();
     ot::Nexus::TestPlatRadioGetRssi();
     ot::Nexus::TestPlatRadioEnergyScanPlatform();
+    ot::Nexus::TestRadioEndpoint();
 #if OPENTHREAD_CONFIG_RADIO_LINK_IEEE_802_15_4_ENABLE
     ot::Nexus::TestLinkEnergyScanEndToEnd();
     ot::Nexus::TestLiveNetworkWithPresets();

@@ -147,6 +147,7 @@ otError otPlatRadioDisable(otInstance *aInstance)
 {
     Radio &radio = AsNode(aInstance).mRadio;
 
+    radio.mDisableCount++;
     radio.mState = Radio::kStateDisabled;
     radio.CancelScheduledTx();
     radio.CancelEnergyScan();
@@ -521,6 +522,7 @@ Radio::Radio(void)
     , mAckSelfNodeId(kInvalidNodeId)
     , mPendingAckCount(0)
     , mAckOnAirCount(0)
+    , mDisableCount(0)
     , mScheduledTxEventId(Scheduler::kInvalidEventId)
     , mEnergyScanEventId(Scheduler::kInvalidEventId)
 {
@@ -529,6 +531,7 @@ Radio::Radio(void)
 
 void Radio::Reset(void)
 {
+    mDisableCount++;
     CancelScheduledTx();
     CancelEnergyScan();
     CancelTimedTx();

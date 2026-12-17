@@ -97,6 +97,18 @@ public:
     Error RemoveNode(uint32_t aNodeId);
 
     Node *FindNodeById(uint32_t aNodeId);
+
+    /**
+     * Finds the RF endpoint snapshot for a node by its ID.
+     *
+     * @param[in]  aNodeId       The node ID to look up.
+     * @param[out] aOutEndpoint  A reference to populate with the endpoint snapshot if found.
+     *
+     * @retval TRUE   An endpoint with @p aNodeId was found and written to @p aOutEndpoint.
+     * @retval FALSE  No node with @p aNodeId exists.
+     */
+    bool FindRadioEndpoint(uint32_t aNodeId, RadioEndpoint &aOutEndpoint) const;
+
     Node *FindNodeByExtAddress(const Mac::ExtAddress &aExtAddress);
 
     LinkedList<Node> &GetNodes(void) { return mNodes; }
@@ -423,6 +435,10 @@ private:
 
     void  ProcessPendingActions(void);
     void  ProcessPendingActions(Node &aNode);
+    bool  IsRadioTxContextValid(uint32_t      aTxNodeId,
+                                uint64_t      aTxResetCount,
+                                uint64_t      aTxRadioDisableCount,
+                                Radio::TxType aTxType) const;
     void  ProcessRadioTx(Node &aNode, Radio::Frame &aTxFrame, Radio::TxType aTxType);
     void  StartTimedRadioTx(Node &aNode, Radio::Frame &aTxFrame, Radio::TxType aTxType);
     void  StartTimedTxOnAir(Node &aNode);
@@ -439,7 +455,9 @@ private:
                           Radio::TxType aTxType,
                           Radio::Frame *aAckFrame,
                           Error         aError);
-    void  NotifyPacketObservers(const Node         &aTxNode,
+    void  NotifyPacketObservers(uint32_t            aSenderId,
+                                int8_t              aTxPowerDbm,
+                                const Node         *aTxNode,
                                 const Radio::Frame &aTxFrame,
                                 uint8_t             aChannel,
                                 uint64_t            aTimestampUs,
@@ -447,7 +465,8 @@ private:
                                 const Mac::Address &aDstAddr,
                                 uint16_t            aDstPanId,
                                 const Neighbor     *aDstNeighbor);
-    void  NotifyAckPacketObservers(const Node         &aAckNode,
+    void  NotifyAckPacketObservers(uint32_t            aSenderId,
+                                   int8_t              aTxPowerDbm,
                                    uint32_t            aDstNodeId,
                                    const Radio::Frame &aAckFrame,
                                    uint8_t             aChannel,

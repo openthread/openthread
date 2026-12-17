@@ -212,6 +212,13 @@ public:
     uint32_t GetLastParentId(void) const { return mLastParentId; }
     void     SetLastParentId(uint32_t aId) { mLastParentId = aId; }
 
+    /**
+     * Returns the monotonically increasing reset and power-off generation counter for this node.
+     *
+     * @returns The node reset generation counter.
+     */
+    uint64_t GetResetCount(void) const { return mResetCount; }
+
     //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
     // Helper methods - Access OpenThread Core components
 
@@ -303,6 +310,7 @@ private:
     float      mZ;
     float      mRadioRange;
     uint32_t   mLastParentId;
+    uint64_t   mResetCount;
 };
 
 inline Node &AsNode(otInstance *aInstance) { return Node::From(aInstance); }

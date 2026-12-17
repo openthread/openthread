@@ -39,6 +39,7 @@
 
 #include "nexus_prng.hpp"
 #include "nexus_rf_fading.hpp"
+#include "nexus_utils.hpp"
 #include "common/numeric_limits.hpp"
 
 namespace ot {
@@ -46,6 +47,29 @@ namespace Nexus {
 
 class Core;
 class Node;
+
+/**
+ * Represents a lightweight RF endpoint snapshot decoupled from `Node`.
+ */
+struct RadioEndpoint
+{
+    /**
+     * Constructs a `RadioEndpoint` snapshot from a `Node`.
+     *
+     * @param[in] aNode  The node to snapshot.
+     *
+     * @returns The populated `RadioEndpoint`.
+     */
+    static RadioEndpoint FromNode(const Node &aNode);
+
+    uint32_t mId         = kInvalidNodeId; ///< Unique node ID.
+    float    mX          = 0.0f;           ///< X coordinate.
+    float    mY          = 0.0f;           ///< Y coordinate.
+    float    mZ          = 0.0f;           ///< Z coordinate.
+    float    mRadioRange = 0.0f;           ///< Hard radio range limit (`0.0f` for unbounded).
+    int8_t   mTxPower    = 0;              ///< Transmit power in dBm.
+    bool     mPowered    = false;          ///< `true` if the node is powered on.
+};
 
 /**
  * Implements a configurable RF propagation, fading, interference, and BER radio model.
@@ -190,6 +214,16 @@ public:
     int16_t ComputeRssi(const Node &aTxNode, const Node &aRxNode);
 
     /**
+     * Computes the received signal strength (RSSI) from @p aTx to @p aRx under the active model.
+     *
+     * @param[in] aTx  The transmitter RF endpoint.
+     * @param[in] aRx  The receiver RF endpoint.
+     *
+     * @returns The calculated RSSI in dBm, or `kRssiOutOfRange` if outside range.
+     */
+    int16_t ComputeRssi(const RadioEndpoint &aTx, const RadioEndpoint &aRx);
+
+    /**
      * Determines whether a packet from @p aTxNode to @p aRxNode with @p aRssi should be dropped.
      *
      * @param[in] aTxNode  The transmitter node.
@@ -202,6 +236,18 @@ public:
     bool ShouldDropPacket(const Node &aTxNode, const Node &aRxNode, int16_t aRssi) const;
 
     /**
+     * Determines whether a packet from @p aTx to @p aRx with @p aRssi should be dropped.
+     *
+     * @param[in] aTx    The transmitter RF endpoint.
+     * @param[in] aRx    The receiver RF endpoint.
+     * @param[in] aRssi  The computed RSSI in dBm.
+     *
+     * @retval true   The packet should be dropped.
+     * @retval false  The packet should be delivered.
+     */
+    bool ShouldDropPacket(const RadioEndpoint &aTx, const RadioEndpoint &aRx, int16_t aRssi) const;
+
+    /**
      * Returns a conservative upper bound on the spatial search radius for transmissions from @p aTxNode.
      *
      * @param[in] aTxNode  The transmitter node.
@@ -209,6 +255,15 @@ public:
      * @returns A non-negative upper-bound search radius, or a negative value if unbounded.
      */
     double GetMaxSearchRadius(const Node &aTxNode) const;
+
+    /**
+     * Returns a conservative upper bound on the spatial search radius for transmissions from @p aTx.
+     *
+     * @param[in] aTx  The transmitter RF endpoint.
+     *
+     * @returns A non-negative upper-bound search radius, or a negative value if unbounded.
+     */
+    double GetMaxSearchRadius(const RadioEndpoint &aTx) const;
 
     /**
      * Samples the instantaneous co-channel RSSI (noise floor plus active transmitters) at @p aNode.
@@ -221,7 +276,20 @@ public:
      *
      * @returns The instantaneous channel RSSI in dBm.
      */
-    double SampleChannelRssi(const Node &aNode, uint8_t aChannel, Core &aCore);
+    double SampleChannelRssi(const Node &aNode, uint8_t aChannel, const Core &aCore);
+
+    /**
+     * Samples the instantaneous co-channel RSSI (noise floor plus active transmitters) at @p aEndpoint.
+     *
+     * Returns `kRssiMinusInfinityDbm` when interference modeling is disabled.
+     *
+     * @param[in] aEndpoint  The sampling RF endpoint.
+     * @param[in] aChannel   The IEEE 802.15.4 channel number.
+     * @param[in] aCore      The simulation core used to resolve active transmitter endpoints.
+     *
+     * @returns The instantaneous channel RSSI in dBm.
+     */
+    double SampleChannelRssi(const RadioEndpoint &aEndpoint, uint8_t aChannel, const Core &aCore);
 
     /**
      * Registers an active co-channel transmission and updates mutual interference sets.
@@ -261,8 +329,32 @@ public:
                            uint8_t     aChannel,
                            size_t      aPsduLenBytes,
                            int16_t    &aOutRssi,
-                           Core       &aCore,
+                           const Core &aCore,
                            bool       *aOutFcsError = nullptr);
+
+    /**
+     * Evaluates whether a frame from @p aTx to @p aRx succeeds under active interference and BER modeling.
+     *
+     * @param[in]  aTx            The transmitter RF endpoint.
+     * @param[in]  aRx            The receiver RF endpoint.
+     * @param[in]  aChannel       The IEEE 802.15.4 channel number.
+     * @param[in]  aPsduLenBytes  The PSDU length in bytes.
+     * @param[out] aOutRssi       The computed signal RSSI in dBm (or `kRssiOutOfRange` if unreachable).
+     * @param[in]  aCore          The simulation core used to resolve interfering endpoints.
+     * @param[out] aOutFcsError   Optional pointer set to `true` only when a reachable, non-transmitting receiver
+     *                            fails `BerModel::EvaluateFrameSuccess()` due to noise or interference; `false`
+     *                            otherwise.
+     *
+     * @retval true   The frame is received cleanly.
+     * @retval false  The frame is out of range, aborted by half-duplex TX, or corrupted by noise/interference.
+     */
+    bool EvaluateRxSuccess(const RadioEndpoint &aTx,
+                           const RadioEndpoint &aRx,
+                           uint8_t              aChannel,
+                           size_t               aPsduLenBytes,
+                           int16_t             &aOutRssi,
+                           const Core          &aCore,
+                           bool                *aOutFcsError = nullptr);
 
     /**
      * Starts tracking peak channel energy for an energy scan on @p aNodeId.
@@ -280,9 +372,9 @@ public:
      * Updates peak RSSI measurements for all active energy scans on @p aChannel.
      *
      * @param[in] aChannel  The IEEE 802.15.4 channel number.
-     * @param[in] aCore     The simulation core used to resolve scanning and transmitting nodes.
+     * @param[in] aCore     The simulation core used to resolve scanning and transmitting endpoints.
      */
-    void UpdateEnergyScans(uint8_t aChannel, Core &aCore);
+    void UpdateEnergyScans(uint8_t aChannel, const Core &aCore);
 
     /**
      * Ends an active energy scan on @p aNodeId and returns the peak observed RSSI.
@@ -309,6 +401,16 @@ public:
     static int16_t CalculateRssi(const Node &aTxNode, const Node &aRxNode);
 
     /**
+     * Calculates the legacy RSSI between two RF endpoints based on transmit power and 3D distance.
+     *
+     * @param[in] aTx  The transmitter RF endpoint.
+     * @param[in] aRx  The receiver RF endpoint.
+     *
+     * @returns The calculated RSSI in dBm, or `kRssiOutOfRange` if outside range.
+     */
+    static int16_t CalculateRssi(const RadioEndpoint &aTx, const RadioEndpoint &aRx);
+
+    /**
      * This static method determines if a packet should be dropped based on its RSSI.
      *
      * @param[in] aRssi  The RSSI of the packet.
@@ -331,6 +433,16 @@ public:
      */
     static double GetMaxReachableDistance(const Node &aTxNode);
 
+    /**
+     * Returns a conservative upper bound on the maximum distance at which a receiver can receive a
+     * transmission from @p aTx under the legacy path-loss model.
+     *
+     * @param[in] aTx  The transmitter RF endpoint.
+     *
+     * @returns A non-negative upper-bound reachable distance, or a negative value if unbounded.
+     */
+    static double GetMaxReachableDistance(const RadioEndpoint &aTx);
+
 private:
     struct ActiveTxInfo
     {
@@ -345,7 +457,7 @@ private:
         double  mMaxRssiDbm;
     };
 
-    static double ComputeDistance(const Node &aTxNode, const Node &aRxNode);
+    static double ComputeDistance(const RadioEndpoint &aTx, const RadioEndpoint &aRx);
     static void   EraseFromChannelSet(std::map<uint8_t, std::set<uint32_t>> &aByCh, uint8_t aChannel, uint32_t aNodeId);
 
     bool IsInterferenceEnabled(void) const
@@ -353,8 +465,8 @@ private:
         return (mParams.mPreset != kInstantDefault) && mParams.mEnableInterference;
     }
     bool   ComputeRxThresholdDbm(double &aOutFloorDbm) const;
-    bool   ComputeRawRssi(const Node &aTxNode, const Node &aRxNode, int8_t aTxPowerDbm, double &aOutRssi);
-    int8_t GetActiveTxPower(const Node &aTxNode) const;
+    bool   ComputeRawRssi(const RadioEndpoint &aTx, const RadioEndpoint &aRx, int8_t aTxPowerDbm, double &aOutRssi);
+    int8_t GetActiveTxPower(const RadioEndpoint &aTx) const;
 
     Params                                mParams;
     Prng                                  mRng;

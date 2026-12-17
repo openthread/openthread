@@ -99,6 +99,14 @@ public:
     void Receive(Message &aMessage);
     void GetLinkLayerAddress(LinkLayerAddress &aLinkLayerAddress) const;
 
+    /**
+     * Computes the deterministic locally administered link-layer address derived from @p aNodeId.
+     *
+     * @param[in]  aNodeId            The node ID.
+     * @param[out] aLinkLayerAddress  A reference to populate with the derived link-layer address.
+     */
+    static void GetLinkLayerAddress(uint32_t aNodeId, LinkLayerAddress &aLinkLayerAddress);
+
     typedef void (*EchoReplyHandler)(void *aContext, const Ip6::Address &aSource, uint16_t aId, uint16_t aSequence);
 
     void SetEchoReplyHandler(EchoReplyHandler aHandler, void *aContext) { mEchoReplyCallback.Set(aHandler, aContext); }
