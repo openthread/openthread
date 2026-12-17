@@ -54,19 +54,25 @@ add_executable(ot-extcap
     extcap.cpp
     interfaces.cpp
     pcapng.cpp
+    time_sync.cpp
 )
 
-# Unit tests of the interface discovery. They do not need an RCP.
+# Unit tests of the interface discovery and of the time sync. They do not need an RCP.
 add_executable(ot-extcap-test-interfaces
     interfaces.cpp
     tests/test_interfaces.cpp
+)
+
+add_executable(ot-extcap-test-time-sync
+    time_sync.cpp
+    tests/test_time_sync.cpp
 )
 
 # CMAKE_CXX_STANDARD and OT_CFLAGS are scoped to the OpenThread sub-project directory, so apply them explicitly.
 get_directory_property(OT_CFLAGS DIRECTORY "${OPENTHREAD_DIR}" DEFINITION OT_CFLAGS)
 get_directory_property(OT_CXX_STANDARD DIRECTORY "${OPENTHREAD_DIR}" DEFINITION CMAKE_CXX_STANDARD)
 
-foreach(target ot-extcap ot-extcap-test-interfaces)
+foreach(target ot-extcap ot-extcap-test-interfaces ot-extcap-test-time-sync)
     set_target_properties(${target} PROPERTIES
         CXX_STANDARD ${OT_CXX_STANDARD}
         CXX_STANDARD_REQUIRED ON
@@ -75,12 +81,14 @@ foreach(target ot-extcap ot-extcap-test-interfaces)
     target_compile_options(${target} PRIVATE ${OT_CFLAGS})
 endforeach()
 
-target_include_directories(ot-extcap-test-interfaces PRIVATE
-    ${PROJECT_SOURCE_DIR}
-    ${OPENTHREAD_DIR}/include
-    ${OPENTHREAD_DIR}/src/include
-    ${OPENTHREAD_DIR}/tests/unit
-)
+foreach(target ot-extcap-test-interfaces ot-extcap-test-time-sync)
+    target_include_directories(${target} PRIVATE
+        ${PROJECT_SOURCE_DIR}
+        ${OPENTHREAD_DIR}/include
+        ${OPENTHREAD_DIR}/src/include
+        ${OPENTHREAD_DIR}/tests/unit
+    )
+endforeach()
 
 target_include_directories(ot-extcap PRIVATE
     ${OPENTHREAD_DIR}/include
