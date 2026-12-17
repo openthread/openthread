@@ -320,8 +320,13 @@ exit:
 
 void Mac::EnergyScanDone(int8_t aEnergyScanMaxRssi)
 {
+    VerifyOrExit(mOperation == kOperationEnergyScan);
+
     ReportEnergyScanResult(aEnergyScanMaxRssi);
     PerformEnergyScan();
+
+exit:
+    return;
 }
 
 void Mac::SetRxOnWhenIdle(bool aRxOnWhenIdle)
