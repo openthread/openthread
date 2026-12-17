@@ -487,6 +487,8 @@ void TestIp6Prefix(void)
                 shorterPrefix.InitFrom(prefixBytes, shorterPrefixLength);
 
                 VerifyOrQuit(prefix.IsCoveredBy(shorterPrefix));
+                VerifyOrQuit(prefix.OverlapsWith(shorterPrefix));
+                VerifyOrQuit(shorterPrefix.OverlapsWith(prefix));
 
                 if (prefixLength == shorterPrefixLength)
                 {
@@ -516,6 +518,8 @@ void TestIp6Prefix(void)
                     VerifyOrQuit(alteredShorterPrefix != shorterPrefix);
 
                     VerifyOrQuit(!prefix.IsCoveredBy(alteredShorterPrefix));
+                    VerifyOrQuit(!prefix.OverlapsWith(alteredShorterPrefix));
+                    VerifyOrQuit(!alteredShorterPrefix.OverlapsWith(prefix));
                 }
             }
 
@@ -609,6 +613,40 @@ void TestIp6Prefix(void)
     VerifyOrQuit(!PrefixFrom("fc00::", 7).IsGlobalUnicast());
     VerifyOrQuit(!PrefixFrom("fe80::", 10).IsGlobalUnicast());
     VerifyOrQuit(!PrefixFrom("ff00::", 8).IsGlobalUnicast());
+
+    // `OverlapsWith(const Prefix &)`
+    VerifyOrQuit(PrefixFrom("2001:db8:1:2::", 64).OverlapsWith(PrefixFrom("2001:db8:1:2::", 64)));
+    VerifyOrQuit(PrefixFrom("2001:db8:1:2::", 64).OverlapsWith(PrefixFrom("2001:db8:1::", 48)));
+    VerifyOrQuit(PrefixFrom("2001:db8:1::", 48).OverlapsWith(PrefixFrom("2001:db8:1:2::", 64)));
+    VerifyOrQuit(PrefixFrom("2001:db8:1:2::", 64).OverlapsWith(PrefixFrom("::", 0)));
+    VerifyOrQuit(PrefixFrom("::", 0).OverlapsWith(PrefixFrom("2001:db8:1:2::", 64)));
+    VerifyOrQuit(PrefixFrom("::", 0).OverlapsWith(PrefixFrom("::", 0)));
+    VerifyOrQuit(PrefixFrom("fd11:22:33:44::", 64).OverlapsWith(PrefixFrom("fc00::", 7)));
+    VerifyOrQuit(PrefixFrom("fc00::", 7).OverlapsWith(PrefixFrom("fd11:22:33:44::", 64)));
+    VerifyOrQuit(!PrefixFrom("2001:db8:1:2::", 64).OverlapsWith(PrefixFrom("2001:db8:1:3::", 64)));
+    VerifyOrQuit(!PrefixFrom("2001:db8:1::", 48).OverlapsWith(PrefixFrom("2001:db8:2::", 48)));
+    VerifyOrQuit(!PrefixFrom("fe80::", 10).OverlapsWith(PrefixFrom("fc00::", 7)));
+
+    // `OverlapsWith(const NetworkPrefix &)`
+    {
+        Ip6::NetworkPrefix netPrefix;
+
+        SuccessOrQuit(netPrefix.InitFrom(PrefixFrom("fd11:22:33:44::", 64)));
+
+        VerifyOrQuit(PrefixFrom("::", 0).OverlapsWith(netPrefix));
+        VerifyOrQuit(PrefixFrom("fc00::", 7).OverlapsWith(netPrefix));
+        VerifyOrQuit(PrefixFrom("fd11:22::", 32).OverlapsWith(netPrefix));
+        VerifyOrQuit(PrefixFrom("fd11:22:33:45::", 63).OverlapsWith(netPrefix));
+        VerifyOrQuit(PrefixFrom("fd11:22:33:44::", 64).OverlapsWith(netPrefix));
+        VerifyOrQuit(PrefixFrom("fd11:22:33:44:55::", 80).OverlapsWith(netPrefix));
+        VerifyOrQuit(PrefixFrom("fd11:22:33:44::1", 128).OverlapsWith(netPrefix));
+
+        VerifyOrQuit(!PrefixFrom("fd11:22:33:45::", 64).OverlapsWith(netPrefix));
+        VerifyOrQuit(!PrefixFrom("fd11:22:33:46::", 63).OverlapsWith(netPrefix));
+        VerifyOrQuit(!PrefixFrom("fd11:22:33:45::1", 128).OverlapsWith(netPrefix));
+        VerifyOrQuit(!PrefixFrom("2001:db8::", 32).OverlapsWith(netPrefix));
+        VerifyOrQuit(!PrefixFrom("fe80::", 10).OverlapsWith(netPrefix));
+    }
 }
 
 void TestIp6PrefixTidy(void)

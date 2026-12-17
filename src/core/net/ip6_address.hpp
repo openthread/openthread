@@ -269,6 +269,32 @@ public:
     bool IsCoveredBy(const NetworkPrefix &aNetworkPrefix) const;
 
     /**
+     * Indicates whether the prefix overlaps with a given prefix.
+     *
+     * Two prefixes overlap if either one is covered by the other (i.e., `IsCoveredBy(aPrefix) ||
+     * aPrefix.IsCoveredBy(*this)`). For example, `2001:db8:1:2::/64` overlaps with `2001:db8:1::/48`, and `::/0`
+     * overlaps with any prefix.
+     *
+     * @param[in] aPrefix  A prefix.
+     *
+     * @retval TRUE   The prefix overlaps with @p aPrefix.
+     * @retval FALSE  The prefix does not overlap with @p aPrefix.
+     */
+    bool OverlapsWith(const Prefix &aPrefix) const;
+
+    /**
+     * Indicates whether the prefix overlaps with a given `NetworkPrefix`.
+     *
+     * The prefix overlaps with @p aNetworkPrefix if the leading `Min(GetLength(), NetworkPrefix::kLength)` bits match.
+     *
+     * @param[in] aNetworkPrefix  A `NetworkPrefix`.
+     *
+     * @retval TRUE   The prefix overlaps with @p aNetworkPrefix.
+     * @retval FALSE  The prefix does not overlap with @p aNetworkPrefix.
+     */
+    bool OverlapsWith(const NetworkPrefix &aNetworkPrefix) const;
+
+    /**
      * Overloads operator `==` to evaluate whether or not two prefixes are equal.
      *
      * @param[in]  aOther  The other prefix to compare with.
