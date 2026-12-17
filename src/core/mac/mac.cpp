@@ -111,11 +111,26 @@ void Mac::SetEnabled(bool aEnable)
 
     if (aEnable)
     {
+        // Links may still be enabled if an earlier disable was
+        // deferred (`Enable()` is then a no-op). Idle mode updates
+        // are ignored while disabled, so re-apply the idle mode.
+
         mLinks.Enable();
+        UpdateIdleMode();
     }
     else
     {
-        mLinks.Disable();
+        // `WaitingForData` is aborted. For any other ongoing operation
+        // (e.g., a frame transmission or a scan) `PerformNextOperation()`
+        // defers disabling the links until the operation is finished.
+
+        if (mOperation == kOperationWaitingForData)
+        {
+            mTimer.Stop();
+            FinishOperation();
+        }
+
+        PerformNextOperation();
     }
 
 #if OPENTHREAD_CONFIG_MAC_CSL_TRANSMITTER_ENABLE
@@ -504,6 +519,7 @@ void Mac::UpdateIdleMode(void)
 {
     bool shouldSleep = !mRxOnWhenIdle && !mPromiscuous;
 
+    VerifyOrExit(IsEnabled());
     VerifyOrExit(mOperation == kOperationIdle);
 
     if (!mRxOnWhenIdle)
@@ -604,6 +620,7 @@ void Mac::PerformNextOperation(void)
         mDelayingSleep    = false;
         mShouldDelaySleep = false;
 #endif
+        mLinks.Disable();
         ExitNow();
     }
 
@@ -1430,7 +1447,18 @@ void Mac::HandleTransmitDone(TxFrame::ParseInfo &aFrameInfo, RxFrame *aAckFrame,
     {
     case kOperationActiveScan:
         mCounters.mTxBeaconRequest++;
-        mTimer.Start(mScanDuration);
+
+        if (IsEnabled())
+        {
+            mTimer.Start(mScanDuration);
+        }
+        else
+        {
+            // Received frames are dropped while disabled, so finish
+            // the scan without waiting for the scan duration.
+            PerformActiveScan();
+        }
+
         ExitNow();
 
     case kOperationTransmitPoll:

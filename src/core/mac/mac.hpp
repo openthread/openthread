@@ -467,6 +467,9 @@ public:
     /**
      * Starts/Stops the Link layer. It may only be used when the Netif Interface is down.
      *
+     * When stopping, MAC operations already in progress (e.g., a frame transmission or a scan) still complete and
+     * invoke their callbacks. Disabling the radio links waits until they finish.
+     *
      * @param[in]  aEnable The requested State for the MAC layer. true - Start, false - Stop.
      */
     void SetEnabled(bool aEnable);
