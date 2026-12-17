@@ -330,6 +330,16 @@ public:
     bool IsPrefixOnLink(const Ip6::Prefix &aPrefix) const;
 
     /**
+     * Indicates whether any tracked on-link prefix overlaps with a given prefix.
+     *
+     * @param[in] aPrefix  The IPv6 prefix to check.
+     *
+     * @retval TRUE   At least one tracked on-link prefix overlaps with @p aPrefix.
+     * @retval FALSE  No tracked on-link prefix overlaps with @p aPrefix.
+     */
+    bool ContainsOverlappingOnLinkPrefix(const Ip6::Prefix &aPrefix) const;
+
+    /**
      * Indicates whether a given prefix is seen as a route prefix advertised by any router.
      *
      * @param[in] aPrefix  The IPv6 prefix to check.

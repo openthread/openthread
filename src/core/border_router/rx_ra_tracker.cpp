@@ -1224,6 +1224,25 @@ exit:
     return isOnLink;
 }
 
+bool RxRaTracker::ContainsOverlappingOnLinkPrefix(const Ip6::Prefix &aPrefix) const
+{
+    bool contains = false;
+
+    for (const Router &router : mRouters)
+    {
+        for (const OnLinkPrefix &onLinkPrefix : router.mOnLinkPrefixes)
+        {
+            if (onLinkPrefix.GetPrefix().OverlapsWith(aPrefix))
+            {
+                ExitNow(contains = true);
+            }
+        }
+    }
+
+exit:
+    return contains;
+}
+
 bool RxRaTracker::ContainsRoutePrefix(const Ip6::Prefix &aPrefix) const
 {
     bool contains = false;

@@ -6226,6 +6226,93 @@ void TestRdnss(void)
     FinalizeTest();
 }
 
+void TestOmrPrefixOverlapValidation(void)
+{
+    Ip6::Prefix                  localOnLink;
+    Ip6::Prefix                  localOmr;
+    Ip6::Prefix                  favoredOmr;
+    Ip6::Prefix                  onLinkPrefix   = PrefixFromString("2000:abba:baba::", 64);
+    Ip6::Prefix                  onLinkSupernet = PrefixFromString("2000:abba:baba::", 48);
+    Ip6::Prefix                  onLinkSubnet   = PrefixFromString("2000:abba:baba:0:1::", 80);
+    Ip6::Prefix                  validHighOmr   = PrefixFromString("2001:db8:500:1::", 64);
+    Ip6::Address                 routerAddressA = AddressFromString("fd00::aaaa");
+    NetworkData::RoutePreference preference;
+    uint16_t                     heapAllocations;
+
+    Log("--------------------------------------------------------------------------------------------");
+    Log("TestOmrPrefixOverlapValidation");
+
+    InitTest(/* aEnableBorderRouting */ true);
+    sInstance->Get<NetworkData::Leader>().SetContextIdReuseDelay(1);
+    heapAllocations = sHeapAllocatedPtrs.GetLength();
+
+    SuccessOrQuit(sInstance->Get<BorderRouter::RoutingManager>().GetOnLinkPrefix(localOnLink));
+    SuccessOrQuit(sInstance->Get<BorderRouter::RoutingManager>().GetOmrPrefix(localOmr));
+
+    // Advertise an AIL on-link prefix from router A.
+    SendRouterAdvert(routerAddressA, {Pio(onLinkPrefix, kValidLitime, kPreferredLifetime)});
+    sExpectedRios.Clear();
+    sExpectedRios.Add(localOmr);
+    AdvanceTime(10000);
+    VerifyOrQuit(sExpectedRios.SawAll());
+
+    // Verify `RxRaTracker::ContainsOverlappingOnLinkPrefix()`.
+    {
+        const BorderRouter::RxRaTracker &rxRaTracker = sInstance->Get<BorderRouter::RxRaTracker>();
+
+        VerifyOrQuit(rxRaTracker.ContainsOverlappingOnLinkPrefix(onLinkPrefix));
+        VerifyOrQuit(rxRaTracker.ContainsOverlappingOnLinkPrefix(onLinkSupernet));
+        VerifyOrQuit(rxRaTracker.ContainsOverlappingOnLinkPrefix(onLinkSubnet));
+        VerifyOrQuit(rxRaTracker.ContainsOverlappingOnLinkPrefix(PrefixFromString("::", 0)));
+        VerifyOrQuit(!rxRaTracker.ContainsOverlappingOnLinkPrefix(validHighOmr));
+    }
+
+    auto addOmrPrefix = [](const Ip6::Prefix &aPrefix) {
+        NetworkData::OnMeshPrefixConfig config;
+
+        config.Clear();
+        config.mPrefix     = aPrefix;
+        config.mStable     = true;
+        config.mSlaac      = true;
+        config.mPreferred  = true;
+        config.mOnMesh     = true;
+        config.mPreference = NetworkData::kRoutePreferenceHigh;
+        SuccessOrQuit(otBorderRouterAddOnMeshPrefix(sInstance, &config));
+    };
+
+    // High-preference OMR prefixes overlapping AIL on-link or local on-link must be ignored as favored OMR.
+    addOmrPrefix(onLinkPrefix);
+    addOmrPrefix(localOnLink);
+    SuccessOrQuit(otBorderRouterRegister(sInstance));
+    AdvanceTime(20000);
+
+    SuccessOrQuit(sInstance->Get<BorderRouter::RoutingManager>().GetFavoredOmrPrefix(favoredOmr, preference));
+    VerifyOrQuit(favoredOmr == localOmr);
+
+    // A valid non-overlapping high-preference OMR prefix is still adopted as favored OMR.
+    addOmrPrefix(validHighOmr);
+    SuccessOrQuit(otBorderRouterRegister(sInstance));
+    AdvanceTime(20000);
+
+    SuccessOrQuit(sInstance->Get<BorderRouter::RoutingManager>().GetFavoredOmrPrefix(favoredOmr, preference));
+    VerifyOrQuit(favoredOmr == validHighOmr);
+    VerifyOrQuit(preference == NetworkData::kRoutePreferenceHigh);
+
+    SuccessOrQuit(otBorderRouterRemoveOnMeshPrefix(sInstance, &onLinkPrefix));
+    SuccessOrQuit(otBorderRouterRemoveOnMeshPrefix(sInstance, &localOnLink));
+    SuccessOrQuit(otBorderRouterRemoveOnMeshPrefix(sInstance, &validHighOmr));
+    SuccessOrQuit(otBorderRouterRegister(sInstance));
+    AdvanceTime(2000);
+
+    SuccessOrQuit(sInstance->Get<BorderRouter::RoutingManager>().SetEnabled(false));
+    AdvanceTime(3000);
+    VerifyOrQuit(heapAllocations == sHeapAllocatedPtrs.GetLength());
+
+    Log("End of TestOmrPrefixOverlapValidation");
+
+    FinalizeTest();
+}
+
 #endif // OPENTHREAD_CONFIG_BORDER_ROUTING_ENABLE
 
 } // namespace ot
@@ -6265,6 +6352,7 @@ int main(void)
     ot::TestDhcp6PdConflict();
 #endif
     ot::TestRdnss();
+    ot::TestOmrPrefixOverlapValidation();
 
     printf("All tests passed\n");
 #else

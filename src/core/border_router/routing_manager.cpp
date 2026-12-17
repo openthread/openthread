@@ -886,7 +886,9 @@ void RoutingManager::OmrPrefixManager::DetermineFavoredPrefixInNetData(FavoredOm
 
     while (Get<NetworkData::Leader>().GetNext(iterator, prefixConfig) == kErrorNone)
     {
-        if (!IsValidOmrPrefix(prefixConfig) || !prefixConfig.mPreferred)
+        if (!IsValidOmrPrefix(prefixConfig) || !prefixConfig.mPreferred ||
+            prefixConfig.GetPrefix().OverlapsWith(Get<Mle::Mle>().GetMeshLocalPrefix()) ||
+            Get<RoutingManager>().mOnLinkPrefixManager.ContainsOverlappingOnLinkPrefix(prefixConfig.GetPrefix()))
         {
             continue;
         }
@@ -1428,6 +1430,22 @@ bool RoutingManager::OnLinkPrefixManager::AddressMatchesLocalPrefix(const Ip6::A
 
 exit:
     return matches;
+}
+
+bool RoutingManager::OnLinkPrefixManager::ContainsOverlappingOnLinkPrefix(const Ip6::Prefix &aPrefix) const
+{
+    bool contains = false;
+
+    VerifyOrExit(!Get<RxRaTracker>().ContainsOverlappingOnLinkPrefix(aPrefix), contains = true);
+    VerifyOrExit((mLocalPrefix.GetLength() == 0) || !mLocalPrefix.OverlapsWith(aPrefix), contains = true);
+
+    for (const OldPrefix &oldPrefix : mOldLocalPrefixes)
+    {
+        VerifyOrExit(!oldPrefix.mPrefix.OverlapsWith(aPrefix), contains = true);
+    }
+
+exit:
+    return contains;
 }
 
 void RoutingManager::OnLinkPrefixManager::Evaluate(void)
