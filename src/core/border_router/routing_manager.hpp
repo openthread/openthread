@@ -792,6 +792,7 @@ private:
         void            SetPreference(RoutePreference aPreference);
         void            ClearPreference(void);
         void            HandleRoleChanged(void);
+        void            Evaluate(void);
         Error           AppendRios(RouterAdvert::TxMessage &aRaMessage);
         Error           InvalidatPrevRios(RouterAdvert::TxMessage &aRaMessage);
         bool            HasAdvertised(const Ip6::Prefix &aPrefix) const { return mPrefixes.ContainsMatching(aPrefix); }
@@ -799,7 +800,11 @@ private:
         void            HandleTimer(void);
 
     private:
-        static constexpr uint32_t kDeprecationTime = TimeMilli::SecToMsec(300);
+        static constexpr uint32_t kDeprecationTime    = TimeMilli::SecToMsec(300);
+        static constexpr uint8_t  kMinRioPrefixLength = OPENTHREAD_CONFIG_BORDER_ROUTING_MIN_RIO_PREFIX_LENGTH;
+
+        static_assert(kMinRioPrefixLength <= OmrPrefix::kPrefixLength,
+                      "OPENTHREAD_CONFIG_BORDER_ROUTING_MIN_RIO_PREFIX_LENGTH must be <= 64");
 
         struct RioPrefix : public Clearable<RioPrefix>
         {
@@ -820,6 +825,8 @@ private:
             void Add(const Ip6::Prefix &aPrefix);
         };
 
+        bool  ShouldAdvertise(const Ip6::Prefix &aPrefix) const;
+        void  AddPrefix(const Ip6::Prefix &aPrefix);
         void  SetPreferenceBasedOnRole(void);
         void  UpdatePreference(RoutePreference aPreference);
         Error AppendRio(const Ip6::Prefix       &aPrefix,

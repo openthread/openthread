@@ -173,6 +173,16 @@
 #endif
 
 /**
+ * @def OPENTHREAD_CONFIG_BORDER_ROUTING_MIN_RIO_PREFIX_LENGTH
+ *
+ * Specifies the minimum prefix length (in bits) required for prefixes to be advertised as Route Info Options (RIOs) in
+ * emitted Router Advertisement messages. Must be less than or equal to 64.
+ */
+#ifndef OPENTHREAD_CONFIG_BORDER_ROUTING_MIN_RIO_PREFIX_LENGTH
+#define OPENTHREAD_CONFIG_BORDER_ROUTING_MIN_RIO_PREFIX_LENGTH 48
+#endif
+
+/**
  * @def OPENTHREAD_CONFIG_BORDER_ROUTING_MAX_OLD_ON_LINK_PREFIXES
  *
  * Specifies maximum number of old local on-link prefixes (being deprecated) maintained by routing manager.
