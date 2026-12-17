@@ -92,6 +92,11 @@ typedef void (*otThreadDirectListenerWakeCallback)(void *aContext);
  * non-compliant with the specification and is intended for testing purposes only. Callers SHOULD either leave these
  * fields set to `0` or set them to the corresponding `OT_THREAD_DIRECT_LISTENER_*` constant.
  *
+ * The `mStartTime` and `mDuration` fields specify the nominal listen window (where `mStartTime` corresponds to the
+ * earliest expected end-of-SFD time of an incoming Wake frame). OpenThread automatically applies
+ * `OPENTHREAD_CONFIG_MAC_TIMED_RX_TIME_AHEAD` ahead of each window's nominal start time (extending the scheduled
+ * duration accordingly) so the radio is ready to detect frames throughout the nominal window.
+ *
  * The `mStartTime` field optionally controls when periodic listening begins (in radio clock `otPlatRadioGetNow()`):
  * - When `mStartTime` is `0` (recommended for typical use), the first listen window starts immediately when
  *   `otThreadDirectListenerStart()` is called.
