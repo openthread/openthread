@@ -306,6 +306,16 @@ config("core_config") {
     defines += [ "PACKAGE_VERSION=\"${openthread_package_version}\"" ]
   }
 
+  if (openthread_config_crypto_lib == "mbedtls") {
+    defines += [ "OPENTHREAD_CONFIG_CRYPTO_LIB=OPENTHREAD_CONFIG_CRYPTO_LIB_MBEDTLS" ]
+  } else if (openthread_config_crypto_lib == "psa") {
+    defines += [ "OPENTHREAD_CONFIG_CRYPTO_LIB=OPENTHREAD_CONFIG_CRYPTO_LIB_PSA" ]
+  } else if (openthread_config_crypto_lib == "platform") {
+    defines += [ "OPENTHREAD_CONFIG_CRYPTO_LIB=OPENTHREAD_CONFIG_CRYPTO_LIB_PLATFORM" ]
+  } else if (openthread_config_crypto_lib != "") {
+    assert(false, "Unrecognized crypto lib: ${openthread_config_crypto_lib}")
+  }
+
   if (openthread_enable_core_config_args) {
     configs += [ ":core_config_args" ]
   }

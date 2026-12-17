@@ -403,6 +403,28 @@ jobs:
       run: |
         script/check-gn-build
 
+  gn-psa:
+    runs-on: ubuntu-24.04
+    steps:
+    - name: Harden Runner
+      uses: step-security/harden-runner@bf7454d06d71f1098171f2acdf0cd4708d7b5920 # v2.20.0
+      with:
+        egress-policy: audit # TODO: change to 'egress-policy: block' after couple of runs
+
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        submodules: recursive
+        persist-credentials: false
+    - name: Bootstrap
+      timeout-minutes: 10
+      shell: bash ./script/retry {0}
+      run: |
+        sudo apt-get update
+        sudo apt-get --no-install-recommends install -y ninja-build gn
+    - name: Build
+      run: |
+        script/check-gn-build 'openthread_config_crypto_lib="psa"'
+
   macos:
     name: macos-${{ matrix.CC }}-${{ matrix.target }}
     strategy:

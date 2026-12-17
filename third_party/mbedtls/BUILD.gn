@@ -25,9 +25,17 @@
 #  POSSIBILITY OF SUCH DAMAGE.
 #
 
+import("../../etc/gn/openthread.gni")
+
 declare_args() {
   # Configuration file for MbedTLS.
   mbedtls_config_file = "mbedtls-config.h"
+
+  # Configuration file for PSA Crypto.
+  mbedtls_psa_crypto_config_file = "psa-crypto-config.h"
+
+  # Include directories for PSA ITS headers.
+  mbedtls_psa_its_include_dirs = [ "../../examples/platforms/utils/psa_its/include" ]
 
   # Extra dependencies for MbedTLS
   mbedtls_deps = [ "../../src/core:libopenthread_core_config" ]
@@ -40,7 +48,10 @@ config("mbedtls_config") {
     "repo/library",
   ]
 
-  defines = [ "MBEDTLS_CONFIG_FILE=\"${mbedtls_config_file}\"" ]
+  defines = [
+    "MBEDTLS_CONFIG_FILE=\"${mbedtls_config_file}\"",
+    "MBEDTLS_PSA_CRYPTO_CONFIG_FILE=\"${mbedtls_psa_crypto_config_file}\"",
+  ]
 }
 
 config("warnings_fix_config") {
@@ -334,4 +345,8 @@ static_library("mbedtls") {
   public_deps += [ ":warnings_fix" ]
 
   public_configs = [ ":mbedtls_config" ]
+
+  if (openthread_config_crypto_lib == "psa") {
+    include_dirs = mbedtls_psa_its_include_dirs
+  }
 }

@@ -52,6 +52,9 @@ declare_args() {
   # Use external mbedtls. If blank, internal mbedtls will be used.
   openthread_external_mbedtls = ""
 
+  # Crypto backend library: mbedtls, psa, platform. If blank, the default from the core config will be used.
+  openthread_config_crypto_lib = ""
+
   # Package name for OpenThread.
   openthread_package_name = "OPENTHREAD"
 
