@@ -199,7 +199,6 @@ public:
         VerifyOrExit(node != nullptr, status = grpc::Status(grpc::StatusCode::NOT_FOUND, "Node not found"));
 
         node->SetPosition(aRequest->x(), aRequest->y());
-        mServerPtr->OnNodeStateChanged(node);
 
     exit:
         return status;
@@ -214,7 +213,6 @@ public:
         Log("CreateNode: x=%f, y=%f", aRequest->x(), aRequest->y());
         Node &node = Core::Get().CreateNode();
         node.SetPosition(aRequest->x(), aRequest->y());
-        mServerPtr->OnNodeStateChanged(&node);
         aResponse->set_node_id(node.GetId());
         Log("CreateNode: done, id=%u", node.GetId());
 

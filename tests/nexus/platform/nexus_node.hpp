@@ -185,7 +185,7 @@ public:
     // Node Properties
 
     uint32_t    GetId(void) const { return GetInstance().GetId(); }
-    void        SetName(const char *aName) { mName.Clear().Append("%s", aName); }
+    void        SetName(const char *aName);
     void        SetName(const char *aPrefix, uint16_t aIndex);
     const char *GetName(void) const { return mName.AsCString(); }
     void        SetPosition(float aX, float aY, float aZ = 0.0f);

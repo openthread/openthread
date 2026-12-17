@@ -230,7 +230,17 @@ exit:
     return error;
 }
 
-void Node::SetName(const char *aPrefix, uint16_t aIndex) { mName.Clear().Append("%s_%u", aPrefix, aIndex); }
+void Node::SetName(const char *aName)
+{
+    mName.Clear().Append("%s", (aName != nullptr) ? aName : "");
+    Core::Get().NotifyObserversNodeStateChanged(*this);
+}
+
+void Node::SetName(const char *aPrefix, uint16_t aIndex)
+{
+    mName.Clear().Append("%s_%u", (aPrefix != nullptr) ? aPrefix : "", aIndex);
+    Core::Get().NotifyObserversNodeStateChanged(*this);
+}
 
 void Node::SetPosition(float aX, float aY, float aZ)
 {
@@ -239,11 +249,13 @@ void Node::SetPosition(float aX, float aY, float aZ)
     mZ = aZ;
 
     Core::Get().UpdateNodePosition(*this);
+    Core::Get().NotifyObserversNodeStateChanged(*this);
 }
 
 void Node::SetRadioRange(float aRadioRange)
 {
     mRadioRange = (std::isfinite(aRadioRange) && (aRadioRange > 0.0f)) ? aRadioRange : 0.0f;
+    Core::Get().NotifyObserversNodeStateChanged(*this);
 }
 
 void Node::HandleIp6Receive(otMessage *aMessage, void *aContext)

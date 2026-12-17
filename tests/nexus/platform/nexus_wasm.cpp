@@ -248,7 +248,6 @@ EMSCRIPTEN_BINDINGS(nexus_simulator)
     function("createNode", optional_override([](float aX, float aY) -> uint32_t {
                  Node &node = Core::Get().CreateNode();
                  node.SetPosition(aX, aY);
-                 WasmManager::Get().OnNodeStateChanged(&node);
                  return node.GetId();
              }));
 

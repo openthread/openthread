@@ -108,6 +108,7 @@ set(NEXUS_PLATFORM_SOURCES
     platform/nexus_prng.cpp
     platform/nexus_radio.cpp
     platform/nexus_radio_model.cpp
+    platform/nexus_replay.cpp
     platform/nexus_rf_ber.cpp
     platform/nexus_rf_fading.cpp
     platform/nexus_scheduler.cpp
@@ -499,6 +500,7 @@ ot_nexus_test(radio_filter "core;nexus")
 ot_nexus_test(radio_model "core;nexus")
 ot_nexus_test(radio_tx_power "core;nexus")
 ot_nexus_test(reed_address_solicit_rejected "core;nexus")
+ot_nexus_test(replay "core;nexus")
 ot_nexus_test(reset "core;nexus")
 ot_nexus_test(retransmission_security "core;nexus")
 ot_nexus_test(router_downgrade_on_sec_policy_change "core;nexus")

@@ -46,6 +46,7 @@
 #include "nexus_prng.hpp"
 #include "nexus_radio.hpp"
 #include "nexus_radio_model.hpp"
+#include "nexus_replay.hpp"
 #include "nexus_scheduler.hpp"
 #include "nexus_spatial_index.hpp"
 #include "nexus_utils.hpp"
@@ -109,7 +110,8 @@ public:
      * Sets the initial simulation clock in microseconds.
      *
      * Must be called while no nodes exist and no scheduler events are pending (e.g., on a fresh `Core` or
-     * immediately after `Reset()`). Resets the radio model state and synchronizes its clock to @p aStartTimeUs.
+     * immediately after `Reset()`). Resets the radio model state, synchronizes its clock to @p aStartTimeUs, and
+     * notifies attached observers via `Observer::OnClearEvents()`.
      *
      * @param[in] aStartTimeUs  The starting simulation time in microseconds.
      *
@@ -196,6 +198,43 @@ public:
      * @returns The captured frame count.
      */
     uint64_t GetPcapFrameCount(void) const { return mPcap.GetFrameCount(); }
+
+    /**
+     * Starts recording simulation events to a `viz_rpc_v1` JSONL replay file.
+     *
+     * If @p aFilename is non-null and non-empty, any previously open replay file is closed first, the recorded event
+     * counter is reset to zero, and an initial `event.snapshot` of the current simulation state is written.
+     *
+     * @param[in] aFilename  The JSONL replay file path to open for writing.
+     *
+     * @retval kErrorNone            Successfully opened the file and wrote the initial snapshot.
+     * @retval kErrorInvalidArgs     @p aFilename is `nullptr` or empty.
+     * @retval kErrorFailed          Failed to open the file or write the initial snapshot.
+     * @retval kErrorNotImplemented  Replay recording is not supported on this platform.
+     */
+    Error StartReplay(const char *aFilename);
+
+    /**
+     * Stops JSONL replay recording and closes the current replay file, if open.
+     *
+     * The recorded event counter is preserved after closing.
+     */
+    void StopReplay(void);
+
+    /**
+     * Indicates whether JSONL replay recording is currently active.
+     *
+     * @retval TRUE   A JSONL replay file is open.
+     * @retval FALSE  No JSONL replay file is open.
+     */
+    bool IsReplayOpen(void) const { return mReplay.IsOpen(); }
+
+    /**
+     * Returns the number of JSONL events written to the current or most recent replay recording.
+     *
+     * @returns The recorded event count.
+     */
+    uint64_t GetReplayEventCount(void) const { return mReplay.GetEventCount(); }
 
     /**
      * Returns the spatial index owned by the simulation core.
@@ -334,6 +373,7 @@ public:
     void ClearPendingAction(Node &aNode);
     void CancelImpairmentEventsForNode(uint32_t aNodeId);
     void NotifyNodeStateChanged(Node &aNode);
+    void NotifyObserversNodeStateChanged(Node &aNode);
 
     /**
      * Updates the spatial index entry for a node.
@@ -507,6 +547,7 @@ private:
     SpatialIndex                                 mSpatialIndex;
     std::vector<uint32_t>                        mTxCandidates;
     Pcap                                         mPcap;
+    ReplayRecorder                               mReplay;
     Prng                                         mPrng;
     RadioModel                                   mRadioModel;
     KpiTracker                                   mKpiTracker;
