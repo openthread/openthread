@@ -73,8 +73,15 @@ public:
 
     static Core &Get(void) { return *sCore; }
 
+    /**
+     * Returns a pointer to the active `Core` instance, or `nullptr` if none is active.
+     *
+     * @returns A pointer to the active `Core` instance, or `nullptr`.
+     */
+    static Core *GetActive(void) { return sCore; }
+
     void AddObserver(Observer &aObserver) { mObservers.Push(aObserver); }
-    void RemoveObserver(Observer &aObserver) { IgnoreError(mObservers.Remove(aObserver)); }
+    void RemoveObserver(Observer &aObserver);
     void NotifyHeartbeat(void);
     void NotifyDumpState(void);
 
@@ -299,6 +306,25 @@ public:
     uint64_t GetReplayEventCount(void) const { return mReplay.GetEventCount(); }
 
     /**
+     * Enables or disables writing OpenThread node log lines from `otPlatLogOutput()` to `stdout`.
+     *
+     * Enabled (`true`) by default. Disabling `stdout` output does not affect saving node logs to file
+     * (`OT_NEXUS_SAVE_LOGS`) or notifying attached observers via `Observer::OnLogOutput()`. This host configuration
+     * setting is preserved across `Reset()`.
+     *
+     * @param[in] aEnable  `true` to print node log lines to `stdout`, `false` to suppress `stdout` output.
+     */
+    void SetLogToStdout(bool aEnable) { mLogToStdout = aEnable; }
+
+    /**
+     * Indicates whether OpenThread node log lines from `otPlatLogOutput()` are written to `stdout`.
+     *
+     * @retval TRUE   Node log lines are printed to `stdout`.
+     * @retval FALSE  Node log lines are suppressed from `stdout`.
+     */
+    bool IsLogToStdoutEnabled(void) const { return mLogToStdout; }
+
+    /**
      * Returns the spatial index owned by the simulation core.
      *
      * @returns A const reference to the `SpatialIndex` instance.
@@ -436,6 +462,7 @@ public:
     void CancelImpairmentEventsForNode(uint32_t aNodeId);
     void NotifyNodeStateChanged(Node &aNode);
     void NotifyObserversNodeStateChanged(Node &aNode);
+    void NotifyLogOutput(uint32_t aNodeId, otLogLevel aLogLevel, const char *aLogLine);
 
     /**
      * Updates the spatial index entry for a node.
@@ -609,7 +636,6 @@ private:
                                    const otIcmp6Header *aIcmpHeader);
 
     static Core *sCore;
-    static bool  sInUse;
 
     OwningList<Node>                     mNodes;
     std::unordered_map<uint32_t, Node *> mNodesById;
@@ -633,11 +659,14 @@ private:
     Ip6::Prefix                                  mLowpanContexts[16];
     uint32_t                                     mCurNodeId;
     bool                                         mSaveNodeLogs;
+    bool                                         mLogToStdout;
+    bool                                         mNotifyingLogOutput;
     uint64_t                                     mRandomSeed;
     uint64_t                                     mNow;
     uint64_t                                     mNextInfraIfDeliveryId;
 
     LinkedList<Observer> mObservers;
+    Observer            *mNextLogObserver;
 };
 
 } // namespace Nexus

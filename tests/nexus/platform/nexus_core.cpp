@@ -48,8 +48,7 @@
 namespace ot {
 namespace Nexus {
 
-Core *Core::sCore  = nullptr;
-bool  Core::sInUse = false;
+Core *Core::sCore = nullptr;
 
 static uint64_t GenerateRandomSeed(void)
 {
@@ -78,17 +77,19 @@ exit:
 Core::Core(void)
     : mCurNodeId(0)
     , mSaveNodeLogs(false)
+    , mLogToStdout(true)
+    , mNotifyingLogOutput(false)
     , mRandomSeed(kDefaultRandomSeed)
     , mNow(0)
     , mNextInfraIfDeliveryId(1)
+    , mNextLogObserver(nullptr)
 {
     const char *pcapFile;
     const char *replayFile;
     const char *saveLogs;
 
-    VerifyOrQuit(!sInUse);
-    sCore  = this;
-    sInUse = true;
+    VerifyOrQuit(sCore == nullptr);
+    sCore = this;
 
     ClearAllBytes(mLowpanContexts);
 
@@ -505,7 +506,17 @@ Core::~Core(void)
     mTxCandidates.clear();
 
     DestroyAllNodes();
-    sInUse = false;
+    sCore = nullptr;
+}
+
+void Core::RemoveObserver(Observer &aObserver)
+{
+    if (mNextLogObserver == &aObserver)
+    {
+        mNextLogObserver = aObserver.GetNext();
+    }
+
+    IgnoreError(mObservers.Remove(aObserver));
 }
 
 void Core::NotifyHeartbeat(void)
@@ -570,6 +581,25 @@ void Core::NotifyObserversNodeStateChanged(Node &aNode)
     {
         observer.OnNodeStateChanged(&aNode);
     }
+}
+
+void Core::NotifyLogOutput(uint32_t aNodeId, otLogLevel aLogLevel, const char *aLogLine)
+{
+    VerifyOrExit((aLogLine != nullptr) && !mNotifyingLogOutput && !mObservers.IsEmpty());
+
+    mNotifyingLogOutput = true;
+
+    for (Observer *observer = mObservers.GetHead(); observer != nullptr; observer = mNextLogObserver)
+    {
+        mNextLogObserver = observer->GetNext();
+        observer->OnLogOutput(aNodeId, aLogLevel, aLogLine);
+    }
+
+    mNextLogObserver    = nullptr;
+    mNotifyingLogOutput = false;
+
+exit:
+    return;
 }
 
 void Core::SetNodeEnabled(uint32_t aNodeId, bool aEnabled)
