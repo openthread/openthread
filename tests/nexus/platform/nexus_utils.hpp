@@ -85,6 +85,11 @@ namespace Nexus {
 static constexpr uint32_t kInvalidNodeId = 0xffffffff;
 
 /**
+ * Broadcast or unspecified destination Node ID.
+ */
+static constexpr uint32_t kBroadcastNodeId = 0xffff;
+
+/**
  * CSL period constants in units of 10 symbols.
  */
 static constexpr uint16_t kCslPeriod500ms  = 500 * 1000 / OT_US_PER_TEN_SYMBOLS;

@@ -73,10 +73,12 @@ protected:
         , mUdp(aInstance)
         , mPendingTasklet(false)
         , mPowered(true)
+        , mHasPendingAction(false)
     {
     }
 
     bool mPowered;
+    bool mHasPendingAction;
 };
 
 class Node : public Platform, public Heap::Allocatable<Node>, public LinkedListEntry<Node>, public Instance
@@ -136,6 +138,27 @@ public:
                          uint16_t            aPayloadSize = 0,
                          uint8_t             aHopLimit    = 64,
                          const Ip6::Address *aSrcAddress  = nullptr);
+
+    /**
+     * Injects a raw IPv6 packet directly into this node's OpenThread IPv6 stack as if received on the Thread network
+     * interface.
+     *
+     * Locally addressed TCP, UDP, and ICMPv6 packets are delivered directly to OpenThread's transport handlers.
+     * Malformed packets are rejected gracefully with an error status instead of asserting.
+     *
+     * @param[in] aBytes   A pointer to the raw IPv6 packet bytes.
+     * @param[in] aLength  The length of @p aBytes in bytes.
+     *
+     * @retval kErrorNone          Successfully processed the injected IPv6 datagram.
+     * @retval kErrorInvalidState  The node is not powered on.
+     * @retval kErrorInvalidArgs   @p aBytes is `nullptr`, @p aLength is smaller than `sizeof(Ip6::Header)`, or the
+     *                             IPv6 version field is not `6`.
+     * @retval kErrorNoBufs        Insufficient message buffers to allocate the packet.
+     * @retval kErrorParse         The injected IPv6 or transport header is malformed.
+     * @retval kErrorDrop          The packet was dropped by OpenThread IPv6 or transport validation (for example,
+     *                             invalid checksum or disallowed address).
+     */
+    Error InjectIp6(const uint8_t *aBytes, uint16_t aLength);
 
     const Ip6::Address &FindMatchingAddress(const char *aPrefix);
     const Ip6::Address &FindGlobalAddress(void);
@@ -272,7 +295,6 @@ private:
     float      mZ;
     float      mRadioRange;
     uint32_t   mLastParentId;
-    bool       mHasPendingAction;
 #if OPENTHREAD_CONFIG_RADIO_LINK_IEEE_802_15_4_ENABLE
     uint64_t mIndexedExtAddr;
     bool     mHasIndexedExtAddr;

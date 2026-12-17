@@ -37,6 +37,7 @@
 #include <vector>
 
 #include "nexus_alarm.hpp"
+#include "nexus_impairment.hpp"
 #include "nexus_kpi.hpp"
 #include "nexus_observer.hpp"
 #include "nexus_pcap.hpp"
@@ -59,6 +60,8 @@ class Node;
 
 class Core
 {
+    friend class PacketImpairment;
+
 public:
     static constexpr uint64_t kDefaultRandomSeed = Prng::kDefaultSeed;
 
@@ -227,6 +230,26 @@ public:
      */
     KpiSummary GetKpiSummary(void) const { return mKpiTracker.GetSummary(mNow); }
 
+    /**
+     * Sets or clears the opt-in infrastructure-interface packet impairment hook.
+     *
+     * The hook is cleared automatically on `Reset()`.
+     *
+     * @param[in] aHook     The impairment hook callback, or `nullptr` to disable.
+     * @param[in] aContext  Opaque user context passed to @p aHook.
+     */
+    void SetInfraIfImpairmentHook(InfraIfImpairmentHook aHook, void *aContext = nullptr);
+
+    /**
+     * Sets or clears the opt-in IEEE 802.15.4 radio impairment hook.
+     *
+     * The hook is cleared automatically on `Reset()`.
+     *
+     * @param[in] aHook     The impairment hook callback, or `nullptr` to disable.
+     * @param[in] aContext  Opaque user context passed to @p aHook.
+     */
+    void SetRadioImpairmentHook(RadioImpairmentHook aHook, void *aContext = nullptr);
+
     //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
     // Test specific helper methods
 
@@ -272,6 +295,7 @@ public:
     void AbortPendingAcksFrom(uint32_t aAckNodeId, Radio &aAckRadio);
     void MarkPendingAction(Node &aNode);
     void ClearPendingAction(Node &aNode);
+    void CancelImpairmentEventsForNode(uint32_t aNodeId);
     void NotifyNodeStateChanged(Node &aNode);
 
     /**
@@ -318,9 +342,12 @@ private:
 
     struct TimedRxDelivery
     {
-        uint32_t mNodeId;
-        int8_t   mRssi;
-        bool     mAckedWithFramePending;
+        uint32_t             mNodeId                = kInvalidNodeId;
+        int8_t               mRssi                  = 0;
+        bool                 mAckedWithFramePending = false;
+        bool                 mHasCustomPsdu         = false;
+        std::vector<uint8_t> mPsdu;
+        PacketAction         mAction;
     };
 
     struct IcmpEchoResponseContext
@@ -352,6 +379,12 @@ private:
     void  StartTimedTxOnAir(Node &aNode);
     void  ScheduleTimedTxAckTimeout(Node &aNode);
     void  DeliverTimedRxFrame(const Radio::Frame &aTxFrame, uint64_t aSfdTimeUs, const TimedRxDelivery &aDelivery);
+    void  DeliverRadioRxFrame(Node &aRxNode, Radio::Frame &aRxFrame, const PacketAction &aAction);
+    void  ScheduleRadioRxDelivery(uint32_t aRxNodeId, const Radio::Frame &aRxFrame, uint64_t aDeliveryTimeUs);
+    void  DeliverDeferredRadioRx(const PacketImpairment::RadioRxDelivery &aDelivery);
+    bool  ApplyRadioAckImpairment(uint32_t aAckNodeId, uint32_t aTxNodeId, uint8_t aChannel, Radio::Frame &aAckFrame);
+    void  DeliverInfraIfPacket(const PacketImpairment::InfraIfDelivery &aDelivery);
+    void  DeliverInfraIfPacketToNode(Node &aRxNode, const uint8_t *aBytes, uint16_t aLength, bool aLinkSecurityEnabled);
     void  CompleteRadioTx(Node         &aNode,
                           Radio::Frame &aTxFrame,
                           Radio::TxType aTxType,
@@ -419,6 +452,7 @@ private:
     RadioModel            mRadioModel;
     KpiTracker            mKpiTracker;
     Scheduler             mScheduler;
+    PacketImpairment      mImpairment;
     std::deque<Node *>    mPendingActionNodes;
     Array<NetworkKey, 16> mNetworkKeys;
     Array<TestVar, 128>   mTestVars;

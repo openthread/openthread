@@ -105,6 +105,7 @@ set(NEXUS_PLATFORM_SOURCES
     platform/nexus_alarm.cpp
     platform/nexus_core.cpp
     platform/nexus_dns.cpp
+    platform/nexus_impairment.cpp
     platform/nexus_infra_if.cpp
     platform/nexus_kpi.cpp
     platform/nexus_logging.cpp
@@ -489,6 +490,7 @@ ot_nexus_test(network_key_change_frame_counters "core;nexus")
 ot_nexus_test(node_lifecycle "core;nexus")
 ot_nexus_test(node_lookup "core;nexus")
 ot_nexus_test(on_mesh_prefix "core;nexus")
+ot_nexus_test(packet_impairment "core;nexus")
 ot_nexus_test(panid_query "core;nexus")
 ot_nexus_test(pbbr_aloc "core;nexus")
 ot_nexus_test(pcap "core;nexus")

@@ -1,0 +1,1879 @@
+/*
+ *  Copyright (c) 2026, The OpenThread Authors.
+ *  All rights reserved.
+ *
+ *  Redistribution and use in source and binary forms, with or without
+ *  modification, are permitted provided that the following conditions are met:
+ *  1. Redistributions of source code must retain the above copyright
+ *     notice, this list of conditions and the following disclaimer.
+ *  2. Redistributions in binary form must reproduce the above copyright
+ *     notice, this list of conditions and the following disclaimer in the
+ *     documentation and/or other materials provided with the distribution.
+ *  3. Neither the name of the copyright holder nor the
+ *     names of its contributors may be used to endorse or promote products
+ *     derived from this software without specific prior written permission.
+ *
+ *  THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+ *  AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ *  IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ *  ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+ *  LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+ *  CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+ *  SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+ *  INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+ *  CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ *  ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ *  POSSIBILITY OF SUCH DAMAGE.
+ */
+
+#include <limits>
+#include <stdio.h>
+#include <string.h>
+#include <vector>
+
+#include "common/encoding.hpp"
+#include "net/ip6_headers.hpp"
+#include "net/tcp6.hpp"
+#include "platform/nexus_core.hpp"
+#include "platform/nexus_node.hpp"
+
+namespace ot {
+namespace Nexus {
+
+static constexpr uint32_t kFormTime          = 13 * 1000;
+static constexpr uint32_t kAttachAsChildTime = 5 * 1000;
+static constexpr uint32_t kBrActionTime      = 20 * 1000;
+static constexpr uint32_t kInfraIfIndex      = 1;
+
+static constexpr uint8_t kTcpFlagSyn = 0x02;
+static constexpr uint8_t kTcpFlagPsh = 0x08;
+static constexpr uint8_t kTcpFlagAck = 0x10;
+
+static constexpr uint8_t kCustomTestProto = 253;
+
+static void EnableTrelMdnsIfNeeded(Node &aNode)
+{
+#if !OPENTHREAD_CONFIG_RADIO_LINK_IEEE_802_15_4_ENABLE && OPENTHREAD_CONFIG_RADIO_LINK_TREL_ENABLE
+    SuccessOrQuit(aNode.Get<Dns::Multicast::Core>().SetEnabled(true, kInfraIfIndex));
+#else
+    OT_UNUSED_VARIABLE(aNode);
+#endif
+}
+
+static uint16_t ComputeIp6Checksum(const Ip6::Address &aSource,
+                                   const Ip6::Address &aDestination,
+                                   uint8_t             aNextHeader,
+                                   const uint8_t      *aPayload,
+                                   uint16_t            aPayloadLen)
+{
+    uint32_t sum = 0;
+
+    auto addBytes = [&sum](const uint8_t *aData, uint16_t aLen) {
+        uint16_t i = 0;
+
+        for (; (i + 1) < aLen; i += 2)
+        {
+            sum += (static_cast<uint32_t>(aData[i]) << 8) | aData[i + 1];
+        }
+
+        if (i < aLen)
+        {
+            sum += static_cast<uint32_t>(aData[i]) << 8;
+        }
+    };
+
+    addBytes(aSource.GetBytes(), sizeof(Ip6::Address));
+    addBytes(aDestination.GetBytes(), sizeof(Ip6::Address));
+    sum += aPayloadLen;
+    sum += aNextHeader;
+    addBytes(aPayload, aPayloadLen);
+
+    while ((sum >> 16) != 0)
+    {
+        sum = (sum & 0xffffu) + (sum >> 16);
+    }
+
+    return static_cast<uint16_t>(~sum);
+}
+
+static std::vector<uint8_t> BuildRawIp6Packet(const Ip6::Address &aSource,
+                                              const Ip6::Address &aDestination,
+                                              uint8_t             aNextHeader,
+                                              const uint8_t      *aPayload,
+                                              uint16_t            aPayloadLen,
+                                              uint8_t             aHopLimit = 64)
+{
+    Ip6::Header          ip6Header;
+    std::vector<uint8_t> packet(sizeof(Ip6::Header) + aPayloadLen);
+
+    ip6Header.Clear();
+    ip6Header.InitVersionTrafficClassFlow();
+    ip6Header.SetPayloadLength(aPayloadLen);
+    ip6Header.SetNextHeader(aNextHeader);
+    ip6Header.SetHopLimit(aHopLimit);
+    ip6Header.SetSource(aSource);
+    ip6Header.SetDestination(aDestination);
+
+    memcpy(packet.data(), &ip6Header, sizeof(ip6Header));
+
+    if (aPayloadLen > 0)
+    {
+        memcpy(packet.data() + sizeof(ip6Header), aPayload, aPayloadLen);
+    }
+
+    return packet;
+}
+
+static std::vector<uint8_t> BuildIp6TcpPacket(const Ip6::Address &aSource,
+                                              const Ip6::Address &aDestination,
+                                              uint16_t            aSrcPort,
+                                              uint16_t            aDstPort,
+                                              uint32_t            aSeq,
+                                              uint32_t            aAck,
+                                              uint8_t             aFlags,
+                                              uint16_t            aWindow,
+                                              const uint8_t      *aPayload,
+                                              uint16_t            aPayloadLen,
+                                              bool                aCorruptChecksum = false)
+{
+    uint16_t             tcpLen = static_cast<uint16_t>(sizeof(Ip6::TcpHeader) + aPayloadLen);
+    std::vector<uint8_t> tcpSegment(tcpLen, 0);
+    uint16_t             checksum;
+
+    BigEndian::WriteUint16(aSrcPort, &tcpSegment[0]);
+    BigEndian::WriteUint16(aDstPort, &tcpSegment[2]);
+    BigEndian::WriteUint32(aSeq, &tcpSegment[4]);
+    BigEndian::WriteUint32(aAck, &tcpSegment[8]);
+    tcpSegment[12] = 0x50; // Data offset = 5 (20 bytes)
+    tcpSegment[13] = aFlags;
+    BigEndian::WriteUint16(aWindow, &tcpSegment[14]);
+    BigEndian::WriteUint16(0, &tcpSegment[16]); // Checksum placeholder
+    BigEndian::WriteUint16(0, &tcpSegment[18]); // Urgent pointer
+
+    if (aPayloadLen > 0)
+    {
+        memcpy(&tcpSegment[sizeof(Ip6::TcpHeader)], aPayload, aPayloadLen);
+    }
+
+    checksum = ComputeIp6Checksum(aSource, aDestination, Ip6::kProtoTcp, tcpSegment.data(), tcpLen);
+
+    if (aCorruptChecksum)
+    {
+        checksum ^= 0xffffu;
+    }
+
+    BigEndian::WriteUint16(checksum, &tcpSegment[16]);
+
+    return BuildRawIp6Packet(aSource, aDestination, Ip6::kProtoTcp, tcpSegment.data(), tcpLen);
+}
+
+struct ParsedTcpPacket
+{
+    Ip6::Header          mIp6Header;
+    uint16_t             mSrcPort;
+    uint16_t             mDstPort;
+    uint32_t             mSeq;
+    uint32_t             mAck;
+    uint8_t              mHeaderLen;
+    uint8_t              mFlags;
+    uint16_t             mWindow;
+    std::vector<uint8_t> mPayload;
+};
+
+static bool ParseTcpFromMessage(const Message &aMessage, ParsedTcpPacket &aParsed)
+{
+    bool                 ok = false;
+    std::vector<uint8_t> raw;
+    uint16_t             tcpOffset = sizeof(Ip6::Header);
+    uint16_t             payloadOffset;
+
+    VerifyOrExit(aMessage.GetLength() >= sizeof(Ip6::Header) + sizeof(Ip6::TcpHeader));
+
+    raw.resize(aMessage.GetLength());
+    VerifyOrExit(aMessage.ReadBytes(0, raw.data(), static_cast<uint16_t>(raw.size())) == raw.size());
+
+    memcpy(&aParsed.mIp6Header, raw.data(), sizeof(Ip6::Header));
+    VerifyOrExit(aParsed.mIp6Header.IsVersion6());
+    VerifyOrExit(aParsed.mIp6Header.GetNextHeader() == Ip6::kProtoTcp);
+
+    aParsed.mSrcPort   = BigEndian::ReadUint16(&raw[tcpOffset + 0]);
+    aParsed.mDstPort   = BigEndian::ReadUint16(&raw[tcpOffset + 2]);
+    aParsed.mSeq       = BigEndian::ReadUint32(&raw[tcpOffset + 4]);
+    aParsed.mAck       = BigEndian::ReadUint32(&raw[tcpOffset + 8]);
+    aParsed.mHeaderLen = static_cast<uint8_t>((raw[tcpOffset + 12] >> 4) * 4);
+    aParsed.mFlags     = raw[tcpOffset + 13];
+    aParsed.mWindow    = BigEndian::ReadUint16(&raw[tcpOffset + 14]);
+
+    VerifyOrExit(aParsed.mHeaderLen >= sizeof(Ip6::TcpHeader));
+    payloadOffset = static_cast<uint16_t>(tcpOffset + aParsed.mHeaderLen);
+    VerifyOrExit(payloadOffset <= raw.size());
+
+    aParsed.mPayload.assign(raw.begin() + payloadOffset, raw.end());
+    ok = true;
+
+exit:
+    return ok;
+}
+
+struct EndpointContext
+{
+    void Initialize(Node &aNode)
+    {
+        otTcpEndpointInitializeArgs args;
+
+        ClearAllBytes(mEndpoint);
+        ClearAllBytes(mReceiveBuffer);
+        ClearAllBytes(mReceivedData);
+        mReceivedLength     = 0;
+        mEstablished        = false;
+        mSendDone           = false;
+        mDisconnected       = false;
+        mDisconnectedReason = OT_TCP_DISCONNECTED_REASON_NORMAL;
+
+        ClearAllBytes(args);
+        args.mContext                  = this;
+        args.mEstablishedCallback      = HandleEstablished;
+        args.mSendDoneCallback         = HandleSendDone;
+        args.mReceiveAvailableCallback = HandleReceiveAvailable;
+        args.mDisconnectedCallback     = HandleDisconnected;
+        args.mReceiveBuffer            = mReceiveBuffer;
+        args.mReceiveBufferSize        = sizeof(mReceiveBuffer);
+
+        SuccessOrQuit(mEndpoint.Initialize(aNode, args));
+    }
+
+    static void HandleEstablished(otTcpEndpoint *aEndpoint)
+    {
+        EndpointContext *context = static_cast<EndpointContext *>(AsCoreType(aEndpoint).GetContext());
+
+        VerifyOrQuit(context != nullptr);
+        context->mEstablished = true;
+    }
+
+    static void HandleSendDone(otTcpEndpoint *aEndpoint, otLinkedBuffer *aData)
+    {
+        OT_UNUSED_VARIABLE(aData);
+
+        EndpointContext *context = static_cast<EndpointContext *>(AsCoreType(aEndpoint).GetContext());
+
+        VerifyOrQuit(context != nullptr);
+        context->mSendDone = true;
+    }
+
+    static void HandleReceiveAvailable(otTcpEndpoint *aEndpoint,
+                                       size_t         aBytesAvailable,
+                                       bool           aEndOfStream,
+                                       size_t         aBytesRemaining)
+    {
+        OT_UNUSED_VARIABLE(aEndOfStream);
+        OT_UNUSED_VARIABLE(aBytesRemaining);
+
+        EndpointContext      *context = static_cast<EndpointContext *>(AsCoreType(aEndpoint).GetContext());
+        const otLinkedBuffer *buffer  = nullptr;
+        size_t                total   = 0;
+
+        VerifyOrQuit(context != nullptr);
+
+        if (aBytesAvailable > 0)
+        {
+            SuccessOrQuit(context->mEndpoint.ReceiveByReference(buffer));
+
+            for (; buffer != nullptr; buffer = buffer->mNext)
+            {
+                VerifyOrQuit(context->mReceivedLength + buffer->mLength <= sizeof(context->mReceivedData));
+                memcpy(&context->mReceivedData[context->mReceivedLength], buffer->mData, buffer->mLength);
+                context->mReceivedLength += buffer->mLength;
+                total += buffer->mLength;
+            }
+
+            VerifyOrQuit(total == aBytesAvailable);
+            SuccessOrQuit(context->mEndpoint.CommitReceive(total, 0));
+        }
+    }
+
+    static void HandleDisconnected(otTcpEndpoint *aEndpoint, otTcpDisconnectedReason aReason)
+    {
+        EndpointContext *context = static_cast<EndpointContext *>(AsCoreType(aEndpoint).GetContext());
+
+        VerifyOrQuit(context != nullptr);
+        context->mDisconnected       = true;
+        context->mDisconnectedReason = aReason;
+    }
+
+    Ip6::Tcp::Endpoint      mEndpoint;
+    uint8_t                 mReceiveBuffer[OT_TCP_RECEIVE_BUFFER_SIZE_FEW_HOPS];
+    uint8_t                 mReceivedData[256];
+    size_t                  mReceivedLength;
+    bool                    mEstablished;
+    bool                    mSendDone;
+    bool                    mDisconnected;
+    otTcpDisconnectedReason mDisconnectedReason;
+};
+
+struct ListenerContext
+{
+    void Initialize(Node &aNode, EndpointContext &aAcceptEndpoint)
+    {
+        otTcpListenerInitializeArgs args;
+
+        ClearAllBytes(mListener);
+        mAcceptEndpoint   = &aAcceptEndpoint;
+        mAcceptReadyCount = 0;
+        mAcceptDone       = false;
+
+        ClearAllBytes(args);
+        args.mContext             = this;
+        args.mAcceptReadyCallback = HandleAcceptReady;
+        args.mAcceptDoneCallback  = HandleAcceptDone;
+
+        SuccessOrQuit(mListener.Initialize(aNode, args));
+    }
+
+    static otTcpIncomingConnectionAction HandleAcceptReady(otTcpListener    *aListener,
+                                                           const otSockAddr *aPeer,
+                                                           otTcpEndpoint   **aAcceptInto)
+    {
+        OT_UNUSED_VARIABLE(aPeer);
+
+        ListenerContext *context = static_cast<ListenerContext *>(AsCoreType(aListener).GetContext());
+
+        VerifyOrQuit(context != nullptr);
+        VerifyOrQuit(context->mAcceptEndpoint != nullptr);
+        context->mAcceptReadyCount++;
+        *aAcceptInto = &context->mAcceptEndpoint->mEndpoint;
+
+        return OT_TCP_INCOMING_CONNECTION_ACTION_ACCEPT;
+    }
+
+    static void HandleAcceptDone(otTcpListener *aListener, otTcpEndpoint *aEndpoint, const otSockAddr *aPeer)
+    {
+        OT_UNUSED_VARIABLE(aPeer);
+
+        ListenerContext *context = static_cast<ListenerContext *>(AsCoreType(aListener).GetContext());
+
+        VerifyOrQuit(context != nullptr);
+        VerifyOrQuit(aEndpoint == &context->mAcceptEndpoint->mEndpoint);
+        context->mAcceptDone = true;
+    }
+
+    Ip6::Tcp::Listener mListener;
+    EndpointContext   *mAcceptEndpoint;
+    uint32_t           mAcceptReadyCount;
+    bool               mAcceptDone;
+};
+
+//----------------------------------------------------------------------------------------------------------------------
+// Test 1: InfraIf Impairment (drop, delay/reorder, duplicate, mutate/corrupt, lifecycle safety)
+
+struct ReceivedTaggedPacket
+{
+    uint32_t mNodeId;
+    uint8_t  mTag;
+    uint8_t  mPayloadByte;
+    uint64_t mTimestampUs;
+};
+
+struct TaggedCaptureContext
+{
+    Core                             *mCore;
+    std::vector<ReceivedTaggedPacket> mPackets;
+};
+
+static bool HandleTaggedIp6(Instance &aInstance, Message &aMessage, void *aContext)
+{
+    TaggedCaptureContext *ctx      = static_cast<TaggedCaptureContext *>(aContext);
+    bool                  consumed = false;
+    Ip6::Header           header;
+    uint8_t               payload[2];
+
+    VerifyOrExit(aMessage.GetOffset() == 0);
+    SuccessOrExit(header.ParseFrom(aMessage));
+    VerifyOrExit(header.GetNextHeader() == kCustomTestProto);
+    VerifyOrExit(aMessage.GetLength() >= sizeof(Ip6::Header) + sizeof(payload));
+    SuccessOrExit(aMessage.Read(sizeof(Ip6::Header), payload));
+
+    ctx->mPackets.push_back(
+        ReceivedTaggedPacket{aInstance.GetId(), payload[0], payload[1], ctx->mCore->GetNowMicro64()});
+    consumed = true;
+
+exit:
+    return consumed;
+}
+
+static void HandleEchoReplyRecord(void *aContext, const Ip6::Address &aSource, uint16_t aId, uint16_t aSequence)
+{
+    OT_UNUSED_VARIABLE(aSource);
+    OT_UNUSED_VARIABLE(aSequence);
+
+    static_cast<std::vector<uint16_t> *>(aContext)->push_back(aId);
+}
+
+static void TestInfraIfImpairment(void)
+{
+    Core nexus;
+
+    Log("---------------------------------------------------------------------------------------");
+    Log("TestInfraIfImpairment");
+
+    VerifyOrQuit(PacketImpairment::AddDelayUs(100, 50) == 150);
+    VerifyOrQuit(PacketImpairment::AddDelayUs(std::numeric_limits<uint64_t>::max() - 10, 100) ==
+                 std::numeric_limits<uint64_t>::max());
+
+    // 1. Deterministic drop of 2nd of 3 packets
+    {
+        Node                 &node0 = nexus.CreateNode();
+        Node                 &node1 = nexus.CreateNode();
+        std::vector<uint16_t> replies;
+
+        struct DropSecondContext
+        {
+            uint32_t mSrcId;
+            uint32_t mDstId;
+            uint32_t mCount;
+        } dropCtx = {node0.GetId(), node1.GetId(), 0};
+
+        node0.mInfraIf.SetEchoReplyHandler(HandleEchoReplyRecord, &replies);
+
+        nexus.SetInfraIfImpairmentHook(
+            [](const InfraIfPacketInfo &aInfo, std::vector<uint8_t> &aPacket, PacketAction &aAction, void *aContext) {
+                OT_UNUSED_VARIABLE(aPacket);
+
+                auto *ctx = static_cast<DropSecondContext *>(aContext);
+
+                if ((aInfo.mSrcNodeId == ctx->mSrcId) && (aInfo.mDstNodeId == ctx->mDstId))
+                {
+                    ctx->mCount++;
+                    if (ctx->mCount == 2)
+                    {
+                        aAction.mDrop = true;
+                    }
+                }
+            },
+            &dropCtx);
+
+        node0.mInfraIf.SendEchoRequest(node0.mInfraIf.GetLinkLocalAddress(), node1.mInfraIf.GetLinkLocalAddress(),
+                                       0x1001, 4);
+        node0.mInfraIf.SendEchoRequest(node0.mInfraIf.GetLinkLocalAddress(), node1.mInfraIf.GetLinkLocalAddress(),
+                                       0x1002, 4);
+        node0.mInfraIf.SendEchoRequest(node0.mInfraIf.GetLinkLocalAddress(), node1.mInfraIf.GetLinkLocalAddress(),
+                                       0x1003, 4);
+
+        nexus.AdvanceTime(100);
+
+        VerifyOrQuit(dropCtx.mCount == 3);
+        VerifyOrQuit(replies.size() == 2);
+        VerifyOrQuit(replies[0] == 0x1001);
+        VerifyOrQuit(replies[1] == 0x1003);
+
+        nexus.SetInfraIfImpairmentHook(nullptr);
+        node0.mInfraIf.SetEchoReplyHandler(nullptr, nullptr);
+    }
+
+    nexus.Reset();
+
+    // 2. Deterministic delay, exact reordering, duplication, mutation, and checksum corruption
+    {
+        Node                &node0 = nexus.CreateNode();
+        Node                &node1 = nexus.CreateNode();
+        TaggedCaptureContext captureCtx{&nexus, {}};
+        uint64_t             t0;
+
+        node1.mInfraIf.SetIp6Hook(HandleTaggedIp6, &captureCtx);
+
+        // 2a. Delay packet #1 by 50 ms and let packet #2 pass immediately -> #2 arrives before #1
+        {
+            uint32_t             txCount = 0;
+            uint8_t              p1[2]   = {1, 0xaa};
+            uint8_t              p2[2]   = {2, 0xbb};
+            std::vector<uint8_t> raw1    = BuildRawIp6Packet(
+                node0.mInfraIf.GetLinkLocalAddress(), node1.mInfraIf.GetLinkLocalAddress(), kCustomTestProto, p1, 2);
+            std::vector<uint8_t> raw2 = BuildRawIp6Packet(
+                node0.mInfraIf.GetLinkLocalAddress(), node1.mInfraIf.GetLinkLocalAddress(), kCustomTestProto, p2, 2);
+
+            nexus.SetInfraIfImpairmentHook(
+                [](const InfraIfPacketInfo &aInfo, std::vector<uint8_t> &aPacket, PacketAction &aAction,
+                   void *aContext) {
+                    OT_UNUSED_VARIABLE(aInfo);
+                    OT_UNUSED_VARIABLE(aPacket);
+
+                    auto *count = static_cast<uint32_t *>(aContext);
+
+                    (*count)++;
+                    if (*count == 1)
+                    {
+                        aAction.mDelayUs = 50000;
+                    }
+                },
+                &txCount);
+
+            t0 = nexus.GetNowMicro64();
+            SuccessOrQuit(node0.mInfraIf.SendRawIp6(raw1.data(), static_cast<uint16_t>(raw1.size())));
+            SuccessOrQuit(node0.mInfraIf.SendRawIp6(raw2.data(), static_cast<uint16_t>(raw2.size())));
+            nexus.AdvanceTime(100);
+
+            VerifyOrQuit(captureCtx.mPackets.size() == 2);
+            VerifyOrQuit(captureCtx.mPackets[0].mTag == 2);
+            VerifyOrQuit(captureCtx.mPackets[0].mTimestampUs == t0);
+            VerifyOrQuit(captureCtx.mPackets[1].mTag == 1);
+            VerifyOrQuit(captureCtx.mPackets[1].mTimestampUs == t0 + 50000);
+        }
+
+        // 2b. Duplication: immediate + delayed dup, delayed + delayed dup, immediate + zero-offset dup, drop + dup
+        {
+            uint8_t              p[2] = {3, 0x11};
+            std::vector<uint8_t> raw  = BuildRawIp6Packet(node0.mInfraIf.GetLinkLocalAddress(),
+                                                          node1.mInfraIf.GetLinkLocalAddress(), kCustomTestProto, p, 2);
+
+            captureCtx.mPackets.clear();
+            nexus.SetInfraIfImpairmentHook([](const InfraIfPacketInfo &aInfo, std::vector<uint8_t> &aPacket,
+                                              PacketAction &aAction, void *aContext) {
+                OT_UNUSED_VARIABLE(aInfo);
+                OT_UNUSED_VARIABLE(aPacket);
+                OT_UNUSED_VARIABLE(aContext);
+
+                aAction.mDelayUs          = 0;
+                aAction.mDuplicate        = true;
+                aAction.mDuplicateDelayUs = 20000;
+            });
+
+            t0 = nexus.GetNowMicro64();
+            SuccessOrQuit(node0.mInfraIf.SendRawIp6(raw.data(), static_cast<uint16_t>(raw.size())));
+            nexus.AdvanceTime(50);
+
+            VerifyOrQuit(captureCtx.mPackets.size() == 2);
+            VerifyOrQuit(captureCtx.mPackets[0].mTimestampUs == t0);
+            VerifyOrQuit(captureCtx.mPackets[1].mTimestampUs == t0 + 20000);
+
+            captureCtx.mPackets.clear();
+            nexus.SetInfraIfImpairmentHook([](const InfraIfPacketInfo &aInfo, std::vector<uint8_t> &aPacket,
+                                              PacketAction &aAction, void *aContext) {
+                OT_UNUSED_VARIABLE(aInfo);
+                OT_UNUSED_VARIABLE(aPacket);
+                OT_UNUSED_VARIABLE(aContext);
+
+                aAction.mDelayUs          = 30000;
+                aAction.mDuplicate        = true;
+                aAction.mDuplicateDelayUs = 15000;
+            });
+
+            t0 = nexus.GetNowMicro64();
+            SuccessOrQuit(node0.mInfraIf.SendRawIp6(raw.data(), static_cast<uint16_t>(raw.size())));
+            nexus.AdvanceTime(60);
+
+            VerifyOrQuit(captureCtx.mPackets.size() == 2);
+            VerifyOrQuit(captureCtx.mPackets[0].mTimestampUs == t0 + 30000);
+            VerifyOrQuit(captureCtx.mPackets[1].mTimestampUs == t0 + 45000);
+
+            captureCtx.mPackets.clear();
+            nexus.SetInfraIfImpairmentHook([](const InfraIfPacketInfo &aInfo, std::vector<uint8_t> &aPacket,
+                                              PacketAction &aAction, void *aContext) {
+                OT_UNUSED_VARIABLE(aInfo);
+                OT_UNUSED_VARIABLE(aPacket);
+                OT_UNUSED_VARIABLE(aContext);
+
+                aAction.mDelayUs          = 0;
+                aAction.mDuplicate        = true;
+                aAction.mDuplicateDelayUs = 0;
+            });
+
+            t0 = nexus.GetNowMicro64();
+            SuccessOrQuit(node0.mInfraIf.SendRawIp6(raw.data(), static_cast<uint16_t>(raw.size())));
+            nexus.AdvanceTime(10);
+
+            VerifyOrQuit(captureCtx.mPackets.size() == 2);
+            VerifyOrQuit(captureCtx.mPackets[0].mTimestampUs == t0);
+            VerifyOrQuit(captureCtx.mPackets[1].mTimestampUs == t0);
+
+            captureCtx.mPackets.clear();
+            nexus.SetInfraIfImpairmentHook([](const InfraIfPacketInfo &aInfo, std::vector<uint8_t> &aPacket,
+                                              PacketAction &aAction, void *aContext) {
+                OT_UNUSED_VARIABLE(aInfo);
+                OT_UNUSED_VARIABLE(aPacket);
+                OT_UNUSED_VARIABLE(aContext);
+
+                aAction.mDrop             = true;
+                aAction.mDuplicate        = true;
+                aAction.mDuplicateDelayUs = 10000;
+            });
+
+            SuccessOrQuit(node0.mInfraIf.SendRawIp6(raw.data(), static_cast<uint16_t>(raw.size())));
+            nexus.AdvanceTime(30);
+            VerifyOrQuit(captureCtx.mPackets.empty());
+        }
+
+        // 2c. In-place mutation, empty resize drop, and ICMPv6 checksum corruption
+        {
+            uint8_t               p[2] = {4, 0x22};
+            std::vector<uint8_t>  raw  = BuildRawIp6Packet(node0.mInfraIf.GetLinkLocalAddress(),
+                                                           node1.mInfraIf.GetLinkLocalAddress(), kCustomTestProto, p, 2);
+            std::vector<uint16_t> echoReplies;
+
+            captureCtx.mPackets.clear();
+            nexus.SetInfraIfImpairmentHook([](const InfraIfPacketInfo &aInfo, std::vector<uint8_t> &aPacket,
+                                              PacketAction &aAction, void *aContext) {
+                OT_UNUSED_VARIABLE(aInfo);
+                OT_UNUSED_VARIABLE(aAction);
+                OT_UNUSED_VARIABLE(aContext);
+
+                VerifyOrQuit(aPacket.size() == sizeof(Ip6::Header) + 2);
+                aPacket[sizeof(Ip6::Header) + 1] = 0x99;
+            });
+
+            SuccessOrQuit(node0.mInfraIf.SendRawIp6(raw.data(), static_cast<uint16_t>(raw.size())));
+            nexus.AdvanceTime(10);
+            VerifyOrQuit(captureCtx.mPackets.size() == 1);
+            VerifyOrQuit(captureCtx.mPackets[0].mTag == 4);
+            VerifyOrQuit(captureCtx.mPackets[0].mPayloadByte == 0x99);
+
+            captureCtx.mPackets.clear();
+            nexus.SetInfraIfImpairmentHook([](const InfraIfPacketInfo &aInfo, std::vector<uint8_t> &aPacket,
+                                              PacketAction &aAction, void *aContext) {
+                OT_UNUSED_VARIABLE(aInfo);
+                OT_UNUSED_VARIABLE(aAction);
+                OT_UNUSED_VARIABLE(aContext);
+
+                aPacket.clear();
+            });
+
+            SuccessOrQuit(node0.mInfraIf.SendRawIp6(raw.data(), static_cast<uint16_t>(raw.size())));
+            nexus.AdvanceTime(10);
+            VerifyOrQuit(captureCtx.mPackets.empty());
+
+            // Corrupting ICMPv6 payload causes checksum rejection (0 echo replies)
+            node0.mInfraIf.SetEchoReplyHandler(HandleEchoReplyRecord, &echoReplies);
+            nexus.SetInfraIfImpairmentHook([](const InfraIfPacketInfo &aInfo, std::vector<uint8_t> &aPacket,
+                                              PacketAction &aAction, void *aContext) {
+                OT_UNUSED_VARIABLE(aInfo);
+                OT_UNUSED_VARIABLE(aAction);
+                OT_UNUSED_VARIABLE(aContext);
+
+                if (aPacket.size() > sizeof(Ip6::Header) + sizeof(Ip6::Icmp6Header))
+                {
+                    aPacket.back() ^= 0xff;
+                }
+            });
+
+            node0.mInfraIf.SendEchoRequest(node0.mInfraIf.GetLinkLocalAddress(), node1.mInfraIf.GetLinkLocalAddress(),
+                                           0x2001, 8);
+            nexus.AdvanceTime(50);
+            VerifyOrQuit(echoReplies.empty());
+
+            nexus.SetInfraIfImpairmentHook(nullptr);
+            node0.mInfraIf.SendEchoRequest(node0.mInfraIf.GetLinkLocalAddress(), node1.mInfraIf.GetLinkLocalAddress(),
+                                           0x2002, 8);
+            nexus.AdvanceTime(50);
+            VerifyOrQuit(echoReplies.size() == 1);
+            VerifyOrQuit(echoReplies[0] == 0x2002);
+
+            node0.mInfraIf.SetEchoReplyHandler(nullptr, nullptr);
+        }
+
+        node1.mInfraIf.SetIp6Hook(nullptr);
+    }
+
+    nexus.Reset();
+
+    // 3. Lifecycle safety: RemoveNode (receiver and sender), SetNodePowered(false) + reboot, Core::Reset()
+    {
+        Node                &sender   = nexus.CreateNode();
+        Node                &receiver = nexus.CreateNode();
+        Node                &observer = nexus.CreateNode();
+        TaggedCaptureContext captureCtx{&nexus, {}};
+        uint8_t              p[2] = {7, 0x55};
+        std::vector<uint8_t> unicastRaw;
+        std::vector<uint8_t> mcastRaw;
+        uint32_t             senderId   = sender.GetId();
+        uint32_t             receiverId = receiver.GetId();
+        uint64_t             nextEventUs;
+
+        receiver.mInfraIf.SetIp6Hook(HandleTaggedIp6, &captureCtx);
+        observer.mInfraIf.SetIp6Hook(HandleTaggedIp6, &captureCtx);
+
+        unicastRaw = BuildRawIp6Packet(sender.mInfraIf.GetLinkLocalAddress(), receiver.mInfraIf.GetLinkLocalAddress(),
+                                       kCustomTestProto, p, 2);
+        mcastRaw   = BuildRawIp6Packet(sender.mInfraIf.GetLinkLocalAddress(),
+                                       Ip6::Address::GetLinkLocalAllNodesMulticast(), kCustomTestProto, p, 2);
+
+        nexus.SetInfraIfImpairmentHook(
+            [](const InfraIfPacketInfo &aInfo, std::vector<uint8_t> &aPacket, PacketAction &aAction, void *aContext) {
+                OT_UNUSED_VARIABLE(aInfo);
+                OT_UNUSED_VARIABLE(aPacket);
+                OT_UNUSED_VARIABLE(aContext);
+
+                aAction.mDelayUs          = 50000;
+                aAction.mDuplicate        = true;
+                aAction.mDuplicateDelayUs = 10000;
+            });
+
+        // 3a. SetNodePowered(receiver, false) then power back on before delivery -> zero stale deliveries to receiver,
+        //     while observer still gets the broadcast packet.
+        SuccessOrQuit(sender.mInfraIf.SendRawIp6(unicastRaw.data(), static_cast<uint16_t>(unicastRaw.size())));
+        SuccessOrQuit(sender.mInfraIf.SendRawIp6(mcastRaw.data(), static_cast<uint16_t>(mcastRaw.size())));
+        nexus.AdvanceTime(10);
+
+        SuccessOrQuit(nexus.SetNodePowered(receiverId, false));
+        SuccessOrQuit(nexus.SetNodePowered(receiverId, true));
+        receiver.mInfraIf.SetIp6Hook(HandleTaggedIp6, &captureCtx);
+
+        nexus.AdvanceTime(100);
+        VerifyOrQuit(captureCtx.mPackets.size() == 2); // primary + duplicate broadcast to observer only
+        for (const ReceivedTaggedPacket &pkt : captureCtx.mPackets)
+        {
+            VerifyOrQuit(pkt.mNodeId == observer.GetId());
+        }
+
+        // 3b. RemoveNode(receiver) while unicast delayed+duplicated packets are in flight -> zero stale deliveries
+        captureCtx.mPackets.clear();
+        SuccessOrQuit(sender.mInfraIf.SendRawIp6(unicastRaw.data(), static_cast<uint16_t>(unicastRaw.size())));
+        nexus.AdvanceTime(10);
+        SuccessOrQuit(nexus.RemoveNode(receiverId));
+        nexus.AdvanceTime(100);
+        VerifyOrQuit(captureCtx.mPackets.empty());
+
+        // 3c. RemoveNode(sender) while unicast delayed packet to observer is in flight -> delivers cleanly (no UAF)
+        unicastRaw = BuildRawIp6Packet(sender.mInfraIf.GetLinkLocalAddress(), observer.mInfraIf.GetLinkLocalAddress(),
+                                       kCustomTestProto, p, 2);
+        SuccessOrQuit(sender.mInfraIf.SendRawIp6(unicastRaw.data(), static_cast<uint16_t>(unicastRaw.size())));
+        nexus.AdvanceTime(10);
+        SuccessOrQuit(nexus.RemoveNode(senderId));
+        nexus.AdvanceTime(100);
+        VerifyOrQuit(captureCtx.mPackets.size() == 2);
+        VerifyOrQuit(captureCtx.mPackets[0].mNodeId == observer.GetId());
+
+        // 3d. Core::Reset() while delayed packets are in flight -> cancels events and clears hooks
+        {
+            Node &newSender   = nexus.CreateNode();
+            Node &newReceiver = nexus.CreateNode();
+
+            captureCtx.mPackets.clear();
+            newReceiver.mInfraIf.SetIp6Hook(HandleTaggedIp6, &captureCtx);
+
+            unicastRaw = BuildRawIp6Packet(newSender.mInfraIf.GetLinkLocalAddress(),
+                                           newReceiver.mInfraIf.GetLinkLocalAddress(), kCustomTestProto, p, 2);
+            SuccessOrQuit(newSender.mInfraIf.SendRawIp6(unicastRaw.data(), static_cast<uint16_t>(unicastRaw.size())));
+            nexus.AdvanceTime(10);
+            VerifyOrQuit(nexus.GetScheduler().GetNextEventTimeUs(nextEventUs));
+
+            nexus.Reset();
+            VerifyOrQuit(!nexus.GetScheduler().GetNextEventTimeUs(nextEventUs));
+            nexus.AdvanceTime(100);
+            VerifyOrQuit(captureCtx.mPackets.empty());
+
+            // Verify powering off a receiver during immediate primary delivery cancels the delayed duplicate.
+            {
+                Node    &postA = nexus.CreateNode();
+                Node    &postB = nexus.CreateNode();
+                uint32_t rxCnt = 0;
+
+                struct PowerOffOnRxCtx
+                {
+                    Core     *mCore;
+                    uint32_t  mNodeId;
+                    uint32_t *mRxCnt;
+                } powerOffCtx = {&nexus, postB.GetId(), &rxCnt};
+
+                postB.mInfraIf.SetIp6Hook(HandleTaggedIp6, &captureCtx);
+                unicastRaw = BuildRawIp6Packet(postA.mInfraIf.GetLinkLocalAddress(),
+                                               postB.mInfraIf.GetLinkLocalAddress(), kCustomTestProto, p, 2);
+                SuccessOrQuit(postA.mInfraIf.SendRawIp6(unicastRaw.data(), static_cast<uint16_t>(unicastRaw.size())));
+                nexus.AdvanceTime(0);
+                VerifyOrQuit(captureCtx.mPackets.size() == 1);
+                VerifyOrQuit(captureCtx.mPackets[0].mTimestampUs == nexus.GetNowMicro64());
+
+                nexus.SetInfraIfImpairmentHook([](const InfraIfPacketInfo &aInfo, std::vector<uint8_t> &aPacket,
+                                                  PacketAction &aAction, void *aContext) {
+                    OT_UNUSED_VARIABLE(aInfo);
+                    OT_UNUSED_VARIABLE(aPacket);
+                    OT_UNUSED_VARIABLE(aContext);
+
+                    aAction.mDelayUs          = 0;
+                    aAction.mDuplicate        = true;
+                    aAction.mDuplicateDelayUs = 20000;
+                });
+
+                postB.mInfraIf.SetIp6Hook(
+                    [](Instance &aInstance, Message &aMessage, void *aContext) -> bool {
+                        OT_UNUSED_VARIABLE(aInstance);
+                        OT_UNUSED_VARIABLE(aMessage);
+
+                        auto *ctx = static_cast<PowerOffOnRxCtx *>(aContext);
+
+                        (*ctx->mRxCnt)++;
+                        SuccessOrQuit(ctx->mCore->SetNodePowered(ctx->mNodeId, false));
+                        return true;
+                    },
+                    &powerOffCtx);
+
+                SuccessOrQuit(postA.mInfraIf.SendRawIp6(unicastRaw.data(), static_cast<uint16_t>(unicastRaw.size())));
+                nexus.AdvanceTime(0);
+                VerifyOrQuit(rxCnt == 1);
+
+                SuccessOrQuit(nexus.SetNodePowered(postB.GetId(), true));
+                postB.mInfraIf.SetIp6Hook(
+                    [](Instance &aInstance, Message &aMessage, void *aContext) -> bool {
+                        OT_UNUSED_VARIABLE(aInstance);
+                        OT_UNUSED_VARIABLE(aMessage);
+
+                        (*static_cast<uint32_t *>(aContext))++;
+                        return true;
+                    },
+                    &rxCnt);
+                nexus.AdvanceTime(50);
+                VerifyOrQuit(rxCnt == 1);
+            }
+        }
+    }
+}
+
+//----------------------------------------------------------------------------------------------------------------------
+// Test 2: InfraIf Ip6Hook + SendRawIp6 + Node::InjectIp6
+
+static void SetupBorderRouterTopology(Core         &aNexus,
+                                      Node        *&aBr,
+                                      Node        *&aEd,
+                                      Node        *&aEth,
+                                      Ip6::Address &aBrOmrAddr,
+                                      Ip6::Address &aEdOmrAddr,
+                                      Ip6::Address &aEthAilAddr)
+{
+    Ip6::Prefix omrPrefix;
+    Ip6::Prefix onLinkPrefix;
+
+    aBr  = &aNexus.CreateNode();
+    aEd  = &aNexus.CreateNode();
+    aEth = &aNexus.CreateNode();
+
+    aBr->SetName("BR");
+    aEd->SetName("ED");
+    aEth->SetName("ETH");
+
+    aBr->SetPosition(0.0f, 0.0f, 0.0f);
+    aEd->SetPosition(5.0f, 0.0f, 0.0f);
+
+    EnableTrelMdnsIfNeeded(*aBr);
+    EnableTrelMdnsIfNeeded(*aEd);
+
+    aNexus.AdvanceTime(0);
+
+    aBr->Form();
+    aNexus.AdvanceTime(kFormTime);
+    VerifyOrQuit(aBr->Get<Mle::Mle>().IsLeader());
+
+    aBr->Get<BorderRouter::InfraIf>().Init(kInfraIfIndex, true);
+    aBr->Get<BorderRouter::RoutingManager>().Init();
+    SuccessOrQuit(aBr->Get<BorderRouter::RoutingManager>().SetEnabled(true));
+
+    aEd->Join(*aBr, Node::kAsFed);
+    aNexus.AdvanceTime(kAttachAsChildTime + kBrActionTime);
+    VerifyOrQuit(aEd->Get<Mle::Mle>().IsAttached());
+
+    SuccessOrQuit(aBr->Get<BorderRouter::RoutingManager>().GetOmrPrefix(omrPrefix));
+    SuccessOrQuit(aBr->Get<BorderRouter::RoutingManager>().GetOnLinkPrefix(onLinkPrefix));
+
+    aBrOmrAddr  = aBr->FindMatchingAddress(omrPrefix.ToString().AsCString());
+    aEdOmrAddr  = aEd->FindMatchingAddress(omrPrefix.ToString().AsCString());
+    aEthAilAddr = aEth->mInfraIf.FindMatchingAddress(onLinkPrefix.ToString().AsCString());
+}
+
+static void TestRawIp6TapAndInject(void)
+{
+    static constexpr uint16_t kServerPort   = 12345;
+    static constexpr uint16_t kClientPort   = 40001;
+    static constexpr uint16_t kOffMeshPort  = 23456;
+    static constexpr uint32_t kClientIsn    = 0x10002000u;
+    static constexpr uint32_t kOffMeshIsn   = 0x30004000u;
+    static const char         kRawPayload[] = "hello-raw-peer";
+
+    Core         nexus;
+    Node        *br;
+    Node        *ed;
+    Node        *eth;
+    Ip6::Address brOmrAddr;
+    Ip6::Address edOmrAddr;
+    Ip6::Address ethAilAddr;
+
+    Log("---------------------------------------------------------------------------------------");
+    Log("TestRawIp6TapAndInject");
+
+    SetupBorderRouterTopology(nexus, br, ed, eth, brOmrAddr, edOmrAddr, ethAilAddr);
+
+    // 1. Validation & error handling for InfraIf::SendRawIp6 and Node::InjectIp6
+    {
+        uint8_t shortBuf[20];
+        uint8_t ipv4Buf[sizeof(Ip6::Header)];
+        uint8_t badPayloadLenBuf[sizeof(Ip6::Header) + 4];
+        uint8_t truncatedTcpBuf[sizeof(Ip6::Header) + 10];
+
+        ClearAllBytes(shortBuf);
+        ClearAllBytes(ipv4Buf);
+        ipv4Buf[0] = 0x45;
+
+        VerifyOrQuit(eth->mInfraIf.SendRawIp6(nullptr, sizeof(Ip6::Header)) == kErrorInvalidArgs);
+        VerifyOrQuit(eth->mInfraIf.SendRawIp6(shortBuf, 0) == kErrorInvalidArgs);
+        VerifyOrQuit(eth->mInfraIf.SendRawIp6(shortBuf, sizeof(shortBuf)) == kErrorInvalidArgs);
+        VerifyOrQuit(eth->mInfraIf.SendRawIp6(ipv4Buf, sizeof(ipv4Buf)) == kErrorInvalidArgs);
+
+        VerifyOrQuit(br->InjectIp6(nullptr, sizeof(Ip6::Header)) == kErrorInvalidArgs);
+        VerifyOrQuit(br->InjectIp6(shortBuf, 0) == kErrorInvalidArgs);
+        VerifyOrQuit(br->InjectIp6(shortBuf, sizeof(shortBuf)) == kErrorInvalidArgs);
+        VerifyOrQuit(br->InjectIp6(ipv4Buf, sizeof(ipv4Buf)) == kErrorInvalidArgs);
+
+        {
+            std::vector<uint8_t> valid =
+                BuildRawIp6Packet(ethAilAddr, brOmrAddr, Ip6::kProtoTcp, shortBuf, sizeof(shortBuf));
+            std::vector<uint8_t> truncTcp = BuildRawIp6Packet(ethAilAddr, brOmrAddr, Ip6::kProtoTcp, shortBuf, 10);
+
+            memcpy(badPayloadLenBuf, valid.data(), sizeof(Ip6::Header));
+            memset(badPayloadLenBuf + sizeof(Ip6::Header), 0, 4);
+            VerifyOrQuit(br->InjectIp6(badPayloadLenBuf, sizeof(badPayloadLenBuf)) == kErrorParse);
+
+            memcpy(truncatedTcpBuf, truncTcp.data(), sizeof(truncatedTcpBuf));
+            VerifyOrQuit(br->InjectIp6(truncatedTcpBuf, sizeof(truncatedTcpBuf)) == kErrorParse);
+        }
+
+        // Powered-off node rejects both InjectIp6 and SendRawIp6 with kErrorInvalidState
+        {
+            Node                &offNode = nexus.CreateNode();
+            std::vector<uint8_t> valid   = BuildRawIp6Packet(ethAilAddr, brOmrAddr, kCustomTestProto, nullptr, 0);
+
+            SuccessOrQuit(nexus.SetNodePowered(offNode.GetId(), false));
+            VerifyOrQuit(offNode.InjectIp6(valid.data(), static_cast<uint16_t>(valid.size())) == kErrorInvalidState);
+            VerifyOrQuit(offNode.mInfraIf.SendRawIp6(valid.data(), static_cast<uint16_t>(valid.size())) ==
+                         kErrorInvalidState);
+            SuccessOrQuit(nexus.RemoveNode(offNode.GetId()));
+        }
+    }
+
+    // 2. Node::InjectIp6(): bad checksum rejected, valid TCP SYN -> SYN-ACK captured -> final ACK establishes TCP
+    {
+        EndpointContext serverCtx;
+        ListenerContext listenerCtx;
+        Ip6::SockAddr   listenAddr;
+        ParsedTcpPacket capturedSynAck;
+        bool            synAckCaptured = false;
+
+        struct SynAckCapture
+        {
+            ParsedTcpPacket *mSynAck;
+            bool            *mCaptured;
+        } synAckCtx = {&capturedSynAck, &synAckCaptured};
+
+        serverCtx.Initialize(*br);
+        listenerCtx.Initialize(*br, serverCtx);
+        listenAddr.Clear();
+        listenAddr.SetPort(kServerPort);
+        SuccessOrQuit(listenerCtx.mListener.Listen(listenAddr));
+
+        eth->mInfraIf.SetIp6Hook(
+            [](Instance &aInstance, Message &aMessage, void *aContext) -> bool {
+                OT_UNUSED_VARIABLE(aInstance);
+
+                auto           *ctx      = static_cast<SynAckCapture *>(aContext);
+                bool            consumed = false;
+                ParsedTcpPacket parsed;
+
+                if (ParseTcpFromMessage(aMessage, parsed) && (parsed.mSrcPort == kServerPort) &&
+                    (parsed.mDstPort == kClientPort) &&
+                    ((parsed.mFlags & (kTcpFlagSyn | kTcpFlagAck)) == (kTcpFlagSyn | kTcpFlagAck)))
+                {
+                    *ctx->mSynAck   = parsed;
+                    *ctx->mCaptured = true;
+                    consumed        = true;
+                }
+
+                return consumed;
+            },
+            &synAckCtx);
+
+        // Corrupted checksum SYN is rejected cleanly with kErrorDrop
+        {
+            std::vector<uint8_t> badSyn =
+                BuildIp6TcpPacket(ethAilAddr, brOmrAddr, kClientPort, kServerPort, kClientIsn, 0, kTcpFlagSyn, 4096,
+                                  nullptr, 0, /* aCorruptChecksum */ true);
+
+            VerifyOrQuit(br->InjectIp6(badSyn.data(), static_cast<uint16_t>(badSyn.size())) == kErrorDrop);
+            nexus.AdvanceTime(50);
+            VerifyOrQuit(listenerCtx.mAcceptReadyCount == 0);
+            VerifyOrQuit(!synAckCaptured);
+        }
+
+        // Valid SYN triggers acceptReady and produces a TCP SYN-ACK to eth1
+        {
+            std::vector<uint8_t> syn = BuildIp6TcpPacket(ethAilAddr, brOmrAddr, kClientPort, kServerPort, kClientIsn, 0,
+                                                         kTcpFlagSyn, 4096, nullptr, 0);
+
+            SuccessOrQuit(br->InjectIp6(syn.data(), static_cast<uint16_t>(syn.size())));
+            VerifyOrQuit(listenerCtx.mAcceptReadyCount == 1);
+
+            nexus.AdvanceTime(100);
+            VerifyOrQuit(synAckCaptured);
+            VerifyOrQuit(capturedSynAck.mAck == kClientIsn + 1);
+        }
+
+        // Inject final ACK to complete 3-way handshake
+        {
+            std::vector<uint8_t> ack =
+                BuildIp6TcpPacket(ethAilAddr, brOmrAddr, kClientPort, kServerPort, kClientIsn + 1,
+                                  capturedSynAck.mSeq + 1, kTcpFlagAck, 4096, nullptr, 0);
+
+            SuccessOrQuit(br->InjectIp6(ack.data(), static_cast<uint16_t>(ack.size())));
+            nexus.AdvanceTime(50);
+            VerifyOrQuit(listenerCtx.mAcceptDone);
+            VerifyOrQuit(serverCtx.mEstablished);
+        }
+
+        eth->mInfraIf.SetIp6Hook(nullptr);
+        SuccessOrQuit(serverCtx.mEndpoint.Deinitialize());
+        SuccessOrQuit(listenerCtx.mListener.Deinitialize());
+    }
+
+    // 3. Off-mesh InfraIf peer (SetIp6Hook + SendRawIp6) <-> Border Router <-> Thread node TCP session
+    {
+        EndpointContext clientCtx;
+        Ip6::SockAddr   peerAddr;
+        otLinkedBuffer  sendBuffer;
+
+        struct RawPeerState
+        {
+            Node                *mEth;
+            bool                 mSynSeen;
+            bool                 mAckSeen;
+            bool                 mDataSeen;
+            std::vector<uint8_t> mReceivedPayload;
+        } peerState = {eth, false, false, false, {}};
+
+        eth->mInfraIf.SetIp6Hook(
+            [](Instance &aInstance, Message &aMessage, void *aContext) -> bool {
+                OT_UNUSED_VARIABLE(aInstance);
+
+                auto           *state    = static_cast<RawPeerState *>(aContext);
+                bool            consumed = false;
+                ParsedTcpPacket parsed;
+
+                VerifyOrExit(ParseTcpFromMessage(aMessage, parsed) && (parsed.mDstPort == kOffMeshPort));
+
+                if ((parsed.mFlags & kTcpFlagSyn) != 0)
+                {
+                    std::vector<uint8_t> synAck = BuildIp6TcpPacket(
+                        parsed.mIp6Header.GetDestination(), parsed.mIp6Header.GetSource(), parsed.mDstPort,
+                        parsed.mSrcPort, kOffMeshIsn, parsed.mSeq + 1, kTcpFlagSyn | kTcpFlagAck, 4096, nullptr, 0);
+
+                    state->mSynSeen = true;
+                    SuccessOrQuit(
+                        state->mEth->mInfraIf.SendRawIp6(synAck.data(), static_cast<uint16_t>(synAck.size())));
+                    consumed = true;
+                }
+                else if (((parsed.mFlags & kTcpFlagAck) != 0) && (parsed.mAck == kOffMeshIsn + 1))
+                {
+                    state->mAckSeen = true;
+
+                    if (!parsed.mPayload.empty())
+                    {
+                        uint32_t             nextAck = parsed.mSeq + static_cast<uint32_t>(parsed.mPayload.size());
+                        std::vector<uint8_t> dataAck = BuildIp6TcpPacket(
+                            parsed.mIp6Header.GetDestination(), parsed.mIp6Header.GetSource(), parsed.mDstPort,
+                            parsed.mSrcPort, kOffMeshIsn + 1, nextAck, kTcpFlagAck, 4096, nullptr, 0);
+
+                        state->mDataSeen        = true;
+                        state->mReceivedPayload = parsed.mPayload;
+                        SuccessOrQuit(
+                            state->mEth->mInfraIf.SendRawIp6(dataAck.data(), static_cast<uint16_t>(dataAck.size())));
+                    }
+
+                    consumed = true;
+                }
+
+            exit:
+                return consumed;
+            },
+            &peerState);
+
+        clientCtx.Initialize(*ed);
+        peerAddr.Clear();
+        peerAddr.SetAddress(ethAilAddr);
+        peerAddr.SetPort(kOffMeshPort);
+
+        SuccessOrQuit(clientCtx.mEndpoint.Connect(peerAddr, OT_TCP_CONNECT_NO_FAST_OPEN));
+        nexus.AdvanceTime(500);
+
+        VerifyOrQuit(peerState.mSynSeen);
+        VerifyOrQuit(peerState.mAckSeen);
+        VerifyOrQuit(clientCtx.mEstablished);
+
+        ClearAllBytes(sendBuffer);
+        sendBuffer.mData   = reinterpret_cast<const uint8_t *>(kRawPayload);
+        sendBuffer.mLength = sizeof(kRawPayload) - 1;
+        SuccessOrQuit(clientCtx.mEndpoint.SendByReference(sendBuffer, 0));
+
+        nexus.AdvanceTime(500);
+
+        VerifyOrQuit(peerState.mDataSeen);
+        VerifyOrQuit(peerState.mReceivedPayload.size() == sizeof(kRawPayload) - 1);
+        VerifyOrQuit(memcmp(peerState.mReceivedPayload.data(), kRawPayload, sizeof(kRawPayload) - 1) == 0);
+        VerifyOrQuit(clientCtx.mSendDone);
+
+        {
+            uint32_t             hookHits = 0;
+            uint8_t              p[2]     = {1, 2};
+            std::vector<uint8_t> raw      = BuildRawIp6Packet(br->mInfraIf.GetLinkLocalAddress(),
+                                                              eth->mInfraIf.GetLinkLocalAddress(), kCustomTestProto, p, 2);
+
+            eth->mInfraIf.SetIp6Hook(
+                [](Instance &aInstance, Message &aMessage, void *aContext) -> bool {
+                    OT_UNUSED_VARIABLE(aInstance);
+                    OT_UNUSED_VARIABLE(aMessage);
+                    (*static_cast<uint32_t *>(aContext))++;
+                    return true;
+                },
+                &hookHits);
+            eth->mInfraIf.Reset();
+            SuccessOrQuit(br->mInfraIf.SendRawIp6(raw.data(), static_cast<uint16_t>(raw.size())));
+            nexus.AdvanceTime(50);
+            VerifyOrQuit(hookHits == 0);
+        }
+
+        SuccessOrQuit(clientCtx.mEndpoint.Deinitialize());
+    }
+}
+
+//----------------------------------------------------------------------------------------------------------------------
+// Test 3: End-to-End TCP over InfraIf with deterministic segment drop & out-of-order reordering
+
+static void TestTcpOverInfraIfDropAndReorder(void)
+{
+    static constexpr uint16_t kEdListenPort = 15555;
+    static constexpr uint16_t kEthPort      = 45555;
+    static constexpr uint32_t kEthIsn       = 0x55001000u;
+    static const char         kSeg1[]       = "FIRST-SEGMENT-";
+    static const char         kSeg2[]       = "SECOND-SEGMENT";
+    static const char         kRetxData[]   = "retransmit-over-infra";
+
+    Core            nexus;
+    Node           *br;
+    Node           *ed;
+    Node           *eth;
+    Ip6::Address    brOmrAddr;
+    Ip6::Address    edOmrAddr;
+    Ip6::Address    ethAilAddr;
+    EndpointContext edServerCtx;
+    ListenerContext edListenerCtx;
+    Ip6::SockAddr   listenAddr;
+    otLinkedBuffer  sendBuffer;
+
+    struct EthTcpPeer
+    {
+        Node                *mEth;
+        bool                 mSynAckSeen;
+        uint32_t             mEdIsn;
+        uint32_t             mRxDataCount;
+        std::vector<uint8_t> mRxData;
+    } ethPeer = {nullptr, false, 0, 0, {}};
+
+    Log("---------------------------------------------------------------------------------------");
+    Log("TestTcpOverInfraIfDropAndReorder");
+
+    SetupBorderRouterTopology(nexus, br, ed, eth, brOmrAddr, edOmrAddr, ethAilAddr);
+    ethPeer.mEth = eth;
+
+    edServerCtx.Initialize(*ed);
+    edListenerCtx.Initialize(*ed, edServerCtx);
+    listenAddr.Clear();
+    listenAddr.SetPort(kEdListenPort);
+    SuccessOrQuit(edListenerCtx.mListener.Listen(listenAddr));
+
+    eth->mInfraIf.SetIp6Hook(
+        [](Instance &aInstance, Message &aMessage, void *aContext) -> bool {
+            OT_UNUSED_VARIABLE(aInstance);
+
+            auto           *peer     = static_cast<EthTcpPeer *>(aContext);
+            bool            consumed = false;
+            ParsedTcpPacket parsed;
+
+            VerifyOrExit(ParseTcpFromMessage(aMessage, parsed) && (parsed.mSrcPort == kEdListenPort) &&
+                         (parsed.mDstPort == kEthPort));
+
+            consumed = true;
+
+            if ((parsed.mFlags & (kTcpFlagSyn | kTcpFlagAck)) == (kTcpFlagSyn | kTcpFlagAck))
+            {
+                peer->mSynAckSeen = true;
+                peer->mEdIsn      = parsed.mSeq;
+            }
+            else if (!parsed.mPayload.empty())
+            {
+                uint32_t             ackNum = parsed.mSeq + static_cast<uint32_t>(parsed.mPayload.size());
+                uint32_t             seqNum = kEthIsn + 1 + (sizeof(kSeg1) - 1) + (sizeof(kSeg2) - 1);
+                std::vector<uint8_t> ackPkt =
+                    BuildIp6TcpPacket(parsed.mIp6Header.GetDestination(), parsed.mIp6Header.GetSource(),
+                                      parsed.mDstPort, parsed.mSrcPort, seqNum, ackNum, kTcpFlagAck, 4096, nullptr, 0);
+
+                peer->mRxDataCount++;
+                peer->mRxData = parsed.mPayload;
+                SuccessOrQuit(peer->mEth->mInfraIf.SendRawIp6(ackPkt.data(), static_cast<uint16_t>(ackPkt.size())));
+            }
+
+        exit:
+            return consumed;
+        },
+        &ethPeer);
+
+    // Establish TCP connection from eth1 -> ed1
+    {
+        std::vector<uint8_t> syn = BuildIp6TcpPacket(ethAilAddr, edOmrAddr, kEthPort, kEdListenPort, kEthIsn, 0,
+                                                     kTcpFlagSyn, 4096, nullptr, 0);
+        std::vector<uint8_t> ack;
+
+        SuccessOrQuit(eth->mInfraIf.SendRawIp6(syn.data(), static_cast<uint16_t>(syn.size())));
+        nexus.AdvanceTime(500);
+        VerifyOrQuit(ethPeer.mSynAckSeen);
+
+        ack = BuildIp6TcpPacket(ethAilAddr, edOmrAddr, kEthPort, kEdListenPort, kEthIsn + 1, ethPeer.mEdIsn + 1,
+                                kTcpFlagAck, 4096, nullptr, 0);
+
+        SuccessOrQuit(eth->mInfraIf.SendRawIp6(ack.data(), static_cast<uint16_t>(ack.size())));
+        nexus.AdvanceTime(500);
+        VerifyOrQuit(edListenerCtx.mAcceptDone);
+        VerifyOrQuit(edServerCtx.mEstablished);
+    }
+
+    // 1. Reorder two TCP data segments from eth1 -> ed1 using InfraIfImpairmentHook
+    {
+        struct ReorderCtx
+        {
+            uint32_t mEthId;
+            uint32_t mSentDataSegs;
+        } reorderCtx = {eth->GetId(), 0};
+
+        std::vector<uint8_t> seg1 = BuildIp6TcpPacket(ethAilAddr, edOmrAddr, kEthPort, kEdListenPort, kEthIsn + 1,
+                                                      ethPeer.mEdIsn + 1, kTcpFlagAck | kTcpFlagPsh, 4096,
+                                                      reinterpret_cast<const uint8_t *>(kSeg1), sizeof(kSeg1) - 1);
+        std::vector<uint8_t> seg2 = BuildIp6TcpPacket(
+            ethAilAddr, edOmrAddr, kEthPort, kEdListenPort, kEthIsn + 1 + (sizeof(kSeg1) - 1), ethPeer.mEdIsn + 1,
+            kTcpFlagAck | kTcpFlagPsh, 4096, reinterpret_cast<const uint8_t *>(kSeg2), sizeof(kSeg2) - 1);
+
+        nexus.SetInfraIfImpairmentHook(
+            [](const InfraIfPacketInfo &aInfo, std::vector<uint8_t> &aPacket, PacketAction &aAction, void *aContext) {
+                auto *ctx = static_cast<ReorderCtx *>(aContext);
+
+                if ((aInfo.mSrcNodeId == ctx->mEthId) &&
+                    (aPacket.size() > sizeof(Ip6::Header) + sizeof(Ip6::TcpHeader)) &&
+                    (aPacket[Ip6::Header::kNextHeaderFieldOffset] == Ip6::kProtoTcp))
+                {
+                    ctx->mSentDataSegs++;
+                    if (ctx->mSentDataSegs == 1)
+                    {
+                        aAction.mDelayUs = 60000;
+                    }
+                }
+            },
+            &reorderCtx);
+
+        SuccessOrQuit(eth->mInfraIf.SendRawIp6(seg1.data(), static_cast<uint16_t>(seg1.size())));
+        SuccessOrQuit(eth->mInfraIf.SendRawIp6(seg2.data(), static_cast<uint16_t>(seg2.size())));
+
+        // After 30 ms, seg2 has arrived out-of-order and is buffered waiting for seg1.
+        nexus.AdvanceTime(30);
+        VerifyOrQuit(reorderCtx.mSentDataSegs == 2);
+        VerifyOrQuit(edServerCtx.mReceivedLength == 0);
+
+        // After 100 ms total, delayed seg1 arrives and TCP delivers both segments in exact order.
+        nexus.AdvanceTime(70);
+        VerifyOrQuit(edServerCtx.mReceivedLength == (sizeof(kSeg1) - 1) + (sizeof(kSeg2) - 1));
+        VerifyOrQuit(memcmp(edServerCtx.mReceivedData, "FIRST-SEGMENT-SECOND-SEGMENT", edServerCtx.mReceivedLength) ==
+                     0);
+    }
+
+    // 2. Drop first TCP data segment from ed1 -> eth1 and verify TCP RTO retransmission recovers
+    {
+        struct DropFirstDataCtx
+        {
+            uint32_t mBrId;
+            uint32_t mEthId;
+            uint32_t mDataSegsSeen;
+        } dropDataCtx = {br->GetId(), eth->GetId(), 0};
+
+        nexus.SetInfraIfImpairmentHook(
+            [](const InfraIfPacketInfo &aInfo, std::vector<uint8_t> &aPacket, PacketAction &aAction, void *aContext) {
+                auto *ctx = static_cast<DropFirstDataCtx *>(aContext);
+
+                if ((aInfo.mSrcNodeId == ctx->mBrId) && (aInfo.mDstNodeId == ctx->mEthId) &&
+                    (aPacket.size() > sizeof(Ip6::Header) + sizeof(Ip6::TcpHeader)) &&
+                    (aPacket[Ip6::Header::kNextHeaderFieldOffset] == Ip6::kProtoTcp))
+                {
+                    ctx->mDataSegsSeen++;
+                    if (ctx->mDataSegsSeen == 1)
+                    {
+                        aAction.mDrop = true;
+                    }
+                }
+            },
+            &dropDataCtx);
+
+        ClearAllBytes(sendBuffer);
+        sendBuffer.mData   = reinterpret_cast<const uint8_t *>(kRetxData);
+        sendBuffer.mLength = sizeof(kRetxData) - 1;
+        SuccessOrQuit(edServerCtx.mEndpoint.SendByReference(sendBuffer, 0));
+
+        nexus.AdvanceTime(150);
+        VerifyOrQuit(dropDataCtx.mDataSegsSeen == 1);
+        VerifyOrQuit(ethPeer.mRxDataCount == 0);
+        VerifyOrQuit(!edServerCtx.mSendDone);
+
+        nexus.AdvanceTime(5000);
+        VerifyOrQuit(dropDataCtx.mDataSegsSeen >= 2);
+        VerifyOrQuit(ethPeer.mRxDataCount == 1);
+        VerifyOrQuit(ethPeer.mRxData.size() == sizeof(kRetxData) - 1);
+        VerifyOrQuit(memcmp(ethPeer.mRxData.data(), kRetxData, sizeof(kRetxData) - 1) == 0);
+        VerifyOrQuit(edServerCtx.mSendDone);
+    }
+
+    nexus.SetInfraIfImpairmentHook(nullptr);
+    eth->mInfraIf.SetIp6Hook(nullptr);
+    SuccessOrQuit(edServerCtx.mEndpoint.Deinitialize());
+    SuccessOrQuit(edListenerCtx.mListener.Deinitialize());
+}
+
+#if OPENTHREAD_CONFIG_RADIO_LINK_IEEE_802_15_4_ENABLE
+
+//----------------------------------------------------------------------------------------------------------------------
+// Test 4: Radio Impairment Hook (Instant & Timed RF Modes)
+
+static bool Is154DataFrame(const std::vector<uint8_t> &aPsdu) { return !aPsdu.empty() && ((aPsdu[0] & 0x07) == 0x01); }
+
+static void TestRadioImpairment(RadioModel::Preset aPreset)
+{
+    Core nexus;
+
+    Log("---------------------------------------------------------------------------------------");
+    Log("TestRadioImpairment (preset=%u)", static_cast<unsigned>(aPreset));
+
+    nexus.GetRadioModel().SetPreset(aPreset);
+
+    {
+        Node   &leader = nexus.CreateNode();
+        Node   &child  = nexus.CreateNode();
+        uint8_t panChannel;
+
+        leader.SetName("LEADER");
+        child.SetName("CHILD");
+        leader.SetPosition(0.0f, 0.0f, 0.0f);
+        child.SetPosition(5.0f, 0.0f, 0.0f);
+        AllowLinkBetween(leader, child);
+
+        nexus.AdvanceTime(0);
+
+        leader.Form();
+        nexus.AdvanceTime(kFormTime);
+        VerifyOrQuit(leader.Get<Mle::Mle>().IsLeader());
+
+        child.Join(leader, Node::kAsMed);
+        nexus.AdvanceTime(kAttachAsChildTime);
+        VerifyOrQuit(child.Get<Mle::Mle>().IsChild());
+
+        panChannel = leader.Get<Mac::Mac>().GetPanChannel();
+
+        // 4a. Drop first 2 data frames from child -> leader (verify retries, 0 ACKs on dropped frames, 3rd succeeds)
+        {
+            struct DropDataCtx
+            {
+                uint32_t mChildId;
+                uint32_t mLeaderId;
+                uint8_t  mChannel;
+                uint32_t mDataAttempts;
+                uint32_t mAcksDuringDrops;
+            } ctx = {child.GetId(), leader.GetId(), panChannel, 0, 0};
+
+            uint32_t retriesBefore = child.Get<Mac::Mac>().GetCounters().mTxRetry;
+
+            nexus.SetRadioImpairmentHook(
+                [](const RadioPacketInfo &aInfo, std::vector<uint8_t> &aPsdu, PacketAction &aAction, void *aContext) {
+                    auto *c = static_cast<DropDataCtx *>(aContext);
+
+                    VerifyOrQuit(aInfo.mChannel == c->mChannel);
+
+                    if (!aInfo.mIsAck && (aInfo.mTxNodeId == c->mChildId) && (aInfo.mRxNodeId == c->mLeaderId) &&
+                        Is154DataFrame(aPsdu))
+                    {
+                        c->mDataAttempts++;
+                        if (c->mDataAttempts <= 2)
+                        {
+                            aAction.mDrop = true;
+                        }
+                    }
+                    else if (aInfo.mIsAck && (aInfo.mTxNodeId == c->mLeaderId) && (aInfo.mRxNodeId == c->mChildId))
+                    {
+                        if (c->mDataAttempts <= 2)
+                        {
+                            c->mAcksDuringDrops++;
+                        }
+                    }
+                },
+                &ctx);
+
+            nexus.SendAndVerifyEchoRequest(child, leader.Get<Mle::Mle>().GetMeshLocalEid());
+            VerifyOrQuit(ctx.mDataAttempts >= 3);
+            VerifyOrQuit(ctx.mAcksDuringDrops == 0);
+            VerifyOrQuit(child.Get<Mac::Mac>().GetCounters().mTxRetry >= retriesBefore + 2);
+        }
+
+        // 4b. Drop all data frames from child -> leader (verify no ACK generated and ping fails)
+        {
+            struct DropAllCtx
+            {
+                uint32_t mChildId;
+                uint32_t mLeaderId;
+                uint32_t mDropped;
+                uint32_t mAckCount;
+            } ctx = {child.GetId(), leader.GetId(), 0, 0};
+
+            nexus.SetRadioImpairmentHook(
+                [](const RadioPacketInfo &aInfo, std::vector<uint8_t> &aPsdu, PacketAction &aAction, void *aContext) {
+                    auto *c = static_cast<DropAllCtx *>(aContext);
+
+                    if (!aInfo.mIsAck && (aInfo.mTxNodeId == c->mChildId) && (aInfo.mRxNodeId == c->mLeaderId) &&
+                        Is154DataFrame(aPsdu))
+                    {
+                        c->mDropped++;
+                        aAction.mDrop = true;
+                    }
+                    else if (aInfo.mIsAck && (aInfo.mTxNodeId == c->mLeaderId) && (aInfo.mRxNodeId == c->mChildId))
+                    {
+                        c->mAckCount++;
+                    }
+                },
+                &ctx);
+
+            nexus.SendAndVerifyNoEchoResponse(child, leader.Get<Mle::Mle>().GetMeshLocalEid(), 0, Ip6::kDefaultHopLimit,
+                                              500);
+            VerifyOrQuit(ctx.mDropped >= 1);
+            VerifyOrQuit(ctx.mAckCount == 0);
+        }
+
+        // 4c. Drop first ACK (mIsAck == true) and reject oversized ACK PSDU -> transmitter gets kErrorNoAck and retries
+        {
+            struct DropAckCtx
+            {
+                uint32_t mLeaderId;
+                uint32_t mChildId;
+                uint32_t mAcksSeen;
+            } ctx = {leader.GetId(), child.GetId(), 0};
+
+            uint32_t retriesBefore = child.Get<Mac::Mac>().GetCounters().mTxRetry;
+
+            nexus.SetRadioImpairmentHook(
+                [](const RadioPacketInfo &aInfo, std::vector<uint8_t> &aPsdu, PacketAction &aAction, void *aContext) {
+                    auto *c = static_cast<DropAckCtx *>(aContext);
+
+                    if (aInfo.mIsAck && (aInfo.mTxNodeId == c->mLeaderId) && (aInfo.mRxNodeId == c->mChildId))
+                    {
+                        c->mAcksSeen++;
+                        if (c->mAcksSeen == 1)
+                        {
+                            aAction.mDrop = true;
+                        }
+                        else if (c->mAcksSeen == 2)
+                        {
+                            aPsdu.resize(OT_RADIO_FRAME_MAX_SIZE + 1, 0xaa);
+                        }
+                    }
+                },
+                &ctx);
+
+            nexus.SendAndVerifyEchoRequest(child, leader.Get<Mle::Mle>().GetMeshLocalEid());
+            VerifyOrQuit(ctx.mAcksSeen >= 3);
+            VerifyOrQuit(child.Get<Mac::Mac>().GetCounters().mTxRetry >= retriesBefore + 2);
+        }
+
+        // 4d. In-place PSDU mutation (corrupt encrypted payload byte -> mRxErrSec++ and no reply; oversized/empty drop)
+        {
+            struct MutateCtx
+            {
+                uint32_t mChildId;
+                uint32_t mLeaderId;
+                uint32_t mMode;
+                uint32_t mTriggered;
+            } ctx = {child.GetId(), leader.GetId(), 0, 0};
+
+            uint32_t rxErrSecBefore = leader.Get<Mac::Mac>().GetCounters().mRxErrSec;
+
+            nexus.SetRadioImpairmentHook(
+                [](const RadioPacketInfo &aInfo, std::vector<uint8_t> &aPsdu, PacketAction &aAction, void *aContext) {
+                    OT_UNUSED_VARIABLE(aAction);
+
+                    auto *c = static_cast<MutateCtx *>(aContext);
+
+                    if (!aInfo.mIsAck && (aInfo.mTxNodeId == c->mChildId) && (aInfo.mRxNodeId == c->mLeaderId) &&
+                        Is154DataFrame(aPsdu))
+                    {
+                        c->mTriggered++;
+                        if ((c->mMode == 0) && (aPsdu.size() > 6))
+                        {
+                            aPsdu[aPsdu.size() - 4] ^= 0xff;
+                        }
+                        else if (c->mMode == 1)
+                        {
+                            aPsdu.clear();
+                        }
+                        else if (c->mMode == 2)
+                        {
+                            aPsdu.resize(OT_RADIO_FRAME_MAX_SIZE + 1, 0xaa);
+                        }
+                    }
+                },
+                &ctx);
+
+            nexus.SendAndVerifyNoEchoResponse(child, leader.Get<Mle::Mle>().GetMeshLocalEid(), 0, Ip6::kDefaultHopLimit,
+                                              200);
+            VerifyOrQuit(ctx.mTriggered >= 1);
+            VerifyOrQuit(leader.Get<Mac::Mac>().GetCounters().mRxErrSec > rxErrSecBefore);
+
+            // Empty PSDU resize drops cleanly
+            ctx.mMode      = 1;
+            ctx.mTriggered = 0;
+            nexus.SendAndVerifyNoEchoResponse(child, leader.Get<Mle::Mle>().GetMeshLocalEid(), 0, Ip6::kDefaultHopLimit,
+                                              200);
+            VerifyOrQuit(ctx.mTriggered >= 1);
+
+            // Oversized PSDU resize (> OT_RADIO_FRAME_MAX_SIZE) drops cleanly without buffer overflow
+            ctx.mMode      = 2;
+            ctx.mTriggered = 0;
+            nexus.SendAndVerifyNoEchoResponse(child, leader.Get<Mle::Mle>().GetMeshLocalEid(), 0, Ip6::kDefaultHopLimit,
+                                              200);
+            VerifyOrQuit(ctx.mTriggered >= 1);
+        }
+
+        // 4e. Deferred radio RX delay and duplication
+        {
+            struct DelayCtx
+            {
+                uint32_t mChildId;
+                uint32_t mLeaderId;
+                bool     mApplied;
+            } delayCtx = {child.GetId(), leader.GetId(), false};
+
+            struct EchoTrackCtx
+            {
+                Core    *mCore;
+                uint16_t mId;
+                bool     mReceived;
+                uint64_t mRxTimeUs;
+            } echoTrack = {&nexus, 0x7777, false, 0};
+
+            Ip6::Icmp::Handler icmpHandler(
+                [](void *aContext, otMessage *aMessage, const otMessageInfo *aMessageInfo,
+                   const otIcmp6Header *aIcmpHeader) {
+                    OT_UNUSED_VARIABLE(aMessage);
+                    OT_UNUSED_VARIABLE(aMessageInfo);
+
+                    auto *t = static_cast<EchoTrackCtx *>(aContext);
+
+                    if ((aIcmpHeader->mType == OT_ICMP6_TYPE_ECHO_REPLY) &&
+                        (BigEndian::HostSwap16(aIcmpHeader->mData.m16[0]) == t->mId))
+                    {
+                        t->mReceived = true;
+                        t->mRxTimeUs = t->mCore->GetNowMicro64();
+                    }
+                },
+                &echoTrack);
+
+            uint64_t tStart;
+
+            SuccessOrQuit(child.Get<Ip6::Icmp>().RegisterHandler(icmpHandler));
+
+            nexus.SetRadioImpairmentHook(
+                [](const RadioPacketInfo &aInfo, std::vector<uint8_t> &aPsdu, PacketAction &aAction, void *aContext) {
+                    auto *c = static_cast<DelayCtx *>(aContext);
+
+                    if (!aInfo.mIsAck && !c->mApplied && (aInfo.mTxNodeId == c->mChildId) &&
+                        (aInfo.mRxNodeId == c->mLeaderId) && Is154DataFrame(aPsdu))
+                    {
+                        c->mApplied      = true;
+                        aAction.mDelayUs = 30000;
+                    }
+                },
+                &delayCtx);
+
+            tStart = nexus.GetNowMicro64();
+
+            child.SendEchoRequest(leader.Get<Mle::Mle>().GetMeshLocalEid(), echoTrack.mId);
+            nexus.AdvanceTime(20);
+            VerifyOrQuit(delayCtx.mApplied);
+            VerifyOrQuit(!echoTrack.mReceived);
+
+            nexus.AdvanceTime(30);
+            VerifyOrQuit(echoTrack.mReceived);
+            VerifyOrQuit(echoTrack.mRxTimeUs >= tStart + 30000);
+
+            SuccessOrQuit(child.Get<Ip6::Icmp>().UnregisterHandler(icmpHandler));
+
+            // Radio RX duplication: immediate primary + 15 ms delayed duplicate -> mRxTotal += 2, mRxDuplicated++
+            {
+                struct DupCtx
+                {
+                    uint32_t mChildId;
+                    uint32_t mLeaderId;
+                    bool     mApplied;
+                } dupCtx = {child.GetId(), leader.GetId(), false};
+
+                uint32_t rxTotalBefore = leader.Get<Mac::Mac>().GetCounters().mRxTotal;
+                uint32_t rxDupBefore   = leader.Get<Mac::Mac>().GetCounters().mRxDuplicated;
+
+                nexus.SetRadioImpairmentHook(
+                    [](const RadioPacketInfo &aInfo, std::vector<uint8_t> &aPsdu, PacketAction &aAction,
+                       void *aContext) {
+                        auto *c = static_cast<DupCtx *>(aContext);
+
+                        if (!aInfo.mIsAck && !c->mApplied && (aInfo.mTxNodeId == c->mChildId) &&
+                            (aInfo.mRxNodeId == c->mLeaderId) && Is154DataFrame(aPsdu))
+                        {
+                            c->mApplied               = true;
+                            aAction.mDelayUs          = 0;
+                            aAction.mDuplicate        = true;
+                            aAction.mDuplicateDelayUs = 15000;
+                        }
+                    },
+                    &dupCtx);
+
+                child.SendEchoRequest(leader.Get<Mle::Mle>().GetMeshLocalEid(), 0x7778);
+                nexus.AdvanceTime(5);
+                VerifyOrQuit(dupCtx.mApplied);
+                VerifyOrQuit(leader.Get<Mac::Mac>().GetCounters().mRxTotal >= rxTotalBefore + 1);
+                VerifyOrQuit(leader.Get<Mac::Mac>().GetCounters().mRxDuplicated == rxDupBefore);
+
+                nexus.AdvanceTime(25);
+                VerifyOrQuit(leader.Get<Mac::Mac>().GetCounters().mRxTotal >= rxTotalBefore + 2);
+                VerifyOrQuit(leader.Get<Mac::Mac>().GetCounters().mRxDuplicated >= rxDupBefore + 1);
+            }
+        }
+
+        // 4f. Radio lifecycle cancellation: SetNodePowered(false) + reboot, RemoveNode, Core::Reset()
+        {
+            struct LifecycleDelayCtx
+            {
+                uint32_t mTxId;
+                uint32_t mRxId;
+                uint32_t mScheduled;
+            } lcCtx = {leader.GetId(), child.GetId(), 0};
+
+            nexus.SetRadioImpairmentHook(
+                [](const RadioPacketInfo &aInfo, std::vector<uint8_t> &aPsdu, PacketAction &aAction, void *aContext) {
+                    auto *c = static_cast<LifecycleDelayCtx *>(aContext);
+
+                    if (!aInfo.mIsAck && (aInfo.mTxNodeId == c->mTxId) && (aInfo.mRxNodeId == c->mRxId) &&
+                        Is154DataFrame(aPsdu))
+                    {
+                        c->mScheduled++;
+                        aAction.mDelayUs          = 60000;
+                        aAction.mDuplicate        = true;
+                        aAction.mDuplicateDelayUs = 10000;
+                    }
+                },
+                &lcCtx);
+
+            // Power off child while delayed+duplicated radio frames are in flight, power back on before delivery
+            leader.SendEchoRequest(child.Get<Mle::Mle>().GetMeshLocalEid(), 0x8801);
+            nexus.AdvanceTime(10);
+            VerifyOrQuit(lcCtx.mScheduled >= 1);
+
+            SuccessOrQuit(nexus.SetNodePowered(child.GetId(), false));
+            SuccessOrQuit(nexus.SetNodePowered(child.GetId(), true));
+            SuccessOrQuit(otPlatRadioReceive(&child.GetInstance(), panChannel));
+            VerifyOrQuit(child.Get<Mac::Mac>().GetCounters().mRxTotal == 0);
+
+            nexus.AdvanceTime(100);
+            VerifyOrQuit(child.Get<Mac::Mac>().GetCounters().mRxTotal == 0);
+
+            // Re-attach child, then RemoveNode(child) while delayed radio frame is in flight
+            child.Get<ThreadNetif>().Up();
+            SuccessOrQuit(child.Get<Mle::Mle>().Start());
+            nexus.SetRadioImpairmentHook(nullptr);
+            nexus.AdvanceTime(kAttachAsChildTime);
+            VerifyOrQuit(child.Get<Mle::Mle>().IsChild());
+
+            lcCtx.mScheduled = 0;
+            nexus.SetRadioImpairmentHook(
+                [](const RadioPacketInfo &aInfo, std::vector<uint8_t> &aPsdu, PacketAction &aAction, void *aContext) {
+                    auto *c = static_cast<LifecycleDelayCtx *>(aContext);
+
+                    if (!aInfo.mIsAck && (aInfo.mTxNodeId == c->mTxId) && (aInfo.mRxNodeId == c->mRxId) &&
+                        Is154DataFrame(aPsdu))
+                    {
+                        c->mScheduled++;
+                        aAction.mDelayUs = 60000;
+                    }
+                },
+                &lcCtx);
+
+            leader.SendEchoRequest(child.Get<Mle::Mle>().GetMeshLocalEid(), 0x8802);
+            nexus.AdvanceTime(10);
+            VerifyOrQuit(lcCtx.mScheduled >= 1);
+
+            SuccessOrQuit(nexus.RemoveNode(child.GetId()));
+            nexus.AdvanceTime(100);
+
+            // Core::Reset() while delayed radio frame is in flight -> cancels cleanly and clears hooks
+            {
+                Node    &child2 = nexus.CreateNode();
+                uint64_t nextEventUs;
+
+                child2.SetPosition(5.0f, 0.0f, 0.0f);
+                AllowLinkBetween(leader, child2);
+                nexus.SetRadioImpairmentHook(nullptr);
+                child2.Join(leader, Node::kAsMed);
+                nexus.AdvanceTime(kAttachAsChildTime);
+                VerifyOrQuit(child2.Get<Mle::Mle>().IsChild());
+
+                lcCtx.mRxId      = child2.GetId();
+                lcCtx.mScheduled = 0;
+                nexus.SetRadioImpairmentHook(
+                    [](const RadioPacketInfo &aInfo, std::vector<uint8_t> &aPsdu, PacketAction &aAction,
+                       void *aContext) {
+                        auto *c = static_cast<LifecycleDelayCtx *>(aContext);
+
+                        if (!aInfo.mIsAck && (aInfo.mTxNodeId == c->mTxId) && (aInfo.mRxNodeId == c->mRxId) &&
+                            Is154DataFrame(aPsdu))
+                        {
+                            c->mScheduled++;
+                            aAction.mDelayUs = 60000;
+                        }
+                    },
+                    &lcCtx);
+
+                leader.SendEchoRequest(child2.Get<Mle::Mle>().GetMeshLocalEid(), 0x8803);
+                nexus.AdvanceTime(10);
+                VerifyOrQuit(lcCtx.mScheduled >= 1);
+
+                nexus.Reset();
+                VerifyOrQuit(!nexus.GetScheduler().GetNextEventTimeUs(nextEventUs));
+                nexus.AdvanceTime(100);
+            }
+        }
+    }
+}
+
+//----------------------------------------------------------------------------------------------------------------------
+// Test 5: End-to-End Thread TCP Connection under Deterministic Radio Segment Drop
+
+static void TestThreadTcpUnderRadioImpairment(void)
+{
+    static constexpr uint32_t kAttachToRouterTime = 200 * 1000;
+    static constexpr uint16_t kServerPort         = 14321;
+    static const char         kPayload[]          = "thread-tcp-recovery-payload";
+
+    Core            nexus;
+    Node           &serverNode = nexus.CreateNode();
+    Node           &clientNode = nexus.CreateNode();
+    EndpointContext serverCtx;
+    EndpointContext clientCtx;
+    ListenerContext listenerCtx;
+    Ip6::SockAddr   listenSockAddr;
+    Ip6::SockAddr   serverSockAddr;
+    otLinkedBuffer  sendBuffer;
+
+    Log("---------------------------------------------------------------------------------------");
+    Log("TestThreadTcpUnderRadioImpairment");
+
+    serverNode.SetName("TCP_SERVER");
+    clientNode.SetName("TCP_CLIENT");
+    AllowLinkBetween(serverNode, clientNode);
+
+    nexus.AdvanceTime(0);
+
+    serverNode.Form();
+    nexus.AdvanceTime(kFormTime);
+    VerifyOrQuit(serverNode.Get<Mle::Mle>().IsLeader());
+
+    clientNode.Join(serverNode);
+    nexus.AdvanceTime(kAttachToRouterTime);
+    VerifyOrQuit(clientNode.Get<Mle::Mle>().IsRouter());
+
+    serverCtx.Initialize(serverNode);
+    listenerCtx.Initialize(serverNode, serverCtx);
+
+    listenSockAddr.Clear();
+    listenSockAddr.SetPort(kServerPort);
+    SuccessOrQuit(listenerCtx.mListener.Listen(listenSockAddr));
+
+    clientCtx.Initialize(clientNode);
+
+    serverSockAddr.Clear();
+    serverSockAddr.SetAddress(serverNode.Get<Mle::Mle>().GetMeshLocalEid());
+    serverSockAddr.SetPort(kServerPort);
+    SuccessOrQuit(clientCtx.mEndpoint.Connect(serverSockAddr, OT_TCP_CONNECT_NO_FAST_OPEN));
+
+    nexus.AdvanceTime(1000);
+    VerifyOrQuit(listenerCtx.mAcceptDone);
+    VerifyOrQuit(serverCtx.mEstablished);
+    VerifyOrQuit(clientCtx.mEstablished);
+
+    // Corrupt a payload byte of the first MAC data frame from client -> server so MAC ACKs it while
+    // receiver MAC security drops it, forcing TCP RTO retransmission and recovery.
+    {
+        struct CorruptFirstTcpCtx
+        {
+            uint32_t mClientId;
+            uint32_t mServerId;
+            uint32_t mDataFramesSeen;
+        } ctx = {clientNode.GetId(), serverNode.GetId(), 0};
+
+        nexus.SetRadioImpairmentHook(
+            [](const RadioPacketInfo &aInfo, std::vector<uint8_t> &aPsdu, PacketAction &aAction, void *aContext) {
+                OT_UNUSED_VARIABLE(aAction);
+
+                auto *c = static_cast<CorruptFirstTcpCtx *>(aContext);
+
+                if (!aInfo.mIsAck && (aInfo.mTxNodeId == c->mClientId) && (aInfo.mRxNodeId == c->mServerId) &&
+                    Is154DataFrame(aPsdu) && (aPsdu.size() > 6))
+                {
+                    c->mDataFramesSeen++;
+                    if (c->mDataFramesSeen == 1)
+                    {
+                        aPsdu[aPsdu.size() - 4] ^= 0xff;
+                    }
+                }
+            },
+            &ctx);
+
+        ClearAllBytes(sendBuffer);
+        sendBuffer.mData   = reinterpret_cast<const uint8_t *>(kPayload);
+        sendBuffer.mLength = sizeof(kPayload) - 1;
+        SuccessOrQuit(clientCtx.mEndpoint.SendByReference(sendBuffer, 0));
+
+        // First transmission is corrupted and dropped at receiver; TCP has not delivered it yet.
+        nexus.AdvanceTime(150);
+        VerifyOrQuit(ctx.mDataFramesSeen == 1);
+        VerifyOrQuit(serverCtx.mReceivedLength == 0);
+        VerifyOrQuit(!clientCtx.mSendDone);
+
+        // Advance past TCP RTO so client retransmits and completes delivery.
+        nexus.AdvanceTime(5000);
+        VerifyOrQuit(ctx.mDataFramesSeen >= 2);
+        VerifyOrQuit(clientCtx.mSendDone);
+        VerifyOrQuit(serverCtx.mReceivedLength == sizeof(kPayload) - 1);
+        VerifyOrQuit(memcmp(serverCtx.mReceivedData, kPayload, sizeof(kPayload) - 1) == 0);
+    }
+
+    nexus.SetRadioImpairmentHook(nullptr);
+    SuccessOrQuit(serverCtx.mEndpoint.Deinitialize());
+    SuccessOrQuit(clientCtx.mEndpoint.Deinitialize());
+    SuccessOrQuit(listenerCtx.mListener.Deinitialize());
+}
+
+#endif // OPENTHREAD_CONFIG_RADIO_LINK_IEEE_802_15_4_ENABLE
+
+} // namespace Nexus
+} // namespace ot
+
+int main(void)
+{
+    ot::Nexus::TestInfraIfImpairment();
+    ot::Nexus::TestRawIp6TapAndInject();
+    ot::Nexus::TestTcpOverInfraIfDropAndReorder();
+#if OPENTHREAD_CONFIG_RADIO_LINK_IEEE_802_15_4_ENABLE
+    ot::Nexus::TestRadioImpairment(ot::Nexus::RadioModel::kInstantDefault);
+    ot::Nexus::TestRadioImpairment(ot::Nexus::RadioModel::kMutualInterference);
+    ot::Nexus::TestThreadTcpUnderRadioImpairment();
+#endif
+    printf("All tests passed\n");
+    return 0;
+}
