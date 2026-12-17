@@ -1085,6 +1085,22 @@ void Core::Reset(void)
     }
 }
 
+Error Core::SetStartTimeUs(uint64_t aStartTimeUs)
+{
+    Error    error = kErrorNone;
+    uint64_t nextEventTime;
+
+    VerifyOrExit(mNodes.IsEmpty(), error = kErrorInvalidState);
+    VerifyOrExit(!mScheduler.GetNextEventTimeUs(nextEventTime), error = kErrorInvalidState);
+
+    mNow = aStartTimeUs;
+    mRadioModel.Reset(mRandomSeed);
+    mRadioModel.AdvanceTime(mNow);
+
+exit:
+    return error;
+}
+
 void Core::AdvanceTime(uint32_t aDuration)
 {
     uint64_t targetTime = mNow + (static_cast<uint64_t>(aDuration) * 1000u);

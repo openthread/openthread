@@ -74,11 +74,19 @@ protected:
         , mPendingTasklet(false)
         , mPowered(true)
         , mHasPendingAction(false)
+#if OPENTHREAD_CONFIG_RADIO_LINK_IEEE_802_15_4_ENABLE
+        , mIndexedExtAddr(0)
+        , mHasIndexedExtAddr(false)
+#endif
     {
     }
 
     bool mPowered;
     bool mHasPendingAction;
+#if OPENTHREAD_CONFIG_RADIO_LINK_IEEE_802_15_4_ENABLE
+    uint64_t mIndexedExtAddr;
+    bool     mHasIndexedExtAddr;
+#endif
 };
 
 class Node : public Platform, public Heap::Allocatable<Node>, public LinkedListEntry<Node>, public Instance
@@ -295,10 +303,6 @@ private:
     float      mZ;
     float      mRadioRange;
     uint32_t   mLastParentId;
-#if OPENTHREAD_CONFIG_RADIO_LINK_IEEE_802_15_4_ENABLE
-    uint64_t mIndexedExtAddr;
-    bool     mHasIndexedExtAddr;
-#endif
 };
 
 inline Node &AsNode(otInstance *aInstance) { return Node::From(aInstance); }
