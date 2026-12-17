@@ -77,7 +77,9 @@ RadioSpinel::RadioSpinel(void)
     , mExpectedCommand(0)
     , mError(OT_ERROR_NONE)
     , mTransmitFrame(nullptr)
+    , mExtendedAddress()
     , mShortAddress(0)
+    , mAltShortAddress(OT_RADIO_INVALID_SHORT_ADDR)
     , mPanId(0xffff)
     , mChannel(0)
     , mRxSensitivity(0)
@@ -88,14 +90,19 @@ RadioSpinel::RadioSpinel(void)
     , mRxOnWhenIdle(true)
     , mIsTimeSynced(false)
     , mIsBusLatencySet(false)
+    , mSrcMatchEnabled(false)
+    , mSrcMatchSet(false)
+    , mMacKeySet(false)
+    , mMacFrameCounterSet(false)
+    , mMacKeyPending(false)
+    , mMacFrameCounterPending(false)
+    , mMacFrameCounterSetIfLarger(false)
+    , mSrcMatchShortEntryCount(0)
+    , mSrcMatchExtEntryCount(0)
 #if OPENTHREAD_SPINEL_CONFIG_RCP_RESTORATION_MAX_COUNT > 0
     , mRcpFailureCount(0)
     , mRcpFailure(kRcpFailureNone)
-    , mSrcMatchShortEntryCount(0)
-    , mSrcMatchExtEntryCount(0)
-    , mSrcMatchEnabled(false)
     , mRcpRestorationEnabled(true)
-    , mMacKeySet(false)
     , mCcaEnergyDetectThresholdSet(false)
     , mTransmitPowerSet(false)
     , mMaxPowerTableSet(false)
@@ -104,8 +111,7 @@ RadioSpinel::RadioSpinel(void)
     , mEnergyScanning(false)
     , mEnergyScanStarted(false)
     , mEnergyScanDonePending(false)
-    , mMacFrameCounterSet(false)
-    , mSrcMatchSet(false)
+    , mRcpResetWhileDisabled(false)
 #endif
 #if OPENTHREAD_CONFIG_DIAG_ENABLE
     , mDiagMode(false)
@@ -537,6 +543,10 @@ void RadioSpinel::HandleValueIs(spinel_prop_key_t aKey, const uint8_t *aBuffer, 
             mSpinelDriver->ClearRxBuffer();
             mSpinelDriver->SetCoprocessorReady();
 
+#if OPENTHREAD_SPINEL_CONFIG_RCP_RESTORATION_MAX_COUNT > 0
+            mRcpResetWhileDisabled = true;
+#endif
+
             LogInfo("RCP reset: %s", spinel_status_to_cstr(status));
         }
         else if (status == SPINEL_STATUS_SWITCHOVER_DONE || status == SPINEL_STATUS_SWITCHOVER_FAILED)
@@ -722,12 +732,10 @@ otError RadioSpinel::ParseRadioFrame(otRadioFrame   &aFrame,
         VerifyOrExit(unpacked > 0, error = OT_ERROR_PARSE);
         aUnpacked += unpacked;
 
-#if OPENTHREAD_SPINEL_CONFIG_RCP_RESTORATION_MAX_COUNT > 0
         if (flags & SPINEL_MD_FLAG_ACKED_SEC)
         {
             mMacFrameCounterSet = true;
         }
-#endif
     }
 
     if (receiveError == OT_ERROR_NONE)
@@ -857,10 +865,14 @@ void RadioSpinel::Process(const void *aContext)
 
 otError RadioSpinel::SetPromiscuous(bool aEnable)
 {
-    otError error;
+    otError error = OT_ERROR_NONE;
 
-    uint8_t mode = (aEnable ? SPINEL_MAC_PROMISCUOUS_MODE_NETWORK : SPINEL_MAC_PROMISCUOUS_MODE_OFF);
-    SuccessOrExit(error = Set(SPINEL_PROP_MAC_PROMISCUOUS_MODE, SPINEL_DATATYPE_UINT8_S, mode));
+    if (IsEnabled())
+    {
+        SuccessOrExit(error = Set(SPINEL_PROP_MAC_PROMISCUOUS_MODE, SPINEL_DATATYPE_UINT8_S,
+                                  aEnable ? SPINEL_MAC_PROMISCUOUS_MODE_NETWORK : SPINEL_MAC_PROMISCUOUS_MODE_OFF));
+    }
+
     mIsPromiscuous = aEnable;
 
 exit:
@@ -872,7 +884,12 @@ otError RadioSpinel::SetRxOnWhenIdle(bool aEnable)
     otError error = OT_ERROR_NONE;
 
     VerifyOrExit(mRxOnWhenIdle != aEnable);
-    SuccessOrExit(error = Set(SPINEL_PROP_MAC_RX_ON_WHEN_IDLE_MODE, SPINEL_DATATYPE_BOOL_S, aEnable));
+
+    if (IsEnabled())
+    {
+        SuccessOrExit(error = Set(SPINEL_PROP_MAC_RX_ON_WHEN_IDLE_MODE, SPINEL_DATATYPE_BOOL_S, aEnable));
+    }
+
     mRxOnWhenIdle = aEnable;
 
 exit:
@@ -884,7 +901,12 @@ otError RadioSpinel::SetShortAddress(uint16_t aAddress)
     otError error = OT_ERROR_NONE;
 
     VerifyOrExit(mShortAddress != aAddress);
-    SuccessOrExit(error = Set(SPINEL_PROP_MAC_15_4_SADDR, SPINEL_DATATYPE_UINT16_S, aAddress));
+
+    if (IsEnabled())
+    {
+        SuccessOrExit(error = Set(SPINEL_PROP_MAC_15_4_SADDR, SPINEL_DATATYPE_UINT16_S, aAddress));
+    }
+
     mShortAddress = aAddress;
 
 exit:
@@ -896,7 +918,13 @@ otError RadioSpinel::SetAlternateShortAddress(uint16_t aAddress)
     otError error = OT_ERROR_NONE;
 
     VerifyOrExit(sRadioCaps & OT_RADIO_CAPS_ALT_SHORT_ADDR);
-    error = Set(SPINEL_PROP_MAC_15_4_ALT_SADDR, SPINEL_DATATYPE_UINT16_S, aAddress);
+
+    if (IsEnabled())
+    {
+        SuccessOrExit(error = Set(SPINEL_PROP_MAC_15_4_ALT_SADDR, SPINEL_DATATYPE_UINT16_S, aAddress));
+    }
+
+    mAltShortAddress = aAddress;
 
 exit:
     return error;
@@ -956,7 +984,7 @@ otError RadioSpinel::SetMacKey(uint8_t         aKeyIdMode,
                                const otMacKey &aCurrKey,
                                const otMacKey &aNextKey)
 {
-    otError error;
+    otError error = OT_ERROR_NONE;
 
 #if OPENTHREAD_SPINEL_CONFIG_RCP_KEY_ID_MODE_CHECK_COMPATIBILITY_WORKAROUND_ENABLE
     static constexpr uint8_t kLegacyKeyIdMode1 = (1 << 3);
@@ -974,22 +1002,25 @@ otError RadioSpinel::SetMacKey(uint8_t         aKeyIdMode,
     aKeyIdMode = kLegacyKeyIdMode1;
 #endif
 
-    SuccessOrExit(error = Set(SPINEL_PROP_RCP_MAC_KEY,
-                              SPINEL_DATATYPE_UINT8_S SPINEL_DATATYPE_UINT8_S SPINEL_DATATYPE_DATA_WLEN_S
-                                  SPINEL_DATATYPE_DATA_WLEN_S SPINEL_DATATYPE_DATA_WLEN_S,
-                              aKeyIdMode, aKeyIndex, aPrevKey.m8, sizeof(aPrevKey), aCurrKey.m8, sizeof(aCurrKey),
-                              aNextKey.m8, sizeof(aNextKey)));
+    if (IsEnabled())
+    {
+        SuccessOrExit(error = Set(SPINEL_PROP_RCP_MAC_KEY,
+                                  SPINEL_DATATYPE_UINT8_S SPINEL_DATATYPE_UINT8_S SPINEL_DATATYPE_DATA_WLEN_S
+                                      SPINEL_DATATYPE_DATA_WLEN_S SPINEL_DATATYPE_DATA_WLEN_S,
+                                  aKeyIdMode, aKeyIndex, aPrevKey.m8, sizeof(aPrevKey), aCurrKey.m8, sizeof(aCurrKey),
+                                  aNextKey.m8, sizeof(aNextKey)));
+    }
+    else
+    {
+        mMacKeyPending = true;
+    }
 
-#if OPENTHREAD_SPINEL_CONFIG_RCP_RESTORATION_MAX_COUNT > 0
     mKeyIdMode = aKeyIdMode;
     mKeyIndex  = aKeyIndex;
-
-    mPrevKey = aPrevKey;
-    mCurrKey = aCurrKey;
-    mNextKey = aNextKey;
-
+    mPrevKey   = aPrevKey;
+    mCurrKey   = aCurrKey;
+    mNextKey   = aNextKey;
     mMacKeySet = true;
-#endif
 
 exit:
     return error;
@@ -997,13 +1028,22 @@ exit:
 
 otError RadioSpinel::SetMacFrameCounter(uint32_t aMacFrameCounter, bool aSetIfLarger)
 {
-    otError error;
+    otError error = OT_ERROR_NONE;
 
-    SuccessOrExit(error = Set(SPINEL_PROP_RCP_MAC_FRAME_COUNTER, SPINEL_DATATYPE_UINT32_S SPINEL_DATATYPE_BOOL_S,
-                              aMacFrameCounter, aSetIfLarger));
-#if OPENTHREAD_SPINEL_CONFIG_RCP_RESTORATION_MAX_COUNT > 0
+    if (IsEnabled())
+    {
+        SuccessOrExit(error = Set(SPINEL_PROP_RCP_MAC_FRAME_COUNTER, SPINEL_DATATYPE_UINT32_S SPINEL_DATATYPE_BOOL_S,
+                                  aMacFrameCounter, aSetIfLarger));
+    }
+    else
+    {
+        // `Enable()` sends the host frame counter, which already reflects all requests made while
+        // disabled. It must overwrite the RCP frame counter if any of them did.
+        mMacFrameCounterSetIfLarger = aSetIfLarger && (!mMacFrameCounterPending || mMacFrameCounterSetIfLarger);
+        mMacFrameCounterPending     = true;
+    }
+
     mMacFrameCounterSet = true;
-#endif
 
 exit:
     return error;
@@ -1018,9 +1058,13 @@ otError RadioSpinel::GetIeeeEui64(uint8_t *aIeeeEui64)
 
 otError RadioSpinel::SetExtendedAddress(const otExtAddress &aExtAddress)
 {
-    otError error;
+    otError error = OT_ERROR_NONE;
 
-    SuccessOrExit(error = Set(SPINEL_PROP_MAC_15_4_LADDR, SPINEL_DATATYPE_EUI64_S, aExtAddress.m8));
+    if (IsEnabled())
+    {
+        SuccessOrExit(error = Set(SPINEL_PROP_MAC_15_4_LADDR, SPINEL_DATATYPE_EUI64_S, aExtAddress.m8));
+    }
+
     mExtendedAddress = aExtAddress;
 
 exit:
@@ -1032,7 +1076,12 @@ otError RadioSpinel::SetPanId(uint16_t aPanId)
     otError error = OT_ERROR_NONE;
 
     VerifyOrExit(mPanId != aPanId);
-    SuccessOrExit(error = Set(SPINEL_PROP_MAC_15_4_PANID, SPINEL_DATATYPE_UINT16_S, aPanId));
+
+    if (IsEnabled())
+    {
+        SuccessOrExit(error = Set(SPINEL_PROP_MAC_15_4_PANID, SPINEL_DATATYPE_UINT16_S, aPanId));
+    }
+
     mPanId = aPanId;
 
 exit:
@@ -1041,14 +1090,15 @@ exit:
 
 otError RadioSpinel::EnableSrcMatch(bool aEnable)
 {
-    otError error;
+    otError error = OT_ERROR_NONE;
 
-    SuccessOrExit(error = Set(SPINEL_PROP_MAC_SRC_MATCH_ENABLED, SPINEL_DATATYPE_BOOL_S, aEnable));
+    if (IsEnabled())
+    {
+        SuccessOrExit(error = Set(SPINEL_PROP_MAC_SRC_MATCH_ENABLED, SPINEL_DATATYPE_BOOL_S, aEnable));
+    }
 
-#if OPENTHREAD_SPINEL_CONFIG_RCP_RESTORATION_MAX_COUNT > 0
     mSrcMatchSet     = true;
     mSrcMatchEnabled = aEnable;
-#endif
 
 exit:
     return error;
@@ -1056,26 +1106,34 @@ exit:
 
 otError RadioSpinel::AddSrcMatchShortEntry(uint16_t aShortAddress)
 {
-    otError error;
-
-#if OPENTHREAD_SPINEL_CONFIG_RCP_RESTORATION_MAX_COUNT > 0
-    VerifyOrExit(mSrcMatchShortEntryCount < OPENTHREAD_SPINEL_CONFIG_MAX_SRC_MATCH_ENTRIES, error = OT_ERROR_NO_BUFS);
-#endif
-
-    SuccessOrExit(error = Insert(SPINEL_PROP_MAC_SRC_MATCH_SHORT_ADDRESSES, SPINEL_DATATYPE_UINT16_S, aShortAddress));
-
-#if OPENTHREAD_SPINEL_CONFIG_RCP_RESTORATION_MAX_COUNT > 0
+    otError error = OT_ERROR_NONE;
+    bool    found = false;
 
     for (int i = 0; i < mSrcMatchShortEntryCount; ++i)
     {
         if (mSrcMatchShortEntries[i] == aShortAddress)
         {
-            ExitNow();
+            found = true;
+            break;
         }
     }
-    mSrcMatchShortEntries[mSrcMatchShortEntryCount] = aShortAddress;
-    ++mSrcMatchShortEntryCount;
-#endif
+
+    if (!found)
+    {
+        VerifyOrExit(mSrcMatchShortEntryCount < OPENTHREAD_SPINEL_CONFIG_MAX_SRC_MATCH_ENTRIES,
+                     error = OT_ERROR_NO_BUFS);
+    }
+
+    if (IsEnabled())
+    {
+        SuccessOrExit(error =
+                          Insert(SPINEL_PROP_MAC_SRC_MATCH_SHORT_ADDRESSES, SPINEL_DATATYPE_UINT16_S, aShortAddress));
+    }
+
+    if (!found)
+    {
+        mSrcMatchShortEntries[mSrcMatchShortEntryCount++] = aShortAddress;
+    }
 
 exit:
     return error;
@@ -1083,27 +1141,33 @@ exit:
 
 otError RadioSpinel::AddSrcMatchExtEntry(const otExtAddress &aExtAddress)
 {
-    otError error;
-
-#if OPENTHREAD_SPINEL_CONFIG_RCP_RESTORATION_MAX_COUNT > 0
-    VerifyOrExit(mSrcMatchExtEntryCount < OPENTHREAD_SPINEL_CONFIG_MAX_SRC_MATCH_ENTRIES, error = OT_ERROR_NO_BUFS);
-#endif
-
-    SuccessOrExit(error =
-                      Insert(SPINEL_PROP_MAC_SRC_MATCH_EXTENDED_ADDRESSES, SPINEL_DATATYPE_EUI64_S, aExtAddress.m8));
-
-#if OPENTHREAD_SPINEL_CONFIG_RCP_RESTORATION_MAX_COUNT > 0
+    otError error = OT_ERROR_NONE;
+    bool    found = false;
 
     for (int i = 0; i < mSrcMatchExtEntryCount; ++i)
     {
         if (memcmp(aExtAddress.m8, mSrcMatchExtEntries[i].m8, OT_EXT_ADDRESS_SIZE) == 0)
         {
-            ExitNow();
+            found = true;
+            break;
         }
     }
-    mSrcMatchExtEntries[mSrcMatchExtEntryCount] = aExtAddress;
-    ++mSrcMatchExtEntryCount;
-#endif
+
+    if (!found)
+    {
+        VerifyOrExit(mSrcMatchExtEntryCount < OPENTHREAD_SPINEL_CONFIG_MAX_SRC_MATCH_ENTRIES, error = OT_ERROR_NO_BUFS);
+    }
+
+    if (IsEnabled())
+    {
+        SuccessOrExit(
+            error = Insert(SPINEL_PROP_MAC_SRC_MATCH_EXTENDED_ADDRESSES, SPINEL_DATATYPE_EUI64_S, aExtAddress.m8));
+    }
+
+    if (!found)
+    {
+        mSrcMatchExtEntries[mSrcMatchExtEntryCount++] = aExtAddress;
+    }
 
 exit:
     return error;
@@ -1111,21 +1175,27 @@ exit:
 
 otError RadioSpinel::ClearSrcMatchShortEntry(uint16_t aShortAddress)
 {
-    otError error;
+    otError error = OT_ERROR_NONE;
+    bool    found = false;
 
-    SuccessOrExit(error = Remove(SPINEL_PROP_MAC_SRC_MATCH_SHORT_ADDRESSES, SPINEL_DATATYPE_UINT16_S, aShortAddress));
+    if (IsEnabled())
+    {
+        SuccessOrExit(error =
+                          Remove(SPINEL_PROP_MAC_SRC_MATCH_SHORT_ADDRESSES, SPINEL_DATATYPE_UINT16_S, aShortAddress));
+    }
 
-#if OPENTHREAD_SPINEL_CONFIG_RCP_RESTORATION_MAX_COUNT > 0
     for (int i = 0; i < mSrcMatchShortEntryCount; ++i)
     {
         if (mSrcMatchShortEntries[i] == aShortAddress)
         {
             mSrcMatchShortEntries[i] = mSrcMatchShortEntries[mSrcMatchShortEntryCount - 1];
             --mSrcMatchShortEntryCount;
+            found = true;
             break;
         }
     }
-#endif
+
+    VerifyOrExit(IsEnabled() || found, error = OT_ERROR_NO_ADDRESS);
 
 exit:
     return error;
@@ -1133,22 +1203,27 @@ exit:
 
 otError RadioSpinel::ClearSrcMatchExtEntry(const otExtAddress &aExtAddress)
 {
-    otError error;
+    otError error = OT_ERROR_NONE;
+    bool    found = false;
 
-    SuccessOrExit(error =
-                      Remove(SPINEL_PROP_MAC_SRC_MATCH_EXTENDED_ADDRESSES, SPINEL_DATATYPE_EUI64_S, aExtAddress.m8));
+    if (IsEnabled())
+    {
+        SuccessOrExit(
+            error = Remove(SPINEL_PROP_MAC_SRC_MATCH_EXTENDED_ADDRESSES, SPINEL_DATATYPE_EUI64_S, aExtAddress.m8));
+    }
 
-#if OPENTHREAD_SPINEL_CONFIG_RCP_RESTORATION_MAX_COUNT > 0
     for (int i = 0; i < mSrcMatchExtEntryCount; ++i)
     {
         if (memcmp(mSrcMatchExtEntries[i].m8, aExtAddress.m8, OT_EXT_ADDRESS_SIZE) == 0)
         {
             mSrcMatchExtEntries[i] = mSrcMatchExtEntries[mSrcMatchExtEntryCount - 1];
             --mSrcMatchExtEntryCount;
+            found = true;
             break;
         }
     }
-#endif
+
+    VerifyOrExit(IsEnabled() || found, error = OT_ERROR_NO_ADDRESS);
 
 exit:
     return error;
@@ -1156,13 +1231,14 @@ exit:
 
 otError RadioSpinel::ClearSrcMatchShortEntries(void)
 {
-    otError error;
+    otError error = OT_ERROR_NONE;
 
-    SuccessOrExit(error = Set(SPINEL_PROP_MAC_SRC_MATCH_SHORT_ADDRESSES, nullptr));
+    if (IsEnabled())
+    {
+        SuccessOrExit(error = Set(SPINEL_PROP_MAC_SRC_MATCH_SHORT_ADDRESSES, nullptr));
+    }
 
-#if OPENTHREAD_SPINEL_CONFIG_RCP_RESTORATION_MAX_COUNT > 0
     mSrcMatchShortEntryCount = 0;
-#endif
 
 exit:
     return error;
@@ -1170,13 +1246,14 @@ exit:
 
 otError RadioSpinel::ClearSrcMatchExtEntries(void)
 {
-    otError error;
+    otError error = OT_ERROR_NONE;
 
-    SuccessOrExit(error = Set(SPINEL_PROP_MAC_SRC_MATCH_EXTENDED_ADDRESSES, nullptr));
+    if (IsEnabled())
+    {
+        SuccessOrExit(error = Set(SPINEL_PROP_MAC_SRC_MATCH_EXTENDED_ADDRESSES, nullptr));
+    }
 
-#if OPENTHREAD_SPINEL_CONFIG_RCP_RESTORATION_MAX_COUNT > 0
     mSrcMatchExtEntryCount = 0;
-#endif
 
 exit:
     return error;
@@ -1759,9 +1836,7 @@ void RadioSpinel::HandleTransmitDone(uint32_t          aCommand,
             frameInfo.WriteKeyIndex(keyIndex);
             frameInfo.WriteFrameCounter(frameCounter);
 
-#if OPENTHREAD_SPINEL_CONFIG_RCP_RESTORATION_MAX_COUNT > 0
             mMacFrameCounterSet = true;
-#endif
         }
     }
 
@@ -1947,11 +2022,24 @@ otError RadioSpinel::Enable(otInstance *aInstance)
     mInstance = aInstance;
 
     SuccessOrExit(error = Set(SPINEL_PROP_PHY_ENABLED, SPINEL_DATATYPE_BOOL_S, true));
-    SuccessOrExit(error = Set(SPINEL_PROP_MAC_15_4_PANID, SPINEL_DATATYPE_UINT16_S, mPanId));
-    SuccessOrExit(error = Set(SPINEL_PROP_MAC_15_4_SADDR, SPINEL_DATATYPE_UINT16_S, mShortAddress));
-    SuccessOrExit(error = Get(SPINEL_PROP_PHY_RX_SENSITIVITY, SPINEL_DATATYPE_INT8_S, &mRxSensitivity));
 
+    // Set the state before restoring the MAC properties, so an RCP recovery
+    // triggered in between keeps the RCP PHY enabled.
     mState = kStateSleep;
+
+#if OPENTHREAD_SPINEL_CONFIG_RCP_RESTORATION_MAX_COUNT > 0
+    if (mRcpResetWhileDisabled)
+    {
+        mRcpResetWhileDisabled = false;
+        RestoreProperties();
+    }
+    else
+#endif
+    {
+        SuccessOrExit(error = RestoreMacProperties(kRcpRetained));
+    }
+
+    SuccessOrExit(error = Get(SPINEL_PROP_PHY_RX_SENSITIVITY, SPINEL_DATATYPE_INT8_S, &mRxSensitivity));
 
     if (mCallbacks.mBusLatencyChanged != nullptr)
     {
@@ -1961,6 +2049,7 @@ otError RadioSpinel::Enable(otInstance *aInstance)
 exit:
     if (error != OT_ERROR_NONE)
     {
+        mState    = kStateDisabled;
         mInstance = nullptr;
         LogWarn("RadioSpinel enable: %s", otThreadErrorToString(error));
         error = OT_ERROR_FAILED;
@@ -1983,8 +2072,7 @@ otError RadioSpinel::Disable(void)
     mEnergyScanDonePending = false;
 #endif
     SuccessOrDie(Set(SPINEL_PROP_PHY_ENABLED, SPINEL_DATATYPE_BOOL_S, false));
-    mState    = kStateDisabled;
-    mInstance = nullptr;
+    mState = kStateDisabled;
 
 exit:
     return error;
@@ -2307,10 +2395,12 @@ void RadioSpinel::RecoverFromRcpFailure(void)
     mState = kStateSleep;
 
     RestoreProperties();
+    mRcpResetWhileDisabled = false;
 
     switch (recoveringState)
     {
     case kStateDisabled:
+        SuccessOrDie(Set(SPINEL_PROP_PHY_ENABLED, SPINEL_DATATYPE_BOOL_S, false));
         mState = kStateDisabled;
         break;
     case kStateSleep:
@@ -2392,32 +2482,35 @@ void RadioSpinel::HandleSavedFrame(const uint8_t *aFrame, uint16_t aLength, void
 
 void RadioSpinel::HandleSavedFrame(const uint8_t *aFrame, uint16_t aLength) { HandleNotification(aFrame, aLength); }
 
-#if OPENTHREAD_SPINEL_CONFIG_RCP_RESTORATION_MAX_COUNT > 0
-void RadioSpinel::RestoreProperties(void)
+otError RadioSpinel::RestoreMacProperties(RcpRestoreMode aMode)
 {
-    SuccessOrDie(Set(SPINEL_PROP_MAC_15_4_PANID, SPINEL_DATATYPE_UINT16_S, mPanId));
-    SuccessOrDie(Set(SPINEL_PROP_MAC_15_4_SADDR, SPINEL_DATATYPE_UINT16_S, mShortAddress));
-    SuccessOrDie(Set(SPINEL_PROP_MAC_15_4_LADDR, SPINEL_DATATYPE_EUI64_S, mExtendedAddress.m8));
-    if (mChannel != 0)
+    otError error;
+    bool    keySent = false;
+
+    SuccessOrExit(error = Set(SPINEL_PROP_MAC_15_4_PANID, SPINEL_DATATYPE_UINT16_S, mPanId));
+    SuccessOrExit(error = Set(SPINEL_PROP_MAC_15_4_SADDR, SPINEL_DATATYPE_UINT16_S, mShortAddress));
+    SuccessOrExit(error = Set(SPINEL_PROP_MAC_15_4_LADDR, SPINEL_DATATYPE_EUI64_S, mExtendedAddress.m8));
+
+    if (sRadioCaps & OT_RADIO_CAPS_ALT_SHORT_ADDR)
     {
-#if OPENTHREAD_CONFIG_MULTIPAN_RCP_ENABLE
-        // In case multiple PANs are running, don't force RCP to change channel.
-        IgnoreReturnValue(Set(SPINEL_PROP_PHY_CHAN, SPINEL_DATATYPE_UINT8_S, mChannel));
-#else
-        SuccessOrDie(Set(SPINEL_PROP_PHY_CHAN, SPINEL_DATATYPE_UINT8_S, mChannel));
-#endif
+        SuccessOrExit(error = Set(SPINEL_PROP_MAC_15_4_ALT_SADDR, SPINEL_DATATYPE_UINT16_S, mAltShortAddress));
     }
 
-    if (mMacKeySet)
+    // A retained RCP still has its MAC key and frame counter, so only send the ones set while disabled.
+    if (mMacKeySet && ((aMode == kRcpReset) || mMacKeyPending))
     {
-        SuccessOrDie(Set(SPINEL_PROP_RCP_MAC_KEY,
-                         SPINEL_DATATYPE_UINT8_S SPINEL_DATATYPE_UINT8_S SPINEL_DATATYPE_DATA_WLEN_S
-                             SPINEL_DATATYPE_DATA_WLEN_S SPINEL_DATATYPE_DATA_WLEN_S,
-                         mKeyIdMode, mKeyIndex, mPrevKey.m8, sizeof(otMacKey), mCurrKey.m8, sizeof(otMacKey),
-                         mNextKey.m8, sizeof(otMacKey)));
+        SuccessOrExit(error = Set(SPINEL_PROP_RCP_MAC_KEY,
+                                  SPINEL_DATATYPE_UINT8_S SPINEL_DATATYPE_UINT8_S SPINEL_DATATYPE_DATA_WLEN_S
+                                      SPINEL_DATATYPE_DATA_WLEN_S SPINEL_DATATYPE_DATA_WLEN_S,
+                                  mKeyIdMode, mKeyIndex, mPrevKey.m8, sizeof(otMacKey), mCurrKey.m8, sizeof(otMacKey),
+                                  mNextKey.m8, sizeof(otMacKey)));
+        mMacKeyPending = false;
+        keySent        = true;
     }
 
-    if (mMacFrameCounterSet)
+    // `mInstance` is only null if the radio has never been enabled, in which
+    // case `Enable()` restores the frame counter.
+    if (mMacFrameCounterSet && (mInstance != nullptr))
     {
         // There is a chance that radio/RCP has used some counters after otLinkGetFrameCounter() (for enh ack) and they
         // are in queue to be sent to host (not yet processed by host RadioSpinel). Here we add some guard jump
@@ -2431,29 +2524,77 @@ void RadioSpinel::RestoreProperties(void)
         // CounterGuard: 2000ms(Timeout) / [(28bytes(Data) + 29bytes(Ack)) * 32us/byte + 192us(Ifs)] = 992
         static constexpr uint16_t kFrameCounterGuard = 1000;
 
-        SuccessOrDie(Set(SPINEL_PROP_RCP_MAC_FRAME_COUNTER, SPINEL_DATATYPE_UINT32_S,
-                         otLinkGetFrameCounter(mInstance) + kFrameCounterGuard));
+        uint32_t frameCounter = otLinkGetFrameCounter(mInstance);
+
+        switch (aMode)
+        {
+        case kRcpReset:
+            SuccessOrExit(error = Set(SPINEL_PROP_RCP_MAC_FRAME_COUNTER, SPINEL_DATATYPE_UINT32_S,
+                                      frameCounter + kFrameCounterGuard));
+            break;
+
+        case kRcpRetained:
+            // Some radios reset the frame counter when the MAC key is set, so the frame counter
+            // follows the key. Unless set otherwise while disabled, never move it backwards, as
+            // the retained RCP frame counter may be ahead of the host's.
+            if (mMacFrameCounterPending || keySent)
+            {
+                SuccessOrExit(error = Set(SPINEL_PROP_RCP_MAC_FRAME_COUNTER,
+                                          SPINEL_DATATYPE_UINT32_S SPINEL_DATATYPE_BOOL_S, frameCounter,
+                                          !mMacFrameCounterPending || mMacFrameCounterSetIfLarger));
+            }
+            break;
+        }
+
+        mMacFrameCounterPending = false;
     }
 
-    SuccessOrDie(Set(SPINEL_PROP_MAC_SRC_MATCH_SHORT_ADDRESSES, nullptr));
+    SuccessOrExit(error = Set(SPINEL_PROP_MAC_SRC_MATCH_SHORT_ADDRESSES, nullptr));
 
     for (int i = 0; i < mSrcMatchShortEntryCount; ++i)
     {
-        SuccessOrDie(
-            Insert(SPINEL_PROP_MAC_SRC_MATCH_SHORT_ADDRESSES, SPINEL_DATATYPE_UINT16_S, mSrcMatchShortEntries[i]));
+        SuccessOrExit(error = Insert(SPINEL_PROP_MAC_SRC_MATCH_SHORT_ADDRESSES, SPINEL_DATATYPE_UINT16_S,
+                                     mSrcMatchShortEntries[i]));
     }
 
-    SuccessOrDie(Set(SPINEL_PROP_MAC_SRC_MATCH_EXTENDED_ADDRESSES, nullptr));
+    SuccessOrExit(error = Set(SPINEL_PROP_MAC_SRC_MATCH_EXTENDED_ADDRESSES, nullptr));
 
     for (int i = 0; i < mSrcMatchExtEntryCount; ++i)
     {
-        SuccessOrDie(
-            Insert(SPINEL_PROP_MAC_SRC_MATCH_EXTENDED_ADDRESSES, SPINEL_DATATYPE_EUI64_S, mSrcMatchExtEntries[i].m8));
+        SuccessOrExit(error = Insert(SPINEL_PROP_MAC_SRC_MATCH_EXTENDED_ADDRESSES, SPINEL_DATATYPE_EUI64_S,
+                                     mSrcMatchExtEntries[i].m8));
     }
 
     if (mSrcMatchSet)
     {
-        SuccessOrDie(Set(SPINEL_PROP_MAC_SRC_MATCH_ENABLED, SPINEL_DATATYPE_BOOL_S, mSrcMatchEnabled));
+        SuccessOrExit(error = Set(SPINEL_PROP_MAC_SRC_MATCH_ENABLED, SPINEL_DATATYPE_BOOL_S, mSrcMatchEnabled));
+    }
+
+    SuccessOrExit(error = Set(SPINEL_PROP_MAC_PROMISCUOUS_MODE, SPINEL_DATATYPE_UINT8_S,
+                              mIsPromiscuous ? SPINEL_MAC_PROMISCUOUS_MODE_NETWORK : SPINEL_MAC_PROMISCUOUS_MODE_OFF));
+
+    if ((sRadioCaps & OT_RADIO_CAPS_RX_ON_WHEN_IDLE) != 0)
+    {
+        SuccessOrExit(error = Set(SPINEL_PROP_MAC_RX_ON_WHEN_IDLE_MODE, SPINEL_DATATYPE_BOOL_S, mRxOnWhenIdle));
+    }
+
+exit:
+    return error;
+}
+
+#if OPENTHREAD_SPINEL_CONFIG_RCP_RESTORATION_MAX_COUNT > 0
+void RadioSpinel::RestoreProperties(void)
+{
+    SuccessOrDie(RestoreMacProperties(kRcpReset));
+
+    if (mChannel != 0)
+    {
+#if OPENTHREAD_CONFIG_MULTIPAN_RCP_ENABLE
+        // In case multiple PANs are running, don't force RCP to change channel.
+        IgnoreReturnValue(Set(SPINEL_PROP_PHY_CHAN, SPINEL_DATATYPE_UINT8_S, mChannel));
+#else
+        SuccessOrDie(Set(SPINEL_PROP_PHY_CHAN, SPINEL_DATATYPE_UINT8_S, mChannel));
+#endif
     }
 
     if (mCcaEnergyDetectThresholdSet)
@@ -2525,11 +2666,6 @@ void RadioSpinel::RestoreProperties(void)
                 }
             }
         }
-    }
-
-    if ((sRadioCaps & OT_RADIO_CAPS_RX_ON_WHEN_IDLE) != 0)
-    {
-        SuccessOrDie(Set(SPINEL_PROP_MAC_RX_ON_WHEN_IDLE_MODE, SPINEL_DATATYPE_BOOL_S, mRxOnWhenIdle));
     }
 
 #if OPENTHREAD_SPINEL_CONFIG_VENDOR_HOOK_ENABLE

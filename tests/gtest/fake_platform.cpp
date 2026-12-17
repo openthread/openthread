@@ -472,7 +472,41 @@ void otPlatRadioSetShortAddress(otInstance *, uint16_t) {}
 
 void otPlatRadioSetPromiscuous(otInstance *, bool) {}
 
-void otPlatRadioSetRxOnWhenIdle(otInstance *, bool) {}
+void otPlatRadioSetRxOnWhenIdle(otInstance *, bool aEnable)
+{
+    FakePlatform::CurrentPlatform().SetRxOnWhenIdle(aEnable);
+}
+
+void otPlatRadioSetAlternateShortAddress(otInstance *, otShortAddress aShortAddress)
+{
+    FakePlatform::CurrentPlatform().SetAlternateShortAddress(aShortAddress);
+}
+
+void otPlatRadioSetMacKey(otInstance *,
+                          uint8_t,
+                          uint8_t,
+                          const otMacKeyMaterial *,
+                          const otMacKeyMaterial *,
+                          const otMacKeyMaterial *,
+                          otRadioKeyType)
+{
+    FakePlatform::CurrentPlatform().SetMacKey();
+}
+
+void otPlatRadioSetMacFrameCounter(otInstance *, uint32_t aMacFrameCounter)
+{
+    FakePlatform::CurrentPlatform().SetMacFrameCounter(aMacFrameCounter);
+}
+
+void otPlatRadioSetMacFrameCounterIfLarger(otInstance *, uint32_t aMacFrameCounter)
+{
+    FakePlatform &platform = FakePlatform::CurrentPlatform();
+
+    if (aMacFrameCounter > platform.GetMacFrameCounter())
+    {
+        platform.SetMacFrameCounter(aMacFrameCounter);
+    }
+}
 
 bool otPlatRadioIsEnabled(otInstance *) { return true; }
 
