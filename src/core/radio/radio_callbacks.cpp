@@ -64,7 +64,13 @@ void Callbacks::HandleScheduledTxDone(Mac::RxFrame *aAckFrame, Error aError)
     Get<Mac::SubMac>().HandleScheduledTxDone(aAckFrame, aError);
 }
 
-void Callbacks::HandleEnergyScanDone(int8_t aMaxRssi) { Get<Mac::SubMac>().HandleEnergyScanDone(aMaxRssi); }
+void Callbacks::HandleEnergyScanDone(int8_t aMaxRssi)
+{
+    if (Get<Mac::SubMac>().RadioSupports(Mac::SubMac::kCapEnergyScan))
+    {
+        Get<Mac::SubMac>().HandleEnergyScanDone(aMaxRssi);
+    }
+}
 
 void Callbacks::HandleBusLatencyChanged(void)
 {

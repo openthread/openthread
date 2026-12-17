@@ -897,8 +897,8 @@ Error SubMac::EnergyScan(uint8_t aScanChannel, uint16_t aScanDuration)
     if (mRadioFilterEnabled)
     {
         mTimer.Stop();
-        SetState(kStateReceive);
-        mCallbacks.EnergyScanDone(Radio::kInvalidRssi);
+        SetState(kStateEnergyScan);
+        HandleEnergyScanDone(Radio::kInvalidRssi);
         ExitNow();
     }
 #endif
@@ -948,14 +948,12 @@ void SubMac::SampleRssi(void)
     }
     else
     {
-        SetState(kStateReceive);
-        mCallbacks.EnergyScanDone(mEnergyScanMaxRssi);
+        HandleEnergyScanDone(mEnergyScanMaxRssi);
     }
 }
 
 void SubMac::HandleEnergyScanDone(int8_t aMaxRssi)
 {
-    VerifyOrExit(RadioSupports(kCapEnergyScan));
     VerifyOrExit(mState == kStateEnergyScan);
 
     SetState(kStateReceive);
