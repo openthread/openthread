@@ -28,10 +28,15 @@
 
 #include <openthread/config.h>
 
+#include <string.h>
+
+#include <openthread/platform/crypto.h>
+#include <openthread/platform/entropy.h>
 #if OPENTHREAD_CONFIG_PLATFORM_UDP_ENABLE
 #include <openthread/platform/udp.h>
 #endif
 
+#include "common/code_utils.hpp"
 #include "instance/instance.hpp"
 #include "net/udp6.hpp"
 #include "thread/tmf.hpp"
@@ -41,13 +46,62 @@
 
 namespace ot {
 
-static constexpr uint16_t kDynamicPortMin = 49152;
-static constexpr uint16_t kDynamicPortMax = 65535;
+static constexpr uint16_t kDynamicPortMin          = 49152;
+static constexpr uint16_t kDynamicPortMax          = 65535;
+static constexpr uint16_t kMaxEphemeralPortRetries = 128;
 
 static bool IsValidEphemeralPort(uint16_t aPort)
 {
     return (aPort >= kDynamicPortMin) && (aPort <= kDynamicPortMax) && (aPort != Tmf::kUdpPort) &&
            ((aPort < OPENTHREAD_CONFIG_SRP_SERVER_UDP_PORT_MIN) || (aPort > OPENTHREAD_CONFIG_SRP_SERVER_UDP_PORT_MAX));
+}
+
+static bool            sCryptoRandomMockEnabled = false;
+static otError         sCryptoRandomError       = OT_ERROR_NONE;
+static const uint16_t *sCryptoRandomPorts       = nullptr;
+static uint16_t        sCryptoRandomPortCount   = 0;
+static uint16_t        sCryptoRandomPortIndex   = 0;
+static uint16_t        sCryptoRandomRepeatPort  = 0;
+static uint16_t        sCryptoRandomCalls       = 0;
+
+static void ResetCryptoRandomMock(void)
+{
+    sCryptoRandomMockEnabled = false;
+    sCryptoRandomError       = OT_ERROR_NONE;
+    sCryptoRandomPorts       = nullptr;
+    sCryptoRandomPortCount   = 0;
+    sCryptoRandomPortIndex   = 0;
+    sCryptoRandomRepeatPort  = 0;
+    sCryptoRandomCalls       = 0;
+}
+
+extern "C" otError otPlatCryptoRandomGet(uint8_t *aBuffer, uint16_t aSize)
+{
+    otError error = OT_ERROR_NONE;
+
+    VerifyOrExit(sCryptoRandomMockEnabled, error = otPlatEntropyGet(aBuffer, aSize));
+
+    sCryptoRandomCalls++;
+
+    VerifyOrExit(sCryptoRandomError == OT_ERROR_NONE, error = sCryptoRandomError);
+    VerifyOrExit(aSize == sizeof(uint16_t), error = otPlatEntropyGet(aBuffer, aSize));
+
+    {
+        uint16_t port = sCryptoRandomRepeatPort;
+        uint16_t randomValue;
+
+        if ((sCryptoRandomPorts != nullptr) && (sCryptoRandomPortIndex < sCryptoRandomPortCount))
+        {
+            port = sCryptoRandomPorts[sCryptoRandomPortIndex++];
+        }
+
+        VerifyOrQuit((port >= kDynamicPortMin) && (port <= kDynamicPortMax));
+        randomValue = static_cast<uint16_t>(port - kDynamicPortMin);
+        memcpy(aBuffer, &randomValue, sizeof(randomValue));
+    }
+
+exit:
+    return error;
 }
 
 #if OPENTHREAD_CONFIG_PLATFORM_UDP_ENABLE
@@ -60,28 +114,25 @@ static uint16_t sPlatUdpBindLastBoundPort = 0;
 
 extern "C" otError otPlatUdpBind(otUdpSocket *aUdpSocket)
 {
-    if (!sPlatUdpBindMockEnabled)
-    {
-        return OT_ERROR_NONE;
-    }
+    otError error = OT_ERROR_NONE;
+
+    VerifyOrExit(sPlatUdpBindMockEnabled);
 
     sPlatUdpBindCalls++;
     sPlatUdpBindLastBoundPort = aUdpSocket->mSockName.mPort;
 
     VerifyOrQuit(IsValidEphemeralPort(aUdpSocket->mSockName.mPort));
 
-    if (sPlatUdpBindAlwaysFail)
-    {
-        return OT_ERROR_FAILED;
-    }
+    VerifyOrExit(!sPlatUdpBindAlwaysFail, error = OT_ERROR_FAILED);
 
     if (sPlatUdpBindFailCount > 0)
     {
         sPlatUdpBindFailCount--;
-        return OT_ERROR_FAILED;
+        ExitNow(error = OT_ERROR_FAILED);
     }
 
-    return OT_ERROR_NONE;
+exit:
+    return error;
 }
 
 #endif // OPENTHREAD_CONFIG_PLATFORM_UDP_ENABLE
@@ -101,13 +152,16 @@ public:
         static constexpr uint16_t kNumPortSamples = 64;
         static constexpr uint16_t kNumSockets     = 16;
 
-        Instance *instance;
-        Ip6::Udp *udp;
-        uint16_t  ports[kNumPortSamples];
-        uint16_t  boundPorts[kNumSockets];
-        bool      allSequential = true;
+        Instance              *instance;
+        Ip6::Udp              *udp;
+        Ip6::Udp::SocketHandle sockets[kNumSockets];
+        uint16_t               ports[kNumPortSamples];
+        uint16_t               boundPorts[kNumSockets];
+        bool                   allSequential = true;
 
         printf("TestEphemeralPortAllocation()\n");
+
+        ResetCryptoRandomMock();
 
         instance = static_cast<Instance *>(testInitInstance());
         VerifyOrQuit(instance != nullptr);
@@ -115,71 +169,165 @@ public:
         udp = &instance->Get<Ip6::Udp>();
 
         // Open and bind multiple sockets to ephemeral ports (port 0) and verify distinct, valid ports.
+        for (uint16_t i = 0; i < kNumSockets; i++)
         {
-            Ip6::Udp::Socket sockets[kNumSockets] = {
-                Ip6::Udp::Socket(*instance, HandleUdpReceive, nullptr),
-                Ip6::Udp::Socket(*instance, HandleUdpReceive, nullptr),
-                Ip6::Udp::Socket(*instance, HandleUdpReceive, nullptr),
-                Ip6::Udp::Socket(*instance, HandleUdpReceive, nullptr),
-                Ip6::Udp::Socket(*instance, HandleUdpReceive, nullptr),
-                Ip6::Udp::Socket(*instance, HandleUdpReceive, nullptr),
-                Ip6::Udp::Socket(*instance, HandleUdpReceive, nullptr),
-                Ip6::Udp::Socket(*instance, HandleUdpReceive, nullptr),
-                Ip6::Udp::Socket(*instance, HandleUdpReceive, nullptr),
-                Ip6::Udp::Socket(*instance, HandleUdpReceive, nullptr),
-                Ip6::Udp::Socket(*instance, HandleUdpReceive, nullptr),
-                Ip6::Udp::Socket(*instance, HandleUdpReceive, nullptr),
-                Ip6::Udp::Socket(*instance, HandleUdpReceive, nullptr),
-                Ip6::Udp::Socket(*instance, HandleUdpReceive, nullptr),
-                Ip6::Udp::Socket(*instance, HandleUdpReceive, nullptr),
-                Ip6::Udp::Socket(*instance, HandleUdpReceive, nullptr),
-            };
+            SuccessOrQuit(udp->Open(sockets[i], Ip6::kNetifThreadInternal, HandleUdpReceive, nullptr));
+            SuccessOrQuit(udp->Bind(sockets[i], Ip6::SockAddr(0)));
 
-            for (uint16_t i = 0; i < kNumSockets; i++)
+            boundPorts[i] = sockets[i].GetSockName().GetPort();
+            VerifyOrQuit(IsValidEphemeralPort(boundPorts[i]));
+            VerifyOrQuit(udp->IsPortInUse(boundPorts[i]));
+
+            for (uint16_t j = 0; j < i; j++)
             {
-                SuccessOrQuit(sockets[i].Open(Ip6::kNetifThreadInternal));
-                SuccessOrQuit(sockets[i].Bind(0));
-
-                boundPorts[i] = sockets[i].GetSockName().GetPort();
-                VerifyOrQuit(IsValidEphemeralPort(boundPorts[i]));
-                VerifyOrQuit(udp->IsPortInUse(boundPorts[i]));
-
-                for (uint16_t j = 0; j < i; j++)
-                {
-                    VerifyOrQuit(boundPorts[i] != boundPorts[j]);
-                }
-
-                if ((i > 0) && (boundPorts[i] != static_cast<uint16_t>(boundPorts[i - 1] + 1)))
-                {
-                    allSequential = false;
-                }
+                VerifyOrQuit(boundPorts[i] != boundPorts[j]);
             }
 
-            VerifyOrQuit(!allSequential);
-
-            // Verify GetEphemeralPort() avoids reserved and in-use ports and is not sequential.
-            allSequential = true;
-
-            for (uint16_t i = 0; i < kNumPortSamples; i++)
+            if ((i > 0) && (boundPorts[i] != static_cast<uint16_t>(boundPorts[i - 1] + 1)))
             {
-                ports[i] = udp->GetEphemeralPort();
-                VerifyOrQuit(IsValidEphemeralPort(ports[i]));
-                VerifyOrQuit(!udp->IsPortInUse(ports[i]));
-
-                if ((i > 0) && (ports[i] != static_cast<uint16_t>(ports[i - 1] + 1)))
-                {
-                    allSequential = false;
-                }
-            }
-
-            VerifyOrQuit(!allSequential);
-
-            for (uint16_t i = 0; i < kNumSockets; i++)
-            {
-                SuccessOrQuit(sockets[i].Close());
-                VerifyOrQuit(!udp->IsPortInUse(boundPorts[i]));
+                allSequential = false;
             }
         }
+
+        VerifyOrQuit(!allSequential);
+
+        // Verify GetEphemeralPort() avoids reserved and in-use ports and is not sequential.
+        allSequential = true;
+
+        for (uint16_t i = 0; i < kNumPortSamples; i++)
+        {
+            ports[i] = udp->GetEphemeralPort();
+            VerifyOrQuit(IsValidEphemeralPort(ports[i]));
+            VerifyOrQuit(!udp->IsPortInUse(ports[i]));
+
+            if ((i > 0) && (ports[i] != static_cast<uint16_t>(ports[i - 1] + 1)))
+            {
+                allSequential = false;
+            }
+        }
+
+        VerifyOrQuit(!allSequential);
+
+        for (uint16_t i = 0; i < kNumSockets; i++)
+        {
+            SuccessOrQuit(udp->Close(sockets[i]));
+            VerifyOrQuit(!udp->IsPortInUse(boundPorts[i]));
+        }
+
+        testFreeInstance(instance);
+    }
+
+    static void TestDeterministicEphemeralPortSelection(void)
+    {
+        static constexpr uint16_t kInUsePort          = 50000;
+        static constexpr uint16_t kFreePort           = 50001;
+        static constexpr uint16_t kNumFallbackSamples = 16;
+
+        Instance              *instance;
+        Ip6::Udp              *udp;
+        Ip6::Udp::SocketHandle occupiedSocket;
+        Ip6::Udp::SocketHandle testSocket;
+
+        printf("TestDeterministicEphemeralPortSelection()\n");
+
+        VerifyOrQuit(IsValidEphemeralPort(kInUsePort));
+        VerifyOrQuit(IsValidEphemeralPort(kFreePort));
+
+        ResetCryptoRandomMock();
+
+        instance = static_cast<Instance *>(testInitInstance());
+        VerifyOrQuit(instance != nullptr);
+
+        udp = &instance->Get<Ip6::Udp>();
+
+        // 1. Skip reserved ports (TMF and SRP server range) until a free port is generated.
+        {
+            static const uint16_t kReservedThenFree[] = {
+                Tmf::kUdpPort,
+                OPENTHREAD_CONFIG_SRP_SERVER_UDP_PORT_MIN,
+                OPENTHREAD_CONFIG_SRP_SERVER_UDP_PORT_MAX,
+                kFreePort,
+            };
+
+            ResetCryptoRandomMock();
+            sCryptoRandomMockEnabled = true;
+            sCryptoRandomPorts       = kReservedThenFree;
+            sCryptoRandomPortCount   = GetArrayLength(kReservedThenFree);
+
+            VerifyOrQuit(udp->GetEphemeralPort() == kFreePort);
+            VerifyOrQuit(sCryptoRandomCalls == GetArrayLength(kReservedThenFree));
+        }
+
+        // 2. Skip in-use ports until a free port is generated.
+        SuccessOrQuit(udp->Open(occupiedSocket, Ip6::kNetifThreadInternal, HandleUdpReceive, nullptr));
+        SuccessOrQuit(udp->Bind(occupiedSocket, Ip6::SockAddr(kInUsePort)));
+        VerifyOrQuit(udp->IsPortInUse(kInUsePort));
+
+        {
+            static const uint16_t kInUseThenFree[] = {kInUsePort, kInUsePort, kFreePort};
+
+            ResetCryptoRandomMock();
+            sCryptoRandomMockEnabled = true;
+            sCryptoRandomPorts       = kInUseThenFree;
+            sCryptoRandomPortCount   = GetArrayLength(kInUseThenFree);
+
+            VerifyOrQuit(udp->GetEphemeralPort() == kFreePort);
+            VerifyOrQuit(sCryptoRandomCalls == GetArrayLength(kInUseThenFree));
+        }
+
+        // 3. Return 0 from GetEphemeralPort() and kErrorFailed from Bind(0) after 128 collisions.
+        {
+            ResetCryptoRandomMock();
+            sCryptoRandomMockEnabled = true;
+            sCryptoRandomRepeatPort  = Tmf::kUdpPort;
+
+            VerifyOrQuit(udp->GetEphemeralPort() == 0);
+            VerifyOrQuit(sCryptoRandomCalls == kMaxEphemeralPortRetries);
+        }
+
+        SuccessOrQuit(udp->Open(testSocket, Ip6::kNetifThreadInternal, HandleUdpReceive, nullptr));
+
+        {
+            ResetCryptoRandomMock();
+            sCryptoRandomMockEnabled = true;
+            sCryptoRandomRepeatPort  = kInUsePort;
+
+            VerifyOrQuit(udp->GetEphemeralPort() == 0);
+            VerifyOrQuit(sCryptoRandomCalls == kMaxEphemeralPortRetries);
+
+            sCryptoRandomCalls = 0;
+            VerifyOrQuit(udp->Bind(testSocket, Ip6::SockAddr(0)) == kErrorFailed);
+            VerifyOrQuit(sCryptoRandomCalls == kMaxEphemeralPortRetries);
+            VerifyOrQuit(!testSocket.IsBound());
+            VerifyOrQuit(testSocket.GetSockName().GetPort() == 0);
+        }
+
+        // 4. Fall back to Random::NonCrypto when crypto RNG fails.
+        {
+            ResetCryptoRandomMock();
+            sCryptoRandomMockEnabled = true;
+            sCryptoRandomError       = OT_ERROR_FAILED;
+
+            for (uint16_t i = 0; i < kNumFallbackSamples; i++)
+            {
+                uint16_t port = udp->GetEphemeralPort();
+
+                VerifyOrQuit(IsValidEphemeralPort(port));
+                VerifyOrQuit(!udp->IsPortInUse(port));
+            }
+
+            VerifyOrQuit(sCryptoRandomCalls >= kNumFallbackSamples);
+
+            SuccessOrQuit(udp->Bind(testSocket, Ip6::SockAddr(0)));
+            VerifyOrQuit(testSocket.IsBound());
+            VerifyOrQuit(IsValidEphemeralPort(testSocket.GetSockName().GetPort()));
+            VerifyOrQuit(testSocket.GetSockName().GetPort() != kInUsePort);
+        }
+
+        ResetCryptoRandomMock();
+
+        SuccessOrQuit(udp->Close(testSocket));
+        SuccessOrQuit(udp->Close(occupiedSocket));
 
         testFreeInstance(instance);
     }
@@ -188,11 +336,12 @@ public:
     static void TestPlatformUdpBindRetry(void)
     {
         static constexpr uint16_t kTransientFailures = 3;
-        static constexpr uint16_t kMaxBindAttempts   = 128;
 
         Instance *instance;
 
         printf("TestPlatformUdpBindRetry()\n");
+
+        ResetCryptoRandomMock();
 
         instance = static_cast<Instance *>(testInitInstance());
         VerifyOrQuit(instance != nullptr);
@@ -231,7 +380,7 @@ public:
             SuccessOrQuit(socket.Open(Ip6::kNetifThreadHost));
             VerifyOrQuit(socket.Bind(0) == kErrorFailed);
 
-            VerifyOrQuit(sPlatUdpBindCalls == kMaxBindAttempts);
+            VerifyOrQuit(sPlatUdpBindCalls == kMaxEphemeralPortRetries);
             VerifyOrQuit(!socket.IsBound());
             VerifyOrQuit(socket.GetSockName().GetPort() == 0);
 
@@ -251,6 +400,7 @@ public:
 int main(void)
 {
     ot::UnitTester::TestEphemeralPortAllocation();
+    ot::UnitTester::TestDeterministicEphemeralPortSelection();
 #if OPENTHREAD_CONFIG_PLATFORM_UDP_ENABLE
     ot::UnitTester::TestPlatformUdpBindRetry();
 #endif

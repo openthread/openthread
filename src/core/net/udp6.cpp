@@ -410,8 +410,7 @@ uint16_t Udp::GetEphemeralPort(void) const
 {
     static constexpr uint16_t kPortRangeMask = kDynamicPortMax - kDynamicPortMin;
 
-    static_assert(((kDynamicPortMax - kDynamicPortMin) & (kDynamicPortMax - kDynamicPortMin + 1)) == 0,
-                  "Dynamic port range size must be a power of 2");
+    static_assert((kPortRangeMask & (kPortRangeMask + 1)) == 0, "Dynamic port range size must be a power of 2");
 
     uint16_t port = 0;
 
