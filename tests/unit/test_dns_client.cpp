@@ -2024,6 +2024,367 @@ void TestDnssdSoaNsResponse(void)
     Log("End of TestDnssdSoaNsResponse");
 }
 
+struct MockDnsServer
+{
+    void Reset(void)
+    {
+        mQueryCount     = 0;
+        mLastQueryId    = 0;
+        mLastClientPort = 0;
+        mLastClientAddr.Clear();
+    }
+
+    static void HandleUdpReceive(void *aContext, otMessage *aMessage, const otMessageInfo *aMessageInfo)
+    {
+        static_cast<MockDnsServer *>(aContext)->HandleUdpReceive(AsCoreType(aMessage), AsCoreType(aMessageInfo));
+    }
+
+    void HandleUdpReceive(Message &aMessage, const Ip6::MessageInfo &aMessageInfo)
+    {
+        Dns::Header header;
+
+        SuccessOrQuit(aMessage.Read(aMessage.GetOffset(), header));
+        mQueryCount++;
+        mLastQueryId    = header.GetMessageId();
+        mLastClientAddr = aMessageInfo.GetPeerAddr();
+        mLastClientPort = aMessageInfo.GetPeerPort();
+    }
+
+    uint16_t     mQueryCount;
+    uint16_t     mLastQueryId;
+    uint16_t     mLastClientPort;
+    Ip6::Address mLastClientAddr;
+};
+
+static void InjectDnsUdpResponse(const Message      &aResponse,
+                                 const Ip6::Address &aPeerAddr,
+                                 uint16_t            aPeerPort,
+                                 const Ip6::Address &aSockAddr,
+                                 uint16_t            aSockPort)
+{
+    Message         *message = aResponse.Clone<kNoReservedHeader>();
+    Ip6::MessageInfo msgInfo;
+
+    VerifyOrQuit(message != nullptr);
+
+    msgInfo.SetPeerAddr(aPeerAddr);
+    msgInfo.SetPeerPort(aPeerPort);
+    msgInfo.SetSockAddr(aSockAddr);
+    msgInfo.SetSockPort(aSockPort);
+
+    sInstance->Get<Ip6::Udp>().HandlePayload(*message, msgInfo);
+    message->Free();
+}
+
+void TestDnsClientResponseValidation(void)
+{
+    static constexpr uint16_t kMockServerPort    = 15353;
+    static constexpr uint16_t kWrongServerPort   = 15354;
+    static constexpr uint16_t kDynamicPortMin    = 49152;
+    static constexpr uint16_t kSrvPort           = 777;
+    static constexpr uint32_t kAnswerTtl         = 120;
+    static const char         kTestHostName[]    = "test.example.com.";
+    static const char         kServFailName[]    = "servfail.example.com.";
+    static const char         kExpectedAddrStr[] = "2001:db8::42";
+    static const char         kWrongPeerStr[]    = "fd99::1";
+
+    Dns::Client             *dnsClient;
+    MockDnsServer            mockServer;
+    Dns::Client::QueryConfig queryConfig;
+    Ip6::Address             mlEid;
+    Ip6::Address             rloc;
+    Ip6::Address             wrongPeerAddr;
+    Ip6::Address             expectedAddr;
+
+    Log("--------------------------------------------------------------------------------------------");
+    Log("TestDnsClientResponseValidation");
+
+    InitTest();
+
+    dnsClient = &sInstance->Get<Dns::Client>();
+
+    Ip6::Udp::Socket serverSocket(*sInstance, MockDnsServer::HandleUdpReceive, &mockServer);
+
+    mlEid = sInstance->Get<Mle::Mle>().GetMeshLocalEid();
+    rloc  = sInstance->Get<Mle::Mle>().GetMeshLocalRloc();
+    VerifyOrQuit(mlEid != rloc);
+    SuccessOrQuit(wrongPeerAddr.FromString(kWrongPeerStr));
+    SuccessOrQuit(expectedAddr.FromString(kExpectedAddrStr));
+
+    //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+    // Open mock DNS server on a custom port.
+
+    mockServer.Reset();
+    SuccessOrQuit(serverSocket.Open(Ip6::kNetifThreadInternal));
+    SuccessOrQuit(serverSocket.Bind(kMockServerPort));
+
+    queryConfig.Clear();
+    AsCoreType(&queryConfig.mServerSockAddr).SetAddress(mlEid);
+    AsCoreType(&queryConfig.mServerSockAddr).SetPort(kMockServerPort);
+    queryConfig.mResponseTimeout = 5000;
+    queryConfig.mMaxTxAttempts   = 1;
+
+    //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+    // 1. Validate peer address, peer port, local destination IP, QTYPE, and QCLASS checks on AAAA response.
+
+    {
+        auto buildAaaaResponse = [&](uint16_t aMsgId, uint16_t aQType, uint16_t aQClass) -> Message * {
+            Message        *msg = sInstance->Get<MessagePool>().Allocate(Message::kTypeOther);
+            Dns::Header     header;
+            Dns::AaaaRecord aaaaRecord;
+
+            VerifyOrQuit(msg != nullptr);
+            header.SetMessageId(aMsgId);
+            header.SetType(Dns::Header::kTypeResponse);
+            header.SetQueryType(Dns::Header::kQueryTypeStandard);
+            header.SetResponseCode(Dns::Header::kResponseSuccess);
+            header.SetQuestionCount(1);
+            header.SetAnswerCount(1);
+            SuccessOrQuit(msg->Append(header));
+            SuccessOrQuit(Dns::Name::AppendName(kTestHostName, *msg));
+            SuccessOrQuit(msg->Append(Dns::Question(aQType, aQClass)));
+            SuccessOrQuit(Dns::Name::AppendName(kTestHostName, *msg));
+            aaaaRecord.Init();
+            aaaaRecord.SetTtl(kAnswerTtl);
+            aaaaRecord.SetAddress(expectedAddr);
+            SuccessOrQuit(msg->Append(aaaaRecord));
+
+            return msg;
+        };
+
+        Message *validResp;
+        Message *wrongTypeResp;
+        Message *wrongClassResp;
+
+        sAddressInfo.Reset();
+        mockServer.Reset();
+
+        SuccessOrQuit(dnsClient->ResolveAddress(kTestHostName, AddressCallback, sInstance, &queryConfig));
+        AdvanceTime(10);
+
+        VerifyOrQuit(mockServer.mQueryCount == 1);
+        VerifyOrQuit(mockServer.mLastClientAddr == mlEid);
+        VerifyOrQuit(mockServer.mLastClientPort >= kDynamicPortMin);
+
+        validResp      = buildAaaaResponse(mockServer.mLastQueryId, Dns::ResourceRecord::kTypeAaaa,
+                                           Dns::ResourceRecord::kClassInternet);
+        wrongTypeResp  = buildAaaaResponse(mockServer.mLastQueryId, Dns::ResourceRecord::kTypeA,
+                                           Dns::ResourceRecord::kClassInternet);
+        wrongClassResp = buildAaaaResponse(mockServer.mLastQueryId, Dns::ResourceRecord::kTypeAaaa,
+                                           Dns::ResourceRecord::kClassInternet + 1);
+
+        // Wrong peer IPv6 address must be rejected.
+        InjectDnsUdpResponse(*validResp, wrongPeerAddr, kMockServerPort, mlEid, mockServer.mLastClientPort);
+        VerifyOrQuit(sAddressInfo.mCallbackCount == 0);
+
+        // Wrong peer UDP port must be rejected.
+        InjectDnsUdpResponse(*validResp, mlEid, kWrongServerPort, mlEid, mockServer.mLastClientPort);
+        VerifyOrQuit(sAddressInfo.mCallbackCount == 0);
+
+        // Wrong local destination IP must be rejected.
+        InjectDnsUdpResponse(*validResp, mlEid, kMockServerPort, rloc, mockServer.mLastClientPort);
+        VerifyOrQuit(sAddressInfo.mCallbackCount == 0);
+
+        // Mismatched QTYPE must be rejected.
+        InjectDnsUdpResponse(*wrongTypeResp, mlEid, kMockServerPort, mlEid, mockServer.mLastClientPort);
+        VerifyOrQuit(sAddressInfo.mCallbackCount == 0);
+
+        // Mismatched QCLASS must be rejected.
+        InjectDnsUdpResponse(*wrongClassResp, mlEid, kMockServerPort, mlEid, mockServer.mLastClientPort);
+        VerifyOrQuit(sAddressInfo.mCallbackCount == 0);
+
+        // Genuine matching response must be accepted.
+        InjectDnsUdpResponse(*validResp, mlEid, kMockServerPort, mlEid, mockServer.mLastClientPort);
+        VerifyOrQuit(sAddressInfo.mCallbackCount == 1);
+        SuccessOrQuit(sAddressInfo.mError);
+        VerifyOrQuit(sAddressInfo.mNumHostAddresses == 1);
+        VerifyOrQuit(sAddressInfo.mHostAddresses[0] == expectedAddr);
+
+        validResp->Free();
+        wrongTypeResp->Free();
+        wrongClassResp->Free();
+    }
+
+    //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+    // 2. Validate multi-question (SRV + TXT) response QTYPE checks, including order-agnostic [TXT, SRV].
+
+    {
+        auto buildSrvTxtResponse = [&](uint16_t aMsgId, uint16_t aFirstQType, uint16_t aSecondQType) -> Message * {
+            Message       *msg = sInstance->Get<MessagePool>().Allocate(Message::kTypeOther);
+            Dns::Header    header;
+            Dns::SrvRecord srvRecord;
+            Dns::TxtRecord txtRecord;
+            uint16_t       srvOffset;
+            uint16_t       afterHostOffset;
+            const uint8_t  kTxtByte = 0;
+
+            VerifyOrQuit(msg != nullptr);
+            header.SetMessageId(aMsgId);
+            header.SetType(Dns::Header::kTypeResponse);
+            header.SetQueryType(Dns::Header::kQueryTypeStandard);
+            header.SetResponseCode(Dns::Header::kResponseSuccess);
+            header.SetQuestionCount(2);
+            header.SetAnswerCount(2);
+            SuccessOrQuit(msg->Append(header));
+
+            SuccessOrQuit(Dns::Name::AppendLabel(kInstance1Label, *msg));
+            SuccessOrQuit(Dns::Name::AppendName(kService1FullName, *msg));
+            SuccessOrQuit(msg->Append(Dns::Question(aFirstQType)));
+
+            SuccessOrQuit(Dns::Name::AppendLabel(kInstance1Label, *msg));
+            SuccessOrQuit(Dns::Name::AppendName(kService1FullName, *msg));
+            SuccessOrQuit(msg->Append(Dns::Question(aSecondQType)));
+
+            // SRV answer
+            SuccessOrQuit(Dns::Name::AppendLabel(kInstance1Label, *msg));
+            SuccessOrQuit(Dns::Name::AppendName(kService1FullName, *msg));
+            srvOffset = msg->GetLength();
+            srvRecord.Init();
+            srvRecord.SetTtl(kAnswerTtl);
+            srvRecord.SetPriority(1);
+            srvRecord.SetWeight(2);
+            srvRecord.SetPort(kSrvPort);
+            SuccessOrQuit(msg->Append(srvRecord));
+            SuccessOrQuit(Dns::Name::AppendName(kHostFullName, *msg));
+            afterHostOffset = msg->GetLength();
+            srvRecord.SetLength(afterHostOffset - srvOffset - sizeof(Dns::ResourceRecord));
+            msg->Write(srvOffset, srvRecord);
+
+            // TXT answer
+            SuccessOrQuit(Dns::Name::AppendLabel(kInstance1Label, *msg));
+            SuccessOrQuit(Dns::Name::AppendName(kService1FullName, *msg));
+            txtRecord.Init();
+            txtRecord.SetTtl(kAnswerTtl);
+            txtRecord.SetLength(sizeof(kTxtByte));
+            SuccessOrQuit(msg->Append(txtRecord));
+            SuccessOrQuit(msg->AppendBytes(&kTxtByte, sizeof(kTxtByte)));
+
+            return msg;
+        };
+
+        Message *dupSrvResp;
+        Message *badSecondResp;
+        Message *reversedValidResp;
+
+        queryConfig.mServiceMode = OT_DNS_SERVICE_MODE_SRV_TXT;
+        sResolveServiceInfo.Reset();
+        mockServer.Reset();
+
+        SuccessOrQuit(
+            dnsClient->ResolveService(kInstance1Label, kService1FullName, ServiceCallback, sInstance, &queryConfig));
+        AdvanceTime(10);
+        VerifyOrQuit(mockServer.mQueryCount == 1);
+
+        dupSrvResp =
+            buildSrvTxtResponse(mockServer.mLastQueryId, Dns::ResourceRecord::kTypeSrv, Dns::ResourceRecord::kTypeSrv);
+        badSecondResp =
+            buildSrvTxtResponse(mockServer.mLastQueryId, Dns::ResourceRecord::kTypeSrv, Dns::ResourceRecord::kTypeAaaa);
+        reversedValidResp =
+            buildSrvTxtResponse(mockServer.mLastQueryId, Dns::ResourceRecord::kTypeTxt, Dns::ResourceRecord::kTypeSrv);
+
+        // Duplicate [SRV, SRV] must be rejected.
+        InjectDnsUdpResponse(*dupSrvResp, mlEid, kMockServerPort, mlEid, mockServer.mLastClientPort);
+        VerifyOrQuit(sResolveServiceInfo.mCallbackCount == 0);
+
+        // Mismatched [SRV, AAAA] must be rejected.
+        InjectDnsUdpResponse(*badSecondResp, mlEid, kMockServerPort, mlEid, mockServer.mLastClientPort);
+        VerifyOrQuit(sResolveServiceInfo.mCallbackCount == 0);
+
+        // Order-agnostic [TXT, SRV] must be accepted.
+        InjectDnsUdpResponse(*reversedValidResp, mlEid, kMockServerPort, mlEid, mockServer.mLastClientPort);
+        VerifyOrQuit(sResolveServiceInfo.mCallbackCount == 1);
+        SuccessOrQuit(sResolveServiceInfo.mError);
+        VerifyOrQuit(sResolveServiceInfo.mInfo.mPort == kSrvPort);
+        VerifyOrQuit(StringMatch(sResolveServiceInfo.mInfo.mHostNameBuffer, kHostFullName));
+
+        dupSrvResp->Free();
+        badSecondResp->Free();
+        reversedValidResp->Free();
+    }
+
+    //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+    // 3. Validate SERVFAIL with QDCOUNT == 0: rejected from wrong peer, accepted from matching server.
+
+    {
+        Message    *servFailResp = sInstance->Get<MessagePool>().Allocate(Message::kTypeOther);
+        Dns::Header header;
+
+        VerifyOrQuit(servFailResp != nullptr);
+
+        sAddressInfo.Reset();
+        mockServer.Reset();
+
+#if OPENTHREAD_CONFIG_DNS_CLIENT_NAT64_ENABLE
+        queryConfig.mNat64Mode = OT_DNS_NAT64_DISALLOW;
+#endif
+        SuccessOrQuit(dnsClient->ResolveAddress(kServFailName, AddressCallback, sInstance, &queryConfig));
+        AdvanceTime(10);
+        VerifyOrQuit(mockServer.mQueryCount == 1);
+
+        header.SetMessageId(mockServer.mLastQueryId);
+        header.SetType(Dns::Header::kTypeResponse);
+        header.SetQueryType(Dns::Header::kQueryTypeStandard);
+        header.SetResponseCode(Dns::Header::kResponseServerFailure);
+        header.SetQuestionCount(0);
+        SuccessOrQuit(servFailResp->Append(header));
+
+        // Wrong peer must still be rejected for QDCOUNT == 0 error responses.
+        InjectDnsUdpResponse(*servFailResp, wrongPeerAddr, kMockServerPort, mlEid, mockServer.mLastClientPort);
+        VerifyOrQuit(sAddressInfo.mCallbackCount == 0);
+
+        // Matching server SERVFAIL with QDCOUNT == 0 must be accepted.
+        InjectDnsUdpResponse(*servFailResp, mlEid, kMockServerPort, mlEid, mockServer.mLastClientPort);
+        VerifyOrQuit(sAddressInfo.mCallbackCount == 1);
+        VerifyOrQuit(sAddressInfo.mError == kErrorFailed);
+
+        servFailResp->Free();
+    }
+
+    SuccessOrQuit(serverSocket.Close());
+
+    //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+    // 4. Validate Anycast ALOC server interop with strict peer sockaddr and source IP checks.
+
+    {
+        Srp::Server         *srpServer = &sInstance->Get<Srp::Server>();
+        Srp::Client         *srpClient = &sInstance->Get<Srp::Client>();
+        Srp::Client::Service service1;
+
+        PrepareService1(service1);
+
+        SuccessOrQuit(srpServer->SetAddressMode(Srp::Server::kAddressModeAnycast));
+        srpServer->SetEnabled(true);
+        AdvanceTime(10000);
+        VerifyOrQuit(srpServer->GetState() == Srp::Server::kStateRunning);
+
+        srpClient->EnableAutoStartMode(nullptr, nullptr);
+        AdvanceTime(2000);
+        VerifyOrQuit(srpClient->IsRunning());
+        VerifyOrQuit(sInstance->Get<Mle::Mle>().IsAnycastLocator(srpClient->GetServerAddress().GetAddress()));
+        VerifyOrQuit(sInstance->Get<Mle::Mle>().IsAnycastLocator(
+            dnsClient->GetDefaultConfig().GetServerSockAddr().GetAddress()));
+
+        SuccessOrQuit(srpClient->SetHostName(kHostName));
+        SuccessOrQuit(srpClient->EnableAutoHostAddress());
+        SuccessOrQuit(srpClient->AddService(service1));
+        AdvanceTime(2000);
+        VerifyOrQuit(service1.GetState() == Srp::Client::kRegistered);
+        ValidateHost(*srpServer, kHostName);
+
+        sAddressInfo.Reset();
+        SuccessOrQuit(dnsClient->ResolveAddress(kHostFullName, AddressCallback, sInstance));
+        AdvanceTime(100);
+        VerifyOrQuit(sAddressInfo.mCallbackCount == 1);
+        SuccessOrQuit(sAddressInfo.mError);
+        VerifyOrQuit(sAddressInfo.mNumHostAddresses >= 1);
+    }
+
+    Log("Finalizing OT instance");
+    FinalizeTest();
+
+    Log("End of TestDnsClientResponseValidation");
+}
+
 #endif // ENABLE_DNS_TEST
 
 int main(void)
@@ -2032,6 +2393,7 @@ int main(void)
     TestDnsClient();
     TestDnssdServerProxyCallback();
     TestDnssdSoaNsResponse();
+    TestDnsClientResponseValidation();
     printf("All tests passed\n");
 #else
     printf("DNS_CLIENT or DSNSSD_SERVER feature is not enabled\n");

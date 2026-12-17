@@ -1256,7 +1256,15 @@ Error Client::SendQuery(Query &aQuery, QueryInfo &aInfo, bool aUpdateTimer)
         VerifyOrExit(length <= kUdpQueryMaxSize, error = kErrorInvalidArgs);
         messageInfo.SetPeerAddr(aInfo.mConfig.GetServerSockAddr().GetAddress());
         messageInfo.SetPeerPort(aInfo.mConfig.GetServerSockAddr().GetPort());
-        error = mSocket.SendTo(message.PassOwnership(), messageInfo);
+#if OPENTHREAD_CONFIG_PLATFORM_UDP_ENABLE
+        if (!mSocket.ShouldUsePlatformUdp())
+#endif
+        {
+            IgnoreError(Get<Ip6::Ip6>().SelectSourceAddress(messageInfo));
+        }
+
+        SuccessOrExit(error = mSocket.SendTo(message.PassOwnership(), messageInfo));
+        aInfo.mSourceAddr = messageInfo.GetSockAddr();
     }
 
 exit:
@@ -1424,16 +1432,15 @@ exit:
 
 void Client::HandleUdpReceive(Message &aMessage, const Ip6::MessageInfo &aMsgInfo)
 {
-    OT_UNUSED_VARIABLE(aMsgInfo);
-    ProcessResponse(aMessage);
+    ProcessResponse(aMessage, &aMsgInfo);
 }
 
-void Client::ProcessResponse(const Message &aResponseMessage)
+void Client::ProcessResponse(const Message &aResponseMessage, const Ip6::MessageInfo *aMessageInfo)
 {
     Error  responseError;
     Query *query;
 
-    SuccessOrExit(ParseResponse(aResponseMessage, query, responseError));
+    SuccessOrExit(ParseResponse(aResponseMessage, aMessageInfo, query, responseError));
 
 #if OPENTHREAD_CONFIG_DNS_CLIENT_NAT64_ENABLE
     if (ReplaceWithIp4Query(*query, aResponseMessage) == kErrorNone)
@@ -1476,7 +1483,10 @@ exit:
     return;
 }
 
-Error Client::ParseResponse(const Message &aResponseMessage, Query *&aQuery, Error &aResponseError)
+Error Client::ParseResponse(const Message          &aResponseMessage,
+                            const Ip6::MessageInfo *aMessageInfo,
+                            Query                 *&aQuery,
+                            Error                  &aResponseError)
 {
     Error     error  = kErrorNone;
     uint16_t  offset = aResponseMessage.GetOffset();
@@ -1498,6 +1508,22 @@ Error Client::ParseResponse(const Message &aResponseMessage, Query *&aQuery, Err
     info.ReadFrom(*aQuery);
     VerifyOrExit(info.mSavedResponse == nullptr, error = kErrorDrop);
 
+    if (aMessageInfo != nullptr)
+    {
+        const Ip6::SockAddr &serverSockAddr = info.mConfig.GetServerSockAddr();
+
+        VerifyOrExit(info.mConfig.GetTransportProto() == QueryConfig::kDnsTransportUdp, error = kErrorDrop);
+        VerifyOrExit((aMessageInfo->GetPeerAddr() == serverSockAddr.GetAddress()) &&
+                         (aMessageInfo->GetPeerPort() == serverSockAddr.GetPort()),
+                     error = kErrorDrop);
+        VerifyOrExit(info.mSourceAddr.IsUnspecified() || (aMessageInfo->GetSockAddr() == info.mSourceAddr),
+                     error = kErrorDrop);
+    }
+    else
+    {
+        VerifyOrExit(info.mConfig.GetTransportProto() == QueryConfig::kDnsTransportTcp, error = kErrorDrop);
+    }
+
     queryName.SetFromMessage(*aQuery, kNameOffsetInQuery);
 
     // Check the Question Section
@@ -1513,10 +1539,41 @@ Error Client::ParseResponse(const Message &aResponseMessage, Query *&aQuery, Err
 
     if (header.GetQuestionCount() == questionCount)
     {
+#if OPENTHREAD_CONFIG_DNS_CLIENT_SERVICE_DISCOVERY_ENABLE
+        bool sawSrv = false;
+        bool sawTxt = false;
+#endif
+
         for (uint16_t num = 0; num < questionCount; num++)
         {
+            Question question;
+
             SuccessOrExit(error = Name::CompareName(aResponseMessage, offset, queryName));
+            SuccessOrExit(error = aResponseMessage.Read(offset, question));
             offset += sizeof(Question);
+
+            VerifyOrExit(question.GetClass() == ResourceRecord::kClassInternet, error = kErrorDrop);
+
+            if (questionCount == 1)
+            {
+                VerifyOrExit(question.GetType() == DetermineQuestionRecordType(info), error = kErrorDrop);
+            }
+#if OPENTHREAD_CONFIG_DNS_CLIENT_SERVICE_DISCOVERY_ENABLE
+            else if (question.GetType() == ResourceRecord::kTypeSrv)
+            {
+                VerifyOrExit(!sawSrv, error = kErrorDrop);
+                sawSrv = true;
+            }
+            else if (question.GetType() == ResourceRecord::kTypeTxt)
+            {
+                VerifyOrExit(!sawTxt, error = kErrorDrop);
+                sawTxt = true;
+            }
+            else
+            {
+                ExitNow(error = kErrorDrop);
+            }
+#endif
         }
     }
     else
@@ -2016,7 +2073,7 @@ void Client::HandleTcpReceiveAvailable(otTcpEndpoint *aEndpoint,
         totalRead += length + sizeof(uint16_t);
 
         // Now process the read message as query response.
-        ProcessResponse(*message);
+        ProcessResponse(*message, nullptr);
 
         IgnoreError(message->SetLength(0));
 

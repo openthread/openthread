@@ -915,14 +915,15 @@ private:
     {
         void ReadFrom(const Query &aQuery) { IgnoreError(aQuery.Read(0, *this)); }
 
-        QueryType   mQueryType;
-        uint16_t    mMessageId;
-        Callback    mCallback;
-        void       *mCallbackContext;
-        TimeMilli   mRetransmissionTime;
-        QueryConfig mConfig;
-        uint8_t     mTransmissionCount;
-        bool        mShouldResolveHostAddr;
+        QueryType    mQueryType;
+        uint16_t     mMessageId;
+        Callback     mCallback;
+        void        *mCallbackContext;
+        TimeMilli    mRetransmissionTime;
+        QueryConfig  mConfig;
+        Ip6::Address mSourceAddr;
+        uint8_t      mTransmissionCount;
+        bool         mShouldResolveHostAddr;
 #if OPENTHREAD_CONFIG_DNS_CLIENT_ARBITRARY_RECORD_QUERY_ENABLE
         uint16_t mRecordType; // Used only when `mQueryType == kRecordQuery`
 #endif
@@ -947,8 +948,11 @@ private:
     Error       AppendNameFromQuery(const Query &aQuery, Message &aMessage);
     Query      *FindQueryById(uint16_t aMessageId);
     void        HandleUdpReceive(Message &aMessage, const Ip6::MessageInfo &aMsgInfo);
-    void        ProcessResponse(const Message &aResponseMessage);
-    Error       ParseResponse(const Message &aResponseMessage, Query *&aQuery, Error &aResponseError);
+    void        ProcessResponse(const Message &aResponseMessage, const Ip6::MessageInfo *aMessageInfo);
+    Error       ParseResponse(const Message          &aResponseMessage,
+                              const Ip6::MessageInfo *aMessageInfo,
+                              Query                 *&aQuery,
+                              Error                  &aResponseError);
     bool        CanFinalizeQuery(Query &aQuery);
     void        SaveQueryResponse(Query &aQuery, const Message &aResponseMessage);
     Query      *PopulateResponse(Response &aResponse, Query &aQuery, const Message &aResponseMessage);
