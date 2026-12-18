@@ -243,25 +243,27 @@ exit:
 
 Error JoinerRouter::SendJoinerEntrust(const JoinerEntrustMetadata &aMetadata)
 {
-    Error                   error = kErrorNone;
-    OwnedPtr<Coap::Message> message;
-    uint16_t                length;
+    Error error = kErrorNone;
 
     IgnoreError(Get<Tmf::Agent>().AbortTransaction(HandleJoinerEntrustResponse, this));
 
-    message.Reset(PrepareJoinerEntrustMessage());
-    VerifyOrExit(message != nullptr, error = kErrorNoBufs);
+    {
+        OwnedPtr<Coap::Message> message = PrepareJoinerEntrustMessage();
+        uint16_t                length;
 
-    length = message->GetLength();
-    OT_UNUSED_VARIABLE(length);
+        VerifyOrExit(message != nullptr, error = kErrorNoBufs);
 
-    Get<KeyManager>().SetKek(aMetadata.mKek);
+        length = message->GetLength();
+        OT_UNUSED_VARIABLE(length);
 
-    SuccessOrExit(error = Get<Tmf::Agent>().SendMessage(message.PassOwnership(), aMetadata.mMessageInfo,
-                                                        HandleJoinerEntrustResponse, this));
+        Get<KeyManager>().SetKek(aMetadata.mKek);
 
-    LogInfo("Sent %s (len= %d)", UriToString<kUriJoinerEntrust>(), length);
-    LogCert("[THCI] direction=send | type=JOIN_ENT.ntf");
+        SuccessOrExit(error = Get<Tmf::Agent>().SendMessage(message.PassOwnership(), aMetadata.mMessageInfo,
+                                                            HandleJoinerEntrustResponse, this));
+
+        LogInfo("Sent %s (len= %d)", UriToString<kUriJoinerEntrust>(), length);
+        LogCert("[THCI] direction=send | type=JOIN_ENT.ntf");
+    }
 
 exit:
     if (error != kErrorNone)
@@ -272,37 +274,41 @@ exit:
     return error;
 }
 
-Coap::Message *JoinerRouter::PrepareJoinerEntrustMessage(void)
+OwnedPtr<Coap::Message> JoinerRouter::PrepareJoinerEntrustMessage(void)
 {
     static const Tlv::Type kTlvTypes[] = {
         Tlv::kNetworkKey,      Tlv::kMeshLocalPrefix, Tlv::kExtendedPanId, Tlv::kNetworkName,
         Tlv::kActiveTimestamp, Tlv::kChannelMask,     Tlv::kPskc,          Tlv::kSecurityPolicy,
     };
 
+    Error                   error = kErrorNone;
     OwnedPtr<Coap::Message> message =
         Get<Tmf::Agent>().AllocateAndInitPriorityConfirmablePostMessage(kUriJoinerEntrust);
-    Coap::Message *result = nullptr;
-    Dataset        dataset;
+    Dataset dataset;
 
     VerifyOrExit(message != nullptr);
 
     message->SetSubType(Message::kSubTypeJoinerEntrust);
 
-    SuccessOrExit(Get<ActiveDatasetManager>().Read(dataset));
+    SuccessOrExit(error = Get<ActiveDatasetManager>().Read(dataset));
 
     for (Tlv::Type tlvType : kTlvTypes)
     {
         const Tlv *tlv = dataset.FindTlv(tlvType);
 
-        VerifyOrExit(tlv != nullptr);
-        SuccessOrExit(tlv->AppendTo(*message));
+        VerifyOrExit(tlv != nullptr, error = kErrorNotFound);
+        SuccessOrExit(error = tlv->AppendTo(*message));
     }
 
-    SuccessOrExit(Tlv::Append<NetworkKeySequenceTlv>(*message, Get<KeyManager>().GetCurrentKeySequence()));
-    result = message.Release();
+    SuccessOrExit(error = Tlv::Append<NetworkKeySequenceTlv>(*message, Get<KeyManager>().GetCurrentKeySequence()));
 
 exit:
-    return result;
+    if (error != kErrorNone)
+    {
+        message.Free();
+    }
+
+    return message;
 }
 
 void JoinerRouter::HandleJoinerEntrustResponse(Coap::Msg *aMsg, Error aResult)

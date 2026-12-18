@@ -502,7 +502,7 @@ exit:
 
 void DatasetManager::HandleGet(const Coap::Msg &aMsg) const
 {
-    OwnedPtr<Coap::Message> response(ProcessGetRequest(aMsg.mMessage, kCheckSecurityPolicyFlags));
+    OwnedPtr<Coap::Message> response = ProcessGetRequest(aMsg.mMessage, kCheckSecurityPolicyFlags);
 
     VerifyOrExit(response != nullptr);
     SuccessOrExit(Get<Tmf::Agent>().SendMessage(response.PassOwnership(), aMsg.mMessageInfo));
@@ -514,16 +514,19 @@ exit:
     return;
 }
 
-Coap::Message *DatasetManager::ProcessGetRequest(const Coap::Message    &aRequest,
-                                                 SecurityPolicyCheckMode aCheckMode) const
+OwnedPtr<Coap::Message> DatasetManager::ProcessGetRequest(const Coap::Message    &aRequest,
+                                                          SecurityPolicyCheckMode aCheckMode) const
 {
     // Processes a MGMT_ACTIVE_GET or MGMT_PENDING_GET request
     // and prepares the response.
 
-    Coap::Message *result = nullptr;
-    Dataset        dataset;
-    TlvList        tlvList;
-    OffsetRange    offsetRange;
+    Error                   error    = kErrorNone;
+    OwnedPtr<Coap::Message> response = Get<Tmf::Agent>().AllocateAndInitPriorityResponseFor(aRequest);
+    Dataset                 dataset;
+    TlvList                 tlvList;
+    OffsetRange             offsetRange;
+
+    VerifyOrExit(response != nullptr);
 
     if (Tlv::FindTlvValueOffsetRange(aRequest, Tlv::kGet, offsetRange) == kErrorNone)
     {
@@ -549,37 +552,34 @@ Coap::Message *DatasetManager::ProcessGetRequest(const Coap::Message    &aReques
 
     IgnoreError(Read(dataset));
 
+    for (const Tlv *tlv = dataset.GetTlvsStart(); tlv < dataset.GetTlvsEnd(); tlv = tlv->GetNext())
     {
-        OwnedPtr<Coap::Message> response = Get<Tmf::Agent>().AllocateAndInitPriorityResponseFor(aRequest);
+        bool shouldAppend = true;
 
-        VerifyOrExit(response != nullptr);
-
-        for (const Tlv *tlv = dataset.GetTlvsStart(); tlv < dataset.GetTlvsEnd(); tlv = tlv->GetNext())
+        if (!tlvList.IsEmpty())
         {
-            bool shouldAppend = true;
-
-            if (!tlvList.IsEmpty())
-            {
-                shouldAppend = tlvList.Contains(tlv->GetType());
-            }
-
-            if ((aCheckMode == kCheckSecurityPolicyFlags) && (tlv->GetType() == Tlv::kNetworkKey) &&
-                !Get<KeyManager>().GetSecurityPolicy().mObtainNetworkKeyEnabled)
-            {
-                shouldAppend = false;
-            }
-
-            if (shouldAppend)
-            {
-                SuccessOrExit(tlv->AppendTo(*response));
-            }
+            shouldAppend = tlvList.Contains(tlv->GetType());
         }
 
-        result = response.Release();
+        if ((aCheckMode == kCheckSecurityPolicyFlags) && (tlv->GetType() == Tlv::kNetworkKey) &&
+            !Get<KeyManager>().GetSecurityPolicy().mObtainNetworkKeyEnabled)
+        {
+            shouldAppend = false;
+        }
+
+        if (shouldAppend)
+        {
+            SuccessOrExit(error = tlv->AppendTo(*response));
+        }
     }
 
 exit:
-    return result;
+    if (error != kErrorNone)
+    {
+        response.Free();
+    }
+
+    return response;
 }
 
 Error DatasetManager::SendSetRequest(const Dataset::Info &aDatasetInfo,

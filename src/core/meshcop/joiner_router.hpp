@@ -43,6 +43,7 @@
 #include "common/message.hpp"
 #include "common/non_copyable.hpp"
 #include "common/notifier.hpp"
+#include "common/owned_ptr.hpp"
 #include "common/timer.hpp"
 #include "mac/mac_types.hpp"
 #include "meshcop/meshcop_tlvs.hpp"
@@ -102,11 +103,11 @@ private:
 
     void HandleTimer(void);
 
-    void                         Start(void);
-    void                         DelaySendingJoinerEntrust(const Ip6::MessageInfo &aMessageInfo, const Kek &aKek);
-    void                         SendDelayedJoinerEntrust(void);
-    Error                        SendJoinerEntrust(const JoinerEntrustMetadata &aMetadata);
-    [[nodiscard]] Coap::Message *PrepareJoinerEntrustMessage(void);
+    void  Start(void);
+    void  DelaySendingJoinerEntrust(const Ip6::MessageInfo &aMessageInfo, const Kek &aKek);
+    void  SendDelayedJoinerEntrust(void);
+    Error SendJoinerEntrust(const JoinerEntrustMetadata &aMetadata);
+    [[nodiscard]] OwnedPtr<Coap::Message> PrepareJoinerEntrustMessage(void);
 
     using JoinerRouterTimer = TimerMilliIn<JoinerRouter, &JoinerRouter::HandleTimer>;
     using JoinerSocket      = Ip6::Udp::SocketIn<JoinerRouter, &JoinerRouter::HandleUdpReceive>;
