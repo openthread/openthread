@@ -96,6 +96,7 @@ set(NEXUS_PLATFORM_SOURCES
     platform/nexus_alarm.cpp
     platform/nexus_core.cpp
     platform/nexus_dns.cpp
+    platform/nexus_external_node.cpp
     platform/nexus_impairment.cpp
     platform/nexus_infra_if.cpp
     platform/nexus_infra_if_link.cpp
@@ -452,6 +453,7 @@ ot_nexus_test(dns_client_config_auto_start "core;nexus")
 ot_nexus_test(dnssd_name_with_special_chars "core;nexus")
 ot_nexus_test(dtls "core;nexus")
 ot_nexus_test(duplicate_short_addr "core;nexus")
+ot_nexus_test(external_node "core;nexus")
 ot_nexus_test(fed_inform_previous_parent_on_reattach "core;nexus")
 ot_nexus_test(fed_rx_only_link_establishment "core;nexus")
 ot_nexus_test(form_join "core;nexus")
