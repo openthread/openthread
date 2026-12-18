@@ -33,11 +33,13 @@
 
 #include <deque>
 #include <map>
+#include <memory>
 #include <stdio.h>
 #include <unordered_map>
 #include <vector>
 
 #include "nexus_alarm.hpp"
+#include "nexus_external_node.hpp"
 #include "nexus_impairment.hpp"
 #include "nexus_infra_if_link.hpp"
 #include "nexus_kpi.hpp"
@@ -154,9 +156,9 @@ public:
     /**
      * Sets the initial simulation clock in microseconds.
      *
-     * Must be called while no nodes exist and no scheduler events are pending (e.g., on a fresh `Core` or
-     * immediately after `Reset()`). Resets the radio model state, synchronizes its clock to @p aStartTimeUs, and
-     * notifies attached observers via `Observer::OnClearEvents()`.
+     * Must be called while no in-process or external nodes exist and no scheduler events are pending (e.g., on a fresh
+     * `Core` or immediately after `Reset()`). Resets the radio model state, synchronizes its clock to @p aStartTimeUs,
+     * and notifies attached observers via `Observer::OnClearEvents()`.
      *
      * @param[in] aStartTimeUs  The starting simulation time in microseconds.
      *
@@ -415,6 +417,152 @@ public:
     void SetInfraIfLinkParams(const InfraIfLinkParams &aParams);
 
     //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+    // External node bridge API
+
+    /**
+     * Registers an external node with the simulation core.
+     *
+     * Allocates a unique node ID from the shared `Core` ID sequence so it never collides with in-process `Node` IDs,
+     * inserts the node into `SpatialIndex`, and attaches its callbacks to the shared IEEE 802.15.4 radio medium.
+     *
+     * @param[in]  aConfig     Initial spatial, radio, and power configuration.
+     * @param[in]  aCallbacks  Callback hooks invoked for radio RX, TX completion, and energy scan completion.
+     * @param[out] aOutNodeId  Receives the allocated unique node ID on success, or `kInvalidNodeId` on error.
+     *
+     * @retval kErrorNone         Successfully registered the external node.
+     * @retval kErrorInvalidArgs  @p aConfig.mChannel is not a valid IEEE 802.15.4 channel.
+     * @retval kErrorNoBufs       No unused valid node IDs remain.
+     */
+    Error RegisterExternalNode(const ExternalNodeConfig    &aConfig,
+                               const ExternalNodeCallbacks &aCallbacks,
+                               uint32_t                    &aOutNodeId);
+
+    /**
+     * Unregisters and destroys an external node by its ID.
+     *
+     * Cancels all pending radio transmissions, energy scans, and deferred impairment deliveries for @p aNodeId,
+     * removes it from `SpatialIndex`, and notifies attached observers via `Observer::OnNodeRemoved()`.
+     *
+     * @param[in] aNodeId  The ID of the external node to unregister.
+     *
+     * @retval kErrorNone      Successfully unregistered the external node.
+     * @retval kErrorNotFound  No external node with @p aNodeId exists.
+     */
+    Error UnregisterExternalNode(uint32_t aNodeId);
+
+    /**
+     * Indicates whether an external node with @p aNodeId is currently registered.
+     *
+     * @param[in] aNodeId  The node ID to query.
+     *
+     * @retval TRUE   An external node with @p aNodeId is registered.
+     * @retval FALSE  No external node with @p aNodeId exists.
+     */
+    bool HasExternalNode(uint32_t aNodeId) const;
+
+    /**
+     * Updates the 3D position of an external node and refreshes its `SpatialIndex` entry.
+     *
+     * @param[in] aNodeId  The external node ID.
+     * @param[in] aX       X coordinate.
+     * @param[in] aY       Y coordinate.
+     * @param[in] aZ       Z coordinate.
+     *
+     * @retval kErrorNone      Successfully updated position.
+     * @retval kErrorNotFound  No external node with @p aNodeId exists.
+     */
+    Error SetExternalNodePosition(uint32_t aNodeId, float aX, float aY, float aZ = 0.0f);
+
+    /**
+     * Sets the hard radio range limit for transmissions from an external node.
+     *
+     * Non-positive or non-finite values disable the hard range cutoff (stored as `0.0f`).
+     *
+     * @param[in] aNodeId  The external node ID.
+     * @param[in] aRange   Maximum transmission range, or `<= 0.0f` for unbounded range.
+     *
+     * @retval kErrorNone      Successfully updated radio range.
+     * @retval kErrorNotFound  No external node with @p aNodeId exists.
+     */
+    Error SetExternalNodeRadioRange(uint32_t aNodeId, float aRange);
+
+    /**
+     * Sets the power state of an external node.
+     *
+     * Powering off cancels all pending radio transmissions, energy scans, and deferred impairment deliveries for
+     * @p aNodeId.
+     *
+     * @param[in] aNodeId   The external node ID.
+     * @param[in] aPowered  `true` to power on the external node, `false` to abruptly power it off.
+     *
+     * @retval kErrorNone      Successfully updated power state.
+     * @retval kErrorNotFound  No external node with @p aNodeId exists.
+     */
+    Error SetExternalNodePowered(uint32_t aNodeId, bool aPowered);
+
+    /**
+     * Updates the radio channel, transmit power, and idle receive state of an external node.
+     *
+     * @param[in] aNodeId   The external node ID.
+     * @param[in] aChannel  IEEE 802.15.4 channel number.
+     * @param[in] aTxPower  Transmit power in dBm.
+     * @param[in] aRxOn     `true` to receive frames when idle, `false` to disable idle reception.
+     *
+     * @retval kErrorNone         Successfully updated radio state.
+     * @retval kErrorNotFound     No external node with @p aNodeId exists.
+     * @retval kErrorInvalidArgs  @p aChannel is not a valid IEEE 802.15.4 channel.
+     */
+    Error SetExternalNodeRadioState(uint32_t aNodeId, uint8_t aChannel, int8_t aTxPower, bool aRxOn);
+
+    /**
+     * Submits an IEEE 802.15.4 radio frame transmission from an external node onto the shared medium.
+     *
+     * Completion is always delivered asynchronously via `ExternalNodeCallbacks::mOnRadioTxDone` during
+     * `AdvanceTime()` / `AdvanceTimeUs()` at `mNow` in instant radio model mode.
+     *
+     * @param[in] aNodeId   The transmitting external node ID.
+     * @param[in] aRequest  Transmission parameters and PSDU payload.
+     *
+     * @retval kErrorNone            Successfully accepted the transmission request.
+     * @retval kErrorNotFound        No external node with @p aNodeId exists.
+     * @retval kErrorInvalidState    The external node is powered off.
+     * @retval kErrorNotImplemented  Timed RF radio model mode is active (only instant mode is supported).
+     * @retval kErrorInvalidArgs     @p aRequest.mPsdu is `nullptr`, @p aRequest.mLength is outside
+     *                               `1..OT_RADIO_FRAME_MAX_SIZE`, or @p aRequest.mChannel is invalid.
+     * @retval kErrorBusy            The external node already has a transmission or energy scan in flight.
+     */
+    Error SubmitExternalRadioTx(uint32_t aNodeId, const ExternalRadioTxRequest &aRequest);
+
+    /**
+     * Samples the instantaneous co-channel RSSI at an external node's position.
+     *
+     * @param[in] aNodeId   The external node ID.
+     * @param[in] aChannel  The IEEE 802.15.4 channel number to sample.
+     *
+     * @returns The sampled RSSI in dBm, `Radio::kRadioSensitivity` in instant mode, or `OT_RADIO_RSSI_INVALID` if
+     *          @p aNodeId is unknown, powered off, or @p aChannel is invalid.
+     */
+    int8_t SampleExternalNodeRssi(uint32_t aNodeId, uint8_t aChannel);
+
+    /**
+     * Starts an energy scan for an external node over @p aDurationMs milliseconds.
+     *
+     * Peak channel energy is reported asynchronously via `ExternalNodeCallbacks::mOnEnergyScanDone` when the scan
+     * duration elapses in `AdvanceTime()` / `AdvanceTimeUs()`.
+     *
+     * @param[in] aNodeId      The scanning external node ID.
+     * @param[in] aChannel     The IEEE 802.15.4 channel number to scan.
+     * @param[in] aDurationMs  Scan duration in milliseconds.
+     *
+     * @retval kErrorNone          Successfully started the energy scan.
+     * @retval kErrorNotFound      No external node with @p aNodeId exists.
+     * @retval kErrorInvalidState  The external node is powered off.
+     * @retval kErrorInvalidArgs   @p aChannel is not a valid IEEE 802.15.4 channel.
+     * @retval kErrorBusy          The external node is already scanning or transmitting.
+     */
+    Error StartExternalNodeEnergyScan(uint32_t aNodeId, uint8_t aChannel, uint16_t aDurationMs);
+
+    //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
     // Test specific helper methods
 
     void SaveTestInfo(const char *aFilename, Node *aLeaderNode = nullptr);
@@ -539,6 +687,56 @@ private:
         bool         mExpectedSourceCheck;
     };
 
+    struct InstantTxGuard
+    {
+        static InstantTxGuard ForNode(uint32_t      aNodeId,
+                                      uint64_t      aResetCount,
+                                      uint64_t      aRadioDisableCount,
+                                      Radio::TxType aTxType)
+        {
+            InstantTxGuard guard;
+
+            guard.mIsExternal        = false;
+            guard.mNodeId            = aNodeId;
+            guard.mToken             = aResetCount;
+            guard.mRadioDisableCount = aRadioDisableCount;
+            guard.mTxType            = aTxType;
+
+            return guard;
+        }
+
+        static InstantTxGuard ForExternal(uint32_t aNodeId, uint64_t aTxToken)
+        {
+            InstantTxGuard guard;
+
+            guard.mIsExternal = true;
+            guard.mNodeId     = aNodeId;
+            guard.mToken      = aTxToken;
+
+            return guard;
+        }
+
+        bool          mIsExternal        = false;
+        uint32_t      mNodeId            = kInvalidNodeId;
+        uint64_t      mToken             = 0;
+        uint64_t      mRadioDisableCount = 0;
+        Radio::TxType mTxType            = Radio::kRegularTx;
+    };
+
+    struct InstantAckInfo
+    {
+        uint32_t mNodeId           = kInvalidNodeId;
+        uint64_t mNodeResetCount   = 0;
+        uint64_t mNodeDisableCount = 0;
+        bool     mFramePending     = false;
+        int8_t   mRxRssi           = OT_RADIO_RSSI_INVALID;
+        uint32_t mExtNodeId        = kInvalidNodeId;
+        uint64_t mExtInstanceToken = 0;
+        uint64_t mExtPowerOffCount = 0;
+        uint16_t mExtLength        = 0;
+        uint8_t  mExtPsdu[Radio::kMaxFrameSize];
+    };
+
     struct TestVar
     {
         String<32> mName;
@@ -547,9 +745,33 @@ private:
 
     void     InitRandomSeed(void);
     void     DestroyAllNodes(void);
+    bool     HasNodeId(uint32_t aNodeId) const;
+    Error    AllocateNodeId(uint32_t &aOutNodeId);
     Node    &CreateNodeInternal(uint32_t aNodeId);
     TestVar &NewTestVar(const char *aName);
     void     UpdateLowpanContexts(Node &aNode);
+
+    ExternalNode       *FindExternalNodeById(uint32_t aNodeId);
+    const ExternalNode *FindExternalNodeById(uint32_t aNodeId) const;
+    bool                IsExternalTxContextValid(uint32_t aTxNodeId, uint64_t aTxToken) const;
+    bool                IsInstantTxContextValid(const InstantTxGuard &aGuard) const;
+    void                CancelExternalNodeActivity(ExternalNode &aExtNode);
+    void                CancelExternalTx(ExternalNode &aExtNode);
+    void                CancelExternalEnergyScan(ExternalNode &aExtNode);
+    bool                DeliverInstantToExternalNode(const InstantTxGuard &aTxGuard,
+                                                     const RadioEndpoint  &aTxEndpoint,
+                                                     uint32_t              aRxNodeId,
+                                                     const Radio::Frame   &aTxFrame,
+                                                     uint8_t               aChannel,
+                                                     bool                  aAckRequested,
+                                                     InstantAckInfo       &aAckInfo);
+    bool                DeliverExternalRadioRxFrame(uint32_t            aRxNodeId,
+                                                    const Radio::Frame &aRxFrame,
+                                                    const PacketAction &aAction,
+                                                    ExternalRadioAck   *aOutAck);
+    void                CompleteExternalRadioTx(ExternalNode &aExtNode, const ExternalRadioAck *aAck, Error aError);
+    void                HandleExternalInstantTx(ExternalNode &aExtNode);
+    void                HandleExternalEnergyScanDone(ExternalNode &aExtNode);
 
     void  ProcessPendingActions(void);
     void  ProcessPendingActions(Node &aNode);
@@ -566,6 +788,13 @@ private:
     void  ScheduleRadioRxDelivery(uint32_t aRxNodeId, const Radio::Frame &aRxFrame, uint64_t aDeliveryTimeUs);
     void  DeliverDeferredRadioRx(const PacketImpairment::RadioRxDelivery &aDelivery);
     bool  ApplyRadioAckImpairment(uint32_t aAckNodeId, uint32_t aTxNodeId, uint8_t aChannel, Radio::Frame &aAckFrame);
+    bool  DeliverInstantAck(const InstantTxGuard          &aTxGuard,
+                            const RadioEndpoint           &aTxEndpoint,
+                            uint8_t                        aChannel,
+                            const Radio::Frame            &aTxFrame,
+                            const Mac::TxFrame::ParseInfo &aTxFrameInfo,
+                            const InstantAckInfo          &aAckInfo,
+                            Radio::Frame                  &aOutAckFrame);
     void  DeliverInfraIfPacket(const PacketImpairment::InfraIfDelivery &aDelivery);
     void  DeliverInfraIfPacketToNode(Node &aRxNode, const uint8_t *aBytes, uint16_t aLength, bool aLinkSecurityEnabled);
     void  CompleteRadioTx(Node         &aNode,
@@ -627,6 +856,8 @@ private:
     static void          HandleTimedTxAckDone(void *aContext);
     static void          HandleTimedTxAckTimeout(void *aContext);
     static void          HandleInfraIfDelivery(void *aContext);
+    static void          HandleExternalInstantTx(void *aContext);
+    static void          HandleExternalEnergyScanDone(void *aContext);
 
     static AckPriority DetermineAckPriority(const Node &aTxNode, const Node &aRxNode, const Neighbor *aDstNeighbor);
 
@@ -637,8 +868,9 @@ private:
 
     static Core *sCore;
 
-    OwningList<Node>                     mNodes;
-    std::unordered_map<uint32_t, Node *> mNodesById;
+    OwningList<Node>                                            mNodes;
+    std::unordered_map<uint32_t, Node *>                        mNodesById;
+    std::unordered_map<uint32_t, std::unique_ptr<ExternalNode>> mExternalNodes;
 #if OPENTHREAD_CONFIG_RADIO_LINK_IEEE_802_15_4_ENABLE
     std::unordered_multimap<uint64_t, Node *> mNodesByExtAddr;
 #endif
@@ -658,6 +890,8 @@ private:
     Array<TestVar, 128>                          mTestVars;
     Ip6::Prefix                                  mLowpanContexts[16];
     uint32_t                                     mCurNodeId;
+    uint64_t                                     mNextExternalInstanceToken;
+    uint64_t                                     mNextExternalTxToken;
     bool                                         mSaveNodeLogs;
     bool                                         mLogToStdout;
     bool                                         mNotifyingLogOutput;
