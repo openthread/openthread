@@ -270,7 +270,9 @@ exit:
 
 Error SubMac::Disable(void)
 {
-    Error error;
+    Error error = kErrorNone;
+
+    VerifyOrExit(mState != kStateDisabled);
 
 #if OT_CONFIG_MAC_TARGET_TIME_RX_ENABLE
     mActiveTimedRx.Clear();
@@ -296,6 +298,8 @@ exit:
 Error SubMac::Sleep(void)
 {
     Error error = kErrorNone;
+
+    VerifyOrExit(mState != kStateDisabled, error = kErrorInvalidState);
 
 #if OT_CONFIG_MAC_TARGET_TIME_RX_ENABLE
     // `ProcessTimedRx()` evaluates active and pending timed RX windows.
