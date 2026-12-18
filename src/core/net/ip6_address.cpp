@@ -97,6 +97,15 @@ bool Prefix::IsCoveredBy(const NetworkPrefix &aNetworkPrefix) const
            (CountMatchingBits(GetBytes(), aNetworkPrefix.m8, NetworkPrefix::kLength) >= NetworkPrefix::kLength);
 }
 
+bool Prefix::OverlapsWith(const Prefix &aPrefix) const { return IsCoveredBy(aPrefix) || aPrefix.IsCoveredBy(*this); }
+
+bool Prefix::OverlapsWith(const NetworkPrefix &aNetworkPrefix) const
+{
+    uint8_t minLength = Min(mLength, NetworkPrefix::kLength);
+
+    return CountMatchingBits(GetBytes(), aNetworkPrefix.m8, minLength) >= minLength;
+}
+
 void Prefix::Tidy(void)
 {
     uint8_t byteLength;
