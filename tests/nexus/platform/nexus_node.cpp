@@ -68,6 +68,7 @@ void Node::Reset(void)
     mMdns.Reset();
     mUpstreamDns.Reset();
     mPendingTasklet = false;
+    mPendingReset   = false;
     mLastParentId   = 0xffff;
     Core::Get().ClearPendingAction(*this);
     Core::Get().CancelImpairmentEventsForNode(id);
@@ -114,6 +115,7 @@ void Node::SetPowered(bool aPowered)
         mRadio.CancelPendingAcks();
         mRadio.mState   = Radio::kStateDisabled;
         mPendingTasklet = false;
+        mPendingReset   = false;
         Core::Get().ClearPendingAction(*this);
         Core::Get().CancelImpairmentEventsForNode(GetId());
         Core::Get().NotifyNodeStateChanged(*this);

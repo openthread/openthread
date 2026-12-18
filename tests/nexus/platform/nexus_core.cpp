@@ -1359,13 +1359,22 @@ void Core::ProcessPendingActions(Node &aNode)
 {
     VerifyOrExit(aNode.IsPowered());
 
+    if (aNode.mPendingReset)
+    {
+        aNode.Reset();
+        ExitNow();
+    }
+
     if (aNode.mPendingTasklet)
     {
         aNode.mPendingTasklet = false;
         otTaskletsProcess(&aNode.GetInstance());
     }
 
-    if (aNode.IsPowered() && (aNode.mRadio.mState == Radio::kStateTransmit) && !aNode.mRadio.IsTimedTxActive())
+    // A tasklet may have requested a reset (e.g. factory reset), which is done on the next pending action.
+    VerifyOrExit(aNode.IsPowered() && !aNode.mPendingReset);
+
+    if ((aNode.mRadio.mState == Radio::kStateTransmit) && !aNode.mRadio.IsTimedTxActive())
     {
         ProcessRadioTx(aNode, aNode.mRadio.mTxFrame, Radio::kRegularTx);
     }
