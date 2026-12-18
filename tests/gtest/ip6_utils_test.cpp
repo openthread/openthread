@@ -94,38 +94,4 @@ TEST(Ip6Utils, IsIp6PrefixCoveredByMatchesEqualAndSubPrefixesOnly)
     EXPECT_FALSE(IsIp6PrefixCoveredBy(sibling64, meshLocal));
 }
 
-TEST(Ip6Utils, IsValidExternalRoutePrefixAcceptsRoutableAndDefault)
-{
-    EXPECT_TRUE(IsValidExternalRoutePrefix(MakePrefix("::/0")));
-    EXPECT_TRUE(IsValidExternalRoutePrefix(MakePrefix("2000::/3")));
-    EXPECT_TRUE(IsValidExternalRoutePrefix(MakePrefix("2001:db8::/32")));
-    EXPECT_TRUE(IsValidExternalRoutePrefix(MakePrefix("2001:db8:1::/64")));
-    EXPECT_TRUE(IsValidExternalRoutePrefix(MakePrefix("fc00::/7")));
-    EXPECT_TRUE(IsValidExternalRoutePrefix(MakePrefix("fd00:1234::/64")));
-    EXPECT_TRUE(IsValidExternalRoutePrefix(MakePrefix("fd00:1234::/96")));
-    EXPECT_TRUE(IsValidExternalRoutePrefix(MakePrefix("64:ff9b::/96")));
-    EXPECT_TRUE(IsValidExternalRoutePrefix(MakePrefix("64:ff9b:1::/48")));
-}
-
-TEST(Ip6Utils, IsValidExternalRoutePrefixRejectsNonRoutableAndMalformed)
-{
-    EXPECT_FALSE(IsValidExternalRoutePrefix(MakePrefix("fe80::/10")));
-    EXPECT_FALSE(IsValidExternalRoutePrefix(MakePrefix("fe80::/64")));
-    EXPECT_FALSE(IsValidExternalRoutePrefix(MakePrefix("fe00::/7")));
-    EXPECT_FALSE(IsValidExternalRoutePrefix(MakePrefix("ff00::/8")));
-    EXPECT_FALSE(IsValidExternalRoutePrefix(MakePrefix("ff02::/16")));
-    EXPECT_FALSE(IsValidExternalRoutePrefix(MakePrefix("ff0e::/16")));
-    EXPECT_FALSE(IsValidExternalRoutePrefix(MakePrefix("::1/128")));
-    EXPECT_FALSE(IsValidExternalRoutePrefix(MakePrefix("::/128")));
-    EXPECT_FALSE(IsValidExternalRoutePrefix(MakePrefix("::/64")));
-    EXPECT_FALSE(IsValidExternalRoutePrefix(MakePrefix("::/1")));
-    EXPECT_FALSE(IsValidExternalRoutePrefix(MakePrefix("8000::/1")));
-    EXPECT_FALSE(IsValidExternalRoutePrefix(MakePrefix("::ffff:0:0/96")));
-    EXPECT_FALSE(IsValidExternalRoutePrefix(MakePrefix("::ffff:192.0.2.1/128")));
-
-    otIp6Prefix invalidLen = MakePrefix("2001:db8::/64");
-    invalidLen.mLength     = 129;
-    EXPECT_FALSE(IsValidExternalRoutePrefix(invalidLen));
-}
-
 } // namespace

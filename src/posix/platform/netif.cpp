@@ -154,9 +154,7 @@ extern int
 #endif // defined(__APPLE__) || defined(__NetBSD__) || defined(__FreeBSD__)
 
 #include <openthread/border_router.h>
-#if OPENTHREAD_CONFIG_BORDER_ROUTING_ENABLE
 #include <openthread/border_routing.h>
-#endif
 #include <openthread/icmp6.h>
 #include <openthread/instance.h>
 #include <openthread/ip6.h>
@@ -2167,6 +2165,36 @@ static void UpdateOmrRoutes(otInstance *aInstance)
 #endif // OPENTHREAD_POSIX_CONFIG_INSTALL_OMR_ROUTES_ENABLE
 
 #if OPENTHREAD_POSIX_CONFIG_INSTALL_EXTERNAL_ROUTES_ENABLE
+static bool IsValidExternalRoutePrefix(const otIp6Prefix &aPrefix)
+{
+    static constexpr otIp6Prefix kNonRoutablePrefixes[] = {
+        {{{{0xfe, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}}}, 10},
+        {{{{0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}}}, 8},
+        {{{{0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01}}}, 128},
+        {{{{0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}}}, 128},
+        {{{{0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00}}}, 96},
+    };
+
+    bool valid = false;
+
+    VerifyOrExit(aPrefix.mLength <= OT_IP6_ADDRESS_BITSIZE);
+
+    if (aPrefix.mLength == 0)
+    {
+        ExitNow(valid = true);
+    }
+
+    for (const otIp6Prefix &prefix : kNonRoutablePrefixes)
+    {
+        VerifyOrExit(!DoIp6PrefixesOverlap(aPrefix, prefix));
+    }
+
+    valid = true;
+
+exit:
+    return valid;
+}
+
 static bool ShouldInstallExternalRoute(otInstance *aInstance, const otIp6Prefix &aPrefix)
 {
     return IsValidExternalRoutePrefix(aPrefix) && !IsCoveredByMeshLocalPrefix(aInstance, aPrefix);
