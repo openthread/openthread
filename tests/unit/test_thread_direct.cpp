@@ -1642,6 +1642,148 @@ void TestListenScheduleRebaseStartTime(void)
     printf("TestListenScheduleRebaseStartTime() passed\n");
 }
 
+void TestListenScheduleRebaseTo(void)
+{
+    static const uint16_t kPeriods[]     = {1, 5, 16, 100, NumericLimits<uint16_t>::kMax};
+    static const uint64_t kSlotDur       = SlotGrid::kSlotDuration;
+    static const uint64_t kStrideDur     = SlotGrid::kStrideDuration;
+    static const uint64_t kBaseStartTime = 200000123ULL;
+    static const uint8_t  kBitmap[]      = {0xff};
+
+    // Unspecified SLW with specified or unspecified RAM is a no-op.
+    {
+        ListenSchedule    schedule;
+        RadioAvailability ram;
+
+        SuccessOrQuit(schedule.RebaseTo(ram));
+        VerifyOrQuit(!schedule.IsSpecified());
+        VerifyOrQuit(schedule.GetStartTime() == 0);
+
+        SuccessOrQuit(ram.Init(kBaseStartTime + 17, RadioAvailability::kSlotDuration625Usec, 8, kBitmap));
+        SuccessOrQuit(schedule.RebaseTo(ram));
+        VerifyOrQuit(!schedule.IsSpecified());
+        VerifyOrQuit(schedule.GetStartTime() == 0);
+    }
+
+    // Specified SLW with unspecified RAM is a no-op.
+    {
+        ListenSchedule    schedule;
+        RadioAvailability ram;
+
+        SuccessOrQuit(schedule.Init(kBaseStartTime, 16, 5, 2, 3));
+        SuccessOrQuit(schedule.RebaseTo(ram));
+        VerifyOrQuit(schedule.IsSpecified());
+        VerifyOrQuit(schedule.GetStartTime() == kBaseStartTime);
+        VerifyOrQuit(schedule.GetPeriod() == 16);
+        VerifyOrQuit(schedule.GetPhase() == 5);
+        VerifyOrQuit(schedule.GetMinDuration() == 2);
+        VerifyOrQuit(schedule.GetExtendedDuration() == 3);
+    }
+
+    // Unaligned RAM start times return `kErrorInvalidArgs` and leave SLW unchanged.
+    {
+        static const Radio::Time64 kUnalignedTimes[] = {
+            kBaseStartTime + 1,
+            kBaseStartTime - 1,
+            kBaseStartTime + kSlotDur / 2,
+            kBaseStartTime - kSlotDur / 2,
+            kBaseStartTime + kSlotDur - 1,
+            kBaseStartTime - kSlotDur + 1,
+            kBaseStartTime + 3 * kSlotDur + 17,
+            kBaseStartTime - 3 * kSlotDur - 17,
+        };
+
+        ListenSchedule schedule;
+
+        SuccessOrQuit(schedule.Init(kBaseStartTime, 16, 5, 2, 3));
+
+        for (Radio::Time64 ramStart : kUnalignedTimes)
+        {
+            RadioAvailability ram;
+
+            SuccessOrQuit(ram.Init(ramStart, RadioAvailability::kSlotDuration625Usec, 8, kBitmap));
+            VerifyOrQuit(schedule.RebaseTo(ram) == kErrorInvalidArgs);
+            VerifyOrQuit(schedule.GetStartTime() == kBaseStartTime);
+            VerifyOrQuit(schedule.GetPeriod() == 16);
+            VerifyOrQuit(schedule.GetPhase() == 5);
+            VerifyOrQuit(schedule.GetMinDuration() == 2);
+            VerifyOrQuit(schedule.GetExtendedDuration() == 3);
+        }
+    }
+
+    // Aligned RAM start times rebase SLW to match RAM start time exactly while preserving all listen windows.
+    for (uint16_t period : kPeriods)
+    {
+        const uint16_t phases[] = {
+            0,
+            static_cast<uint16_t>(1 % period),
+            static_cast<uint16_t>(period / 2),
+            static_cast<uint16_t>(period - 1),
+        };
+        const Radio::Time64 alignedTimes[] = {
+            kBaseStartTime,
+            kBaseStartTime + kSlotDur,
+            kBaseStartTime + 3 * kSlotDur,
+            kBaseStartTime + kStrideDur,
+            kBaseStartTime + (period + 5) * kSlotDur,
+            kBaseStartTime + (2 * period + 7) * kSlotDur,
+            kBaseStartTime - kSlotDur,
+            kBaseStartTime - 3 * kSlotDur,
+            kBaseStartTime - kStrideDur,
+            kBaseStartTime - (period + 3) * kSlotDur,
+            kBaseStartTime - (2 * period + 5) * kSlotDur,
+        };
+        const Radio::Time64 checkTimes[] = {
+            0,
+            kBaseStartTime - 2 * kStrideDur,
+            kBaseStartTime - kSlotDur - 1,
+            kBaseStartTime - 1,
+            kBaseStartTime,
+            kBaseStartTime + 1,
+            kBaseStartTime + kSlotDur,
+            kBaseStartTime + 3 * kStrideDur + 200,
+            kBaseStartTime + (period + 5) * kSlotDur + 100,
+        };
+
+        for (uint16_t phase : phases)
+        {
+            ListenSchedule orig;
+
+            SuccessOrQuit(orig.Init(kBaseStartTime, period, phase, 4, 6));
+
+            for (Radio::Time64 ramStart : alignedTimes)
+            {
+                RadioAvailability ram;
+                ListenSchedule    rebased = orig;
+
+                SuccessOrQuit(ram.Init(ramStart, RadioAvailability::kSlotDuration1250Usec, 8, kBitmap));
+                SuccessOrQuit(rebased.RebaseTo(ram));
+
+                VerifyOrQuit(rebased.IsSpecified());
+                VerifyOrQuit(rebased.GetStartTime() == ram.GetStartTime());
+                VerifyOrQuit(rebased.GetPeriod() == orig.GetPeriod());
+                VerifyOrQuit(rebased.GetPhase() < rebased.GetPeriod());
+                VerifyOrQuit(rebased.GetMinDuration() == orig.GetMinDuration());
+                VerifyOrQuit(rebased.GetExtendedDuration() == orig.GetExtendedDuration());
+
+                for (Radio::Time64 checkTime : checkTimes)
+                {
+                    TimeWindow origWin;
+                    TimeWindow rebasedWin;
+
+                    orig.FindNextListenWindow(checkTime, origWin);
+                    rebased.FindNextListenWindow(checkTime, rebasedWin);
+
+                    VerifyOrQuit(rebasedWin.GetStartTime() == origWin.GetStartTime());
+                    VerifyOrQuit(rebasedWin.GetDuration() == origWin.GetDuration());
+                }
+            }
+        }
+    }
+
+    printf("TestListenScheduleRebaseTo() passed\n");
+}
+
 #endif // OT_CONFIG_THREAD_DIRECT_ENABLE
 
 //----------------------------------------------------------------------------------------------------------------------
@@ -2796,6 +2938,7 @@ int main(void)
     ot::ThreadDirect::TestListenScheduleInit();
     ot::ThreadDirect::TestListenScheduleFindNextListenWindow();
     ot::ThreadDirect::TestListenScheduleRebaseStartTime();
+    ot::ThreadDirect::TestListenScheduleRebaseTo();
 #if OPENTHREAD_CONFIG_TD_WAKE_LISTENER_ENABLE
     ot::ThreadDirect::TestListenerConfigAndApi();
     ot::ThreadDirect::TestListenerPeriodicWindows();
