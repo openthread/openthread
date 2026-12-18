@@ -83,6 +83,7 @@ Core::Core(void)
     , mNextInfraIfDeliveryId(1)
 {
     const char *pcapFile;
+    const char *replayFile;
     const char *saveLogs;
 
     VerifyOrQuit(!sInUse);
@@ -102,6 +103,13 @@ Core::Core(void)
     if ((pcapFile != nullptr) && (pcapFile[0] != '\0'))
     {
         IgnoreError(mPcap.Open(pcapFile));
+    }
+
+    replayFile = getenv("OT_NEXUS_REPLAY_FILE");
+
+    if ((replayFile != nullptr) && (replayFile[0] != '\0'))
+    {
+        IgnoreError(StartReplay(replayFile));
     }
 
     saveLogs = getenv("OT_NEXUS_SAVE_LOGS");
@@ -482,6 +490,8 @@ void Core::DestroyAllNodes(void)
 
 Core::~Core(void)
 {
+    StopReplay();
+
     mImpairment.Reset(mScheduler);
     mScheduler.Clear();
     mPendingInfraIfDeliveries.clear();
@@ -514,6 +524,36 @@ void Core::NotifyDumpState(void)
     }
 }
 
+Error Core::StartReplay(const char *aFilename)
+{
+    Error error;
+
+#ifndef __EMSCRIPTEN__
+    VerifyOrExit((aFilename != nullptr) && (aFilename[0] != '\0'), error = kErrorInvalidArgs);
+#endif
+
+    RemoveObserver(mReplay);
+    SuccessOrExit(error = mReplay.Open(aFilename));
+
+    AddObserver(mReplay);
+    mReplay.DumpState();
+
+    if (!mReplay.IsOpen())
+    {
+        RemoveObserver(mReplay);
+        error = kErrorFailed;
+    }
+
+exit:
+    return error;
+}
+
+void Core::StopReplay(void)
+{
+    RemoveObserver(mReplay);
+    mReplay.Close();
+}
+
 void Core::NotifyNodeStateChanged(Node &aNode)
 {
     if (aNode.IsPowered())
@@ -521,6 +561,11 @@ void Core::NotifyNodeStateChanged(Node &aNode)
         mKpiTracker.RecordRoleObservation(aNode.GetId(), MapEnum(aNode.Get<Mle::Mle>().GetRole()));
     }
 
+    NotifyObserversNodeStateChanged(aNode);
+}
+
+void Core::NotifyObserversNodeStateChanged(Node &aNode)
+{
     for (Observer &observer : mObservers)
     {
         observer.OnNodeStateChanged(&aNode);
@@ -1142,6 +1187,11 @@ Error Core::SetStartTimeUs(uint64_t aStartTimeUs)
     mNow = aStartTimeUs;
     mRadioModel.Reset(mRandomSeed);
     mRadioModel.AdvanceTime(mNow);
+
+    for (Observer &observer : mObservers)
+    {
+        observer.OnClearEvents();
+    }
 
 exit:
     return error;
