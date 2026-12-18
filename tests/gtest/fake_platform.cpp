@@ -472,7 +472,15 @@ void otPlatRadioSetShortAddress(otInstance *, uint16_t) {}
 
 void otPlatRadioSetPromiscuous(otInstance *, bool) {}
 
-void otPlatRadioSetRxOnWhenIdle(otInstance *, bool) {}
+void otPlatRadioSetRxOnWhenIdle(otInstance *, bool aEnable)
+{
+    FakePlatform::CurrentPlatform().SetRxOnWhenIdle(aEnable);
+}
+
+void otPlatRadioSetAlternateShortAddress(otInstance *, otShortAddress aShortAddress)
+{
+    FakePlatform::CurrentPlatform().SetAlternateShortAddress(aShortAddress);
+}
 
 bool otPlatRadioIsEnabled(otInstance *) { return true; }
 
