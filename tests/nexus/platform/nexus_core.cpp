@@ -1317,6 +1317,12 @@ void Core::ProcessPendingActions(Node &aNode)
 {
     VerifyOrExit(aNode.IsPowered());
 
+    if (aNode.mPendingReset)
+    {
+        aNode.Reset();
+        ExitNow();
+    }
+
     if (aNode.mPendingTasklet)
     {
         aNode.mPendingTasklet = false;

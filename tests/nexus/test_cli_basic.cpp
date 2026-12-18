@@ -244,6 +244,7 @@ void TestCliBasic(void)
 
     nexus.AdvanceTime(25 * Time::kOneSecondInMsec);
     VerifyOrQuit(leader.GetCliOutputLines().GetLength() == 2);
+    VerifyOrQuit(leader.Get<Mle::Mle>().IsDisabled());
 
     Log("---------------------------------------------------------------------------------------");
     Log("Check behavior with an invalid CLI command");

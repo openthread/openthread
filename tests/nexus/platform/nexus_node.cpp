@@ -68,6 +68,7 @@ void Node::Reset(void)
     mMdns.Reset();
     mUpstreamDns.Reset();
     mPendingTasklet = false;
+    mPendingReset   = false;
     mLastParentId   = 0xffff;
     Core::Get().ClearPendingAction(*this);
     Core::Get().CancelImpairmentEventsForNode(id);
