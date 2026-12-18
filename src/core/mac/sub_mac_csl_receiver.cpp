@@ -42,6 +42,35 @@ namespace Mac {
 
 RegisterLogModule("SubMac");
 
+Error SubMac::CslReceiver::GetTimeToNextCslSample(uint32_t &aTimeToNextSample) const
+{
+    Error         error = kErrorInvalidState;
+    Radio::Time64 now;
+    Radio::Time64 nextSample;
+    uint32_t      periodUs;
+
+    VerifyOrExit(IsEnabled());
+
+    now = Get<Radio::Radio>().GetNow();
+    VerifyOrExit(now != Radio::kMaxTime64);
+
+    periodUs   = CslPeriodToUsec(mPeriod);
+    nextSample = mSampleTime.GetAsTime64();
+
+    if (nextSample <= now)
+    {
+        uint64_t elapsed = now - nextSample;
+
+        nextSample += ((elapsed / periodUs) + 1) * periodUs;
+    }
+
+    aTimeToNextSample = ClampToUint32(nextSample - now);
+    error             = kErrorNone;
+
+exit:
+    return error;
+}
+
 SubMac::CslReceiver::CslReceiver(Instance &aInstance)
     : InstanceLocator(aInstance)
 {
