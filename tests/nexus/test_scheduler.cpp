@@ -172,6 +172,27 @@ static void HandleSubMsMicroTimer(Timer &aTimer)
     context->mNextMsTimer->Start(1);
 }
 
+struct RssiSampleContext
+{
+    RadioModel *mModel;
+    const Node *mTxNode;
+    const Node *mRxNode;
+    int16_t    *mSamples;
+    uint64_t   *mTimestamps;
+    uint32_t    mMaxSamples;
+    uint32_t    mCount;
+};
+
+static void HandleRssiSampleEvent(void *aContext)
+{
+    RssiSampleContext *context = static_cast<RssiSampleContext *>(aContext);
+
+    VerifyOrQuit(context->mCount < context->mMaxSamples);
+    context->mTimestamps[context->mCount] = Core::Get().GetNowMicro64();
+    context->mSamples[context->mCount]    = context->mModel->ComputeRssi(*context->mTxNode, *context->mRxNode);
+    context->mCount++;
+}
+
 static void TestSchedulerBasicOrderingAndFifo(void)
 {
     Scheduler             scheduler;
@@ -578,6 +599,394 @@ static void TestAlarmsAndResets(void)
 
         VerifyOrQuit(log.mCount == 1);
         VerifyOrQuit((log.mTags[0] == 402) && (log.mTimestamps[0] == baseUs + 32000ULL));
+    }
+}
+
+static void TestAdvanceTimeUs(void)
+{
+    static constexpr uint64_t kRadioSeed = 101;
+    static constexpr uint32_t kStepCount = 10;
+    static constexpr uint64_t kStepUs    = 100;
+
+    Core     nexus;
+    EventLog log;
+    uint64_t baseUs;
+
+    Log("---------------------------------------------------------------------------------------");
+    Log("TestAdvanceTimeUs");
+
+    VerifyOrQuit(nexus.GetNowMicro64() == 0);
+    VerifyOrQuit(nexus.GetNowMicro().GetValue() == 0);
+    VerifyOrQuit(nexus.GetNow().GetValue() == 0);
+
+    nexus.AdvanceTimeUs(0);
+    VerifyOrQuit(nexus.GetNowMicro64() == 0);
+    VerifyOrQuit(nexus.GetNowMicro().GetValue() == 0);
+    VerifyOrQuit(nexus.GetNow().GetValue() == 0);
+
+    nexus.AdvanceTimeUs(1);
+    VerifyOrQuit(nexus.GetNowMicro64() == 1);
+    VerifyOrQuit(nexus.GetNowMicro().GetValue() == 1);
+    VerifyOrQuit(nexus.GetNow().GetValue() == 0);
+
+    nexus.AdvanceTimeUs(250);
+    VerifyOrQuit(nexus.GetNowMicro64() == 251);
+    VerifyOrQuit(nexus.GetNowMicro().GetValue() == 251);
+    VerifyOrQuit(nexus.GetNow().GetValue() == 0);
+
+    nexus.AdvanceTimeUs(748);
+    VerifyOrQuit(nexus.GetNowMicro64() == 999);
+    VerifyOrQuit(nexus.GetNowMicro().GetValue() == 999);
+    VerifyOrQuit(nexus.GetNow().GetValue() == 0);
+
+    nexus.AdvanceTimeUs(1);
+    VerifyOrQuit(nexus.GetNowMicro64() == 1000);
+    VerifyOrQuit(nexus.GetNowMicro().GetValue() == 1000);
+    VerifyOrQuit(nexus.GetNow().GetValue() == 1);
+
+    nexus.AdvanceTimeUs(250);
+    VerifyOrQuit(nexus.GetNowMicro64() == 1250);
+    VerifyOrQuit(nexus.GetNowMicro().GetValue() == 1250);
+    VerifyOrQuit(nexus.GetNow().GetValue() == 1);
+
+    nexus.AdvanceTimeUs(750);
+    VerifyOrQuit(nexus.GetNowMicro64() == 2000);
+    VerifyOrQuit(nexus.GetNowMicro().GetValue() == 2000);
+    VerifyOrQuit(nexus.GetNow().GetValue() == 2);
+
+    nexus.AdvanceTimeUs(250);
+    nexus.AdvanceTime(1);
+    VerifyOrQuit(nexus.GetNowMicro64() == 3250);
+    VerifyOrQuit(nexus.GetNowMicro().GetValue() == 3250);
+    VerifyOrQuit(nexus.GetNow().GetValue() == 3);
+
+    nexus.AdvanceTimeUs(750);
+    VerifyOrQuit(nexus.GetNowMicro64() == 4000);
+    VerifyOrQuit(nexus.GetNowMicro().GetValue() == 4000);
+    VerifyOrQuit(nexus.GetNow().GetValue() == 4);
+
+    {
+        Node &node0 = nexus.CreateNode();
+
+        nexus.AdvanceTimeUs(250);
+        baseUs = nexus.GetNowMicro64();
+        VerifyOrQuit(baseUs == 4250);
+
+        {
+            TimerRecordContext ctxTasklet{&log, 1};
+            TimerRecordContext ctxZeroMicro{&log, 2};
+            TaskletContext     tasklet(node0.GetInstance(), HandleTasklet, &ctxTasklet);
+            TestTimerMicro     timerZero(node0.GetInstance(), HandleMicroTimer, &ctxZeroMicro);
+
+            log.Clear();
+            tasklet.Post();
+            timerZero.Start(0);
+            nexus.AdvanceTimeUs(0);
+
+            VerifyOrQuit(nexus.GetNowMicro64() == baseUs);
+            VerifyOrQuit(nexus.GetNowMicro().GetValue() == 4250);
+            VerifyOrQuit(nexus.GetNow().GetValue() == 4);
+            VerifyOrQuit(log.mCount == 2);
+            VerifyOrQuit((log.mTags[0] == 1) && (log.mTimestamps[0] == baseUs));
+            VerifyOrQuit((log.mTags[1] == 2) && (log.mTimestamps[1] == baseUs));
+        }
+
+        nexus.AdvanceTimeUs(750);
+        baseUs = nexus.GetNowMicro64();
+        VerifyOrQuit(baseUs == 5000);
+
+        {
+            TimerRecordContext ctxMicro1{&log, 11};
+            TimerRecordContext ctxMicro250{&log, 12};
+            TimerRecordContext ctxMicro750{&log, 13};
+            TimerRecordContext ctxMilli1{&log, 14};
+            TestTimerMicro     timerMicro1(node0.GetInstance(), HandleMicroTimer, &ctxMicro1);
+            TestTimerMicro     timerMicro250(node0.GetInstance(), HandleMicroTimer, &ctxMicro250);
+            TestTimerMicro     timerMicro750(node0.GetInstance(), HandleMicroTimer, &ctxMicro750);
+            TimerMilliContext  timerMilli1(node0.GetInstance(), HandleMilliTimer, &ctxMilli1);
+
+            log.Clear();
+            timerMicro1.Start(1);
+            timerMicro250.Start(250);
+            timerMicro750.Start(750);
+            timerMilli1.Start(1);
+
+            nexus.AdvanceTimeUs(0);
+            VerifyOrQuit(log.mCount == 0);
+            VerifyOrQuit(nexus.GetNowMicro64() == baseUs);
+
+            nexus.AdvanceTimeUs(1);
+            VerifyOrQuit(nexus.GetNowMicro64() == baseUs + 1);
+            VerifyOrQuit(nexus.GetNowMicro().GetValue() == 5001);
+            VerifyOrQuit(nexus.GetNow().GetValue() == 5);
+            VerifyOrQuit(log.mCount == 1);
+            VerifyOrQuit((log.mTags[0] == 11) && (log.mTimestamps[0] == baseUs + 1));
+
+            nexus.AdvanceTimeUs(248);
+            VerifyOrQuit(nexus.GetNowMicro64() == baseUs + 249);
+            VerifyOrQuit(log.mCount == 1);
+
+            nexus.AdvanceTimeUs(1);
+            VerifyOrQuit(nexus.GetNowMicro64() == baseUs + 250);
+            VerifyOrQuit(nexus.GetNowMicro().GetValue() == 5250);
+            VerifyOrQuit(nexus.GetNow().GetValue() == 5);
+            VerifyOrQuit(log.mCount == 2);
+            VerifyOrQuit((log.mTags[1] == 12) && (log.mTimestamps[1] == baseUs + 250));
+
+            nexus.AdvanceTimeUs(500);
+            VerifyOrQuit(nexus.GetNowMicro64() == baseUs + 750);
+            VerifyOrQuit(nexus.GetNowMicro().GetValue() == 5750);
+            VerifyOrQuit(nexus.GetNow().GetValue() == 5);
+            VerifyOrQuit(log.mCount == 3);
+            VerifyOrQuit((log.mTags[2] == 13) && (log.mTimestamps[2] == baseUs + 750));
+
+            nexus.AdvanceTimeUs(249);
+            VerifyOrQuit(nexus.GetNowMicro64() == baseUs + 999);
+            VerifyOrQuit(nexus.GetNow().GetValue() == 5);
+            VerifyOrQuit(log.mCount == 3);
+
+            nexus.AdvanceTimeUs(1);
+            VerifyOrQuit(nexus.GetNowMicro64() == baseUs + 1000);
+            VerifyOrQuit(nexus.GetNowMicro().GetValue() == 6000);
+            VerifyOrQuit(nexus.GetNow().GetValue() == 6);
+            VerifyOrQuit(log.mCount == 4);
+            VerifyOrQuit((log.mTags[3] == 14) && (log.mTimestamps[3] == baseUs + 1000));
+
+            nexus.AdvanceTimeUs(250);
+            baseUs = nexus.GetNowMicro64();
+            VerifyOrQuit(baseUs == 6250);
+
+            log.Clear();
+            timerMicro1.Start(100);
+            timerMicro250.Start(250);
+            timerMicro750.Start(750);
+
+            nexus.AdvanceTimeUs(750);
+            VerifyOrQuit(nexus.GetNowMicro64() == baseUs + 750);
+            VerifyOrQuit(nexus.GetNow().GetValue() == 7);
+            VerifyOrQuit(log.mCount == 3);
+            VerifyOrQuit((log.mTags[0] == 11) && (log.mTimestamps[0] == baseUs + 100));
+            VerifyOrQuit((log.mTags[1] == 12) && (log.mTimestamps[1] == baseUs + 250));
+            VerifyOrQuit((log.mTags[2] == 13) && (log.mTimestamps[2] == baseUs + 750));
+        }
+    }
+
+    nexus.Reset();
+
+    {
+        Node              &wrapNode = nexus.CreateNode();
+        TimerRecordContext ctxWrap{&log, 21};
+        TestTimerMicro     timerWrap(wrapNode.GetInstance(), HandleMicroTimer, &ctxWrap);
+
+        nexus.AdvanceTimeUs(0xfffffff0ULL);
+        VerifyOrQuit(nexus.GetNowMicro64() == 0xfffffff0ULL);
+        VerifyOrQuit(nexus.GetNowMicro().GetValue() == 0xfffffff0u);
+        VerifyOrQuit(nexus.GetNow().GetValue() == 4294967u);
+
+        log.Clear();
+        timerWrap.Start(32);
+
+        nexus.AdvanceTimeUs(16);
+        VerifyOrQuit(nexus.GetNowMicro64() == 0x100000000ULL);
+        VerifyOrQuit(nexus.GetNowMicro().GetValue() == 0u);
+        VerifyOrQuit(nexus.GetNow().GetValue() == 4294967u);
+        VerifyOrQuit(log.mCount == 0);
+
+        nexus.AdvanceTimeUs(16);
+        VerifyOrQuit(nexus.GetNowMicro64() == 0x100000010ULL);
+        VerifyOrQuit(nexus.GetNowMicro().GetValue() == 16u);
+        VerifyOrQuit(nexus.GetNow().GetValue() == 4294967u);
+        VerifyOrQuit(log.mCount == 1);
+        VerifyOrQuit((log.mTags[0] == 21) && (log.mTimestamps[0] == 0x100000010ULL));
+    }
+
+    nexus.Reset();
+
+    {
+        static constexpr uint64_t kMaxUint32 = NumericLimits<uint32_t>::kMax;
+        static constexpr uint64_t kStartUs   = (kMaxUint32 * 1000ULL) + 500ULL;
+        static constexpr uint64_t kWrapUs    = (kMaxUint32 + 1ULL) * 1000ULL;
+
+        SuccessOrQuit(nexus.SetStartTimeUs(kStartUs));
+
+        {
+            Node              &wrapNode = nexus.CreateNode();
+            TimerRecordContext ctxMilliWrap{&log, 22};
+            TimerMilliContext  timerMilliWrap(wrapNode.GetInstance(), HandleMilliTimer, &ctxMilliWrap);
+
+            VerifyOrQuit(nexus.GetNowMicro64() == kStartUs);
+            VerifyOrQuit(nexus.GetNow().GetValue() == NumericLimits<uint32_t>::kMax);
+
+            log.Clear();
+            timerMilliWrap.Start(1);
+
+            nexus.AdvanceTimeUs(499);
+            VerifyOrQuit(nexus.GetNowMicro64() == kStartUs + 499ULL);
+            VerifyOrQuit(nexus.GetNow().GetValue() == NumericLimits<uint32_t>::kMax);
+            VerifyOrQuit(log.mCount == 0);
+
+            nexus.AdvanceTimeUs(1);
+            VerifyOrQuit(nexus.GetNowMicro64() == kWrapUs);
+            VerifyOrQuit(nexus.GetNow().GetValue() == 0u);
+            VerifyOrQuit(log.mCount == 1);
+            VerifyOrQuit((log.mTags[0] == 22) && (log.mTimestamps[0] == kWrapUs));
+        }
+    }
+
+    nexus.Reset();
+
+    {
+        TimerRecordContext ctxMax{&log, 31};
+
+        log.Clear();
+        nexus.AdvanceTimeUs(1000);
+        VerifyOrQuit(nexus.GetScheduler().ScheduleAt(NumericLimits<uint64_t>::kMax, HandleCoreLoggedEvent, &ctxMax) !=
+                     Scheduler::kInvalidEventId);
+
+        nexus.AdvanceTimeUs(NumericLimits<uint64_t>::kMax);
+        VerifyOrQuit(nexus.GetNowMicro64() == NumericLimits<uint64_t>::kMax);
+        VerifyOrQuit(log.mCount == 1);
+        VerifyOrQuit((log.mTags[0] == 31) && (log.mTimestamps[0] == NumericLimits<uint64_t>::kMax));
+    }
+
+    nexus.Reset();
+
+    {
+        TimerRecordContext ctxMaxMs{&log, 32};
+
+        log.Clear();
+        SuccessOrQuit(nexus.SetStartTimeUs(NumericLimits<uint64_t>::kMax - 500ULL));
+
+        {
+            Node              &satNode = nexus.CreateNode();
+            TimerRecordContext ctxMicroAtMax{&log, 33};
+            TimerRecordContext ctxMicroPastMax{&log, 34};
+            TimerRecordContext ctxMilliPastMax{&log, 35};
+            TestTimerMicro     timerMicroAtMax(satNode.GetInstance(), HandleMicroTimer, &ctxMicroAtMax);
+            TestTimerMicro     timerMicroPastMax(satNode.GetInstance(), HandleMicroTimer, &ctxMicroPastMax);
+            TimerMilliContext  timerMilliPastMax(satNode.GetInstance(), HandleMilliTimer, &ctxMilliPastMax);
+
+            VerifyOrQuit(nexus.GetScheduler().ScheduleAt(NumericLimits<uint64_t>::kMax, HandleCoreLoggedEvent,
+                                                         &ctxMaxMs) != Scheduler::kInvalidEventId);
+
+            timerMilliPastMax.Start(1);
+            timerMicroAtMax.Start(500);
+            timerMicroPastMax.Start(600);
+
+            nexus.AdvanceTime(1);
+            VerifyOrQuit(nexus.GetNowMicro64() == NumericLimits<uint64_t>::kMax);
+            VerifyOrQuit(log.mCount == 2);
+            VerifyOrQuit((log.mTags[0] == 32) && (log.mTimestamps[0] == NumericLimits<uint64_t>::kMax));
+            VerifyOrQuit((log.mTags[1] == 33) && (log.mTimestamps[1] == NumericLimits<uint64_t>::kMax));
+
+            nexus.AdvanceTimeUs(0);
+            VerifyOrQuit(nexus.GetNowMicro64() == NumericLimits<uint64_t>::kMax);
+            VerifyOrQuit(log.mCount == 2);
+        }
+    }
+
+    nexus.Reset();
+
+    {
+        InfraIfLinkParams              params;
+        InfraIfLinkModel::SubmitResult submitResult;
+
+        params.mEnabled    = true;
+        params.mBitrateBps = 8000000ULL;
+        nexus.SetInfraIfLinkParams(params);
+
+        submitResult = nexus.GetInfraIfLinkModel().Submit(1, 100, nexus.GetNowMicro64());
+        VerifyOrQuit(submitResult.mAccepted);
+        VerifyOrQuit(submitResult.mTxEndUs == 100ULL);
+        VerifyOrQuit(nexus.GetInfraIfLinkModel().GetStats().mCurrentQueuePackets == 1);
+
+        nexus.AdvanceTimeUs(99);
+        VerifyOrQuit(nexus.GetNowMicro64() == 99ULL);
+        VerifyOrQuit(nexus.GetInfraIfLinkModel().GetStats().mCurrentQueuePackets == 1);
+
+        nexus.AdvanceTimeUs(1);
+        VerifyOrQuit(nexus.GetNowMicro64() == 100ULL);
+        VerifyOrQuit(nexus.GetInfraIfLinkModel().GetStats().mCurrentQueuePackets == 0);
+
+        nexus.SetInfraIfLinkParams(InfraIfLinkParams{});
+    }
+
+    nexus.Reset();
+
+    {
+        RadioModel::Params params = RadioModel::Params::FromPreset(RadioModel::kMutualInterference);
+        int16_t            initialRssi;
+        int16_t            stepSamples[kStepCount];
+        bool               rssiChanged = false;
+
+        params.mShadowFadingSigmaDb  = 0.0;
+        params.mTimeFadingSigmaMaxDb = 20.0;
+        params.mMeanTimeFadingChange = 0.0002;
+
+        nexus.SetRandomSeed(kRadioSeed);
+        nexus.GetRadioModel().SetParams(params);
+
+        {
+            Node &txNode = nexus.CreateNode();
+            Node &rxNode = nexus.CreateNode();
+
+            txNode.SetPosition(0.0f, 0.0f, 0.0f);
+            rxNode.SetPosition(100.0f, 0.0f, 0.0f);
+
+            initialRssi = nexus.GetRadioModel().ComputeRssi(txNode, rxNode);
+            VerifyOrQuit(initialRssi != RadioModel::kRssiOutOfRange);
+
+            nexus.AdvanceTimeUs(0);
+            VerifyOrQuit(nexus.GetRadioModel().ComputeRssi(txNode, rxNode) == initialRssi);
+
+            for (uint32_t i = 0; i < kStepCount; i++)
+            {
+                nexus.AdvanceTimeUs(kStepUs);
+                stepSamples[i] = nexus.GetRadioModel().ComputeRssi(txNode, rxNode);
+
+                if (stepSamples[i] != initialRssi)
+                {
+                    rssiChanged = true;
+                }
+            }
+
+            VerifyOrQuit(rssiChanged);
+            VerifyOrQuit(nexus.GetNowMicro64() == kStepCount * kStepUs);
+        }
+
+        nexus.Reset();
+        nexus.SetRandomSeed(kRadioSeed);
+        nexus.GetRadioModel().SetParams(params);
+
+        {
+            Node             &txNode = nexus.CreateNode();
+            Node             &rxNode = nexus.CreateNode();
+            int16_t           eventSamples[kStepCount];
+            uint64_t          eventTimestamps[kStepCount];
+            RssiSampleContext sampleCtx{&nexus.GetRadioModel(), &txNode,    &rxNode, eventSamples,
+                                        eventTimestamps,        kStepCount, 0};
+
+            txNode.SetPosition(0.0f, 0.0f, 0.0f);
+            rxNode.SetPosition(100.0f, 0.0f, 0.0f);
+
+            VerifyOrQuit(nexus.GetRadioModel().ComputeRssi(txNode, rxNode) == initialRssi);
+
+            for (uint32_t i = 0; i < kStepCount; i++)
+            {
+                VerifyOrQuit(nexus.GetScheduler().ScheduleAt((i + 1) * kStepUs, HandleRssiSampleEvent, &sampleCtx) !=
+                             Scheduler::kInvalidEventId);
+            }
+
+            nexus.AdvanceTimeUs(kStepCount * kStepUs);
+            VerifyOrQuit(nexus.GetNowMicro64() == kStepCount * kStepUs);
+            VerifyOrQuit(sampleCtx.mCount == kStepCount);
+
+            for (uint32_t i = 0; i < kStepCount; i++)
+            {
+                VerifyOrQuit(eventTimestamps[i] == (i + 1) * kStepUs);
+                VerifyOrQuit(eventSamples[i] == stepSamples[i]);
+            }
+        }
     }
 }
 
@@ -1344,6 +1753,7 @@ int main(void)
     ot::Nexus::TestTimerMicroWraparound();
     ot::Nexus::TestTimerMilliWraparound();
     ot::Nexus::TestFadingModelWithStartTimeUs();
+    ot::Nexus::TestAdvanceTimeUs();
     ot::Nexus::TestMultiNodeNetwork();
     printf("All tests passed\n");
     return 0;

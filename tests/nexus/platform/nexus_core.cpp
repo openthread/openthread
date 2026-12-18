@@ -38,6 +38,7 @@
 #include "mac_frame.h"
 #include "nexus_node.hpp"
 #include "common/encoding.hpp"
+#include "common/num_utils.hpp"
 #include "common/numeric_limits.hpp"
 #include "thread/child_table.hpp"
 #include "thread/mle.hpp"
@@ -911,7 +912,10 @@ void Core::ScheduleAlarmMilli(Node &aNode)
     }
     else
     {
-        alarmTime = ((mNow / 1000u) + static_cast<uint64_t>(alarm.mAlarmTime - GetNow())) * 1000u;
+        uint64_t alarmMs = (mNow / 1000u) + static_cast<uint64_t>(alarm.mAlarmTime - GetNow());
+
+        VerifyOrExit(alarmMs <= (NumericLimits<uint64_t>::kMax / 1000u));
+        alarmTime = alarmMs * 1000u;
     }
 
     alarm.mEventId = mScheduler.ScheduleAt(alarmTime, HandleAlarmMilli, &aNode);
@@ -939,7 +943,10 @@ void Core::ScheduleAlarmMicro(Node &aNode)
     }
     else
     {
-        alarmTime = mNow + static_cast<uint64_t>(alarm.mAlarmTime - GetNowMicro());
+        uint64_t deltaUs = static_cast<uint64_t>(alarm.mAlarmTime - GetNowMicro());
+
+        VerifyOrExit(CanAddSafely(mNow, deltaUs));
+        alarmTime = mNow + deltaUs;
     }
 
     alarm.mEventId = mScheduler.ScheduleAt(alarmTime, HandleAlarmMicro, &aNode);
@@ -1101,9 +1108,11 @@ exit:
     return error;
 }
 
-void Core::AdvanceTime(uint32_t aDuration)
+void Core::AdvanceTime(uint32_t aDuration) { AdvanceTimeUs(static_cast<uint64_t>(aDuration) * 1000u); }
+
+void Core::AdvanceTimeUs(uint64_t aDurationUs)
 {
-    uint64_t targetTime = mNow + (static_cast<uint64_t>(aDuration) * 1000u);
+    uint64_t targetTime = AddSafely(mNow, aDurationUs);
     uint64_t nextEventTime;
 
     mRadioModel.AdvanceTime(mNow);

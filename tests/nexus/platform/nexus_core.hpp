@@ -87,7 +87,8 @@ public:
      * `Observer::OnNodeRemoved()`. Historical `KpiTracker` counters for @p aNodeId remain preserved until
      * `Core::Reset()`.
      *
-     * @note Must not be called reentrantly from simulation or observer callbacks during `AdvanceTime()`.
+     * @note Must not be called reentrantly from simulation or observer callbacks during `AdvanceTime()` or
+     *       `AdvanceTimeUs()`.
      *
      * @param[in] aNodeId  The ID of the node to remove.
      *
@@ -118,7 +119,31 @@ public:
      */
     Error SetStartTimeUs(uint64_t aStartTimeUs);
 
+    /**
+     * Advances simulation virtual time by @p aDuration milliseconds.
+     *
+     * Equivalent to calling `AdvanceTimeUs(static_cast<uint64_t>(aDuration) * 1000u)`.
+     *
+     * @param[in] aDuration  The duration to advance in milliseconds.
+     *
+     * @sa AdvanceTimeUs
+     */
     void AdvanceTime(uint32_t aDuration);
+
+    /**
+     * Advances simulation virtual time by @p aDurationUs microseconds.
+     *
+     * Dispatches all scheduled events with timestamps less than or equal to the target time, updates the radio and
+     * infrastructure link model clocks, and drains pending node actions (tasklets, radio transmissions, and
+     * infrastructure interface packets). Calling with `0` drains pending actions and dispatches any events already due
+     * at the current timestamp without advancing the simulation clock. If adding @p aDurationUs to the current time
+     * would overflow `uint64_t`, the target timestamp saturates at `NumericLimits<uint64_t>::kMax`.
+     *
+     * @param[in] aDurationUs  The duration to advance in microseconds.
+     *
+     * @sa AdvanceTime
+     */
+    void AdvanceTimeUs(uint64_t aDurationUs);
 
     bool IsUiConnected(void) const;
 
