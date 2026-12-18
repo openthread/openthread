@@ -113,6 +113,27 @@ if(OT_POSIX_RCP_VENDOR_BUS)
     )
 endif()
 
+option(OT_POSIX_RCP_SHIM_BUS "enable network RCP over UDP with the retry shim (spinel+shim://)" OFF)
+if(OT_POSIX_RCP_SHIM_BUS)
+    target_compile_definitions(ot-posix-config
+        INTERFACE "OPENTHREAD_POSIX_CONFIG_SPINEL_SHIM_INTERFACE_ENABLE=1"
+    )
+endif()
+
+option(OT_POSIX_RCP_QUIC_BUS "enable network RCP over QUIC (spinel+quic://), requires ngtcp2 and OpenSSL >= 3.5" OFF)
+if(OT_POSIX_RCP_QUIC_BUS)
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(OT_NGTCP2 REQUIRED IMPORTED_TARGET
+        libngtcp2>=1.12.0
+        libngtcp2_crypto_ossl>=1.12.0
+        libssl>=3.5.0
+        libcrypto>=3.5.0
+    )
+    target_compile_definitions(ot-posix-config
+        INTERFACE "OPENTHREAD_POSIX_CONFIG_SPINEL_QUIC_INTERFACE_ENABLE=1"
+    )
+endif()
+
 set(OT_POSIX_NAT64_CIDR "192.168.255.0/24" CACHE STRING "NAT64 CIDR for OpenThread NAT64")
 if(OT_POSIX_NAT64_CIDR)
     target_compile_definitions(ot-posix-config
@@ -151,6 +172,12 @@ add_library(openthread-posix
     multicast_forwarding.cpp
     multicast_routing.cpp
     multicast_routing_bpf.cpp
+    net_rcp_framing.cpp
+    net_rcp_interface.cpp
+    net_rcp_quic_transport.cpp
+    net_rcp_shim.cpp
+    net_rcp_shim_transport.cpp
+    net_rcp_transport.cpp
     netif.cpp
     power.cpp
     radio.cpp
@@ -187,6 +214,7 @@ target_link_libraries(openthread-posix
         ot-posix-config
         $<$<NOT:$<BOOL:${OT_ANDROID_NDK}>>:util>
         $<$<STREQUAL:${CMAKE_SYSTEM_NAME},Linux>:rt>
+        $<$<BOOL:${OT_POSIX_RCP_QUIC_BUS}>:PkgConfig::OT_NGTCP2>
 )
 
 target_compile_definitions(openthread-posix
