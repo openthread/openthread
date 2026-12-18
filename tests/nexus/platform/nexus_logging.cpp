@@ -49,7 +49,12 @@ static TimestampString GetTimestamp(TimeMilli aNow)
     return string;
 }
 
-static TimestampString GetTimestamp(void) { return GetTimestamp(Core::Get().GetNow()); }
+static TimestampString GetTimestamp(void)
+{
+    Core *core = Core::GetActive();
+
+    return GetTimestamp((core != nullptr) ? core->GetNow() : TimeMilli(0));
+}
 
 void Log(const char *aFormat, ...)
 {
@@ -117,16 +122,25 @@ extern "C" {
 
 void otPlatLogOutput(otInstance *aInstance, otLogLevel aLogLevel, const char *aLogLine)
 {
-    OT_UNUSED_VARIABLE(aLogLevel);
+    Core     *core = Core::GetActive();
+    TimeMilli now;
+    Node     *node;
+    uint32_t  nodeId;
 
-    TimeMilli now = Core::Get().GetNow();
+    VerifyOrExit((core != nullptr) && (aInstance != nullptr) && (aLogLine != nullptr));
 
-    VerifyOrExit(aInstance != nullptr);
+    now    = core->GetNow();
+    node   = &AsNode(aInstance);
+    nodeId = node->GetId();
 
-    printf("<%03u> %s %s\n", AsNode(aInstance).GetId(), GetTimestamp(now).AsCString(), aLogLine);
-    fflush(stdout);
+    if (core->IsLogToStdoutEnabled())
+    {
+        printf("<%03u> %s %s\n", nodeId, GetTimestamp(now).AsCString(), aLogLine);
+        fflush(stdout);
+    }
 
-    AsNode(aInstance).mLogging.SaveLog(aLogLine, now);
+    node->mLogging.SaveLog(aLogLine, now);
+    core->NotifyLogOutput(nodeId, aLogLevel, aLogLine);
 
 exit:
     return;

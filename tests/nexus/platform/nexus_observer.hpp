@@ -38,6 +38,7 @@
 
 #include <stdint.h>
 
+#include <openthread/platform/logging.h>
 #include <openthread/platform/toolchain.h>
 
 #include "common/linked_list.hpp"
@@ -114,6 +115,20 @@ public:
      * @param[in] aTimestampUs  The current simulation time in microseconds.
      */
     virtual void OnHeartbeat(uint64_t aTimestampUs) = 0;
+
+    /**
+     * This method is called when a simulated node outputs a log line.
+     *
+     * @param[in] aNodeId    The ID of the node that emitted the log line.
+     * @param[in] aLogLevel  The OpenThread log level of the log line.
+     * @param[in] aLogLine   A pointer to the null-terminated log line (valid only during `OnLogOutput()`).
+     */
+    virtual void OnLogOutput(uint32_t aNodeId, otLogLevel aLogLevel, const char *aLogLine)
+    {
+        OT_UNUSED_VARIABLE(aNodeId);
+        OT_UNUSED_VARIABLE(aLogLevel);
+        OT_UNUSED_VARIABLE(aLogLine);
+    }
 
     /**
      * This method is called to dump the current simulation state.

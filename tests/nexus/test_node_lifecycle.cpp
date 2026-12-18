@@ -30,6 +30,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <string>
 #include <vector>
 
 #if !defined(__EMSCRIPTEN__) && (defined(__unix__) || defined(__APPLE__))
@@ -38,6 +39,7 @@
 
 #include <openthread/platform/alarm-micro.h>
 #include <openthread/platform/alarm-milli.h>
+#include <openthread/platform/logging.h>
 #include <openthread/platform/radio.h>
 #if OPENTHREAD_CONFIG_RADIO_LINK_TREL_ENABLE
 #include <openthread/platform/trel.h>
@@ -113,6 +115,116 @@ public:
     uint32_t mClearEventsCount;
     uint32_t mLastStateChangedNodeId;
 };
+
+class LogObserver : public TestObserver
+{
+public:
+    struct Entry
+    {
+        uint32_t    mNodeId;
+        otLogLevel  mLogLevel;
+        std::string mLogLine;
+    };
+
+    LogObserver(void)
+        : mReentrantInstance(nullptr)
+        , mObserverToRemove(nullptr)
+    {
+    }
+
+    void OnLogOutput(uint32_t aNodeId, otLogLevel aLogLevel, const char *aLogLine) override
+    {
+        mEntries.push_back(Entry{aNodeId, aLogLevel, aLogLine});
+
+        if (mReentrantInstance != nullptr)
+        {
+            otInstance *instance = mReentrantInstance;
+
+            mReentrantInstance = nullptr;
+            otPlatLogOutput(instance, OT_LOG_LEVEL_WARN, "reentrant-log-line");
+        }
+
+        if (mObserverToRemove != nullptr)
+        {
+            Observer *observerToRemove = mObserverToRemove;
+
+            mObserverToRemove = nullptr;
+            Core::Get().RemoveObserver(*observerToRemove);
+        }
+    }
+
+    std::vector<Entry> mEntries;
+    otInstance        *mReentrantInstance;
+    Observer          *mObserverToRemove;
+};
+
+#if !defined(__EMSCRIPTEN__) && (defined(__unix__) || defined(__APPLE__))
+class StdoutCapture
+{
+public:
+    StdoutCapture(void)
+        : mTempFile(nullptr)
+        , mSavedStdoutFd(-1)
+    {
+    }
+
+    ~StdoutCapture(void) { Stop(); }
+
+    void Start(void)
+    {
+        int tempFd;
+
+        VerifyOrQuit(mTempFile == nullptr);
+        VerifyOrQuit(fflush(stdout) == 0);
+
+        mTempFile = tmpfile();
+        VerifyOrQuit(mTempFile != nullptr);
+
+        tempFd = fileno(mTempFile);
+        VerifyOrQuit(tempFd >= 0);
+
+        mSavedStdoutFd = dup(STDOUT_FILENO);
+        VerifyOrQuit(mSavedStdoutFd >= 0);
+        VerifyOrQuit(dup2(tempFd, STDOUT_FILENO) >= 0);
+    }
+
+    void Stop(std::string *aOutput = nullptr)
+    {
+        VerifyOrExit(mTempFile != nullptr);
+
+        VerifyOrQuit(fflush(stdout) == 0);
+        VerifyOrQuit(dup2(mSavedStdoutFd, STDOUT_FILENO) >= 0);
+        VerifyOrQuit(close(mSavedStdoutFd) == 0);
+        mSavedStdoutFd = -1;
+
+        if (aOutput != nullptr)
+        {
+            char   buffer[256];
+            size_t bytesRead;
+
+            aOutput->clear();
+            rewind(mTempFile);
+
+            while ((bytesRead = fread(buffer, 1, sizeof(buffer), mTempFile)) > 0)
+            {
+                aOutput->append(buffer, bytesRead);
+            }
+
+            VerifyOrQuit(ferror(mTempFile) == 0);
+        }
+
+        VerifyOrQuit(fclose(mTempFile) == 0);
+        mTempFile = nullptr;
+
+    exit:
+        return;
+    }
+
+private:
+    FILE *mTempFile;
+    int   mSavedStdoutFd;
+};
+#endif // !defined(__EMSCRIPTEN__) && (defined(__unix__) || defined(__APPLE__))
 
 #ifndef __EMSCRIPTEN__
 class TempFile
@@ -719,6 +831,228 @@ static void TestCoreReset(void)
     nexus.RemoveObserver(observer);
 }
 
+static void TestLogObserverAndStdoutToggle(void)
+{
+    {
+        otInstance dummyInstance = {};
+#if !defined(__EMSCRIPTEN__) && (defined(__unix__) || defined(__APPLE__))
+        StdoutCapture capture;
+        std::string   captured;
+#endif
+
+        VerifyOrQuit(Core::GetActive() == nullptr);
+
+#if !defined(__EMSCRIPTEN__) && (defined(__unix__) || defined(__APPLE__))
+        capture.Start();
+#endif
+        otPlatLogOutput(nullptr, OT_LOG_LEVEL_INFO, "inactive-null-instance");
+        otPlatLogOutput(&dummyInstance, OT_LOG_LEVEL_INFO, "inactive-core");
+        Log("inactive-core-log");
+#if !defined(__EMSCRIPTEN__) && (defined(__unix__) || defined(__APPLE__))
+        capture.Stop(&captured);
+        VerifyOrQuit(captured == "00:00:00.000 inactive-core-log\n");
+#endif
+    }
+
+    {
+        Core        nexus;
+        LogObserver observer;
+        LogObserver secondaryObserver;
+        LogObserver thirdObserver;
+#if !defined(__EMSCRIPTEN__) && (defined(__unix__) || defined(__APPLE__))
+        StdoutCapture capture;
+        std::string   captured;
+#endif
+
+        Log("---------------------------------------------------------------------------------------");
+        Log("TestLogObserverAndStdoutToggle");
+
+        VerifyOrQuit(Core::GetActive() == &nexus);
+        VerifyOrQuit(nexus.IsLogToStdoutEnabled());
+
+        nexus.AddObserver(observer);
+
+        {
+            Node &leader = nexus.CreateNode();
+            Node &peer   = nexus.CreateNode();
+
+            nexus.AdvanceTime(1234);
+
+            otPlatLogOutput(nullptr, OT_LOG_LEVEL_INFO, "null-instance");
+            otPlatLogOutput(&leader.GetInstance(), OT_LOG_LEVEL_INFO, nullptr);
+            VerifyOrQuit(observer.mEntries.empty());
+
+#if !defined(__EMSCRIPTEN__) && (defined(__unix__) || defined(__APPLE__))
+            capture.Start();
+#endif
+            otPlatLogOutput(&leader.GetInstance(), OT_LOG_LEVEL_NOTE, "hello-stdout-on");
+#if !defined(__EMSCRIPTEN__) && (defined(__unix__) || defined(__APPLE__))
+            capture.Stop(&captured);
+            VerifyOrQuit(captured == "<000> 00:00:01.234 hello-stdout-on\n");
+#endif
+
+            VerifyOrQuit(observer.mEntries.size() == 1);
+            VerifyOrQuit(observer.mEntries[0].mNodeId == leader.GetId());
+            VerifyOrQuit(observer.mEntries[0].mLogLevel == OT_LOG_LEVEL_NOTE);
+            VerifyOrQuit(observer.mEntries[0].mLogLine == "hello-stdout-on");
+
+            nexus.SetLogToStdout(false);
+            VerifyOrQuit(!nexus.IsLogToStdoutEnabled());
+
+            {
+#ifndef __EMSCRIPTEN__
+                FILE       *savedLogFile = peer.mLogging.mLogFile;
+                FILE       *tempLogFile  = tmpfile();
+                std::string savedLog;
+                char        buffer[128];
+                size_t      bytesRead;
+
+                VerifyOrQuit(tempLogFile != nullptr);
+                peer.mLogging.mLogFile = tempLogFile;
+#endif
+
+#if !defined(__EMSCRIPTEN__) && (defined(__unix__) || defined(__APPLE__))
+                capture.Start();
+#endif
+                otPlatLogOutput(&peer.GetInstance(), OT_LOG_LEVEL_WARN, "hello-stdout-off");
+#if !defined(__EMSCRIPTEN__) && (defined(__unix__) || defined(__APPLE__))
+                capture.Stop(&captured);
+                VerifyOrQuit(captured.empty());
+#endif
+
+#ifndef __EMSCRIPTEN__
+                rewind(tempLogFile);
+
+                while ((bytesRead = fread(buffer, 1, sizeof(buffer), tempLogFile)) > 0)
+                {
+                    savedLog.append(buffer, bytesRead);
+                }
+
+                VerifyOrQuit(ferror(tempLogFile) == 0);
+                VerifyOrQuit(savedLog == "00:00:01.234 hello-stdout-off\r\n");
+
+                peer.mLogging.mLogFile = savedLogFile;
+                VerifyOrQuit(fclose(tempLogFile) == 0);
+#endif
+            }
+
+            VerifyOrQuit(observer.mEntries.size() == 2);
+            VerifyOrQuit(observer.mEntries[1].mNodeId == peer.GetId());
+            VerifyOrQuit(observer.mEntries[1].mLogLevel == OT_LOG_LEVEL_WARN);
+            VerifyOrQuit(observer.mEntries[1].mLogLine == "hello-stdout-off");
+
+            nexus.AddObserver(secondaryObserver);
+            secondaryObserver.mReentrantInstance = &leader.GetInstance();
+            secondaryObserver.mObserverToRemove  = &secondaryObserver;
+
+            otPlatLogOutput(&leader.GetInstance(), OT_LOG_LEVEL_CRIT, "outer-log");
+
+            VerifyOrQuit(secondaryObserver.mEntries.size() == 1);
+            VerifyOrQuit(secondaryObserver.mEntries[0].mNodeId == leader.GetId());
+            VerifyOrQuit(secondaryObserver.mEntries[0].mLogLevel == OT_LOG_LEVEL_CRIT);
+            VerifyOrQuit(secondaryObserver.mEntries[0].mLogLine == "outer-log");
+
+            VerifyOrQuit(observer.mEntries.size() == 3);
+            VerifyOrQuit(observer.mEntries[2].mNodeId == leader.GetId());
+            VerifyOrQuit(observer.mEntries[2].mLogLevel == OT_LOG_LEVEL_CRIT);
+            VerifyOrQuit(observer.mEntries[2].mLogLine == "outer-log");
+
+            otPlatLogOutput(&leader.GetInstance(), OT_LOG_LEVEL_INFO, "after-removal");
+
+            VerifyOrQuit(secondaryObserver.mEntries.size() == 1);
+            VerifyOrQuit(observer.mEntries.size() == 4);
+            VerifyOrQuit(observer.mEntries[3].mLogLine == "after-removal");
+
+            nexus.RemoveObserver(observer);
+            nexus.AddObserver(thirdObserver);
+            nexus.AddObserver(observer);
+            nexus.AddObserver(secondaryObserver);
+            secondaryObserver.mObserverToRemove = &observer;
+
+            otPlatLogOutput(&leader.GetInstance(), OT_LOG_LEVEL_WARN, "remove-next-observer");
+
+            VerifyOrQuit(secondaryObserver.mEntries.size() == 2);
+            VerifyOrQuit(secondaryObserver.mEntries[1].mLogLine == "remove-next-observer");
+            VerifyOrQuit(observer.mEntries.size() == 4);
+            VerifyOrQuit(thirdObserver.mEntries.size() == 1);
+            VerifyOrQuit(thirdObserver.mEntries[0].mNodeId == leader.GetId());
+            VerifyOrQuit(thirdObserver.mEntries[0].mLogLevel == OT_LOG_LEVEL_WARN);
+            VerifyOrQuit(thirdObserver.mEntries[0].mLogLine == "remove-next-observer");
+
+            nexus.RemoveObserver(secondaryObserver);
+            nexus.RemoveObserver(thirdObserver);
+            nexus.AddObserver(observer);
+
+            observer.mEntries.clear();
+            SuccessOrQuit(leader.SetLogLevel(kLogLevelInfo));
+            EnableTrelMdnsIfNeeded(leader);
+
+#if !defined(__EMSCRIPTEN__) && (defined(__unix__) || defined(__APPLE__))
+            capture.Start();
+#endif
+            leader.Form();
+            nexus.AdvanceTime(kFormTime);
+#if !defined(__EMSCRIPTEN__) && (defined(__unix__) || defined(__APPLE__))
+            capture.Stop(&captured);
+            VerifyOrQuit(captured.find("<000> ") == std::string::npos);
+#endif
+
+            VerifyOrQuit(leader.Get<Mle::Mle>().IsLeader());
+            VerifyOrQuit(!observer.mEntries.empty());
+
+            for (const LogObserver::Entry &entry : observer.mEntries)
+            {
+                VerifyOrQuit(entry.mNodeId == leader.GetId());
+                VerifyOrQuit((entry.mLogLevel >= OT_LOG_LEVEL_CRIT) && (entry.mLogLevel <= OT_LOG_LEVEL_INFO));
+                VerifyOrQuit(!entry.mLogLine.empty());
+            }
+
+            nexus.SetLogToStdout(true);
+            VerifyOrQuit(nexus.IsLogToStdoutEnabled());
+
+#if !defined(__EMSCRIPTEN__) && (defined(__unix__) || defined(__APPLE__))
+            capture.Start();
+#endif
+            otPlatLogOutput(&peer.GetInstance(), OT_LOG_LEVEL_INFO, "stdout-restored");
+#if !defined(__EMSCRIPTEN__) && (defined(__unix__) || defined(__APPLE__))
+            capture.Stop(&captured);
+            VerifyOrQuit(captured.find("<001> ") == 0);
+            VerifyOrQuit(captured.find("stdout-restored\n") != std::string::npos);
+#endif
+        }
+
+        nexus.SetLogToStdout(false);
+        nexus.Reset();
+        VerifyOrQuit(!nexus.IsLogToStdoutEnabled());
+
+        {
+            Node &postResetNode = nexus.CreateNode();
+
+            observer.mEntries.clear();
+
+#if !defined(__EMSCRIPTEN__) && (defined(__unix__) || defined(__APPLE__))
+            capture.Start();
+#endif
+            otPlatLogOutput(&postResetNode.GetInstance(), OT_LOG_LEVEL_NOTE, "post-reset-log");
+#if !defined(__EMSCRIPTEN__) && (defined(__unix__) || defined(__APPLE__))
+            capture.Stop(&captured);
+            VerifyOrQuit(captured.empty());
+#endif
+
+            VerifyOrQuit(observer.mEntries.size() == 1);
+            VerifyOrQuit(observer.mEntries[0].mNodeId == postResetNode.GetId());
+            VerifyOrQuit(observer.mEntries[0].mLogLevel == OT_LOG_LEVEL_NOTE);
+            VerifyOrQuit(observer.mEntries[0].mLogLine == "post-reset-log");
+        }
+
+        nexus.SetLogToStdout(true);
+        nexus.Reset();
+        VerifyOrQuit(nexus.IsLogToStdoutEnabled());
+
+        nexus.RemoveObserver(observer);
+    }
+}
+
 } // namespace Nexus
 } // namespace ot
 
@@ -727,6 +1061,7 @@ int main(void)
     ot::Nexus::TestRemoveNode();
     ot::Nexus::TestSetNodePowered();
     ot::Nexus::TestCoreReset();
+    ot::Nexus::TestLogObserverAndStdoutToggle();
     printf("All tests passed\n");
     return 0;
 }
