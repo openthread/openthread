@@ -97,7 +97,7 @@ jobs:
     - name: Test NCP Simulation
       run: cd build/simulation-ncp && ninja test
     - name: Build POSIX
-      run: ./script/cmake-build posix
+      run: ./script/cmake-build posix -DOT_PLATFORM_UDP=ON
     - name: Test POSIX
       run: cd build/posix && ninja test
     - name: Generate Coverage
