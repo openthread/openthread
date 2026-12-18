@@ -100,17 +100,6 @@ public:
      * Allocates a new message with default settings (link security enabled and `kPriorityNormal`) and the
      * `kReservedHeader` reserved header size.
      *
-     * @returns A pointer to the message or `nullptr` if no buffers are available.
-     */
-    [[nodiscard]] MessageType *NewMessage(void)
-    {
-        return AsMessageType(GetMessagePool().Allocate(kType, kReservedHeader));
-    }
-
-    /**
-     * Allocates a new message with default settings (link security enabled and `kPriorityNormal`) and the
-     * `kReservedHeader` reserved header size.
-     *
      * @param[out] aMessage   An `OwnedPtr` to return the newly allocated message.
      *
      * @retval kErrorNone     Successfully allocated the message.
@@ -126,24 +115,10 @@ public:
         }
         else
         {
-            // Free first so any held buffers return to `MessagePool` before allocating.
-            aMessage.Free();
-            error = SetOwnedPtr(aMessage, NewMessage());
+            error = AllocateInto(aMessage, Message::Settings::GetDefault());
         }
 
         return error;
-    }
-
-    /**
-     * Allocates a new message with given settings and the `kReservedHeader` reserved header size.
-     *
-     * @param[in]  aSettings       The message settings.
-     *
-     * @returns A pointer to the message or `nullptr` if no buffers are available.
-     */
-    [[nodiscard]] MessageType *NewMessage(const Message::Settings &aSettings)
-    {
-        return AsMessageType(GetMessagePool().Allocate(kType, kReservedHeader, aSettings));
     }
 
     /**
@@ -165,23 +140,10 @@ public:
         }
         else
         {
-            // Free first so any held buffers return to `MessagePool` before allocating.
-            aMessage.Free();
-            error = SetOwnedPtr(aMessage, NewMessage(aSettings));
+            error = AllocateInto(aMessage, aSettings);
         }
 
         return error;
-    }
-
-    /**
-     * Allocates a new message with link security enabled and `kPriorityNet` and the `kReservedHeader` reserved header
-     * size.
-     *
-     * @returns A pointer to the message or `nullptr` if no buffers are available.
-     */
-    [[nodiscard]] MessageType *NewNetPriorityMessage(void)
-    {
-        return NewMessage(Message::Settings(Message::kPriorityNet));
     }
 
     /**
@@ -196,20 +158,6 @@ public:
     Error NewNetPriorityMessage(OwnedPtr<MessageType> &aMessage)
     {
         return NewMessage(Message::Settings(Message::kPriorityNet), aMessage);
-    }
-
-    /**
-     * Creates a copy of a given message.
-     *
-     * The new message will be allocated with the `kReservedHeader` reserved header size.
-     *
-     * @param[in] aMessage  The message to copy.
-     *
-     * @returns A pointer to the message or `nullptr` if no buffers are available.
-     */
-    [[nodiscard]] MessageType *CloneMessage(const MessageType &aMessage)
-    {
-        return AsMessageType(aMessage.Clone(aMessage.GetLength(), kReservedHeader));
     }
 
     /**
@@ -233,21 +181,6 @@ public:
      *
      * The new message will be allocated with the `kReservedHeader` reserved header size.
      *
-     * @param[in] aMessage       The message to copy.
-     * @param[in] aFooterLength  The size of the footer to omit from the cloned message.
-     *
-     * @returns A pointer to the message or `nullptr` if no buffers are available.
-     */
-    [[nodiscard]] MessageType *CloneMessageWithoutFooter(const MessageType &aMessage, uint16_t aFooterLength)
-    {
-        return AsMessageType(aMessage.Clone(aMessage.GetLength() - aFooterLength, kReservedHeader));
-    }
-
-    /**
-     * Creates a copy of a given message without a footer.
-     *
-     * The new message will be allocated with the `kReservedHeader` reserved header size.
-     *
      * @param[in]  aMessage       The message to copy.
      * @param[in]  aFooterLength  The size of the footer to omit from the cloned message.
      * @param[out] aClone         An `OwnedPtr` to return the cloned message.
@@ -258,24 +191,6 @@ public:
     Error CloneMessageWithoutFooter(const MessageType &aMessage, uint16_t aFooterLength, OwnedPtr<MessageType> &aClone)
     {
         return CloneInto(aClone, aMessage, aMessage.GetLength() - aFooterLength);
-    }
-
-    /**
-     * Creates a copy of a given message without a given footer type.
-     *
-     * The new message will be allocated with the `kReservedHeader` reserved header size.
-     *
-     * @tparam FooterType   The footer type to omit from the cloned message.
-     *
-     * @param[in] aMessage  The message to copy.
-     *
-     * @returns A pointer to the message or `nullptr` if no buffers are available.
-     */
-    template <typename FooterType> [[nodiscard]] MessageType *CloneMessageWithout(const MessageType &aMessage)
-    {
-        static_assert(!TypeTraits::IsPointer<FooterType>::kValue, "FooterType must not be a pointer");
-
-        return AsMessageType(aMessage.Clone(aMessage.GetLength() - sizeof(FooterType), kReservedHeader));
     }
 
     /**
@@ -304,12 +219,17 @@ protected:
 private:
     MessagePool &GetMessagePool(void) { return static_cast<Type *>(this)->template Get<MessagePool>(); }
 
-    static MessageType *AsMessageType(Message *aMessage) { return static_cast<MessageType *>(aMessage); }
-
-    static Error SetOwnedPtr(OwnedPtr<MessageType> &aMessagePtr, MessageType *aMessage)
+    Error AllocateInto(OwnedPtr<MessageType> &aMessage, const Message::Settings &aSettings)
     {
-        aMessagePtr.Reset(aMessage);
-        return (aMessagePtr != nullptr) ? kErrorNone : kErrorNoBufs;
+        // Free first so any held buffers return to `MessagePool` before allocating.
+        aMessage.Free();
+        return SetOwnedPtr(aMessage, GetMessagePool().Allocate(kType, kReservedHeader, aSettings));
+    }
+
+    static Error SetOwnedPtr(OwnedPtr<MessageType> &aMessagePtr, Message *aMessage)
+    {
+        aMessagePtr.Reset(static_cast<MessageType *>(aMessage));
+        return (aMessage != nullptr) ? kErrorNone : kErrorNoBufs;
     }
 
     static Error CloneInto(OwnedPtr<MessageType> &aClone, const MessageType &aMessage, uint16_t aLength)
@@ -320,7 +240,7 @@ private:
             aClone.Free();
         }
 
-        return SetOwnedPtr(aClone, AsMessageType(aMessage.Clone(aLength, kReservedHeader)));
+        return SetOwnedPtr(aClone, aMessage.Clone(aLength, kReservedHeader));
     }
 };
 

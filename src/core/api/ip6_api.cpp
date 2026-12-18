@@ -141,7 +141,11 @@ otError otIp6Send(otInstance *aInstance, otMessage *aMessage)
 
 otMessage *otIp6NewMessage(otInstance *aInstance, const otMessageSettings *aSettings)
 {
-    return AsCoreType(aInstance).Get<Ip6::Ip6>().NewMessage(Message::Settings::From(aSettings));
+    OwnedPtr<Message> message;
+
+    IgnoreError(AsCoreType(aInstance).Get<Ip6::Ip6>().NewMessage(Message::Settings::From(aSettings), message));
+
+    return message.Release();
 }
 
 otMessage *otIp6NewMessageFromBuffer(otInstance              *aInstance,

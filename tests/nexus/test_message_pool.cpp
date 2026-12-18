@@ -231,8 +231,7 @@ struct UdpEchoServerContext
         VerifyOrQuit(length <= sizeof(buffer));
         SuccessOrQuit(request.Read(request.GetOffset(), buffer, length));
 
-        reply.Reset(context->mSocket->NewMessage());
-        VerifyOrQuit(reply != nullptr);
+        SuccessOrQuit(context->mSocket->NewMessage(reply));
         SuccessOrQuit(reply->AppendBytes(buffer, length));
 
         replyInfo.SetPeerAddr(AsCoreType(aMessageInfo).GetPeerAddr());
@@ -499,8 +498,7 @@ static void TestTransferNoBufferLeak(void)
 
         clientUdpCtx.mExpectedPayload = smallPayload;
         clientUdpCtx.mExpectedLength  = sizeof(smallPayload);
-        message.Reset(clientSocket.NewMessage());
-        VerifyOrQuit(message != nullptr);
+        SuccessOrQuit(clientSocket.NewMessage(message));
         SuccessOrQuit(message->AppendBytes(smallPayload, sizeof(smallPayload)));
         SuccessOrQuit(clientSocket.SendTo(message.PassOwnership(), messageInfo));
         nexus.AdvanceTime(2 * 1000);
@@ -509,8 +507,7 @@ static void TestTransferNoBufferLeak(void)
 
         clientUdpCtx.mExpectedPayload = largePayload;
         clientUdpCtx.mExpectedLength  = sizeof(largePayload);
-        message.Reset(clientSocket.NewMessage());
-        VerifyOrQuit(message != nullptr);
+        SuccessOrQuit(clientSocket.NewMessage(message));
         SuccessOrQuit(message->AppendBytes(largePayload, sizeof(largePayload)));
         SuccessOrQuit(clientSocket.SendTo(message.PassOwnership(), messageInfo));
         nexus.AdvanceTime(2 * 1000);
@@ -683,9 +680,9 @@ static void TestTightBufferPressure(void)
     VerifyOrQuit(client.Get<MessagePool>().GetFreeBufferCount() == kUdpHeadroomBuffers);
 
     {
-        OwnedPtr<Message> message(clientSocket.NewMessage());
+        OwnedPtr<Message> message;
 
-        VerifyOrQuit(message != nullptr);
+        SuccessOrQuit(clientSocket.NewMessage(message));
         VerifyOrQuit(message->AppendBytes(udpPayload, sizeof(udpPayload)) == kErrorNoBufs);
         message.Free();
     }
@@ -694,7 +691,12 @@ static void TestTightBufferPressure(void)
 
     VerifyOrQuit(DrainMessagePool(client, heldQueue, 0) == kUdpHeadroomBuffers);
     VerifyOrQuit(client.Get<MessagePool>().GetFreeBufferCount() == 0);
-    VerifyOrQuit(clientSocket.NewMessage() == nullptr);
+    {
+        OwnedPtr<Message> message;
+
+        VerifyOrQuit(clientSocket.NewMessage(message) == kErrorNoBufs);
+        VerifyOrQuit(message == nullptr);
+    }
     nexus.AdvanceTime(200);
 
     heldQueue.DequeueAndFreeAll();
@@ -703,9 +705,9 @@ static void TestTightBufferPressure(void)
     clientUdpCtx.mExpectedPayload = udpPayload;
     clientUdpCtx.mExpectedLength  = sizeof(udpPayload);
     {
-        OwnedPtr<Message> message(clientSocket.NewMessage());
+        OwnedPtr<Message> message;
 
-        VerifyOrQuit(message != nullptr);
+        SuccessOrQuit(clientSocket.NewMessage(message));
         SuccessOrQuit(message->AppendBytes(udpPayload, sizeof(udpPayload)));
         SuccessOrQuit(clientSocket.SendTo(message.PassOwnership(), messageInfo));
     }

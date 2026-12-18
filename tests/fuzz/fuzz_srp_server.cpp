@@ -88,8 +88,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 
     SuccessOrExit(socket.Open(Ip6::kNetifThreadInternal));
 
-    message.Reset(socket.NewMessage());
-    VerifyOrExit(message != nullptr);
+    SuccessOrExit(socket.NewMessage(message));
 
     SuccessOrExit(message->AppendBytes(data, static_cast<uint16_t>(size)));
 

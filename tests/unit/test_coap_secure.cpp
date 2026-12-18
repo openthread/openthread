@@ -74,8 +74,7 @@ static OwnedPtr<Coap::Message> AllocateTestMessage(Coap::SecureSession &aSession
 {
     OwnedPtr<Coap::Message> message;
 
-    message.Reset(aSession.NewMessage());
-    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(aSession.NewMessage(message));
     SuccessOrQuit(message->Init(aType, Coap::kCodePost));
     SuccessOrQuit(message->AppendUriPathOptions("t/s"));
     message->RegisterTxCallback(HandleMessageFreed, &aContext);
@@ -296,15 +295,13 @@ void TestCoapSecureSendOwnedPtrConnected(void)
         VerifyOrQuit(client.IsConnected());
         VerifyOrQuit(server.IsConnected());
 
-        message.Reset(client.NewMessage());
-        VerifyOrQuit(message != nullptr);
+        SuccessOrQuit(client.NewMessage(message));
         message->RegisterTxCallback(HandleMessageFreed, &context.mBase);
         VerifyOrQuit(client.SendMessage(message.PassOwnership()) == kErrorParse);
         VerifyOrQuit(message == nullptr);
         VerifyOrQuit(context.mBase.mFreedCount == 1);
 
-        message.Reset(client.NewMessage());
-        VerifyOrQuit(message != nullptr);
+        SuccessOrQuit(client.NewMessage(message));
         message->RegisterTxCallback(HandleMessageFreed, &context.mBase);
         VerifyOrQuit(client.SendMessage(message.PassOwnership(), HandleResponse, &context.mBase) == kErrorParse);
         VerifyOrQuit(message == nullptr);

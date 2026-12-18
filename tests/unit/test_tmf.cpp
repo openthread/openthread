@@ -104,8 +104,7 @@ static OwnedPtr<Tmf::Message> AllocateTestMessage(Tmf::Agent         &aAgent,
 {
     OwnedPtr<Tmf::Message> message;
 
-    message.Reset(aAgent.NewMessage());
-    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(aAgent.NewMessage(message));
     SuccessOrQuit(message->Init(Coap::kTypeNonConfirmable, Coap::kCodePost));
     SuccessOrQuit(message->AppendUriPathOptions("t/u"));
     message->RegisterTxCallback(aTxCallback, &aContext);

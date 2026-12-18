@@ -182,11 +182,10 @@ void Node::SendEchoRequest(const Ip6::Address &aDestination,
                            uint8_t             aHopLimit,
                            const Ip6::Address *aSrcAddress)
 {
-    Message         *message;
-    Ip6::MessageInfo messageInfo;
+    OwnedPtr<Message> message;
+    Ip6::MessageInfo  messageInfo;
 
-    message = Get<Ip6::Icmp>().NewMessage();
-    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(Get<Ip6::Icmp>().NewMessage(message));
 
     SuccessOrQuit(message->SetLength(aPayloadSize));
 
@@ -199,7 +198,7 @@ void Node::SendEchoRequest(const Ip6::Address &aDestination,
         messageInfo.SetSockAddr(*aSrcAddress);
     }
 
-    SuccessOrQuit(Get<Ip6::Icmp>().SendEchoRequest(*message, messageInfo, aIdentifier));
+    SuccessOrQuit(Get<Ip6::Icmp>().SendEchoRequest(message.PassOwnership(), messageInfo, aIdentifier));
 }
 
 Error Node::InjectIp6(const uint8_t *aBytes, uint16_t aLength)

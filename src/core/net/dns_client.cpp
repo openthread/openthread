@@ -1869,9 +1869,9 @@ exit:
 
 Error Client::ReplaceWithSeparateSrvTxtQueries(Query &aQuery)
 {
-    Error     error = kErrorFailed;
-    QueryInfo info;
-    Query    *secondQuery;
+    Error           error = kErrorFailed;
+    QueryInfo       info;
+    OwnedPtr<Query> secondQuery;
 
     info.ReadFrom(aQuery);
 
@@ -1880,13 +1880,12 @@ Error Client::ReplaceWithSeparateSrvTxtQueries(Query &aQuery)
 
     RecordServerAsLimitedToSingleQuestion(info.mConfig.GetServerSockAddr().GetAddress());
 
-    secondQuery = mSocket.CloneMessage(aQuery);
-    VerifyOrExit(secondQuery != nullptr);
+    SuccessOrExit(mSocket.CloneMessage(aQuery, secondQuery));
 
     info.mQueryType         = kServiceQuerySrv;
     info.mMessageId         = 0;
     info.mTransmissionCount = 0;
-    info.mNextQuery         = secondQuery;
+    info.mNextQuery         = secondQuery.Get();
     IgnoreError(SendQuery(aQuery, info, /* aUpdateTimer */ true));
 
     info.mQueryType         = kServiceQueryTxt;
@@ -1894,7 +1893,7 @@ Error Client::ReplaceWithSeparateSrvTxtQueries(Query &aQuery)
     info.mTransmissionCount = 0;
     info.mMainQuery         = &aQuery;
     info.mNextQuery         = nullptr;
-    IgnoreError(SendQuery(*secondQuery, info, /* aUpdateTimer */ true));
+    IgnoreError(SendQuery(*secondQuery.Release(), info, /* aUpdateTimer */ true));
     error = kErrorNone;
 
 exit:

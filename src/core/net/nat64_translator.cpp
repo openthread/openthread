@@ -76,14 +76,13 @@ Translator::Translator(Instance &aInstance)
 
 Message *Translator::NewIp4Message(const Message::Settings &aSettings)
 {
-    Message *message = Get<Ip6::Ip6>().NewMessage(aSettings);
+    OwnedPtr<Message> message;
 
-    if (message != nullptr)
-    {
-        message->SetType(Message::kTypeIp4);
-    }
+    SuccessOrExit(Get<Ip6::Ip6>().NewMessage(aSettings, message));
+    message->SetType(Message::kTypeIp4);
 
-    return message;
+exit:
+    return message.Release();
 }
 
 Error Translator::SendMessage(OwnedPtr<Message> aMessagePtr)

@@ -3571,10 +3571,12 @@ Error Mle::AllocateMessage(Command aCommand, OwnedTxMessagePtr &aMessage)
 {
     Error             error = kErrorNone;
     Message::Settings settings(kNoLinkSecurity, Message::kPriorityNet);
+    OwnedPtr<Message> message;
     uint8_t           securitySuite;
 
-    aMessage.Reset(static_cast<TxMessage *>(mSocket.NewMessage(settings)));
-    VerifyOrExit(aMessage != nullptr, error = kErrorNoBufs);
+    aMessage.Free();
+
+    SuccessOrExit(error = mSocket.NewMessage(settings, message));
 
     securitySuite = k154Security;
 
@@ -3583,10 +3585,10 @@ Error Mle::AllocateMessage(Command aCommand, OwnedTxMessagePtr &aMessage)
         securitySuite = kNoSecurity;
     }
 
-    aMessage->SetSubType(Message::kSubTypeMle);
-    aMessage->SetMleCommand(aCommand);
+    message->SetSubType(Message::kSubTypeMle);
+    message->SetMleCommand(aCommand);
 
-    SuccessOrExit(error = aMessage->Append(securitySuite));
+    SuccessOrExit(error = message->Append(securitySuite));
 
     if (securitySuite == k154Security)
     {
@@ -3596,17 +3598,14 @@ Error Mle::AllocateMessage(Command aCommand, OwnedTxMessagePtr &aMessage)
         // message in `TxMessage::SendTo()` before message is sent.
 
         securityHeader.InitSecurityControl();
-        SuccessOrExit(error = aMessage->Append(securityHeader));
+        SuccessOrExit(error = message->Append(securityHeader));
     }
 
-    error = aMessage->Append<uint8_t>(aCommand);
+    SuccessOrExit(error = message->Append<uint8_t>(aCommand));
+
+    aMessage.Reset(static_cast<TxMessage *>(message.Release()));
 
 exit:
-    if (error != kErrorNone)
-    {
-        aMessage.Free();
-    }
-
     return error;
 }
 
@@ -5101,10 +5100,11 @@ void Mle::Attacher::SendParentRequest(ParentRequestType aType)
 #if OPENTHREAD_FTD && OPENTHREAD_CONFIG_PARENT_SEARCH_ENABLE
     if (aType == kToSelectedRouter)
     {
+        OwnedPtr<Message> clonedMessage;
         OwnedTxMessagePtr messageToCurParent;
 
-        messageToCurParent.Reset(static_cast<TxMessage *>(Get<Mle>().mSocket.CloneMessage(*message)));
-        VerifyOrExit(messageToCurParent != nullptr);
+        SuccessOrExit(Get<Mle>().mSocket.CloneMessage(*message, clonedMessage));
+        messageToCurParent.Reset(static_cast<TxMessage *>(clonedMessage.Release()));
 
         destination.InitAsLinkLocalAddress(Get<Mle>().mParent.GetExtAddress());
         SuccessOrExit(messageToCurParent.SendTo(destination));

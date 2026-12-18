@@ -260,11 +260,11 @@ void TestMatnTc5(void)
      */
     Log("Step 5: Host sends a UDP packet to the multicast address, MA1, port 5683.");
     {
-        Message *message = host.Get<Ip6::Ip6>().NewMessage();
+        OwnedPtr<Message> message;
 
-        VerifyOrQuit(message != nullptr);
+        SuccessOrQuit(host.Get<Ip6::Ip6>().NewMessage(message));
         SuccessOrQuit(message->SetLength(kUdpPayloadSize));
-        host.mInfraIf.SendUdp(*hostUla, ma1, kCoapPort, kCoapPort, *message);
+        host.mInfraIf.SendUdp(*hostUla, ma1, kCoapPort, kCoapPort, *message.Release());
     }
     nexus.AdvanceTime(0);
 

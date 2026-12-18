@@ -515,12 +515,12 @@ public:
 
     static void TestCoapMessageErrorCleanup(void)
     {
-        Instance          *instance;
-        Coap::CoapBase    *coap;
-        Coap::Message     *message;
-        Ip6::MessageInfo   messageInfo;
-        MessageQueue::Info queueInfo;
-        uint16_t           freeBuffers;
+        Instance               *instance;
+        Coap::CoapBase         *coap;
+        OwnedPtr<Coap::Message> message;
+        Ip6::MessageInfo        messageInfo;
+        MessageQueue::Info      queueInfo;
+        uint16_t                freeBuffers;
 
         printf("TestCoapMessageErrorCleanup()\n");
 
@@ -529,8 +529,7 @@ public:
 
         coap = &instance->Get<Tmf::Agent>();
 
-        message = coap->NewMessage();
-        VerifyOrQuit(message != nullptr);
+        SuccessOrQuit(coap->NewMessage(message));
         SuccessOrQuit(message->Init(Coap::kTypeConfirmable, Coap::kCodeGet));
 
         freeBuffers = instance->Get<MessagePool>().GetFreeBufferCount();
@@ -557,7 +556,7 @@ public:
             VerifyOrQuit(instance->Get<MessagePool>().GetFreeBufferCount() == freeBuffers);
         }
 
-        message->Free();
+        message.Free();
         testFreeInstance(instance);
     }
 
@@ -566,8 +565,8 @@ public:
     {
         Instance                     *instance;
         Coap::CoapBase               *coap;
-        Coap::Message                *oldMessage;
-        Coap::Message                *nextMessage;
+        OwnedPtr<Coap::Message>       oldMessage;
+        OwnedPtr<Coap::Message>       nextMessage;
         Ip6::MessageInfo              messageInfo;
         Coap::TxParameters            txParams = Coap::TxParameters::GetDefault();
         Coap::CoapBase::SendCallbacks callbacks;
@@ -588,8 +587,7 @@ public:
         callbacks.Clear();
         requestOld.Clear();
 
-        oldMessage = coap->NewMessage();
-        VerifyOrQuit(oldMessage != nullptr);
+        SuccessOrQuit(coap->NewMessage(oldMessage));
 
         loopbackToHost = !oldMessage->IsLoopbackToHostAllowed();
         oldMessage->SetLinkSecurityEnabled(false);
@@ -614,8 +612,7 @@ public:
             SuccessOrQuit(coap->mPendingRequests.Add(txMsg, txParams, callbacks, requestOld));
         }
 
-        nextMessage = coap->NewMessage();
-        VerifyOrQuit(nextMessage != nullptr);
+        SuccessOrQuit(coap->NewMessage(nextMessage));
         VerifyOrQuit(nextMessage->IsLinkSecurityEnabled());
         VerifyOrQuit(nextMessage->IsLoopbackToHostAllowed() != loopbackToHost);
 
@@ -635,8 +632,8 @@ public:
         VerifyOrQuit(!readBlockInfo.mMoreBlocks);
 
         coap->mPendingRequests.Remove(requestOld);
-        oldMessage->Free();
-        nextMessage->Free();
+        oldMessage.Free();
+        nextMessage.Free();
 
         VerifyOrQuit(instance->Get<MessagePool>().GetFreeBufferCount() == freeBuffers);
         testFreeInstance(instance);
@@ -697,7 +694,7 @@ public:
     {
         Instance                     *instance;
         Coap::CoapBase               *coap;
-        Coap::Message                *message;
+        OwnedPtr<Coap::Message>       message;
         Ip6::MessageInfo              messageInfo;
         Coap::CoapBase::SendCallbacks callbacks;
         Coap::BlockInfo               blockInfo;
@@ -716,8 +713,7 @@ public:
         blockInfo.mMoreBlocks  = false;
 
         // Block1 request with 0-byte block from transmit hook must not emit 0xFF payload marker.
-        message = coap->NewMessage();
-        VerifyOrQuit(message != nullptr);
+        SuccessOrQuit(coap->NewMessage(message));
         SuccessOrQuit(message->Init(Coap::kTypeConfirmable, Coap::kCodePut));
         SuccessOrQuit(message->AppendUriPathOptions("test"));
         SuccessOrQuit(message->AppendBlockOption(Coap::kOptionBlock1, blockInfo));
@@ -735,11 +731,8 @@ public:
             VerifyOrQuit(message->DetermineLengthAfterOffset() == 0);
         }
 
-        message->Free();
-
         // Block2 ACK response with 0-byte block from transmit hook must not emit 0xFF payload marker.
-        message = coap->NewMessage();
-        VerifyOrQuit(message != nullptr);
+        SuccessOrQuit(coap->NewMessage(message));
         SuccessOrQuit(message->Init(Coap::kTypeAck, Coap::kCodeContent, 0x1234));
         SuccessOrQuit(message->AppendBlockOption(Coap::kOptionBlock2, blockInfo));
         SuccessOrQuit(message->AppendPayloadMarker());
@@ -753,11 +746,8 @@ public:
             VerifyOrQuit(message->DetermineLengthAfterOffset() == 0);
         }
 
-        message->Free();
-
         // Non-empty block from transmit hook must emit 0xFF payload marker and payload bytes.
-        message = coap->NewMessage();
-        VerifyOrQuit(message != nullptr);
+        SuccessOrQuit(coap->NewMessage(message));
         SuccessOrQuit(message->Init(Coap::kTypeAck, Coap::kCodeContent, 0x1234));
         SuccessOrQuit(message->AppendBlockOption(Coap::kOptionBlock2, blockInfo));
 
@@ -772,11 +762,8 @@ public:
             VerifyOrQuit(message->DetermineLengthAfterOffset() == 4);
         }
 
-        message->Free();
-
         // Oversized block returned by transmit hook must be rejected with kErrorInvalidArgs.
-        message = coap->NewMessage();
-        VerifyOrQuit(message != nullptr);
+        SuccessOrQuit(coap->NewMessage(message));
         SuccessOrQuit(message->Init(Coap::kTypeConfirmable, Coap::kCodePut));
         SuccessOrQuit(message->AppendUriPathOptions("test"));
         SuccessOrQuit(message->AppendBlockOption(Coap::kOptionBlock1, blockInfo));
@@ -790,7 +777,7 @@ public:
             VerifyOrQuit(coap->ProcessBlockwiseSend(txMsg, callbacks) == kErrorInvalidArgs);
         }
 
-        message->Free();
+        message.Free();
         coap->ClearAllRequestsAndResponses();
         VerifyOrQuit(instance->Get<MessagePool>().GetFreeBufferCount() == freeBuffers);
         testFreeInstance(instance);
