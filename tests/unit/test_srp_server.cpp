@@ -720,6 +720,116 @@ void TestSrpServerIgnore(void)
     Log("End of TestSrpServerIgnore");
 }
 
+void TestSrpServerStopWithPendingUpdates(void)
+{
+    Srp::Server         *srpServer;
+    Srp::Client         *srpClient;
+    Srp::Client::Service service1;
+    uint16_t             heapAllocations;
+
+    Log("--------------------------------------------------------------------------------------------");
+    Log("TestSrpServerStopWithPendingUpdates");
+
+    InitTest();
+
+    srpServer = &sInstance->Get<Srp::Server>();
+    srpClient = &sInstance->Get<Srp::Client>();
+
+    heapAllocations = sHeapAllocatedPtrs.GetLength();
+
+    PrepareService1(service1);
+
+    SuccessOrQuit(srpServer->SetAddressMode(Srp::Server::kAddressModeUnicast));
+    srpServer->SetServiceHandler(HandleSrpServerUpdate, sInstance);
+    srpServer->SetEnabled(true);
+
+    AdvanceTime(10000);
+    VerifyOrQuit(srpServer->GetState() == Srp::Server::kStateRunning);
+
+    srpClient->SetCallback(HandleSrpClientCallback, sInstance);
+    srpClient->EnableAutoStartMode(nullptr, nullptr);
+
+    AdvanceTime(2000);
+    VerifyOrQuit(srpClient->IsRunning());
+
+    SuccessOrQuit(srpClient->SetHostName(kHostName));
+    SuccessOrQuit(srpClient->EnableAutoHostAddress());
+
+    sUpdateHandlerMode = kIgnore;
+
+    //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+    // Stop SRP server while an update is still pending in `mOutstandingUpdates`.
+
+    sProcessedUpdateCallback = false;
+    sProcessedClientCallback = false;
+    SuccessOrQuit(srpClient->AddService(service1));
+
+    for (uint8_t i = 0; !sProcessedUpdateCallback && (i < 40); i++)
+    {
+        AdvanceTime(50);
+    }
+
+    VerifyOrQuit(sProcessedUpdateCallback);
+    VerifyOrQuit(!sProcessedClientCallback);
+#if OPENTHREAD_CONFIG_HEAP_EXTERNAL_ENABLE
+    VerifyOrQuit(sHeapAllocatedPtrs.GetLength() > heapAllocations);
+#endif
+
+    srpServer->SetEnabled(false);
+    VerifyOrQuit(heapAllocations == sHeapAllocatedPtrs.GetLength());
+
+    AdvanceTime(100);
+    VerifyOrQuit(srpServer->GetNextHost(nullptr) == nullptr);
+    VerifyOrQuit(heapAllocations == sHeapAllocatedPtrs.GetLength());
+
+    //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+    // Stop SRP server while an update is queued in `mCompletedUpdates` awaiting tasklet execution.
+
+    srpClient->ClearHostAndServices();
+    srpClient->Stop();
+
+    srpServer->SetEnabled(true);
+    AdvanceTime(10000);
+    VerifyOrQuit(srpServer->GetState() == Srp::Server::kStateRunning);
+
+    srpClient->EnableAutoStartMode(nullptr, nullptr);
+    AdvanceTime(2000);
+    VerifyOrQuit(srpClient->IsRunning());
+
+    SuccessOrQuit(srpClient->SetHostName(kHostName));
+    SuccessOrQuit(srpClient->EnableAutoHostAddress());
+
+    PrepareService1(service1);
+    sProcessedUpdateCallback = false;
+    sProcessedClientCallback = false;
+    SuccessOrQuit(srpClient->AddService(service1));
+
+    for (uint8_t i = 0; !sProcessedUpdateCallback && (i < 40); i++)
+    {
+        AdvanceTime(50);
+    }
+
+    VerifyOrQuit(sProcessedUpdateCallback);
+    VerifyOrQuit(!sProcessedClientCallback);
+
+    otSrpServerHandleServiceUpdateResult(sInstance, sLastUpdateId, kErrorNone);
+#if OPENTHREAD_CONFIG_HEAP_EXTERNAL_ENABLE
+    VerifyOrQuit(sHeapAllocatedPtrs.GetLength() > heapAllocations);
+#endif
+
+    srpServer->SetEnabled(false);
+    VerifyOrQuit(heapAllocations == sHeapAllocatedPtrs.GetLength());
+
+    AdvanceTime(100);
+    VerifyOrQuit(srpServer->GetNextHost(nullptr) == nullptr);
+    VerifyOrQuit(heapAllocations == sHeapAllocatedPtrs.GetLength());
+
+    FinalizeTest();
+    VerifyOrQuit(sHeapAllocatedPtrs.IsEmpty());
+
+    Log("End of TestSrpServerStopWithPendingUpdates");
+}
+
 void TestSrpServerClientRemove(bool aShouldRemoveKeyLease)
 {
     Srp::Server         *srpServer;
@@ -1635,6 +1745,10 @@ void TestSrpClientSingleServiceMode(void)
         }
 
         VerifyOrQuit(numServices == 1);
+
+        srpClient->ClearHostAndServices();
+        srpClient->Stop();
+        SuccessOrQuit(udpSocket.Close());
     }
 
     //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -2433,6 +2547,7 @@ int main(void)
     ot::TestSrpServerBase();
     ot::TestSrpServerReject();
     ot::TestSrpServerIgnore();
+    ot::TestSrpServerStopWithPendingUpdates();
     ot::TestSrpServerClientRemove(/* aShouldRemoveKeyLease */ true);
     ot::TestSrpServerClientRemove(/* aShouldRemoveKeyLease */ false);
     ot::TestSrpServerRetainedServiceKeyLease();

@@ -54,6 +54,7 @@
 #include "common/heap_allocatable.hpp"
 #include "common/locator.hpp"
 #include "common/non_copyable.hpp"
+#include "common/owned_ptr.hpp"
 #include "common/owning_list.hpp"
 #include "common/tasklet.hpp"
 #include "common/timer.hpp"
@@ -125,10 +126,11 @@ public:
      * `CommitSrpUpdate()` call. The call to `CommitSrpUpdate()` may happen before this method returns, for example,
      * if the proxy is not running and therefore the advertisement is skipped.
      *
-     * @param[in] aHost     The `aHost` instance constructed from processing a newly received SRP Update message.
+     * @param[in] aHost     An `OwnedPtr` rvalue reference to the `Host` instance constructed from processing a newly
+     *                      received SRP Update message.
      * @param[in] aMetadata The `MessageMetadata` associated with the received SRP Update message by server.
      */
-    void Advertise(Host &aHost, const Server::MessageMetadata &aMetadata);
+    void Advertise(OwnedPtr<Host> &&aHost, const Server::MessageMetadata &aMetadata);
 
     /**
      * Requests advertisement of removal of an already committed host and all its services, for example, due to its
@@ -234,16 +236,16 @@ private:
             // completed (successfully or failed).
         };
 
-        AdvInfo(Host &aHost, const Server::MessageMetadata &aMetadata, uint32_t aTimeout);
+        AdvInfo(const Server::MessageMetadata &aMetadata, uint32_t aTimeout);
         void      SignalServerToCommit(void);
         bool      IsCompleted(void) const;
         bool      Matches(const CompletionChecker &) const { return IsCompleted(); }
         bool      Matches(const ExpirationChecker &aChecker) const { return aChecker.IsExpired(mExpireTime); }
-        Instance &GetInstance(void) const { return mHost.GetInstance(); }
+        Instance &GetInstance(void) const { return mHost->GetInstance(); }
 
         AdvInfo                *mNext;
         AdvInfo                *mBlockingAdv;
-        Host                   &mHost;
+        OwnedPtr<Host>          mHost;
         TimeMilli               mExpireTime;
         Server::MessageMetadata mMessageMetadata;
         Ip6::MessageInfo        mMessageInfo;

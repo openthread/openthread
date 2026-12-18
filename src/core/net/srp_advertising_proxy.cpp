@@ -94,10 +94,10 @@ void AdvertisingProxy::Stop(void)
 
         mCounters.mAdvRejected++;
 
-        UnregisterHostAndItsServicesAndKeys(advPtr->mHost);
+        UnregisterHostAndItsServicesAndKeys(*advPtr->mHost);
 
         advPtr->mError = kErrorAbort;
-        advPtr->mHost.mAdvIdRange.Clear();
+        advPtr->mHost->mAdvIdRange.Clear();
         advPtr->mBlockingAdv = nullptr;
         advPtr->SignalServerToCommit();
     }
@@ -230,7 +230,7 @@ void AdvertisingProxy::AdvertiseRemovalOf(Host &aHost)
 
     for (AdvInfo &adv : mAdvInfoList)
     {
-        Host &advHost = adv.mHost;
+        Host &advHost = *adv.mHost;
 
         if (!aHost.Matches(advHost.GetFullName()) || advHost.IsDeleted())
         {
@@ -326,7 +326,7 @@ void AdvertisingProxy::AdvertiseRemovalOf(Service &aService)
 
     for (const AdvInfo &adv : mAdvInfoList)
     {
-        const Host    &advHost = adv.mHost;
+        const Host    &advHost = *adv.mHost;
         const Service *advService;
 
         if (!aService.mHost->Matches(advHost.GetFullName()))
@@ -361,34 +361,37 @@ exit:
     return;
 }
 
-void AdvertisingProxy::Advertise(Host &aHost, const Server::MessageMetadata &aMetadata)
+void AdvertisingProxy::Advertise(OwnedPtr<Host> &&aHost, const Server::MessageMetadata &aMetadata)
 {
     AdvInfo *advPtr = nullptr;
     Host    *existingHost;
+    Host    *host = aHost.Get();
 
-    LogInfo("Adv update for '%s'", aHost.GetFullName());
+    LogInfo("Adv update for '%s'", host->GetFullName());
 
     mCounters.mAdvTotal++;
 
     VerifyOrExit(mState == kStateRunning);
 
-    advPtr = AdvInfo::Allocate(aHost, aMetadata, mAdvTimeout);
+    advPtr = AdvInfo::Allocate(aMetadata, mAdvTimeout);
     VerifyOrExit(advPtr != nullptr);
+
+    advPtr->mHost = aHost.PassOwnership();
     mAdvInfoList.Push(*advPtr);
 
-    // Compare the new `aHost` with outstanding advertisements and
+    // Compare the new `host` with outstanding advertisements and
     // already committed entries on server.
 
     for (AdvInfo &adv : mAdvInfoList)
     {
-        if (!aHost.Matches(adv.mHost.GetFullName()) || (aHost.GetKey() != adv.mHost.GetKey()))
+        if (!host->Matches(adv.mHost->GetFullName()) || (host->GetKey() != adv.mHost->GetKey()))
         {
             continue;
         }
 
-        if (CompareAndUpdateHostAndServices(aHost, adv.mHost))
+        if (CompareAndUpdateHostAndServices(*host, *adv.mHost))
         {
-            // If the new `aHost` replaces an entry in the outstanding
+            // If the new `host` replaces an entry in the outstanding
             // `adv`, we mark the new advertisement as blocked so
             // that it is not committed before the earlier one. This
             // ensures that SRP Updates are committed in the order
@@ -404,14 +407,14 @@ void AdvertisingProxy::Advertise(Host &aHost, const Server::MessageMetadata &aMe
         }
     }
 
-    existingHost = Get<Server>().mHosts.FindMatching(aHost.GetFullName());
+    existingHost = Get<Server>().mHosts.FindMatching(host->GetFullName());
 
     if (existingHost != nullptr)
     {
-        CompareAndUpdateHostAndServices(aHost, *existingHost);
+        CompareAndUpdateHostAndServices(*host, *existingHost);
     }
 
-    Advertise(aHost);
+    Advertise(*host);
 
 exit:
     if (advPtr != nullptr)
@@ -427,9 +430,9 @@ exit:
     }
     else
     {
-        LogInfo("Adv skipped '%s'", aHost.GetFullName());
+        LogInfo("Adv skipped '%s'", host->GetFullName());
         mCounters.mAdvSkipped++;
-        Get<Server>().CommitSrpUpdate(kErrorNone, aHost, aMetadata);
+        Get<Server>().CommitSrpUpdate(kErrorNone, aHost.PassOwnership(), aMetadata);
     }
 }
 
@@ -1176,7 +1179,7 @@ void AdvertisingProxy::HandleRegistered(RequestId aRequestId, Error aError)
 
     for (AdvInfo &adv : mAdvInfoList)
     {
-        if (HandleRegisteredRequestIdOn(adv.mHost, aRequestId, aError))
+        if (HandleRegisteredRequestIdOn(*adv.mHost, aRequestId, aError))
         {
             if (adv.mError == kErrorNone)
             {
@@ -1261,7 +1264,7 @@ void AdvertisingProxy::HandleTimer(void)
     {
         adv.mError       = kErrorResponseTimeout;
         adv.mBlockingAdv = nullptr;
-        adv.mHost.mAdvIdRange.Clear();
+        adv.mHost->mAdvIdRange.Clear();
         SignalAdvCompleted(adv);
     }
 
@@ -1277,7 +1280,7 @@ bool AdvertisingProxy::HasNameConflictsWith(const Host &aHost) const
     {
         if (adv.mError == kErrorNone)
         {
-            VerifyOrExit(!Server::HasNameConflictsWith(aHost, adv.mHost), hasConflicts = true);
+            VerifyOrExit(!Server::HasNameConflictsWith(aHost, *adv.mHost), hasConflicts = true);
         }
     }
 
@@ -1353,10 +1356,9 @@ void AdvertisingProxy::SignalAdvCompleted(AdvInfo &aAdvInfo)
 //---------------------------------------------------------------------------------------------------------------------
 // AdvertisingProxy::AdvInfo
 
-AdvertisingProxy::AdvInfo::AdvInfo(Host &aHost, const Server::MessageMetadata &aMetadata, uint32_t aTimeout)
+AdvertisingProxy::AdvInfo::AdvInfo(const Server::MessageMetadata &aMetadata, uint32_t aTimeout)
     : mNext(nullptr)
     , mBlockingAdv(nullptr)
-    , mHost(aHost)
     , mExpireTime(TimerMilli::GetNow() + aTimeout)
     , mMessageMetadata(aMetadata)
     , mError(kErrorNone)
@@ -1374,8 +1376,10 @@ AdvertisingProxy::AdvInfo::AdvInfo(Host &aHost, const Server::MessageMetadata &a
 
 void AdvertisingProxy::AdvInfo::SignalServerToCommit(void)
 {
-    LogInfo("Adv done '%s', error:%s", mHost.GetFullName(), ErrorToString(mError));
-    Get<Server>().CommitSrpUpdate(mError, mHost, mMessageMetadata);
+    Server &server = Get<Server>();
+
+    LogInfo("Adv done '%s', error:%s", mHost->GetFullName(), ErrorToString(mError));
+    server.CommitSrpUpdate(mError, mHost.PassOwnership(), mMessageMetadata);
 }
 
 bool AdvertisingProxy::AdvInfo::IsCompleted(void) const
@@ -1383,7 +1387,7 @@ bool AdvertisingProxy::AdvInfo::IsCompleted(void) const
     bool isCompleted = false;
 
     VerifyOrExit(mBlockingAdv == nullptr);
-    isCompleted = (mError != kErrorNone) || mHost.mAdvIdRange.IsEmpty();
+    isCompleted = (mError != kErrorNone) || mHost->mAdvIdRange.IsEmpty();
 
 exit:
     return isCompleted;
