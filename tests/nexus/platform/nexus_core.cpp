@@ -78,6 +78,7 @@ Core::Core(void)
     : mCurNodeId(0)
     , mNextExternalInstanceToken(1)
     , mNextExternalTxToken(1)
+    , mNextKeyRefIndex(0)
     , mSaveNodeLogs(false)
     , mLogToStdout(true)
     , mNotifyingLogOutput(false)
@@ -782,6 +783,8 @@ Node &Core::CreateNodeInternal(uint32_t aNodeId)
     VerifyOrQuit(node != nullptr);
 
     node->GetInstance().SetId(aNodeId);
+    node->mKeyRefIndex = mNextKeyRefIndex++;
+    node->SetKeyRefOffset();
 
     if (mSaveNodeLogs)
     {
@@ -1283,6 +1286,7 @@ void Core::Reset(void)
     mCurNodeId                 = 0;
     mNextExternalInstanceToken = 1;
     mNextExternalTxToken       = 1;
+    mNextKeyRefIndex           = 0;
     mNow                       = 0;
     mPrng.Seed(mRandomSeed);
     mRadioModel.Reset(mRandomSeed);

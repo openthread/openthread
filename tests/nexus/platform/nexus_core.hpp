@@ -894,6 +894,7 @@ private:
     uint32_t                                     mCurNodeId;
     uint64_t                                     mNextExternalInstanceToken;
     uint64_t                                     mNextExternalTxToken;
+    uint32_t                                     mNextKeyRefIndex;
     bool                                         mSaveNodeLogs;
     bool                                         mLogToStdout;
     bool                                         mNotifyingLogOutput;

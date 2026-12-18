@@ -358,7 +358,11 @@ void TestThreadDirectKeyManager(void)
         ThreadDirectKeyInfo dupKeyInfo;
 
         dupKeyInfo.Init();
+#if OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE
+        dupKeyInfo.SetKeyRef(AsCoreType(keys[0]).GetKeyMaterial().GetKeyRef());
+#else
         dupKeyInfo.SetKey(AsCoreType(keys[0]).GetKeyMaterial().GetKey());
+#endif
         dupKeyInfo.SetKeyId(AsCoreType(&ids[0]));
 
         // Inject a duplicate entry with a higher frame counter (50000) and one with a lower frame counter (500)
