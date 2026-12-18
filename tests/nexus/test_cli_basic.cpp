@@ -29,6 +29,7 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
+#include <string>
 
 #include "platform/nexus_core.hpp"
 #include "platform/nexus_node.hpp"
@@ -273,12 +274,375 @@ void TestCliBasic(void)
     VerifyOrQuit(leader.IsCliOutputSuccess());
 }
 
+struct CliOutputCapture
+{
+    static int HandleOutput(void *aContext, const char *aFormat, va_list aArguments)
+        OT_TOOL_PRINTF_STYLE_FORMAT_ARG_CHECK(2, 0);
+    int HandleOutput(const char *aFormat, va_list aArguments) OT_TOOL_PRINTF_STYLE_FORMAT_ARG_CHECK(2, 0);
+
+    void Clear(void)
+    {
+        mOutput.clear();
+        mCallCount = 0;
+    }
+
+    std::string mOutput;
+    uint32_t    mCallCount = 0;
+};
+
+int CliOutputCapture::HandleOutput(void *aContext, const char *aFormat, va_list aArguments)
+{
+    return static_cast<CliOutputCapture *>(aContext)->HandleOutput(aFormat, aArguments);
+}
+
+int CliOutputCapture::HandleOutput(const char *aFormat, va_list aArguments)
+{
+    char    buffer[512];
+    va_list argsCopy;
+    int     written;
+
+    va_copy(argsCopy, aArguments);
+    written = vsnprintf(buffer, sizeof(buffer), aFormat, argsCopy);
+    va_end(argsCopy);
+
+    VerifyOrQuit(written >= 0);
+
+    if (static_cast<size_t>(written) < sizeof(buffer))
+    {
+        mOutput.append(buffer, static_cast<size_t>(written));
+    }
+    else
+    {
+        std::string large(static_cast<size_t>(written) + 1, '\0');
+
+        written = vsnprintf(&large[0], large.size(), aFormat, aArguments);
+        VerifyOrQuit(written >= 0);
+        mOutput.append(large.c_str(), Min<size_t>(static_cast<size_t>(written), large.size() - 1));
+    }
+
+    mCallCount++;
+
+    return written;
+}
+
+class CliLogObserver : public Observer
+{
+public:
+    void OnNodeStateChanged(Node *aNode) override { OT_UNUSED_VARIABLE(aNode); }
+
+    void OnLinkUpdate(uint32_t aSrcId, uint32_t aDstId, bool aIsActive) override
+    {
+        OT_UNUSED_VARIABLE(aSrcId);
+        OT_UNUSED_VARIABLE(aDstId);
+        OT_UNUSED_VARIABLE(aIsActive);
+    }
+
+    void OnPacketEvent(const PacketEvent &aEvent) override { OT_UNUSED_VARIABLE(aEvent); }
+    void OnClearEvents(void) override {}
+    void OnHeartbeat(uint64_t aTimestampUs) override { OT_UNUSED_VARIABLE(aTimestampUs); }
+
+    void OnLogOutput(uint32_t aNodeId, otLogLevel aLogLevel, const char *aLogLine) override
+    {
+        OT_UNUSED_VARIABLE(aNodeId);
+        OT_UNUSED_VARIABLE(aLogLevel);
+
+        if ((aLogLine != nullptr) && (strstr(aLogLine, "Output: ") != nullptr))
+        {
+            mCliOutputLogCount++;
+        }
+    }
+
+    void DumpState(void) override {}
+    bool IsConnected(void) const override { return true; }
+
+    uint32_t mCliOutputLogCount = 0;
+};
+
+static void TestCliInputLine(void)
+{
+    static constexpr uint16_t kMaxValidLen = OPENTHREAD_CONFIG_CLI_MAX_LINE_LENGTH - 1;
+
+    Core        nexus;
+    Node       &node = nexus.CreateNode();
+    std::string maxValidCommand;
+    std::string tooLongExact;
+    std::string tooLongPlusOne;
+
+    SuccessOrQuit(Instance::SetGlobalLogLevel(kLogLevelNone));
+
+    Log("---------------------------------------------------------------------------------------");
+    Log("TestCliInputLine");
+
+    SuccessOrQuit(node.InputCliLine("state"));
+    VerifyOrQuit(node.IsCliOutputSuccess());
+    VerifyOrQuit(node.GetCliOutputLines().GetLength() == 2);
+    VerifyOrQuit(node.GetCliOutputLines()[0].Matches("disabled"));
+
+    SuccessOrQuit(node.InputCliLine("state"));
+    VerifyOrQuit(node.IsCliOutputSuccess());
+    VerifyOrQuit(node.GetCliOutputLines().GetLength() == 4);
+    VerifyOrQuit(node.GetCliOutputLines()[2].Matches("disabled"));
+
+    node.ClearCliOutput();
+    VerifyOrQuit(node.GetCliOutputLines().GetLength() == 0);
+
+    VerifyOrQuit(node.InputCliLine(nullptr) == kErrorInvalidArgs);
+    VerifyOrQuit(node.GetCliOutputLines().GetLength() == 0);
+
+    maxValidCommand.assign(kMaxValidLen - strlen("state"), ' ');
+    maxValidCommand.append("state");
+    VerifyOrQuit(maxValidCommand.size() == kMaxValidLen);
+    VerifyOrQuit(maxValidCommand.size() > 256);
+
+    SuccessOrQuit(node.InputCliLine(maxValidCommand.c_str()));
+    VerifyOrQuit(node.IsCliOutputSuccess());
+    VerifyOrQuit(node.GetCliOutputLines()[0].Matches("disabled"));
+
+    node.ClearCliOutput();
+
+    tooLongExact.assign(OPENTHREAD_CONFIG_CLI_MAX_LINE_LENGTH - strlen("state"), ' ');
+    tooLongExact.append("state");
+    VerifyOrQuit(tooLongExact.size() == OPENTHREAD_CONFIG_CLI_MAX_LINE_LENGTH);
+    VerifyOrQuit(node.InputCliLine(tooLongExact.c_str()) == kErrorNoBufs);
+    VerifyOrQuit(node.GetCliOutputLines().GetLength() == 0);
+
+    tooLongPlusOne = tooLongExact + " ";
+    VerifyOrQuit(tooLongPlusOne.size() == OPENTHREAD_CONFIG_CLI_MAX_LINE_LENGTH + 1);
+    VerifyOrQuit(node.InputCliLine(tooLongPlusOne.c_str()) == kErrorNoBufs);
+    VerifyOrQuit(node.GetCliOutputLines().GetLength() == 0);
+
+    SuccessOrQuit(node.InputCliLine("networkname test%s%d%%"));
+    VerifyOrQuit(node.IsCliOutputSuccess());
+
+    node.ClearCliOutput();
+    SuccessOrQuit(node.InputCliLine("networkname"));
+    VerifyOrQuit(node.IsCliOutputSuccess());
+    VerifyOrQuit(node.GetCliOutputLines()[0].Matches("test%s%d%%"));
+
+    node.InputCli("%*sstate", 300, "");
+    VerifyOrQuit(node.IsCliOutputSuccess());
+    VerifyOrQuit(node.GetCliOutputLines()[0].Matches("disabled"));
+
+    node.ClearCliOutput();
+    node.InputCli("%*sstate", OPENTHREAD_CONFIG_CLI_MAX_LINE_LENGTH, "");
+    VerifyOrQuit(node.GetCliOutputLines().GetLength() == 0);
+
+    node.SetPowered(false);
+    VerifyOrQuit(node.InputCliLine("state") == kErrorInvalidState);
+    VerifyOrQuit(node.InputCliLine(nullptr) == kErrorInvalidState);
+    node.InputCli("state");
+    VerifyOrQuit(node.GetCliOutputLines().GetLength() == 0);
+
+    node.SetPowered(true);
+    SuccessOrQuit(node.InputCliLine("state"));
+    VerifyOrQuit(node.IsCliOutputSuccess());
+    VerifyOrQuit(node.GetCliOutputLines()[0].Matches("disabled"));
+}
+
+static void TestCliOutputCallback(void)
+{
+    static constexpr uint16_t kUdpPort = 12345;
+
+    Core             nexus;
+    Node            &leader = nexus.CreateNode();
+    Node            &router = nexus.CreateNode();
+    CliOutputCapture capture;
+    CliLogObserver   logObserver;
+    std::string      leaderEidStr;
+    String<32>       udpBindCmd;
+
+    SuccessOrQuit(Instance::SetGlobalLogLevel(kLogLevelNone));
+    nexus.SetLogToStdout(false);
+    nexus.AddObserver(logObserver);
+
+    Log("---------------------------------------------------------------------------------------");
+    Log("TestCliOutputCallback");
+
+    leader.Form();
+    nexus.AdvanceTime(2 * Time::kOneMinuteInMsec);
+    VerifyOrQuit(leader.Get<Mle::Mle>().IsLeader());
+
+    router.Join(leader);
+    nexus.AdvanceTime(3 * Time::kOneMinuteInMsec);
+    VerifyOrQuit(router.Get<Mle::Mle>().IsRouter());
+
+    leaderEidStr = leader.Get<Mle::Mle>().GetMeshLocalEid().ToString().AsCString();
+
+    leader.ClearCliOutput();
+    leader.SetCliOutputCallback(&CliOutputCapture::HandleOutput, &capture);
+
+    SuccessOrQuit(leader.InputCliLine("state"));
+    VerifyOrQuit(capture.mCallCount > 0);
+    VerifyOrQuit(capture.mOutput == "leader\r\nDone\r\n");
+    VerifyOrQuit(leader.GetCliOutputLines().GetLength() == 0);
+
+    capture.Clear();
+    SuccessOrQuit(leader.InputCliLine("dns config fd00::1 def def def def srv_txt_sep udp"));
+    VerifyOrQuit(capture.mOutput == "Done\r\n");
+
+    capture.Clear();
+    SuccessOrQuit(leader.InputCliLine("dns resolve example.com def 53"));
+    VerifyOrQuit(capture.mOutput.empty());
+
+    nexus.AdvanceTime(25 * Time::kOneSecondInMsec);
+    VerifyOrQuit(capture.mOutput.find("Error 28: ResponseTimeout") != std::string::npos);
+    VerifyOrQuit(leader.GetCliOutputLines().GetLength() == 0);
+
+    capture.Clear();
+    SuccessOrQuit(leader.InputCliLine("udp open"));
+    VerifyOrQuit(capture.mOutput == "Done\r\n");
+
+    capture.Clear();
+    udpBindCmd.Append("udp bind :: %u", kUdpPort);
+    SuccessOrQuit(leader.InputCliLine(udpBindCmd.AsCString()));
+    VerifyOrQuit(capture.mOutput == "Done\r\n");
+
+    capture.Clear();
+    router.InputCli("udp open");
+    VerifyOrQuit(router.IsCliOutputSuccess());
+    router.InputCli("udp send %s %u hello_async", leaderEidStr.c_str(), kUdpPort);
+    VerifyOrQuit(router.IsCliOutputSuccess());
+
+    nexus.AdvanceTime(2 * Time::kOneSecondInMsec);
+    VerifyOrQuit(capture.mOutput.find("11 bytes from ") != std::string::npos);
+    VerifyOrQuit(capture.mOutput.find("hello_async") != std::string::npos);
+    VerifyOrQuit(leader.GetCliOutputLines().GetLength() == 0);
+
+    capture.Clear();
+    SuccessOrQuit(leader.InputCliLine("dns resolve example.com def 53"));
+    VerifyOrQuit(capture.mOutput.empty());
+    logObserver.mCliOutputLogCount = 0;
+    SuccessOrQuit(Instance::SetGlobalLogLevel(kLogLevelInfo));
+
+    leader.Reset();
+    VerifyOrQuit(capture.mCallCount == 0);
+    VerifyOrQuit(capture.mOutput.empty());
+    VerifyOrQuit(logObserver.mCliOutputLogCount == 0);
+
+    SuccessOrQuit(Instance::SetGlobalLogLevel(kLogLevelNone));
+
+    SuccessOrQuit(leader.InputCliLine("state"));
+    VerifyOrQuit(capture.mOutput == "disabled\r\nDone\r\n");
+
+    capture.Clear();
+    leader.SetPowered(false);
+    VerifyOrQuit(leader.InputCliLine("state") == kErrorInvalidState);
+    VerifyOrQuit(capture.mCallCount == 0);
+
+    leader.SetPowered(true);
+    VerifyOrQuit(capture.mCallCount == 0);
+    VerifyOrQuit(capture.mOutput.empty());
+
+    SuccessOrQuit(leader.InputCliLine("state"));
+    VerifyOrQuit(capture.mOutput == "disabled\r\nDone\r\n");
+
+    capture.Clear();
+    leader.ClearCliOutput();
+    leader.SetCliOutputCallback(nullptr, nullptr);
+
+    SuccessOrQuit(leader.InputCliLine("state"));
+    VerifyOrQuit(capture.mCallCount == 0);
+    VerifyOrQuit(leader.IsCliOutputSuccess());
+    VerifyOrQuit(leader.GetCliOutputLines().GetLength() == 2);
+    VerifyOrQuit(leader.GetCliOutputLines()[0].Matches("disabled"));
+
+    capture.Clear();
+    router.SetCliOutputCallback(&CliOutputCapture::HandleOutput, &capture);
+    SuccessOrQuit(router.InputCliLine("dns config fd00::1 def def def def srv_txt_sep udp"));
+    VerifyOrQuit(capture.mOutput == "Done\r\n");
+
+    capture.Clear();
+    SuccessOrQuit(router.InputCliLine("dns resolve example.com def 53"));
+    VerifyOrQuit(capture.mOutput.empty());
+    logObserver.mCliOutputLogCount = 0;
+    SuccessOrQuit(Instance::SetGlobalLogLevel(kLogLevelInfo));
+
+    SuccessOrQuit(nexus.RemoveNode(router.GetId()));
+    VerifyOrQuit(capture.mCallCount == 0);
+    VerifyOrQuit(capture.mOutput.empty());
+    VerifyOrQuit(logObserver.mCliOutputLogCount == 0);
+
+    SuccessOrQuit(Instance::SetGlobalLogLevel(kLogLevelNone));
+    nexus.RemoveObserver(logObserver);
+}
+
+static void TestCliLongOutputLine(void)
+{
+    static constexpr uint16_t kUdpPort = 12345;
+
+    Core        nexus;
+    Node       &leader = nexus.CreateNode();
+    Node       &router = nexus.CreateNode();
+    std::string leaderEidStr;
+    std::string payload230(230, 'a');
+    std::string payload320(320, 'b');
+
+    SuccessOrQuit(Instance::SetGlobalLogLevel(kLogLevelNone));
+
+    Log("---------------------------------------------------------------------------------------");
+    Log("TestCliLongOutputLine");
+
+    leader.Form();
+    nexus.AdvanceTime(2 * Time::kOneMinuteInMsec);
+    VerifyOrQuit(leader.Get<Mle::Mle>().IsLeader());
+
+    router.Join(leader);
+    nexus.AdvanceTime(3 * Time::kOneMinuteInMsec);
+    VerifyOrQuit(router.Get<Mle::Mle>().IsRouter());
+
+    leaderEidStr = leader.Get<Mle::Mle>().GetMeshLocalEid().ToString().AsCString();
+
+    leader.InputCli("udp open");
+    VerifyOrQuit(leader.IsCliOutputSuccess());
+    leader.InputCli("udp bind :: %u", kUdpPort);
+    VerifyOrQuit(leader.IsCliOutputSuccess());
+
+    router.InputCli("udp open");
+    VerifyOrQuit(router.IsCliOutputSuccess());
+
+    leader.ClearCliOutput();
+    router.InputCli("udp send %s %u %s", leaderEidStr.c_str(), kUdpPort, payload230.c_str());
+    VerifyOrQuit(router.IsCliOutputSuccess());
+
+    nexus.AdvanceTime(2 * Time::kOneSecondInMsec);
+    VerifyOrQuit(leader.GetCliOutputLines().GetLength() == 1);
+    VerifyOrQuit(strlen(leader.GetCliOutputLines()[0].GetLine()) > 256);
+    VerifyOrQuit(leader.GetCliOutputLines()[0].StartsWith("230 bytes from "));
+    VerifyOrQuit(leader.GetCliOutputLines()[0].EndsWith(payload230.c_str()));
+
+    leader.ClearCliOutput();
+    router.InputCli("udp send %s %u %s", leaderEidStr.c_str(), kUdpPort, payload320.c_str());
+    VerifyOrQuit(router.IsCliOutputSuccess());
+
+    nexus.AdvanceTime(2 * Time::kOneSecondInMsec);
+    VerifyOrQuit(leader.GetCliOutputLines().GetLength() == 1);
+    VerifyOrQuit(strlen(leader.GetCliOutputLines()[0].GetLine()) > 320);
+    VerifyOrQuit(leader.GetCliOutputLines()[0].StartsWith("320 bytes from "));
+    VerifyOrQuit(leader.GetCliOutputLines()[0].EndsWith(payload320.c_str()));
+
+    leader.ClearCliOutput();
+    router.InputCli("udp send %s %u -x 6162630a6465660d0a676869", leaderEidStr.c_str(), kUdpPort);
+    VerifyOrQuit(router.IsCliOutputSuccess());
+
+    nexus.AdvanceTime(2 * Time::kOneSecondInMsec);
+    VerifyOrQuit(leader.GetCliOutputLines().GetLength() == 3);
+    VerifyOrQuit(leader.GetCliOutputLines()[0].EndsWith("abc"));
+    VerifyOrQuit(leader.GetCliOutputLines()[1].Matches("def"));
+    VerifyOrQuit(leader.GetCliOutputLines()[2].Matches("ghi"));
+
+    leader.ClearCliOutput();
+    VerifyOrQuit(leader.GetCliOutputLines().GetLength() == 0);
+}
+
 } // namespace Nexus
 } // namespace ot
 
 int main(void)
 {
     ot::Nexus::TestCliBasic();
+    ot::Nexus::TestCliInputLine();
+    ot::Nexus::TestCliOutputCallback();
+    ot::Nexus::TestCliLongOutputLine();
     printf("All tests passed\n");
     return 0;
 }
