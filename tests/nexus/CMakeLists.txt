@@ -26,22 +26,9 @@
 #  POSSIBILITY OF SUCH DAMAGE.
 #
 
-set(COMMON_INCLUDES
-    ${PROJECT_SOURCE_DIR}/include
-    ${PROJECT_SOURCE_DIR}/src
-    ${PROJECT_SOURCE_DIR}/src/core
-    ${PROJECT_SOURCE_DIR}/tests/nexus
-    ${PROJECT_SOURCE_DIR}/tests/nexus/platform
-    ${PROJECT_SOURCE_DIR}/examples/platforms/utils
-    ${CMAKE_CURRENT_BINARY_DIR}
-)
-
-set(COMMON_COMPILE_OPTIONS
-    -DOPENTHREAD_FTD=1
-    -DOPENTHREAD_MTD=0
-    -DOPENTHREAD_RADIO=0
-    -DOPENTHREAD_CONFIG_USE_STD_NEW=1
-)
+if(NOT OT_FTD)
+    message(FATAL_ERROR "OT_FTD must be enabled with nexus simulation platform")
+endif()
 
 option(OT_NEXUS_BUILD_TESTS "Build Nexus test executables" ON)
 option(OT_NEXUS_GRPC "Enable Nexus gRPC" OFF)
@@ -49,6 +36,10 @@ set(OT_NEXUS_NUM_MESSAGE_BUFFERS "" CACHE STRING "Override OPENTHREAD_CONFIG_NUM
 
 message(STATUS "OT_NEXUS_BUILD_TESTS=\"${OT_NEXUS_BUILD_TESTS}\"")
 message(STATUS "OT_NEXUS_GRPC=\"${OT_NEXUS_GRPC}\"")
+
+if(OT_NEXUS_GRPC AND EMSCRIPTEN)
+    message(FATAL_ERROR "OT_NEXUS_GRPC is not supported with Emscripten")
+endif()
 
 if(OT_NEXUS_NUM_MESSAGE_BUFFERS STREQUAL "")
     message(STATUS "OT_NEXUS_NUM_MESSAGE_BUFFERS=\"\"")
@@ -63,7 +54,7 @@ else()
     target_compile_definitions(ot-config INTERFACE "OPENTHREAD_CONFIG_NUM_MESSAGE_BUFFERS=${OT_NEXUS_NUM_MESSAGE_BUFFERS}")
 endif()
 
-if(OT_NEXUS_GRPC AND NOT EMSCRIPTEN)
+if(OT_NEXUS_GRPC)
     find_package(gRPC CONFIG REQUIRED)
     find_package(Protobuf REQUIRED)
 
@@ -154,13 +145,25 @@ if(OT_NEXUS_GRPC)
 endif()
 
 target_include_directories(ot-nexus-platform
-    PRIVATE
-        ${COMMON_INCLUDES}
+    PUBLIC
+        ${PROJECT_SOURCE_DIR}/include
+        ${PROJECT_SOURCE_DIR}/src
+        ${PROJECT_SOURCE_DIR}/src/core
+        ${PROJECT_SOURCE_DIR}/tests/nexus
+        ${PROJECT_SOURCE_DIR}/tests/nexus/platform
+        ${PROJECT_SOURCE_DIR}/examples/platforms/utils
+)
+
+target_compile_definitions(ot-nexus-platform
+    PUBLIC
+        OPENTHREAD_FTD=1
+        OPENTHREAD_MTD=0
+        OPENTHREAD_RADIO=0
+        OPENTHREAD_CONFIG_USE_STD_NEW=1
 )
 
 target_compile_options(ot-nexus-platform
     PRIVATE
-        ${COMMON_COMPILE_OPTIONS}
         ${OT_CFLAGS}
 )
 
@@ -168,38 +171,39 @@ if(EMSCRIPTEN)
     target_link_options(ot-nexus-platform PRIVATE "--bind")
 endif()
 
-if(OT_NEXUS_GRPC)
-    target_compile_definitions(ot-nexus-platform
-        PRIVATE
-            OPENTHREAD_NEXUS_CONFIG_GRPC_ENABLE=1
-    )
-endif()
-
 target_link_libraries(ot-nexus-platform
-    PRIVATE
+    PUBLIC
+        openthread-cli-ftd
+        openthread-ftd
         openthread-pcapng
+        ot-config-ftd
         ot-config
         ${OT_MBEDTLS}
 )
 
+# `openthread-ftd` calls `otPlat*` symbols implemented in `ot-nexus-platform`.
+# Record the link-only back-edge via `set_property` (compatible with CMake 3.10)
+# so CMake repeats the cyclic static libraries for single-pass linkers.
+set_property(TARGET openthread-ftd
+    APPEND PROPERTY INTERFACE_LINK_LIBRARIES
+        "$<LINK_ONLY:ot-nexus-platform>"
+)
+
 if(OT_NEXUS_GRPC)
+    target_include_directories(ot-nexus-platform
+        PUBLIC
+            ${CMAKE_CURRENT_BINARY_DIR}
+    )
+    target_compile_definitions(ot-nexus-platform
+        PUBLIC
+            OPENTHREAD_NEXUS_CONFIG_GRPC_ENABLE=1
+    )
     target_link_libraries(ot-nexus-platform
         PUBLIC
             protobuf::libprotobuf
             gRPC::grpc++
     )
 endif()
-
-set(COMMON_LIBS
-    openthread-cli-ftd
-    ot-nexus-platform
-    openthread-ftd
-    ot-nexus-platform
-    ${OT_MBEDTLS}
-    ot-config
-    openthread-ftd
-    openthread-cli-ftd
-)
 
 #----------------------------------------------------------------------------------------------------------------------
 
@@ -217,19 +221,13 @@ macro(ot_nexus_test name labels)
             test_${name}.cpp ${ARGN}
         )
 
-        target_include_directories(nexus_${name}
-        PRIVATE
-            ${COMMON_INCLUDES}
-        )
-
         target_link_libraries(nexus_${name}
         PRIVATE
-            ${COMMON_LIBS}
+            ot-nexus-platform
         )
 
         target_compile_options(nexus_${name}
         PRIVATE
-            ${COMMON_COMPILE_OPTIONS}
             ${OT_CFLAGS}
         )
 
@@ -546,11 +544,8 @@ ot_nexus_test(long_routes "long_routes;nexus")
 # Grpc
 if(OT_NEXUS_GRPC)
     ot_nexus_test(grpc "core;nexus")
-    if(TARGET nexus_grpc)
-        target_compile_definitions(nexus_grpc PRIVATE OPENTHREAD_NEXUS_CONFIG_GRPC_ENABLE=1)
-        if(NEXUS_RTTI_COMPILE_OPTION)
-            target_compile_options(nexus_grpc PRIVATE $<$<COMPILE_LANGUAGE:CXX>:${NEXUS_RTTI_COMPILE_OPTION}>)
-        endif()
+    if(TARGET nexus_grpc AND NEXUS_RTTI_COMPILE_OPTION)
+        target_compile_options(nexus_grpc PRIVATE $<$<COMPILE_LANGUAGE:CXX>:${NEXUS_RTTI_COMPILE_OPTION}>)
     endif()
 endif()
 
@@ -580,16 +575,13 @@ elseif(OT_NEXUS_GRPC)
 endif()
 
 if(TARGET nexus_live_demo)
-    target_include_directories(nexus_live_demo PRIVATE ${COMMON_INCLUDES})
-    target_link_libraries(nexus_live_demo PRIVATE ${COMMON_LIBS})
-    target_compile_options(nexus_live_demo PRIVATE ${COMMON_COMPILE_OPTIONS} ${OT_CFLAGS})
+    target_link_libraries(nexus_live_demo PRIVATE ot-nexus-platform)
+    target_compile_options(nexus_live_demo PRIVATE ${OT_CFLAGS})
     if(NEXUS_RTTI_COMPILE_OPTION)
         target_compile_options(nexus_live_demo PRIVATE $<$<COMPILE_LANGUAGE:CXX>:${NEXUS_RTTI_COMPILE_OPTION}>)
     endif()
     if(EMSCRIPTEN)
         add_test(NAME nexus_wasm_bindings COMMAND node ${CMAKE_CURRENT_SOURCE_DIR}/test_wasm_bindings.mjs ${CMAKE_CURRENT_BINARY_DIR}/nexus_live_demo.js)
-    elseif(OT_NEXUS_GRPC)
-        target_compile_definitions(nexus_live_demo PRIVATE OPENTHREAD_NEXUS_CONFIG_GRPC_ENABLE=1)
     endif()
 endif()
 
