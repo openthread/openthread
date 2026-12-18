@@ -408,31 +408,33 @@ exit:
 
 uint16_t Udp::GetEphemeralPort(void) const
 {
-    static constexpr uint16_t kPortRangeMask = kDynamicPortMax - kDynamicPortMin;
+    static constexpr uint32_t kPortRangeSize = static_cast<uint32_t>(kDynamicPortMax) - kDynamicPortMin + 1;
 
-    static_assert((kPortRangeMask & (kPortRangeMask + 1)) == 0, "Dynamic port range size must be a power of 2");
+    uint16_t randomValue;
+    uint16_t startPort;
+    uint16_t port;
 
-    uint16_t port = 0;
-
-    for (uint16_t attempts = 0; attempts < kMaxEphemeralPortAttempts; attempts++)
+    if (Random::Crypto::Fill(randomValue) != kErrorNone)
     {
-        uint16_t randomValue;
-        uint16_t candidate;
-
-        if (Random::Crypto::Fill(randomValue) != kErrorNone)
-        {
-            randomValue = Random::NonCrypto::Generate<uint16_t>();
-        }
-
-        candidate = static_cast<uint16_t>(kDynamicPortMin + (randomValue & kPortRangeMask));
-
-        if (!IsPortReserved(candidate) && !IsPortInUse(candidate))
-        {
-            port = candidate;
-            break;
-        }
+        randomValue = Random::NonCrypto::Generate<uint16_t>();
     }
 
+    startPort = static_cast<uint16_t>(kDynamicPortMin + (randomValue % kPortRangeSize));
+    port      = startPort;
+
+    do
+    {
+        if (!IsPortReserved(port) && !IsPortInUse(port))
+        {
+            ExitNow();
+        }
+
+        port = (port < kDynamicPortMax) ? static_cast<uint16_t>(port + 1) : kDynamicPortMin;
+    } while (port != startPort);
+
+    port = 0;
+
+exit:
     return port;
 }
 

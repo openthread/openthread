@@ -566,9 +566,9 @@ private:
 
     typedef UdpHeader Header;
 
+#if OPENTHREAD_CONFIG_PLATFORM_UDP_ENABLE
     static constexpr uint16_t kMaxEphemeralPortAttempts = 128;
 
-#if OPENTHREAD_CONFIG_PLATFORM_UDP_ENABLE
     struct Plat
     {
         static Error Open(SocketHandle &aSocket);
