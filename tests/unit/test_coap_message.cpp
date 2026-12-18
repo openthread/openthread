@@ -560,6 +560,97 @@ public:
         testFreeInstance(instance);
     }
 
+    static void TestCoapSendOwnedPtr(void)
+    {
+        Instance *instance;
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+        uint16_t initialFreeBuffers;
+#endif
+
+        printf("TestCoapSendOwnedPtr()\n");
+
+        instance = static_cast<Instance *>(testInitInstance());
+        VerifyOrQuit(instance != nullptr);
+
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+        initialFreeBuffers = instance->Get<MessagePool>().GetFreeBufferCount();
+#endif
+
+        {
+            TestCoap                coap(*instance);
+            Ip6::MessageInfo        messageInfo;
+            SendTestContext         context;
+            OwnedPtr<Coap::Message> message;
+
+            ClearAllBytes(context);
+
+            SuccessOrQuit(coap.NewMessage(message));
+            message->RegisterTxCallback(HandleMessageFreed, &context);
+            VerifyOrQuit(coap.SendMessage(message.PassOwnership(), messageInfo) == kErrorParse);
+            VerifyOrQuit(message == nullptr);
+            VerifyOrQuit(context.mFreedCount == 1);
+
+            SuccessOrQuit(coap.NewMessage(message));
+            message->RegisterTxCallback(HandleMessageFreed, &context);
+            VerifyOrQuit(coap.SendMessage(message.PassOwnership(), messageInfo, HandleResponse, &context) ==
+                         kErrorParse);
+            VerifyOrQuit(message == nullptr);
+            VerifyOrQuit(context.mFreedCount == 2);
+            VerifyOrQuit(context.mResponseCount == 0);
+
+            coap.mTransmitError = kErrorNoBufs;
+
+            SuccessOrQuit(coap.NewMessage(message));
+            SuccessOrQuit(message->Init(Coap::kTypeNonConfirmable, Coap::kCodePost));
+            message->RegisterTxCallback(HandleMessageFreed, &context);
+            VerifyOrQuit(coap.SendMessage(message.PassOwnership(), messageInfo) == kErrorNoBufs);
+            VerifyOrQuit(message == nullptr);
+            VerifyOrQuit(context.mFreedCount == 3);
+
+            SuccessOrQuit(coap.NewMessage(message));
+            SuccessOrQuit(message->Init(Coap::kTypeConfirmable, Coap::kCodePost));
+            message->RegisterTxCallback(HandleMessageFreed, &context);
+            VerifyOrQuit(coap.SendMessage(message.PassOwnership(), messageInfo, HandleResponse, &context) ==
+                         kErrorNoBufs);
+            VerifyOrQuit(message == nullptr);
+            VerifyOrQuit(context.mFreedCount == 4);
+            VerifyOrQuit(context.mResponseCount == 0);
+            VerifyOrQuit(coap.mTransmitCount == 0);
+
+            coap.mTransmitError = kErrorNone;
+
+            SuccessOrQuit(coap.NewMessage(message));
+            SuccessOrQuit(message->Init(Coap::kTypeNonConfirmable, Coap::kCodePost));
+            message->RegisterTxCallback(HandleMessageFreed, &context);
+            SuccessOrQuit(coap.SendMessage(message.PassOwnership(), messageInfo));
+            VerifyOrQuit(message == nullptr);
+            VerifyOrQuit(coap.mTransmitCount == 1);
+            VerifyOrQuit(context.mFreedCount == 4);
+            coap.mTransmittedMessages.DequeueAndFreeAll();
+            VerifyOrQuit(context.mFreedCount == 5);
+
+            SuccessOrQuit(coap.NewMessage(message));
+            SuccessOrQuit(message->Init(Coap::kTypeConfirmable, Coap::kCodePost));
+            message->RegisterTxCallback(HandleMessageFreed, &context);
+            SuccessOrQuit(coap.SendMessage(message.PassOwnership(), messageInfo, HandleResponse, &context));
+            VerifyOrQuit(message == nullptr);
+            VerifyOrQuit(coap.mTransmitCount == 2);
+            VerifyOrQuit(context.mFreedCount == 5);
+            coap.mTransmittedMessages.DequeueAndFreeAll();
+            VerifyOrQuit(context.mFreedCount == 6);
+
+            coap.ClearAllRequestsAndResponses();
+            VerifyOrQuit(context.mResponseCount == 1);
+            VerifyOrQuit(context.mLastResponseError == kErrorAbort);
+        }
+
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+        VerifyOrQuit(instance->Get<MessagePool>().GetFreeBufferCount() == initialFreeBuffers);
+#endif
+
+        testFreeInstance(instance);
+    }
+
 #if OPENTHREAD_CONFIG_COAP_BLOCKWISE_TRANSFER_ENABLE
     static void TestCoapBlockwisePrepareNextBlockRequest(void)
     {
@@ -785,6 +876,62 @@ public:
 #endif // OPENTHREAD_CONFIG_COAP_BLOCKWISE_TRANSFER_ENABLE
 
 private:
+    class TestCoap : public Coap::CoapBase
+    {
+    public:
+        explicit TestCoap(Instance &aInstance)
+            : Coap::CoapBase(aInstance, Transmit)
+            , mTransmitError(kErrorNone)
+            , mTransmitCount(0)
+        {
+        }
+
+        Error        mTransmitError;
+        uint32_t     mTransmitCount;
+        MessageQueue mTransmittedMessages;
+
+    private:
+        static Error Transmit(Coap::CoapBase &aCoapBase, Message &aMessage, const Ip6::MessageInfo &aMessageInfo)
+        {
+            OT_UNUSED_VARIABLE(aMessageInfo);
+
+            TestCoap &coap = static_cast<TestCoap &>(aCoapBase);
+
+            if (coap.mTransmitError == kErrorNone)
+            {
+                coap.mTransmitCount++;
+                coap.mTransmittedMessages.Enqueue(aMessage);
+            }
+
+            return coap.mTransmitError;
+        }
+    };
+
+    struct SendTestContext
+    {
+        uint32_t mFreedCount;
+        uint32_t mResponseCount;
+        Error    mLastResponseError;
+    };
+
+    static void HandleMessageFreed(const otMessage *aMessage, otError aError, void *aContext)
+    {
+        OT_UNUSED_VARIABLE(aMessage);
+
+        VerifyOrQuit((aError == kErrorNone) || (aError == kErrorDrop));
+        static_cast<SendTestContext *>(aContext)->mFreedCount++;
+    }
+
+    static void HandleResponse(void *aContext, Coap::Msg *aMsg, Error aResult)
+    {
+        OT_UNUSED_VARIABLE(aMsg);
+
+        SendTestContext *context = static_cast<SendTestContext *>(aContext);
+
+        context->mResponseCount++;
+        context->mLastResponseError = aResult;
+    }
+
 #if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
     static void ExhaustMessagePool(Instance &aInstance, MessageQueue &aQueue)
     {
@@ -807,6 +954,7 @@ int main(void)
     ot::UnitTester::TestCoapMessage();
     ot::UnitTester::TestCoapMessageOwnedPtr();
     ot::UnitTester::TestCoapMessageErrorCleanup();
+    ot::UnitTester::TestCoapSendOwnedPtr();
 #if OPENTHREAD_CONFIG_COAP_BLOCKWISE_TRANSFER_ENABLE
     ot::UnitTester::TestCoapBlockwisePrepareNextBlockRequest();
     ot::UnitTester::TestCoapBlockwiseEmptyBlockPayloadMarker();
