@@ -102,7 +102,10 @@ public:
      *
      * @returns A pointer to the message or `nullptr` if no buffers are available.
      */
-    MessageType *NewMessage(void) { return AsMessageType(GetMessagePool().Allocate(kType, kReservedHeader)); }
+    [[nodiscard]] MessageType *NewMessage(void)
+    {
+        return AsMessageType(GetMessagePool().Allocate(kType, kReservedHeader));
+    }
 
     /**
      * Allocates a new message with default settings (link security enabled and `kPriorityNormal`) and the
@@ -138,7 +141,7 @@ public:
      *
      * @returns A pointer to the message or `nullptr` if no buffers are available.
      */
-    MessageType *NewMessage(const Message::Settings &aSettings)
+    [[nodiscard]] MessageType *NewMessage(const Message::Settings &aSettings)
     {
         return AsMessageType(GetMessagePool().Allocate(kType, kReservedHeader, aSettings));
     }
@@ -176,7 +179,10 @@ public:
      *
      * @returns A pointer to the message or `nullptr` if no buffers are available.
      */
-    MessageType *NewNetPriorityMessage(void) { return NewMessage(Message::Settings(Message::kPriorityNet)); }
+    [[nodiscard]] MessageType *NewNetPriorityMessage(void)
+    {
+        return NewMessage(Message::Settings(Message::kPriorityNet));
+    }
 
     /**
      * Allocates a new message with link security enabled and `kPriorityNet` and the `kReservedHeader` reserved header
@@ -201,7 +207,7 @@ public:
      *
      * @returns A pointer to the message or `nullptr` if no buffers are available.
      */
-    MessageType *CloneMessage(const MessageType &aMessage)
+    [[nodiscard]] MessageType *CloneMessage(const MessageType &aMessage)
     {
         return AsMessageType(aMessage.Clone(aMessage.GetLength(), kReservedHeader));
     }
@@ -232,7 +238,7 @@ public:
      *
      * @returns A pointer to the message or `nullptr` if no buffers are available.
      */
-    MessageType *CloneMessageWithoutFooter(const MessageType &aMessage, uint16_t aFooterLength)
+    [[nodiscard]] MessageType *CloneMessageWithoutFooter(const MessageType &aMessage, uint16_t aFooterLength)
     {
         return AsMessageType(aMessage.Clone(aMessage.GetLength() - aFooterLength, kReservedHeader));
     }
@@ -265,7 +271,7 @@ public:
      *
      * @returns A pointer to the message or `nullptr` if no buffers are available.
      */
-    template <typename FooterType> MessageType *CloneMessageWithout(const MessageType &aMessage)
+    template <typename FooterType> [[nodiscard]] MessageType *CloneMessageWithout(const MessageType &aMessage)
     {
         static_assert(!TypeTraits::IsPointer<FooterType>::kValue, "FooterType must not be a pointer");
 

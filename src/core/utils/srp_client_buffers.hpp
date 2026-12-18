@@ -220,7 +220,7 @@ public:
      *
      * @returns A pointer to the newly allocated service entry or `nullptr` if not more entry available in the pool.
      */
-    ServiceEntry *AllocateService(void);
+    [[nodiscard]] ServiceEntry *AllocateService(void);
 
     /**
      * Frees a previously allocated service entry.

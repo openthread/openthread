@@ -102,11 +102,11 @@ private:
 
     void HandleTimer(void);
 
-    void           Start(void);
-    void           DelaySendingJoinerEntrust(const Ip6::MessageInfo &aMessageInfo, const Kek &aKek);
-    void           SendDelayedJoinerEntrust(void);
-    Error          SendJoinerEntrust(const JoinerEntrustMetadata &aMetadata);
-    Coap::Message *PrepareJoinerEntrustMessage(void);
+    void                         Start(void);
+    void                         DelaySendingJoinerEntrust(const Ip6::MessageInfo &aMessageInfo, const Kek &aKek);
+    void                         SendDelayedJoinerEntrust(void);
+    Error                        SendJoinerEntrust(const JoinerEntrustMetadata &aMetadata);
+    [[nodiscard]] Coap::Message *PrepareJoinerEntrustMessage(void);
 
     using JoinerRouterTimer = TimerMilliIn<JoinerRouter, &JoinerRouter::HandleTimer>;
     using JoinerSocket      = Ip6::Udp::SocketIn<JoinerRouter, &JoinerRouter::HandleUdpReceive>;

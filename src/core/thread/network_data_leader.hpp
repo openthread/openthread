@@ -184,7 +184,7 @@ public:
      *
      * @returns The prepared response, or `nullptr` if fails to parse the request or cannot allocate message.
      */
-    Coap::Message *ProcessCommissionerGetRequest(const Coap::Message &aMessage) const;
+    [[nodiscard]] Coap::Message *ProcessCommissionerGetRequest(const Coap::Message &aMessage) const;
 
     /**
      * Finds and reads the Commissioning Session ID in Commissioning Data TLV.

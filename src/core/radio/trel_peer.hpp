@@ -363,9 +363,9 @@ private:
 #endif
 #endif
 
-    Peer *AllocatePeer(void);
-    Error EvictPeer(void);
-    void  HandleTimer(void);
+    [[nodiscard]] Peer *AllocatePeer(void);
+    Error               EvictPeer(void);
+    void                HandleTimer(void);
 
     using PeerTimer = TimerMilliIn<PeerTable, &PeerTable::HandleTimer>;
 

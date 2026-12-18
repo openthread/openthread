@@ -342,14 +342,14 @@ private:
 
     CacheEntryPool &GetCacheEntryPool(void) { return mCacheEntryPool; }
 
-    Error       Resolve(const Ip6::Address &aEid, uint16_t &aRloc16, bool aAllowAddressQuery);
-    void        Remove(uint16_t aRloc16, bool aMatchRouterId);
-    void        Remove(const Ip6::Address &aEid, Reason aReason);
-    CacheEntry *FindCacheEntry(const Ip6::Address &aEid, CacheEntryList *&aList, CacheEntry *&aPrevEntry);
-    CacheEntry *NewCacheEntry(bool aSnoopedEntry);
-    void        RemoveCacheEntry(CacheEntry &aEntry, CacheEntryList &aList, CacheEntry *aPrevEntry, Reason aReason);
-    Error       UpdateCacheEntry(const Ip6::Address &aEid, uint16_t aRloc16);
-    Error       SendAddressQuery(const Ip6::Address &aEid);
+    Error                     Resolve(const Ip6::Address &aEid, uint16_t &aRloc16, bool aAllowAddressQuery);
+    void                      Remove(uint16_t aRloc16, bool aMatchRouterId);
+    void                      Remove(const Ip6::Address &aEid, Reason aReason);
+    CacheEntry               *FindCacheEntry(const Ip6::Address &aEid, CacheEntryList *&aList, CacheEntry *&aPrevEntry);
+    [[nodiscard]] CacheEntry *NewCacheEntry(bool aSnoopedEntry);
+    void  RemoveCacheEntry(CacheEntry &aEntry, CacheEntryList &aList, CacheEntry *aPrevEntry, Reason aReason);
+    Error UpdateCacheEntry(const Ip6::Address &aEid, uint16_t aRloc16);
+    Error SendAddressQuery(const Ip6::Address &aEid);
 #if OPENTHREAD_CONFIG_TMF_ALLOW_ADDRESS_RESOLUTION_USING_NET_DATA_SERVICES
     Error ResolveUsingNetDataServices(const Ip6::Address &aEid, uint16_t &aRloc16);
 #endif

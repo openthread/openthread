@@ -180,7 +180,7 @@ public:
      *
      * @retval  nullptr    Indicates not enough memory.
      */
-    void *CAlloc(size_t aCount, size_t aSize);
+    [[nodiscard]] void *CAlloc(size_t aCount, size_t aSize);
 
     /**
      * Free memory pointed by @p aPointer.

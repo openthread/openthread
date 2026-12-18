@@ -168,12 +168,12 @@ private:
         kActionRestoreNewCounter,
     };
 
-    Key *AllocateKey(void);
-    void FreeKey(Key &aKey);
-    Key *FindKey(const Settings::ThreadDirectKeyInfo &aKeyInfo);
-    void RestoreKeys(void);
-    void StoreKeys(void);
-    void PostStoreTask(void) { mStoreTask.Post(); }
+    [[nodiscard]] Key *AllocateKey(void);
+    void               FreeKey(Key &aKey);
+    Key               *FindKey(const Settings::ThreadDirectKeyInfo &aKeyInfo);
+    void               RestoreKeys(void);
+    void               StoreKeys(void);
+    void               PostStoreTask(void) { mStoreTask.Post(); }
 #if OPENTHREAD_CONFIG_TD_PEER_LIST_USE_HEAP_ENABLE
     void StartPeerTimer(void);
     void HandlePeerTimer(void);

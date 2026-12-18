@@ -650,9 +650,9 @@ private:
     void HandleRdnssAddrTimer(void);
 
 #if OPENTHREAD_CONFIG_BORDER_ROUTING_USE_HEAP_ENABLE
-    template <class Type> Entry<Type> *AllocateEntry(void) { return Entry<Type>::Allocate(); }
+    template <class Type> [[nodiscard]] Entry<Type> *AllocateEntry(void) { return Entry<Type>::Allocate(); }
 #else
-    template <class Type> Entry<Type> *AllocateEntry(void);
+    template <class Type> [[nodiscard]] Entry<Type> *AllocateEntry(void);
 #endif
 
     static const char *RouterAdvOriginToString(RouterAdvOrigin aRaOrigin);
@@ -717,7 +717,7 @@ template <> inline RxRaTracker::Entry<IfAddress> &RxRaTracker::SharedEntry::GetE
 
 // Declare template (full) specializations for `Router` type.
 
-template <> RxRaTracker::Entry<RxRaTracker::Router> *RxRaTracker::AllocateEntry(void);
+template <> [[nodiscard]] RxRaTracker::Entry<RxRaTracker::Router> *RxRaTracker::AllocateEntry(void);
 
 template <> void RxRaTracker::Entry<RxRaTracker::Router>::Free(void);
 
