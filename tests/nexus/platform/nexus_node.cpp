@@ -45,6 +45,7 @@ Node::Node(void)
     , mZ(0.0f)
     , mRadioRange(0.0f)
     , mLastParentId(0xffff)
+    , mResetCount(0)
 {
     mCliInterpreter.SetPromptConfig(false);
 }
@@ -55,6 +56,7 @@ void Node::Reset(void)
     uint32_t  id       = GetId();
 
     mPowered = false;
+    mResetCount++;
 
 #if OPENTHREAD_CONFIG_RADIO_LINK_IEEE_802_15_4_ENABLE
     Core::Get().RemoveNodeExtAddress(*this);
@@ -101,6 +103,8 @@ void Node::SetPowered(bool aPowered)
     else
     {
         mPowered = false;
+        mResetCount++;
+        mRadio.mDisableCount++;
         mInfraIf.Reset();
         mAlarmMilli.Reset();
         mAlarmMicro.Reset();

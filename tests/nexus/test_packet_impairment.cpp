@@ -1859,6 +1859,284 @@ static void TestThreadTcpUnderRadioImpairment(void)
     SuccessOrQuit(listenerCtx.mListener.Deinitialize());
 }
 
+static void TestRadioTxReentrantPowerCycle(RadioModel::Preset aPreset)
+{
+    Core     nexus;
+    Node    &leader = nexus.CreateNode();
+    Node    &child  = nexus.CreateNode();
+    uint8_t  panChannel;
+    uint64_t resetBefore;
+
+    Log("---------------------------------------------------------------------------------------");
+    Log("TestRadioTxReentrantPowerCycle (preset=%u)", static_cast<unsigned>(aPreset));
+
+    nexus.GetRadioModel().SetPreset(aPreset);
+
+    leader.SetName("LEADER");
+    child.SetName("CHILD");
+    leader.SetPosition(0.0f, 0.0f, 0.0f);
+    child.SetPosition(5.0f, 0.0f, 0.0f);
+    AllowLinkBetween(leader, child);
+
+    nexus.AdvanceTime(0);
+
+    leader.Form();
+    nexus.AdvanceTime(kFormTime);
+    VerifyOrQuit(leader.Get<Mle::Mle>().IsLeader());
+
+    child.Join(leader, Node::kAsMed);
+    nexus.AdvanceTime(kAttachAsChildTime);
+    VerifyOrQuit(child.Get<Mle::Mle>().IsChild());
+
+    panChannel  = leader.Get<Mac::Mac>().GetPanChannel();
+    resetBefore = child.GetResetCount();
+    SuccessOrQuit(nexus.SetNodePowered(child.GetId(), true));
+    VerifyOrQuit(child.GetResetCount() == resetBefore);
+
+    {
+        struct PowerCycleTxCtx
+        {
+            Core    *mCore;
+            uint32_t mChildId;
+            uint32_t mLeaderId;
+            bool     mPowerCycled;
+        } ctx = {&nexus, child.GetId(), leader.GetId(), false};
+
+        nexus.SetRadioImpairmentHook(
+            [](const RadioPacketInfo &aInfo, std::vector<uint8_t> &aPsdu, PacketAction &aAction, void *aContext) {
+                OT_UNUSED_VARIABLE(aAction);
+
+                auto *c = static_cast<PowerCycleTxCtx *>(aContext);
+
+                if (!c->mPowerCycled && !aInfo.mIsAck && (aInfo.mTxNodeId == c->mChildId) &&
+                    (aInfo.mRxNodeId == c->mLeaderId) && Is154DataFrame(aPsdu))
+                {
+                    c->mPowerCycled = true;
+                    SuccessOrQuit(c->mCore->SetNodePowered(c->mChildId, false));
+                    SuccessOrQuit(c->mCore->SetNodePowered(c->mChildId, true));
+                }
+            },
+            &ctx);
+
+        child.SendEchoRequest(leader.Get<Mle::Mle>().GetMeshLocalEid(), 0x9901);
+        nexus.AdvanceTime(100);
+
+        VerifyOrQuit(ctx.mPowerCycled);
+        VerifyOrQuit(child.IsPowered());
+        VerifyOrQuit(child.GetResetCount() == resetBefore + 2);
+        VerifyOrQuit(child.mRadio.mState == Radio::kStateSleep);
+        VerifyOrQuit(child.Get<Mac::Mac>().GetCounters().mTxTotal == 0);
+        VerifyOrQuit(child.Get<Mle::Mle>().GetRole() == Mle::kRoleDisabled);
+    }
+
+    nexus.SetRadioImpairmentHook(nullptr);
+    child.Get<ThreadNetif>().Up();
+    SuccessOrQuit(child.Get<Mle::Mle>().Start());
+    nexus.AdvanceTime(kAttachAsChildTime);
+    VerifyOrQuit(child.Get<Mle::Mle>().IsChild());
+    nexus.SendAndVerifyEchoRequest(child, leader.Get<Mle::Mle>().GetMeshLocalEid());
+
+    {
+        struct PowerCycleAckCtx
+        {
+            Core    *mCore;
+            Node    *mChild;
+            uint32_t mChildId;
+            uint32_t mLeaderId;
+            uint8_t  mChannel;
+            bool     mPowerCycled;
+        } ctx = {&nexus, &child, child.GetId(), leader.GetId(), panChannel, false};
+
+        resetBefore = child.GetResetCount();
+
+        nexus.SetRadioImpairmentHook(
+            [](const RadioPacketInfo &aInfo, std::vector<uint8_t> &aPsdu, PacketAction &aAction, void *aContext) {
+                OT_UNUSED_VARIABLE(aPsdu);
+                OT_UNUSED_VARIABLE(aAction);
+
+                auto *c = static_cast<PowerCycleAckCtx *>(aContext);
+
+                if (!c->mPowerCycled && aInfo.mIsAck && (aInfo.mTxNodeId == c->mLeaderId) &&
+                    (aInfo.mRxNodeId == c->mChildId))
+                {
+                    c->mPowerCycled = true;
+                    SuccessOrQuit(c->mCore->SetNodePowered(c->mChildId, false));
+                    SuccessOrQuit(c->mCore->SetNodePowered(c->mChildId, true));
+                    SuccessOrQuit(otPlatRadioReceive(&c->mChild->GetInstance(), c->mChannel));
+                }
+            },
+            &ctx);
+
+        child.SendEchoRequest(leader.Get<Mle::Mle>().GetMeshLocalEid(), 0x9902);
+        nexus.AdvanceTime(100);
+
+        VerifyOrQuit(ctx.mPowerCycled);
+        VerifyOrQuit(child.IsPowered());
+        VerifyOrQuit(child.GetResetCount() == resetBefore + 2);
+        VerifyOrQuit(child.mRadio.mState == Radio::kStateReceive);
+        VerifyOrQuit(child.Get<Mac::Mac>().GetCounters().mTxTotal == 0);
+    }
+
+    nexus.SetRadioImpairmentHook(nullptr);
+    child.Get<ThreadNetif>().Up();
+    SuccessOrQuit(child.Get<Mle::Mle>().Start());
+    nexus.AdvanceTime(kAttachAsChildTime);
+    VerifyOrQuit(child.Get<Mle::Mle>().IsChild());
+    nexus.SendAndVerifyEchoRequest(child, leader.Get<Mle::Mle>().GetMeshLocalEid());
+
+    {
+        struct DisableEnableAckCtx
+        {
+            Node    *mChild;
+            uint32_t mChildId;
+            uint32_t mLeaderId;
+            bool     mToggled;
+        } ctx = {&child, child.GetId(), leader.GetId(), false};
+
+        uint32_t txTotalBefore      = child.Get<Mac::Mac>().GetCounters().mTxTotal;
+        uint64_t disableCountBefore = child.mRadio.mDisableCount;
+
+        nexus.SetRadioImpairmentHook(
+            [](const RadioPacketInfo &aInfo, std::vector<uint8_t> &aPsdu, PacketAction &aAction, void *aContext) {
+                OT_UNUSED_VARIABLE(aPsdu);
+                OT_UNUSED_VARIABLE(aAction);
+
+                auto *c = static_cast<DisableEnableAckCtx *>(aContext);
+
+                if (!c->mToggled && aInfo.mIsAck && (aInfo.mTxNodeId == c->mLeaderId) &&
+                    (aInfo.mRxNodeId == c->mChildId))
+                {
+                    c->mToggled = true;
+                    SuccessOrQuit(otPlatRadioDisable(&c->mChild->GetInstance()));
+                    SuccessOrQuit(otPlatRadioEnable(&c->mChild->GetInstance()));
+                }
+            },
+            &ctx);
+
+        child.SendEchoRequest(leader.Get<Mle::Mle>().GetMeshLocalEid(), 0x9903);
+
+        for (uint32_t ms = 0; !ctx.mToggled && (ms < 50); ms++)
+        {
+            nexus.AdvanceTime(1);
+        }
+
+        VerifyOrQuit(ctx.mToggled);
+        VerifyOrQuit(child.mRadio.mDisableCount == disableCountBefore + 1);
+        VerifyOrQuit(child.mRadio.mState == Radio::kStateSleep);
+        VerifyOrQuit(child.Get<Mac::Mac>().GetCounters().mTxTotal == txTotalBefore);
+    }
+
+    nexus.SetRadioImpairmentHook(nullptr);
+}
+
+static void TestScheduledTxReentrantDisableEnable(RadioModel::Preset aPreset)
+{
+    static constexpr uint8_t           kChannel     = 15;
+    static constexpr Mac::PanId        kPanId       = 0xabcd;
+    static constexpr Mac::ShortAddress kTxShortAddr = 0x1000;
+    static constexpr Mac::ShortAddress kRxShortAddr = 0x2000;
+
+    Core                    nexus;
+    Node                   &txNode  = nexus.CreateNode();
+    Node                   &rxNode  = nexus.CreateNode();
+    Mac::TxFrame           &txFrame = txNode.Get<ot::Radio::Radio>().GetScheduledTxFrame();
+    Mac::TxFrame::BuildInfo buildInfo;
+    uint64_t                disableCountBefore;
+    uint64_t                txTime;
+    const NodeKpi          *txKpi;
+
+    Log("---------------------------------------------------------------------------------------");
+    Log("TestScheduledTxReentrantDisableEnable (preset=%u)", static_cast<unsigned>(aPreset));
+
+    nexus.GetRadioModel().SetPreset(aPreset);
+
+    txNode.SetName("TX");
+    rxNode.SetName("RX");
+    txNode.SetPosition(0.0f, 0.0f, 0.0f);
+    rxNode.SetPosition(5.0f, 0.0f, 0.0f);
+    AllowLinkBetween(txNode, rxNode);
+
+    nexus.AdvanceTime(0);
+
+    txNode.Get<ot::Radio::Radio>().SetPanId(kPanId);
+    txNode.Get<ot::Radio::Radio>().SetShortAddress(kTxShortAddr);
+    SuccessOrQuit(txNode.Get<ot::Radio::Radio>().Receive(kChannel));
+
+    rxNode.Get<ot::Radio::Radio>().SetPanId(kPanId);
+    rxNode.Get<ot::Radio::Radio>().SetShortAddress(kRxShortAddr);
+    SuccessOrQuit(rxNode.Get<ot::Radio::Radio>().Receive(kChannel));
+
+    buildInfo.mType    = Mac::Frame::kTypeData;
+    buildInfo.mVersion = Mac::Frame::kVersion2006;
+    buildInfo.mAddrs.mSource.SetShort(kTxShortAddr);
+    buildInfo.mAddrs.mDestination.SetShort(kRxShortAddr);
+    buildInfo.mPanIds.SetBothSourceDestination(kPanId);
+    txFrame.PrepareHeadersWithEmptyPayload(buildInfo);
+    txFrame.SetChannel(kChannel);
+    txFrame.SetIsHeaderUpdated(true);
+    txFrame.SetIsSecurityProcessed(true);
+    txFrame.SetCsmaCaEnabled(false);
+
+    disableCountBefore = txNode.mRadio.mDisableCount;
+
+    {
+        struct ScheduledDisableEnableAckCtx
+        {
+            Node    *mTxNode;
+            uint32_t mTxNodeId;
+            uint32_t mRxNodeId;
+            bool     mToggled;
+        } ctx = {&txNode, txNode.GetId(), rxNode.GetId(), false};
+
+        nexus.SetRadioImpairmentHook(
+            [](const RadioPacketInfo &aInfo, std::vector<uint8_t> &aPsdu, PacketAction &aAction, void *aContext) {
+                OT_UNUSED_VARIABLE(aPsdu);
+                OT_UNUSED_VARIABLE(aAction);
+
+                auto *c = static_cast<ScheduledDisableEnableAckCtx *>(aContext);
+
+                if (!c->mToggled && aInfo.mIsAck && (aInfo.mTxNodeId == c->mRxNodeId) &&
+                    (aInfo.mRxNodeId == c->mTxNodeId))
+                {
+                    c->mToggled = true;
+                    SuccessOrQuit(otPlatRadioDisable(&c->mTxNode->GetInstance()));
+                    SuccessOrQuit(otPlatRadioEnable(&c->mTxNode->GetInstance()));
+                }
+            },
+            &ctx);
+
+        txTime = txNode.Get<ot::Radio::Radio>().GetNow() + 500;
+        SuccessOrQuit(txNode.Get<ot::Radio::Radio>().ScheduleTx(txTime));
+
+        for (uint32_t ms = 0; !ctx.mToggled && (ms < 50); ms++)
+        {
+            nexus.AdvanceTime(1);
+        }
+
+        VerifyOrQuit(ctx.mToggled);
+        VerifyOrQuit(txNode.mRadio.mDisableCount == disableCountBefore + 1);
+        VerifyOrQuit(txNode.mRadio.mState == Radio::kStateSleep);
+
+        txKpi = nexus.GetKpiTracker().GetNodeKpi(txNode.GetId());
+        VerifyOrQuit(txKpi != nullptr);
+        VerifyOrQuit(txKpi->mTxAcked == 0);
+        VerifyOrQuit(txKpi->mTxNoAck == 0);
+        VerifyOrQuit(txKpi->mRxOk == 0);
+    }
+
+    nexus.SetRadioImpairmentHook(nullptr);
+
+    txTime = txNode.Get<ot::Radio::Radio>().GetNow() + 500;
+    SuccessOrQuit(txNode.Get<ot::Radio::Radio>().ScheduleTx(txTime));
+    nexus.AdvanceTime(10);
+
+    txKpi = nexus.GetKpiTracker().GetNodeKpi(txNode.GetId());
+    VerifyOrQuit(txKpi != nullptr);
+    VerifyOrQuit(txKpi->mTxAcked == 1);
+    VerifyOrQuit(txKpi->mTxNoAck == 0);
+    VerifyOrQuit(txKpi->mRxOk == 1);
+}
+
 #endif // OPENTHREAD_CONFIG_RADIO_LINK_IEEE_802_15_4_ENABLE
 
 } // namespace Nexus
@@ -1873,6 +2151,10 @@ int main(void)
     ot::Nexus::TestRadioImpairment(ot::Nexus::RadioModel::kInstantDefault);
     ot::Nexus::TestRadioImpairment(ot::Nexus::RadioModel::kMutualInterference);
     ot::Nexus::TestThreadTcpUnderRadioImpairment();
+    ot::Nexus::TestRadioTxReentrantPowerCycle(ot::Nexus::RadioModel::kInstantDefault);
+    ot::Nexus::TestRadioTxReentrantPowerCycle(ot::Nexus::RadioModel::kMutualInterference);
+    ot::Nexus::TestScheduledTxReentrantDisableEnable(ot::Nexus::RadioModel::kInstantDefault);
+    ot::Nexus::TestScheduledTxReentrantDisableEnable(ot::Nexus::RadioModel::kMutualInterference);
 #endif
     printf("All tests passed\n");
     return 0;

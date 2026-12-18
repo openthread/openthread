@@ -713,11 +713,16 @@ exit:
 
 void InfraIf::GetLinkLayerAddress(LinkLayerAddress &aLinkLayerAddress) const
 {
+    GetLinkLayerAddress(GetInstance().GetId(), aLinkLayerAddress);
+}
+
+void InfraIf::GetLinkLayerAddress(uint32_t aNodeId, LinkLayerAddress &aLinkLayerAddress)
+{
     // Use a unique MAC address based on Node ID
     ClearAllBytes(aLinkLayerAddress);
     aLinkLayerAddress.mLength     = 6;
     aLinkLayerAddress.mAddress[0] = 0x02;
-    BigEndian::WriteUint32(GetInstance().GetId(), &aLinkLayerAddress.mAddress[2]);
+    BigEndian::WriteUint32(aNodeId, &aLinkLayerAddress.mAddress[2]);
 }
 
 extern "C" {

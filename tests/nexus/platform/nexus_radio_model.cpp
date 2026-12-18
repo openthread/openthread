@@ -43,6 +43,21 @@
 namespace ot {
 namespace Nexus {
 
+RadioEndpoint RadioEndpoint::FromNode(const Node &aNode)
+{
+    RadioEndpoint endpoint;
+
+    endpoint.mId         = aNode.GetId();
+    endpoint.mX          = aNode.GetPositionX();
+    endpoint.mY          = aNode.GetPositionY();
+    endpoint.mZ          = aNode.GetPositionZ();
+    endpoint.mRadioRange = aNode.GetRadioRange();
+    endpoint.mTxPower    = aNode.mRadio.mTxPower;
+    endpoint.mPowered    = aNode.IsPowered();
+
+    return endpoint;
+}
+
 static double RoundParam2(double aValue) { return std::round(aValue * 100.0) / 100.0; }
 
 double ComputeIndoorRssiItu(double aDistUnits, double aTxPowerDbm, const RadioModel::Params &aParams)
@@ -260,11 +275,11 @@ void RadioModel::Reset(uint64_t aSeed)
 
 void RadioModel::AdvanceTime(uint64_t aNowUs) { mFading.AdvanceTime(aNowUs); }
 
-double RadioModel::ComputeDistance(const Node &aTxNode, const Node &aRxNode)
+double RadioModel::ComputeDistance(const RadioEndpoint &aTx, const RadioEndpoint &aRx)
 {
-    double dx = static_cast<double>(aTxNode.GetPositionX()) - static_cast<double>(aRxNode.GetPositionX());
-    double dy = static_cast<double>(aTxNode.GetPositionY()) - static_cast<double>(aRxNode.GetPositionY());
-    double dz = static_cast<double>(aTxNode.GetPositionZ()) - static_cast<double>(aRxNode.GetPositionZ());
+    double dx = static_cast<double>(aTx.mX) - static_cast<double>(aRx.mX);
+    double dy = static_cast<double>(aTx.mY) - static_cast<double>(aRx.mY);
+    double dz = static_cast<double>(aTx.mZ) - static_cast<double>(aRx.mZ);
 
     return std::hypot(dx, dy, dz);
 }
@@ -286,10 +301,13 @@ exit:
     return valid;
 }
 
-bool RadioModel::ComputeRawRssi(const Node &aTxNode, const Node &aRxNode, int8_t aTxPowerDbm, double &aOutRssi)
+bool RadioModel::ComputeRawRssi(const RadioEndpoint &aTx,
+                                const RadioEndpoint &aRx,
+                                int8_t               aTxPowerDbm,
+                                double              &aOutRssi)
 {
     bool   inRange = false;
-    double dist    = ComputeDistance(aTxNode, aRxNode);
+    double dist    = ComputeDistance(aTx, aRx);
     double rssi    = mParams.mRssiMaxDbm;
 
     VerifyOrExit(std::isfinite(dist));
@@ -298,7 +316,7 @@ bool RadioModel::ComputeRawRssi(const Node &aTxNode, const Node &aRxNode, int8_t
 
     if (mParams.mIsDiscLimit)
     {
-        double radioRange = static_cast<double>(aTxNode.GetRadioRange());
+        double radioRange = static_cast<double>(aTx.mRadioRange);
 
         if (std::isfinite(radioRange) && (radioRange > 0.0))
         {
@@ -329,10 +347,8 @@ bool RadioModel::ComputeRawRssi(const Node &aTxNode, const Node &aRxNode, int8_t
 
         if ((mParams.mShadowFadingSigmaDb > 0.0) || (mParams.mTimeFadingSigmaMaxDb > 0.0))
         {
-            Position srcPos{static_cast<double>(aTxNode.GetPositionX()), static_cast<double>(aTxNode.GetPositionY()),
-                            static_cast<double>(aTxNode.GetPositionZ())};
-            Position dstPos{static_cast<double>(aRxNode.GetPositionX()), static_cast<double>(aRxNode.GetPositionY()),
-                            static_cast<double>(aRxNode.GetPositionZ())};
+            Position srcPos{static_cast<double>(aTx.mX), static_cast<double>(aTx.mY), static_cast<double>(aTx.mZ)};
+            Position dstPos{static_cast<double>(aRx.mX), static_cast<double>(aRx.mY), static_cast<double>(aRx.mZ)};
 
             rssi -= mFading.ComputeFadingDb(srcPos, dstPos, mParams.GetFadingParams());
         }
@@ -349,11 +365,11 @@ exit:
     return inRange;
 }
 
-int8_t RadioModel::GetActiveTxPower(const Node &aTxNode) const
+int8_t RadioModel::GetActiveTxPower(const RadioEndpoint &aTx) const
 {
-    auto it = mActiveTx.find(aTxNode.GetId());
+    auto it = mActiveTx.find(aTx.mId);
 
-    return (it != mActiveTx.end()) ? it->second.mTxPowerDbm : aTxNode.mRadio.mTxPower;
+    return (it != mActiveTx.end()) ? it->second.mTxPowerDbm : aTx.mTxPower;
 }
 
 void RadioModel::EraseFromChannelSet(std::map<uint8_t, std::set<uint32_t>> &aByCh, uint8_t aChannel, uint32_t aNodeId)
@@ -375,16 +391,21 @@ exit:
 
 int16_t RadioModel::ComputeRssi(const Node &aTxNode, const Node &aRxNode)
 {
+    return ComputeRssi(RadioEndpoint::FromNode(aTxNode), RadioEndpoint::FromNode(aRxNode));
+}
+
+int16_t RadioModel::ComputeRssi(const RadioEndpoint &aTx, const RadioEndpoint &aRx)
+{
     int16_t rssi = kRssiOutOfRange;
     double  rawRssi;
 
     if (mParams.mPreset == kInstantDefault)
     {
-        rssi = CalculateRssi(aTxNode, aRxNode);
+        rssi = CalculateRssi(aTx, aRx);
         ExitNow();
     }
 
-    VerifyOrExit(ComputeRawRssi(aTxNode, aRxNode, aTxNode.mRadio.mTxPower, rawRssi));
+    VerifyOrExit(ComputeRawRssi(aTx, aRx, aTx.mTxPower, rawRssi));
     rssi = static_cast<int16_t>(ClipRssiToInt8(rawRssi));
 
 exit:
@@ -392,6 +413,11 @@ exit:
 }
 
 bool RadioModel::ShouldDropPacket(const Node &aTxNode, const Node &aRxNode, int16_t aRssi) const
+{
+    return ShouldDropPacket(RadioEndpoint::FromNode(aTxNode), RadioEndpoint::FromNode(aRxNode), aRssi);
+}
+
+bool RadioModel::ShouldDropPacket(const RadioEndpoint &aTx, const RadioEndpoint &aRx, int16_t aRssi) const
 {
     bool   drop = true;
     double floorDbm;
@@ -405,13 +431,13 @@ bool RadioModel::ShouldDropPacket(const Node &aTxNode, const Node &aRxNode, int1
     VerifyOrExit(aRssi != kRssiOutOfRange);
 
     {
-        double dist = ComputeDistance(aTxNode, aRxNode);
+        double dist = ComputeDistance(aTx, aRx);
 
         VerifyOrExit(std::isfinite(dist));
 
         if (mParams.mIsDiscLimit)
         {
-            double radioRange = static_cast<double>(aTxNode.GetRadioRange());
+            double radioRange = static_cast<double>(aTx.mRadioRange);
 
             if (std::isfinite(radioRange) && (radioRange > 0.0))
             {
@@ -442,19 +468,24 @@ exit:
 
 double RadioModel::GetMaxSearchRadius(const Node &aTxNode) const
 {
+    return GetMaxSearchRadius(RadioEndpoint::FromNode(aTxNode));
+}
+
+double RadioModel::GetMaxSearchRadius(const RadioEndpoint &aTx) const
+{
     static constexpr double kDistanceMargin = 1.0;
 
     double maxDistance = -1.0;
 
     if (mParams.mPreset == kInstantDefault)
     {
-        maxDistance = GetMaxReachableDistance(aTxNode);
+        maxDistance = GetMaxReachableDistance(aTx);
         ExitNow();
     }
 
     if (mParams.mIsDiscLimit)
     {
-        double radioRange = static_cast<double>(aTxNode.GetRadioRange());
+        double radioRange = static_cast<double>(aTx.mRadioRange);
 
         if (std::isfinite(radioRange) && (radioRange > 0.0))
         {
@@ -483,7 +514,7 @@ double RadioModel::GetMaxSearchRadius(const Node &aTxNode) const
 
         {
             double minRssi     = floorDbm - 0.5;
-            double maxPathloss = static_cast<double>(GetActiveTxPower(aTxNode)) - minRssi;
+            double maxPathloss = static_cast<double>(GetActiveTxPower(aTx)) - minRssi;
             double expMeters   = (maxPathloss - mParams.mFixedLossDb) / mParams.mExponentDb;
 
             if (std::isfinite(expMeters) && (expMeters < 6.0))
@@ -503,7 +534,12 @@ exit:
     return maxDistance;
 }
 
-double RadioModel::SampleChannelRssi(const Node &aNode, uint8_t aChannel, Core &aCore)
+double RadioModel::SampleChannelRssi(const Node &aNode, uint8_t aChannel, const Core &aCore)
+{
+    return SampleChannelRssi(RadioEndpoint::FromNode(aNode), aChannel, aCore);
+}
+
+double RadioModel::SampleChannelRssi(const RadioEndpoint &aEndpoint, uint8_t aChannel, const Core &aCore)
 {
     double totalDbm = kRssiMinusInfinityDbm;
 
@@ -518,22 +554,21 @@ double RadioModel::SampleChannelRssi(const Node &aNode, uint8_t aChannel, Core &
         {
             for (uint32_t txId : chIt->second)
             {
-                Node  *txNode;
-                double rssi;
+                RadioEndpoint txEndpoint;
+                double        rssi;
 
-                if (txId == aNode.GetId())
+                if (txId == aEndpoint.mId)
                 {
                     continue;
                 }
 
-                txNode = aCore.FindNodeById(txId);
-
-                if (txNode == nullptr)
+                if (!aCore.FindRadioEndpoint(txId, txEndpoint) || !txEndpoint.mPowered)
                 {
                     continue;
                 }
 
-                if (ComputeRawRssi(*txNode, aNode, GetActiveTxPower(*txNode), rssi) && (rssi > kRssiMinusInfinityDbm))
+                if (ComputeRawRssi(txEndpoint, aEndpoint, GetActiveTxPower(txEndpoint), rssi) &&
+                    (rssi > kRssiMinusInfinityDbm))
                 {
                     totalDbm = AddSignalPowersDbm(rssi, totalDbm);
                 }
@@ -614,11 +649,23 @@ bool RadioModel::EvaluateRxSuccess(const Node &aTxNode,
                                    uint8_t     aChannel,
                                    size_t      aPsduLenBytes,
                                    int16_t    &aOutRssi,
-                                   Core       &aCore,
+                                   const Core &aCore,
                                    bool       *aOutFcsError)
 {
+    return EvaluateRxSuccess(RadioEndpoint::FromNode(aTxNode), RadioEndpoint::FromNode(aRxNode), aChannel,
+                             aPsduLenBytes, aOutRssi, aCore, aOutFcsError);
+}
+
+bool RadioModel::EvaluateRxSuccess(const RadioEndpoint &aTx,
+                                   const RadioEndpoint &aRx,
+                                   uint8_t              aChannel,
+                                   size_t               aPsduLenBytes,
+                                   int16_t             &aOutRssi,
+                                   const Core          &aCore,
+                                   bool                *aOutFcsError)
+{
     bool   success = false;
-    auto   txIt    = mActiveTx.find(aTxNode.GetId());
+    auto   txIt    = mActiveTx.find(aTx.mId);
     int8_t txPowerDbm;
     double rawRssi;
     double powIntfMax;
@@ -631,22 +678,22 @@ bool RadioModel::EvaluateRxSuccess(const Node &aTxNode,
         *aOutFcsError = false;
     }
 
-    VerifyOrExit(&aTxNode != &aRxNode);
+    VerifyOrExit(aTx.mId != aRx.mId);
 
     if (mParams.mPreset == kInstantDefault)
     {
-        aOutRssi = CalculateRssi(aTxNode, aRxNode);
+        aOutRssi = CalculateRssi(aTx, aRx);
         success  = !ShouldDropPacket(aOutRssi);
         ExitNow();
     }
 
-    txPowerDbm = ((txIt != mActiveTx.end()) && (txIt->second.mChannel == aChannel)) ? txIt->second.mTxPowerDbm
-                                                                                    : aTxNode.mRadio.mTxPower;
+    txPowerDbm =
+        ((txIt != mActiveTx.end()) && (txIt->second.mChannel == aChannel)) ? txIt->second.mTxPowerDbm : aTx.mTxPower;
 
-    VerifyOrExit(ComputeRawRssi(aTxNode, aRxNode, txPowerDbm, rawRssi));
+    VerifyOrExit(ComputeRawRssi(aTx, aRx, txPowerDbm, rawRssi));
 
     aOutRssi = static_cast<int16_t>(ClipRssiToInt8(rawRssi));
-    VerifyOrExit(!ShouldDropPacket(aTxNode, aRxNode, aOutRssi));
+    VerifyOrExit(!ShouldDropPacket(aTx, aRx, aOutRssi));
 
     if (!IsInterferenceEnabled())
     {
@@ -654,7 +701,7 @@ bool RadioModel::EvaluateRxSuccess(const Node &aTxNode,
         ExitNow();
     }
 
-    VerifyOrExit(mActiveTx.find(aRxNode.GetId()) == mActiveTx.end());
+    VerifyOrExit(mActiveTx.find(aRx.mId) == mActiveTx.end());
 
     powIntfMax = std::isfinite(mParams.mNoiseFloorDbm) ? mParams.mNoiseFloorDbm : kRssiMinusInfinityDbm;
 
@@ -662,20 +709,18 @@ bool RadioModel::EvaluateRxSuccess(const Node &aTxNode,
     {
         for (const auto &entry : txIt->second.mInterferers)
         {
-            uint32_t intfId = entry.first;
-            Node    *intfNode;
-            double   powIntf;
+            uint32_t      intfId = entry.first;
+            RadioEndpoint intfEndpoint;
+            double        powIntf;
 
-            VerifyOrExit(intfId != aRxNode.GetId());
+            VerifyOrExit(intfId != aRx.mId);
 
-            intfNode = aCore.FindNodeById(intfId);
-
-            if (intfNode == nullptr)
+            if (!aCore.FindRadioEndpoint(intfId, intfEndpoint))
             {
                 continue;
             }
 
-            if (ComputeRawRssi(*intfNode, aRxNode, entry.second, powIntf) && (powIntf > kRssiMinusInfinityDbm))
+            if (ComputeRawRssi(intfEndpoint, aRx, entry.second, powIntf) && (powIntf > kRssiMinusInfinityDbm))
             {
                 powIntfMax = AddSignalPowersDbm(powIntf, powIntfMax);
             }
@@ -689,24 +734,22 @@ bool RadioModel::EvaluateRxSuccess(const Node &aTxNode,
         {
             for (uint32_t intfId : chIt->second)
             {
-                Node  *intfNode;
-                double powIntf;
+                RadioEndpoint intfEndpoint;
+                double        powIntf;
 
-                if (intfId == aTxNode.GetId())
+                if (intfId == aTx.mId)
                 {
                     continue;
                 }
 
-                VerifyOrExit(intfId != aRxNode.GetId());
+                VerifyOrExit(intfId != aRx.mId);
 
-                intfNode = aCore.FindNodeById(intfId);
-
-                if (intfNode == nullptr)
+                if (!aCore.FindRadioEndpoint(intfId, intfEndpoint) || !intfEndpoint.mPowered)
                 {
                     continue;
                 }
 
-                if (ComputeRawRssi(*intfNode, aRxNode, GetActiveTxPower(*intfNode), powIntf) &&
+                if (ComputeRawRssi(intfEndpoint, aRx, GetActiveTxPower(intfEndpoint), powIntf) &&
                     (powIntf > kRssiMinusInfinityDbm))
                 {
                     powIntfMax = AddSignalPowersDbm(powIntf, powIntfMax);
@@ -749,7 +792,7 @@ exit:
     return started;
 }
 
-void RadioModel::UpdateEnergyScans(uint8_t aChannel, Core &aCore)
+void RadioModel::UpdateEnergyScans(uint8_t aChannel, const Core &aCore)
 {
     auto chIt = mActiveScanByCh.find(aChannel);
 
@@ -758,12 +801,13 @@ void RadioModel::UpdateEnergyScans(uint8_t aChannel, Core &aCore)
 
     for (uint32_t scannerId : chIt->second)
     {
-        Node *scannerNode = aCore.FindNodeById(scannerId);
-        auto  scanIt      = mActiveScans.find(scannerId);
+        RadioEndpoint scannerEndpoint;
+        auto          scanIt = mActiveScans.find(scannerId);
 
-        if ((scannerNode != nullptr) && (scanIt != mActiveScans.end()))
+        if (aCore.FindRadioEndpoint(scannerId, scannerEndpoint) && scannerEndpoint.mPowered &&
+            (scanIt != mActiveScans.end()))
         {
-            double sample = SampleChannelRssi(*scannerNode, aChannel, aCore);
+            double sample = SampleChannelRssi(scannerEndpoint, aChannel, aCore);
 
             if (sample > scanIt->second.mMaxRssiDbm)
             {
@@ -807,13 +851,18 @@ exit:
 
 int16_t RadioModel::CalculateRssi(const Node &aTxNode, const Node &aRxNode)
 {
+    return CalculateRssi(RadioEndpoint::FromNode(aTxNode), RadioEndpoint::FromNode(aRxNode));
+}
+
+int16_t RadioModel::CalculateRssi(const RadioEndpoint &aTx, const RadioEndpoint &aRx)
+{
     // Simple path loss model:
     // RSSI = TxPower - PathLoss
     // PathLoss = kPathLossExponent * log10(distance) + kPathLossConstant
 
     int16_t rssi        = kRssiOutOfRange;
-    double  rawDistance = ComputeDistance(aTxNode, aRxNode);
-    double  radioRange  = static_cast<double>(aTxNode.GetRadioRange());
+    double  rawDistance = ComputeDistance(aTx, aRx);
+    double  radioRange  = static_cast<double>(aTx.mRadioRange);
     double  distance;
     double  rssiDbm;
 
@@ -825,7 +874,7 @@ int16_t RadioModel::CalculateRssi(const Node &aTxNode, const Node &aRxNode)
     }
 
     distance = Max(rawDistance, 1.0);
-    rssiDbm  = aTxNode.mRadio.mTxPower - (kPathLossConstant + (kPathLossExponent * std::log10(distance)));
+    rssiDbm  = aTx.mTxPower - (kPathLossConstant + (kPathLossExponent * std::log10(distance)));
 
     VerifyOrExit(std::isfinite(rssiDbm));
     rssi = static_cast<int16_t>(std::round(rssiDbm));
@@ -838,16 +887,21 @@ bool RadioModel::ShouldDropPacket(int16_t aRssi) { return aRssi < Radio::kRadioS
 
 double RadioModel::GetMaxReachableDistance(const Node &aTxNode)
 {
+    return GetMaxReachableDistance(RadioEndpoint::FromNode(aTxNode));
+}
+
+double RadioModel::GetMaxReachableDistance(const RadioEndpoint &aTx)
+{
     static constexpr double kDistanceMargin = 1.0;
 
     double maxDistance = -1.0;
-    double radioRange  = static_cast<double>(aTxNode.GetRadioRange());
+    double radioRange  = static_cast<double>(aTx.mRadioRange);
 
     if (kPathLossExponent > 0.0)
     {
         // Account for `std::round()` in `CalculateRssi()`: values above `kRadioSensitivity - 0.5` round up.
-        double exponent = (static_cast<double>(aTxNode.mRadio.mTxPower) -
-                           (static_cast<double>(Radio::kRadioSensitivity) - 0.5) - kPathLossConstant) /
+        double exponent = (static_cast<double>(aTx.mTxPower) - (static_cast<double>(Radio::kRadioSensitivity) - 0.5) -
+                           kPathLossConstant) /
                           kPathLossExponent;
         double pathLossDistance = std::pow(10.0, exponent);
 
