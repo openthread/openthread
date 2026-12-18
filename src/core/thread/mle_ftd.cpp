@@ -3344,6 +3344,7 @@ void Mle::RemoveNeighbor(Neighbor &aNeighbor)
 
         child.ClearChildUpdateResponseTimeout();
         Get<IndirectSender>().ClearAllMessagesForSleepyChild(child);
+        Get<Tmf::Agent>().AbortRequestsToSleepyChild(child);
 
         if (aNeighbor.IsFullThreadDevice())
         {

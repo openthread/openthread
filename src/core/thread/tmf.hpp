@@ -42,8 +42,12 @@
 #include "common/callback.hpp"
 #include "common/locator.hpp"
 #include "common/owned_ptr.hpp"
+#include "common/time.hpp"
 
 namespace ot {
+
+class Child;
+
 namespace Tmf {
 
 /**
@@ -238,6 +242,21 @@ public:
      */
     Error SendResponseWithStateTlv(const Msg &aRequest, uint8_t aState);
 
+#if OPENTHREAD_FTD
+    /**
+     * Aborts all pending TMF requests destined to a given sleepy child.
+     *
+     * MUST be called when @p aChild is being removed (while its addresses are still available), so that requests
+     * using an extended sleepy-child ACK timeout do not keep message buffers for a child which is gone.
+     *
+     * The response handler (if any) of each aborted request is invoked with `kErrorAbort`. Does nothing if
+     * @p aChild is rx-on-when-idle.
+     *
+     * @param[in] aChild  The child being removed.
+     */
+    void AbortRequestsToSleepyChild(const Child &aChild);
+#endif
+
     /**
      * Converts a TMF message priority to IPv6 header DSCP value.
      *
@@ -257,6 +276,10 @@ public:
     static Message::Priority DscpToPriority(uint8_t aDscp);
 
 private:
+#if OPENTHREAD_FTD
+    static constexpr uint32_t kMaxSleepyChildAckTimeout = Time::kOneDayInSec;
+#endif
+
     template <Uri kUri> void HandleTmf(Msg &aMsg);
 
     Error Send(OwnedPtr<Message> &&aMessage,
@@ -270,6 +293,21 @@ private:
     bool         HandleResource(const char *aUriPath, Msg &aMsg);
     static Error Filter(void *aContext, const Msg &aRxMsg);
     Error        Filter(const Msg &aRxMsg) const;
+
+#if OPENTHREAD_FTD
+    struct ChildDestFilterContext
+    {
+        const Agent *mAgent;
+        const Child *mChild;
+    };
+
+    const Child *FindSleepyChild(const Ip6::Address &aDest) const;
+    static bool  IsDestinationOfChild(void *aContext, const Ip6::Address &aDest);
+    bool         IsDestinationOfChild(const Child &aChild, const Ip6::Address &aDest) const;
+    bool         DetermineSleepyChildTxParameters(const Message          &aMessage,
+                                                  const Ip6::Address     &aDest,
+                                                  ot::Coap::TxParameters &aTxParameters) const;
+#endif
 };
 
 #if OPENTHREAD_CONFIG_SECURE_TRANSPORT_ENABLE
