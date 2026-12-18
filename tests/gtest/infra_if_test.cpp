@@ -120,6 +120,10 @@ void otPlatInfraIfRecvIcmp6Nd(otInstance         *aInstance,
     OT_UNUSED_VARIABLE(aBufferLength);
 }
 
+#if OPENTHREAD_CONFIG_PLATFORM_NETIF_ENABLE && OPENTHREAD_POSIX_CONFIG_INSTALL_OMR_ROUTES_ENABLE
+void platformNetifUpdateOmrRoutes(otInstance *aInstance) { OT_UNUSED_VARIABLE(aInstance); }
+#endif
+
 const char *otThreadErrorToString(otError aError)
 {
     OT_UNUSED_VARIABLE(aError);

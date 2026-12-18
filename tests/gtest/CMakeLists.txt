@@ -90,6 +90,7 @@ if(OT_FTD)
 
     add_executable(ot-posix-gtest
         hdlc_interface_test.cpp
+        ip6_utils_test.cpp
         multicast_forwarding_test.cpp
         ${openthread_SOURCE_DIR}/src/posix/platform/hdlc_interface.cpp
         ${openthread_SOURCE_DIR}/src/posix/platform/multicast_forwarding.cpp

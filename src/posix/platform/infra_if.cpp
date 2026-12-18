@@ -981,6 +981,9 @@ void InfraNetif::ReceiveIcmp6Message(void)
 
     otPlatInfraIfRecvIcmp6Nd(gInstance, ifIndex, reinterpret_cast<otIp6Address *>(&srcAddr.sin6_addr), buffer,
                              bufferLength);
+#if OPENTHREAD_CONFIG_PLATFORM_NETIF_ENABLE && OPENTHREAD_POSIX_CONFIG_INSTALL_OMR_ROUTES_ENABLE
+    platformNetifUpdateOmrRoutes(gInstance);
+#endif
 
 exit:
     if (error != OT_ERROR_NONE)

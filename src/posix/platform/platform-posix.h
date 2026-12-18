@@ -256,6 +256,13 @@ void platformNetifProcess(const otSysMainloopContext *aContext);
 void platformNetifStateChange(otInstance *aInstance, otChangedFlags aFlags);
 
 /**
+ * Updates OMR routes installed on platform netif.
+ *
+ * @param[in]   aInstance       A pointer to the OpenThread instance.
+ */
+void platformNetifUpdateOmrRoutes(otInstance *aInstance);
+
+/**
  * Initialize virtual time simulation.
  *
  * @params[in]  aNodeId     Node id of this simulated device.

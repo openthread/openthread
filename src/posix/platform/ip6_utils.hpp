@@ -80,6 +80,37 @@ inline bool IsIp6AddressMulticast(const otIp6Address &aAddress) { return (aAddre
 inline bool IsIp6AddressUnspecified(const otIp6Address &aAddress) { return otIp6IsAddressUnspecified(&aAddress); }
 
 /**
+ * Indicates whether two IPv6 prefixes overlap (one contains the other).
+ *
+ * @param[in] aFirst   The first IPv6 prefix.
+ * @param[in] aSecond  The second IPv6 prefix.
+ *
+ * @retval TRUE   The two prefixes overlap.
+ * @retval FALSE  The two prefixes do not overlap.
+ */
+inline bool DoIp6PrefixesOverlap(const otIp6Prefix &aFirst, const otIp6Prefix &aSecond)
+{
+    uint8_t minLength = (aFirst.mLength < aSecond.mLength) ? aFirst.mLength : aSecond.mLength;
+
+    return otIp6PrefixMatch(&aFirst.mPrefix, &aSecond.mPrefix) >= minLength;
+}
+
+/**
+ * Indicates whether an IPv6 prefix is covered by (equal to or a sub-prefix of) another prefix.
+ *
+ * @param[in] aPrefix       The IPv6 prefix to check.
+ * @param[in] aSuperPrefix  The covering IPv6 prefix.
+ *
+ * @retval TRUE   @p aPrefix is covered by @p aSuperPrefix.
+ * @retval FALSE  @p aPrefix is not covered by @p aSuperPrefix.
+ */
+inline bool IsIp6PrefixCoveredBy(const otIp6Prefix &aPrefix, const otIp6Prefix &aSuperPrefix)
+{
+    return (aPrefix.mLength >= aSuperPrefix.mLength) &&
+           (otIp6PrefixMatch(&aPrefix.mPrefix, &aSuperPrefix.mPrefix) >= aSuperPrefix.mLength);
+}
+
+/**
  * Copies the IPv6 address bytes into a given buffer.
  *
  * @param[in] aAddress  The IPv6 address to copy.
