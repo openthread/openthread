@@ -194,6 +194,47 @@ jobs:
       run: |
         cd build/nexus && ctest -L long_routes --output-on-failure
 
+  nexus-psa-tests:
+    name: nexus-psa-tests
+    runs-on: ubuntu-24.04
+    steps:
+    - name: Harden Runner
+      uses: step-security/harden-runner@bf7454d06d71f1098171f2acdf0cd4708d7b5920 # v2.20.0
+      with:
+        egress-policy: audit # TODO: change to 'egress-policy: block' after couple of runs
+
+    - name: Free Disk Space (Ubuntu)
+      uses: jlumbroso/free-disk-space@54081f138730dfa15788a46383842cd2f914a1be # main
+
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        submodules: recursive
+        persist-credentials: false
+
+    - name: Bootstrap
+      timeout-minutes: 10
+      shell: bash ./script/retry {0}
+      run: |
+        sudo apt-get update
+        sudo apt-get --no-install-recommends install -y ninja-build
+
+    - name: Build Nexus
+      run: |
+        mkdir -p build/nexus
+        top_builddir=build/nexus ./tests/nexus/build.sh psa
+
+    - name: Run Core Tests
+      run: |
+        cd build/nexus && ctest -L core --output-on-failure
+
+    - name: Run Cert Tests
+      run: |
+        cd build/nexus && ctest -L cert --output-on-failure
+
+    - name: Run TREL Tests
+      run: |
+        cd build/nexus && ctest -L trel --output-on-failure
+
   nexus-grpc-tests:
     name: nexus-grpc-tests
     runs-on: ubuntu-24.04
