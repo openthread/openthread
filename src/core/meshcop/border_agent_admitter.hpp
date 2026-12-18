@@ -391,7 +391,7 @@ private:
         Error ProcessDataSetResponse(const Coap::Msg *aMsg, Error aResult);
         void  ScheduleDataSyncRetry(void);
         void  ScheduleImmediateDataSync(void);
-        Error SendToLeader(OwnedPtr<Coap::Message> aMessage, Coap::ResponseHandler aHandler);
+        Error SendToLeader(OwnedPtr<Coap::Message> &&aMessage, Coap::ResponseHandler aHandler);
         bool  HandleUdpReceive(const Message &aMessage, const Ip6::MessageInfo &aMessageInfo);
 
         DeclareTmfResponseHandlerIn(CommissionerPetitioner, HandlePetitionResponse);

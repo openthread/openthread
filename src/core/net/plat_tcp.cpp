@@ -318,20 +318,21 @@ exit:
     return;
 }
 
-Error PlatTcp::Connection::Send(OwnedPtr<Message> aMessage)
+Error PlatTcp::Connection::Send(OwnedPtr<Message> &&aMessage)
 {
-    Error error = kErrorNone;
-    bool  shouldNotify;
+    Error             error = kErrorNone;
+    OwnedPtr<Message> message(aMessage.PassOwnership());
+    bool              shouldNotify;
 
     VerifyOrExit(GetState() == kStateConnected, error = kErrorInvalidState);
 
-    VerifyOrExit(aMessage != nullptr);
-    VerifyOrExit(aMessage->GetLength() > 0);
+    VerifyOrExit(message != nullptr);
+    VerifyOrExit(message->GetLength() > 0);
 
-    aMessage->SetOffset(0);
+    message->SetOffset(0);
 
     shouldNotify = mTxQueue.IsEmpty();
-    mTxQueue.Enqueue(*aMessage.Release());
+    mTxQueue.Enqueue(*message.Release());
 
     if (shouldNotify)
     {
