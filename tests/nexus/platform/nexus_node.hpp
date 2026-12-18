@@ -296,6 +296,8 @@ public:
 
 private:
     Node(void);
+    ~Node(void);
+    void SetKeyRefOffset(void);
     void HandleIp6Receive(OwnedPtr<Message> aMessagePtr);
 
     static int HandleCliOutput(void *aContext, const char *aFormat, va_list aArguments)
@@ -312,6 +314,7 @@ private:
     float      mZ;
     float      mRadioRange;
     uint32_t   mLastParentId;
+    uint32_t   mKeyRefIndex;
     uint64_t   mResetCount;
 };
 

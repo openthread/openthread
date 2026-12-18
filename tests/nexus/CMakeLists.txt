@@ -191,6 +191,20 @@ set_property(TARGET openthread-ftd
         "$<LINK_ONLY:ot-nexus-platform>"
 )
 
+if(TARGET openthread-native-its-ram)
+    # PSA key slots and RAM ITS entries are shared by all nodes in the process.
+    target_compile_definitions(openthread-native-its-ram PRIVATE RAM_ITS_MAX_ENTRIES=1024)
+
+    if(TARGET mbedcrypto)
+        # `mbedcrypto` calls the `psa_its_*` functions implemented in `openthread-native-its-ram`.
+        set_property(TARGET mbedcrypto
+            APPEND PROPERTY INTERFACE_LINK_LIBRARIES
+                "$<LINK_ONLY:openthread-native-its-ram>"
+        )
+        target_compile_definitions(mbedcrypto PRIVATE MBEDTLS_PSA_KEY_SLOT_COUNT=2048)
+    endif()
+endif()
+
 if(OT_NEXUS_GRPC)
     target_include_directories(ot-nexus-platform
         PUBLIC

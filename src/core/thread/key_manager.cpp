@@ -721,6 +721,11 @@ exit:
 void KeyManager::DestroyTemporaryKeys(void)
 {
     mMleKey.Clear();
+    mTemporaryMleKey.Clear();
+#if OPENTHREAD_CONFIG_RADIO_LINK_TREL_ENABLE
+    mTrelKey.Clear();
+    mTemporaryTrelKey.Clear();
+#endif
     mKek.Clear();
     mIsKekSet = false;
     Get<Mac::SubMac>().ClearMacKeys();

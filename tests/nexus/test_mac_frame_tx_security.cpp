@@ -49,10 +49,16 @@ enum KeyType : uint8_t
     kNextKey,
 };
 
+// Radio context of a node, used as the source of valid prev/curr/next MAC keys.
+static const otRadioContext *sNodeRadioContext;
+
 static void InitRadioContext(otRadioContext &aContext, uint8_t aKeyId)
 {
     ClearAllBytes(aContext);
 
+    aContext.mPrevKey             = sNodeRadioContext->mPrevKey;
+    aContext.mCurrKey             = sNodeRadioContext->mCurrKey;
+    aContext.mNextKey             = sNodeRadioContext->mNextKey;
     aContext.mKeyId               = aKeyId;
     aContext.mMacFrameCounter     = kMacFrameCounter;
     aContext.mPrevMacFrameCounter = kPrevMacFrameCounter;
@@ -205,7 +211,10 @@ static void TestEnhAckError(uint8_t aCurKeyId, uint8_t aAckKeyId, Error aExpecte
 
 void TestMacFrameTxSecurity(void)
 {
-    Core nexus;
+    Core  nexus;
+    Node &node = nexus.CreateNode();
+
+    sNodeRadioContext = &node.mRadio.mRadioContext;
 
     TestNewFrame();
 
