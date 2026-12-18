@@ -42,6 +42,7 @@
 #include "common/const_cast.hpp"
 #include "common/non_copyable.hpp"
 #include "common/numeric_limits.hpp"
+#include "common/owned_ptr.hpp"
 #include "common/timer.hpp"
 #include "net/ip6_address.hpp"
 #include "thread/mle.hpp"
@@ -180,11 +181,11 @@ public:
     /**
      * Processes a MGMT_COMMISSIONER_GET request message and prepares the response.
      *
-     * @param[in] aRequest   The MGMT_COMMISSIONER_GET request message.
+     * @param[in] aMessage   The MGMT_COMMISSIONER_GET request message.
      *
-     * @returns The prepared response, or `nullptr` if fails to parse the request or cannot allocate message.
+     * @returns An `OwnedPtr` to the prepared response, or null if failed to allocate or build the response.
      */
-    [[nodiscard]] Coap::Message *ProcessCommissionerGetRequest(const Coap::Message &aMessage) const;
+    [[nodiscard]] OwnedPtr<Coap::Message> ProcessCommissionerGetRequest(const Coap::Message &aMessage) const;
 
     /**
      * Finds and reads the Commissioning Session ID in Commissioning Data TLV.

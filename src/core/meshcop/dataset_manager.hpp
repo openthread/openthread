@@ -39,6 +39,7 @@
 #include "common/callback.hpp"
 #include "common/locator.hpp"
 #include "common/non_copyable.hpp"
+#include "common/owned_ptr.hpp"
 #include "common/timer.hpp"
 #include "mac/channel_mask.hpp"
 #include "meshcop/dataset.hpp"
@@ -220,10 +221,10 @@ public:
      * @param[in] aRequest   The MGMT_GET request message.
      * @param[in] aCheckMode Indicates whether to check or ignore the Security Policy flags.
      *
-     * @returns The prepared response, or `nullptr` if fails to parse the request or cannot allocate message.
+     * @returns An `OwnedPtr` to the prepared response, or null if failed to allocate or build the response.
      */
-    [[nodiscard]] Coap::Message *ProcessGetRequest(const Coap::Message    &aRequest,
-                                                   SecurityPolicyCheckMode aCheckMode) const;
+    [[nodiscard]] OwnedPtr<Coap::Message> ProcessGetRequest(const Coap::Message    &aRequest,
+                                                            SecurityPolicyCheckMode aCheckMode) const;
 
 private:
     static constexpr uint8_t  kMaxGetTypes  = 64;   // Max number of types in MGMT_GET.req
