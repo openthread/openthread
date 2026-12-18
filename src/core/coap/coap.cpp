@@ -350,17 +350,18 @@ Error CoapBase::SendMessage(Message                &aMessage,
     return SendMessage(aMessage, aMessageInfo, /* aTxParameters */ nullptr, callbacks);
 }
 
-Error CoapBase::SendMessage(OwnedPtr<Message>       aMessage,
+Error CoapBase::SendMessage(OwnedPtr<Message>     &&aMessage,
                             const Ip6::MessageInfo &aMessageInfo,
-                            const ResponseHandler   aHandler,
+                            ResponseHandler         aHandler,
                             void                   *aContext)
 {
-    Error error;
+    Error             error;
+    OwnedPtr<Message> message(aMessage.PassOwnership());
 
-    OT_ASSERT(aMessage != nullptr);
+    OT_ASSERT(message != nullptr);
 
-    SuccessOrExit(error = SendMessage(*aMessage, aMessageInfo, aHandler, aContext));
-    aMessage.Release();
+    SuccessOrExit(error = SendMessage(*message, aMessageInfo, aHandler, aContext));
+    message.Release();
 
 exit:
     return error;
@@ -371,17 +372,9 @@ Error CoapBase::SendMessage(Message &aMessage, const Ip6::MessageInfo &aMessageI
     return SendMessage(aMessage, aMessageInfo, nullptr, nullptr);
 }
 
-Error CoapBase::SendMessage(OwnedPtr<Message> aMessage, const Ip6::MessageInfo &aMessageInfo)
+Error CoapBase::SendMessage(OwnedPtr<Message> &&aMessage, const Ip6::MessageInfo &aMessageInfo)
 {
-    Error error;
-
-    OT_ASSERT(aMessage != nullptr);
-
-    SuccessOrExit(error = SendMessage(*aMessage, aMessageInfo));
-    aMessage.Release();
-
-exit:
-    return error;
+    return SendMessage(aMessage.PassOwnership(), aMessageInfo, nullptr, nullptr);
 }
 
 Error CoapBase::SendMessageWithResponseHandlerSeparateParams(Message                      &aMessage,
