@@ -65,6 +65,7 @@ public:
     Trel mTrel;
 #endif
     bool mPendingTasklet;
+    bool mPendingReset;
 
 protected:
     explicit Platform(Instance &aInstance)
@@ -72,6 +73,7 @@ protected:
         , mInfraIf(aInstance)
         , mUdp(aInstance)
         , mPendingTasklet(false)
+        , mPendingReset(false)
         , mPowered(true)
         , mHasPendingAction(false)
 #if OPENTHREAD_CONFIG_RADIO_LINK_IEEE_802_15_4_ENABLE

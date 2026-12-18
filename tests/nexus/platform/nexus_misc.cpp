@@ -67,6 +67,23 @@ void *otPlatCAlloc(size_t aNum, size_t aSize)
 void otPlatFree(void *aPtr) { free(aPtr); }
 
 //---------------------------------------------------------------------------------------------------------------------
+// Reset
+
+void otPlatReset(otInstance *aInstance)
+{
+    Node &node = AsNode(aInstance);
+
+    VerifyOrExit(node.IsPowered());
+
+    // The caller is still running on the node's `Instance`, so the reboot is deferred to the next pending action.
+    node.mPendingReset = true;
+    Core::Get().MarkPendingAction(node);
+
+exit:
+    return;
+}
+
+//---------------------------------------------------------------------------------------------------------------------
 // Entropy
 
 otError otPlatEntropyGet(uint8_t *aOutput, uint16_t aOutputLength)
@@ -100,7 +117,6 @@ void              otPlatDiagRadioReceived(otInstance *, otRadioFrame *, otError)
 void              otPlatDiagAlarmCallback(otInstance *) {}
 void              otPlatUartSendDone(void) {}
 void              otPlatUartReceived(const uint8_t *, uint16_t) {}
-void              otPlatReset(otInstance *) {}
 otError           otPlatResetToBootloader(otInstance *) { return kErrorNotImplemented; }
 otPlatResetReason otPlatGetResetReason(otInstance *) { return OT_PLAT_RESET_REASON_POWER_ON; }
 void              otPlatWakeHost(void) {}
