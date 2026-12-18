@@ -373,10 +373,11 @@ Error Dhcp6PdClient::AppendIaPrefixOption(Message &aMessage, const Ip6::Prefix &
     return aMessage.Append(iaPrefixOption);
 }
 
-void Dhcp6PdClient::HandleReceived(OwnedPtr<Message> aMessagePtr)
+void Dhcp6PdClient::HandleReceived(OwnedPtr<Message> &&aMessagePtr)
 {
-    Header      header;
-    OffsetRange serverDuidOffsetRange;
+    OwnedPtr<Message> messagePtr(aMessagePtr.PassOwnership());
+    Header            header;
+    OffsetRange       serverDuidOffsetRange;
 
     switch (mState)
     {
@@ -393,7 +394,7 @@ void Dhcp6PdClient::HandleReceived(OwnedPtr<Message> aMessagePtr)
         ExitNow();
     }
 
-    SuccessOrExit(ParseHeaderAndValidateMessage(*aMessagePtr, header));
+    SuccessOrExit(ParseHeaderAndValidateMessage(*messagePtr, header));
 
     switch (header.GetMsgType())
     {
@@ -419,8 +420,8 @@ void Dhcp6PdClient::HandleReceived(OwnedPtr<Message> aMessagePtr)
     // - The message does not include a Server ID option.
 
     VerifyOrExit(header.GetTransactionId() == mRetxTracker.GetTransactionId());
-    SuccessOrExit(ClientIdOption::MatchesEui64Duid(*aMessagePtr, Get<Mac::Mac>().GetExtAddress()));
-    SuccessOrExit(ServerIdOption::ReadDuid(*aMessagePtr, serverDuidOffsetRange));
+    SuccessOrExit(ClientIdOption::MatchesEui64Duid(*messagePtr, Get<Mac::Mac>().GetExtAddress()));
+    SuccessOrExit(ServerIdOption::ReadDuid(*messagePtr, serverDuidOffsetRange));
 
     // If we have selected a server, ensure the received server DUID
     // matches the one saved in `mServerDuid`. However, during the
@@ -432,23 +433,23 @@ void Dhcp6PdClient::HandleReceived(OwnedPtr<Message> aMessagePtr)
     if (!mServerDuid.IsEmpty() && (mState != kStateSoliciting))
     {
         VerifyOrExit(serverDuidOffsetRange.GetLength() == mServerDuid.GetLength());
-        VerifyOrExit(aMessagePtr->CompareBytes(serverDuidOffsetRange, mServerDuid.GetArrayBuffer()));
+        VerifyOrExit(messagePtr->CompareBytes(serverDuidOffsetRange, mServerDuid.GetArrayBuffer()));
     }
 
     // The client MUST process any SOL_MAX_RT option in an Advertise
     // or Reply message, even if the message contains a Status Code
     // option indicating a failure and will be discarded by the client
 
-    ProcessSolMaxRtOption(*aMessagePtr);
+    ProcessSolMaxRtOption(*messagePtr);
 
     switch (header.GetMsgType())
     {
     case kMsgTypeAdvertise:
-        HandleAdvertise(*aMessagePtr);
+        HandleAdvertise(*messagePtr);
         break;
 
     case kMsgTypeReply:
-        HandleReply(*aMessagePtr);
+        HandleReply(*messagePtr);
         break;
     }
 

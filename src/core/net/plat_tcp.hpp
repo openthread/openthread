@@ -415,12 +415,13 @@ public:
          * platform for transmission. This event is not per-message but serves as a stream-level notification that
          * the connection's transmit queue is now empty. Higher layers can use this event to pace traffic generation.
          *
-         * @param[in] aMessage       The message containing the data to send. The ownership is transferred.
+         * @param[in] aMessage       An `OwnedPtr` rvalue reference to the message containing the data to send (always
+         *                           takes ownership).
          *
          * @retval kErrorNone         Successfully queued the data for transmission.
          * @retval kErrorInvalidState Connection is not in connected state.
          */
-        Error Send(OwnedPtr<Message> aMessage);
+        Error Send(OwnedPtr<Message> &&aMessage);
 
         /**
          * Indicates whether there is pending data for transmission.

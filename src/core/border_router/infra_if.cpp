@@ -213,14 +213,15 @@ void InfraIf::SendDhcp6(Message &aMessage, Ip6::Address &aDestAddress)
     otPlatInfraIfDhcp6PdClientSend(&GetInstance(), &aMessage, &aDestAddress, mIfIndex);
 }
 
-void InfraIf::HandleDhcp6Received(OwnedPtr<Message> aMessagePtr, uint32_t aInfraIfIndex)
+void InfraIf::HandleDhcp6Received(OwnedPtr<Message> &&aMessagePtr, uint32_t aInfraIfIndex)
 {
-    Error error = kErrorNone;
+    Error             error = kErrorNone;
+    OwnedPtr<Message> messagePtr(aMessagePtr.PassOwnership());
 
     VerifyOrExit(mInitialized && mIsRunning, error = kErrorInvalidState);
     VerifyOrExit(aInfraIfIndex == mIfIndex, error = kErrorDrop);
 
-    Get<Dhcp6PdClient>().HandleReceived(aMessagePtr.PassOwnership());
+    Get<Dhcp6PdClient>().HandleReceived(messagePtr.PassOwnership());
 
 exit:
     LogDebgOnError(error, "process DHCPv6 msg");

@@ -327,6 +327,9 @@ void TestPlatTcpSendRecv(void)
     SockAddr          peerAddr;
     OwnedPtr<Message> message;
     const Message    *rxMessage;
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+    uint16_t initialFreeBuffers = instance->Get<MessagePool>().GetFreeBufferCount();
+#endif
 
     Log("- - - - - - - - - - - - - - - - - - - - - - - - - ");
     Log("TestPlatTcpSendRecv");
@@ -342,6 +345,18 @@ void TestPlatTcpSendRecv(void)
     peerAddr.SetPort(5678);
     peerAddr.SetIfIndex(7);
 
+    Log(" Send when not connected");
+
+    SuccessOrQuit(instance->Get<MessagePool>().Allocate(Message::kTypeOther, message));
+    SuccessOrQuit(message->AppendBytes(kData, sizeof(kData)));
+
+    VerifyOrQuit(connection.Send(message.PassOwnership()) == kErrorInvalidState);
+    VerifyOrQuit(message == nullptr);
+    VerifyOrQuit(!sConnInfo.mNotifyTxPending);
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+    VerifyOrQuit(instance->Get<MessagePool>().GetFreeBufferCount() == initialFreeBuffers);
+#endif
+
     Log(" Connect");
 
     SuccessOrQuit(connection.BindAndConnect(localAddr, peerAddr));
@@ -352,6 +367,19 @@ void TestPlatTcpSendRecv(void)
     VerifyOrQuit(sConnInfo.mLocalSockAddr == localAddr);
     VerifyOrQuit(sConnInfo.mPeerSockAddr == peerAddr);
 
+    Log(" Send null and empty messages");
+
+    SuccessOrQuit(connection.Send(message.PassOwnership()));
+    VerifyOrQuit(!sConnInfo.mNotifyTxPending);
+
+    SuccessOrQuit(instance->Get<MessagePool>().Allocate(Message::kTypeOther, message));
+    SuccessOrQuit(connection.Send(message.PassOwnership()));
+    VerifyOrQuit(message == nullptr);
+    VerifyOrQuit(!sConnInfo.mNotifyTxPending);
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+    VerifyOrQuit(instance->Get<MessagePool>().GetFreeBufferCount() == initialFreeBuffers);
+#endif
+
     Log(" Send data");
 
     message.Reset(instance->Get<MessagePool>().Allocate(Message::kTypeOther));
@@ -359,6 +387,7 @@ void TestPlatTcpSendRecv(void)
 
     sEventHandlerCalled = false;
     SuccessOrQuit(connection.Send(message.PassOwnership()));
+    VerifyOrQuit(message == nullptr);
     VerifyOrQuit(!sEventHandlerCalled);
     VerifyOrQuit(sConnInfo.mNotifyTxPending);
 

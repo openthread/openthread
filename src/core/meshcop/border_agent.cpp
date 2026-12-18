@@ -933,15 +933,17 @@ exit:
     return error;
 }
 
-Error Manager::CoapDtlsSession::ForwardToCommissioner(OwnedPtr<Coap::Message> aForwardMessage, const Message &aMessage)
+Error Manager::CoapDtlsSession::ForwardToCommissioner(OwnedPtr<Coap::Message> &&aForwardMessage,
+                                                      const Message            &aMessage)
 {
-    Error       error = kErrorNone;
-    OffsetRange offsetRange;
+    Error                   error = kErrorNone;
+    OwnedPtr<Coap::Message> forwardMessage(aForwardMessage.PassOwnership());
+    OffsetRange             offsetRange;
 
     offsetRange.InitFromMessageOffsetToEnd(aMessage);
-    SuccessOrExit(error = aForwardMessage->AppendBytesFromMessage(aMessage, offsetRange));
+    SuccessOrExit(error = forwardMessage->AppendBytesFromMessage(aMessage, offsetRange));
 
-    error = SendMessage(aForwardMessage.PassOwnership());
+    error = SendMessage(forwardMessage.PassOwnership());
 
 exit:
     return error;
