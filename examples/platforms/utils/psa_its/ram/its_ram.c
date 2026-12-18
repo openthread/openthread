@@ -54,7 +54,9 @@
  *
  * The maximum number of PSA ITS entries that can be stored in RAM.
  */
+#ifndef RAM_ITS_MAX_ENTRIES
 #define RAM_ITS_MAX_ENTRIES 64
+#endif
 
 /**
  * @def RAM_ITS_MAX_DATA_SIZE

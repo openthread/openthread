@@ -759,7 +759,7 @@ Node &Core::CreateNodeInternal(uint32_t aNodeId)
     node = Node::Allocate();
     VerifyOrQuit(node != nullptr);
 
-    node->GetInstance().SetId(aNodeId);
+    node->AssignId(aNodeId);
 
     if (mSaveNodeLogs)
     {

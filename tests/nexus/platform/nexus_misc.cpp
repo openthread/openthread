@@ -31,6 +31,10 @@
 #include <openthread/platform/entropy.h>
 #include <openthread/platform/misc.h>
 
+#if OPENTHREAD_CONFIG_CRYPTO_LIB == OPENTHREAD_CONFIG_CRYPTO_LIB_PSA
+#include <psa/crypto.h>
+#endif
+
 #include "nexus_core.hpp"
 #include "nexus_node.hpp"
 
@@ -99,6 +103,29 @@ otError otPlatEntropyGet(uint8_t *aOutput, uint16_t aOutputLength)
 exit:
     return error;
 }
+
+#if (OPENTHREAD_CONFIG_CRYPTO_LIB == OPENTHREAD_CONFIG_CRYPTO_LIB_PSA) && defined(MBEDTLS_PSA_CRYPTO_EXTERNAL_RNG)
+psa_status_t mbedtls_psa_external_get_random(mbedtls_psa_external_random_context_t *aContext,
+                                             uint8_t                               *aOutput,
+                                             size_t                                 aOutputSize,
+                                             size_t                                *aOutputLength)
+{
+    // Backed by the Nexus PRNG so that simulations stay reproducible for a given seed.
+    OT_UNUSED_VARIABLE(aContext);
+
+    for (size_t offset = 0; offset < aOutputSize;)
+    {
+        uint16_t chunk = static_cast<uint16_t>(Min<size_t>(aOutputSize - offset, NumericLimits<uint16_t>::kMax));
+
+        Core::Get().GetPrng().Fill(aOutput + offset, chunk);
+        offset += chunk;
+    }
+
+    *aOutputLength = aOutputSize;
+
+    return PSA_SUCCESS;
+}
+#endif
 
 //---------------------------------------------------------------------------------------------------------------------
 // Misc

@@ -35,6 +35,12 @@ top_builddir=nexus_test ./tests/nexus/build.sh fixed_pool
 OT_NEXUS_NUM_MESSAGE_BUFFERS=65 top_builddir=nexus_test ./tests/nexus/build.sh fixed_pool
 ```
 
+To build with the PSA Crypto backend (`OT_CRYPTO_LIB=PSA`), use the `psa` argument:
+
+```bash
+top_builddir=nexus_test ./tests/nexus/build.sh psa
+```
+
 #### Automated testing and packet verification
 
 The `tests/nexus/run_nexus_tests.sh` script automates the process of running tests and performing packet verification using corresponding Python scripts.

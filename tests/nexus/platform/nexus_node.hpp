@@ -296,6 +296,7 @@ public:
 
 private:
     Node(void);
+    void AssignId(uint32_t aId);
     void HandleIp6Receive(OwnedPtr<Message> aMessagePtr);
 
     static int HandleCliOutput(void *aContext, const char *aFormat, va_list aArguments)
