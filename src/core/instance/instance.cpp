@@ -213,6 +213,9 @@ Instance::Instance(void)
 #if OPENTHREAD_CONFIG_JAM_DETECTION_ENABLE
     , mJamDetector(*this)
 #endif
+#if OPENTHREAD_CONFIG_MAC_NOISE_FLOOR_ESTIMATOR_ENABLE
+    , mNoiseFloorEstimator(*this)
+#endif
 #if OPENTHREAD_FTD
     , mJoinerRouter(*this)
     , mLeader(*this)

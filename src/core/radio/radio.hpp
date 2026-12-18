@@ -136,6 +136,7 @@ enum Capability : uint16_t
     kCapTransmitFramePower = OT_RADIO_CAPS_TRANSMIT_FRAME_POWER, ///< Supports setting per-frame transmit power.
     kCapAltShortAddr       = OT_RADIO_CAPS_ALT_SHORT_ADDR,       ///< Supports setting alternate short address.
     kCapScheduledTx        = OT_RADIO_CAPS_SCHEDULED_TX,         ///< Radio supports scheduling frame TX.
+    kCapIdleRssi           = OT_RADIO_CAPS_IDLE_RSSI,            ///< Supports idle-channel RSSI sampling.
 };
 
 /**
@@ -697,6 +698,16 @@ public:
     int8_t GetRssi(void);
 
     /**
+     * Gets an RSSI measurement of the channel taken while the radio is idle in receive state.
+     *
+     * The measurement excludes energy from frames this radio is receiving or transmitting.
+     *
+     * @returns The RSSI in dBm when it is valid.  127 when RSSI is invalid (including when the platform does not
+     *          support idle RSSI measurement).
+     */
+    int8_t GetIdleRssi(void);
+
+    /**
      * Begins the energy scan sequence on the radio.
      *
      * Is used when radio provides the `kCapEnergyScan` capability.
@@ -1060,6 +1071,8 @@ inline Error Radio::CancelScheduledTx(void) { return otPlatRadioCancelScheduledT
 
 inline int8_t Radio::GetRssi(void) { return otPlatRadioGetRssi(GetInstancePtr()); }
 
+inline int8_t Radio::GetIdleRssi(void) { return otPlatRadioGetIdleRssi(GetInstancePtr()); }
+
 inline Error Radio::EnergyScan(uint8_t aScanChannel, uint16_t aScanDuration)
 {
     return otPlatRadioEnergyScan(GetInstancePtr(), aScanChannel, aScanDuration);
@@ -1170,6 +1183,8 @@ inline Error Radio::ScheduleTx(Time64) { return kErrorNotImplemented; }
 inline Error Radio::CancelScheduledTx(void) { return kErrorNotImplemented; }
 
 inline int8_t Radio::GetRssi(void) { return kInvalidRssi; }
+
+inline int8_t Radio::GetIdleRssi(void) { return kInvalidRssi; }
 
 inline Error Radio::EnergyScan(uint8_t, uint16_t) { return kErrorNotImplemented; }
 

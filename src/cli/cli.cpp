@@ -5193,6 +5193,97 @@ template <> otError Interpreter::Process<Cmd("meshdiag")>(Arg aArgs[]) { return 
 
 #endif // OPENTHREAD_FTD
 
+template <> otError Interpreter::Process<Cmd("noisefloor")>(Arg aArgs[])
+{
+    otError error = OT_ERROR_NONE;
+
+    /**
+     * @cli noisefloor
+     * @code
+     * noisefloor
+     * Noise Floor: -98 dBm
+     * Deviation: 3 dB
+     * Done
+     * @endcode
+     * @par
+     * Gets the noise floor used to compute link margin and link quality. This is the running average of the channel
+     * RSSI when the noise floor estimator has sampled the channel, otherwise the radio receive sensitivity.
+     * @par
+     * Also gets the average deviation of the estimator's RSSI samples from its estimate, as `noisefloor deviation`
+     * does. The deviation line is omitted when there is no estimate.
+     * @sa otLinkGetNoiseFloor
+     * @sa otLinkGetNoiseFloorDeviation
+     */
+    if (aArgs[0].IsEmpty())
+    {
+        OutputLine("Noise Floor: %d dBm", otLinkGetNoiseFloor(GetInstancePtr()));
+#if OPENTHREAD_CONFIG_MAC_NOISE_FLOOR_ESTIMATOR_ENABLE
+        {
+            uint8_t deviation;
+
+            if (otLinkGetNoiseFloorDeviation(GetInstancePtr(), &deviation) == OT_ERROR_NONE)
+            {
+                OutputLine("Deviation: %u dB", deviation);
+            }
+        }
+#endif
+    }
+#if OPENTHREAD_CONFIG_MAC_NOISE_FLOOR_ESTIMATOR_ENABLE
+    /**
+     * @cli noisefloor deviation
+     * @code
+     * noisefloor deviation
+     * 3 dB
+     * Done
+     * @endcode
+     * @par
+     * Gets the average deviation of the noise floor estimator's RSSI samples from its estimate. This is a diagnostic
+     * only and does not affect link quality. Returns `InvalidState` when there is no estimate.
+     * @sa otLinkGetNoiseFloorDeviation
+     */
+    else if (aArgs[0] == "deviation")
+    {
+        uint8_t deviation;
+
+        VerifyOrExit(aArgs[1].IsEmpty(), error = OT_ERROR_INVALID_ARGS);
+        SuccessOrExit(error = otLinkGetNoiseFloorDeviation(GetInstancePtr(), &deviation));
+        OutputLine("%u dB", deviation);
+    }
+    /**
+     * @cli noisefloor estimator
+     * @code
+     * noisefloor estimator
+     * Enabled
+     * Done
+     * @endcode
+     * @code
+     * noisefloor estimator disable
+     * Done
+     * @endcode
+     * @cparam noisefloor estimator [@ca{enable|disable}]
+     * @par
+     * Gets or sets whether the noise floor estimator is enabled. When it is disabled, the radio receive sensitivity
+     * is used as the noise floor.
+     * @sa otLinkIsNoiseFloorEstimatorEnabled
+     * @sa otLinkSetNoiseFloorEstimatorEnabled
+     */
+    else if (aArgs[0] == "estimator")
+    {
+        error =
+            ProcessEnableDisable(aArgs + 1, otLinkIsNoiseFloorEstimatorEnabled, otLinkSetNoiseFloorEstimatorEnabled);
+    }
+#endif
+    else
+    {
+        error = OT_ERROR_INVALID_COMMAND;
+    }
+
+#if OPENTHREAD_CONFIG_MAC_NOISE_FLOOR_ESTIMATOR_ENABLE
+exit:
+#endif
+    return error;
+}
+
 template <> otError Interpreter::Process<Cmd("panid")>(Arg aArgs[])
 {
     otError error = OT_ERROR_NONE;
@@ -8538,6 +8629,7 @@ otError Interpreter::ProcessCommand(Arg aArgs[])
 #if OPENTHREAD_FTD
         CmdEntry("nexthop"),
 #endif
+        CmdEntry("noisefloor"),
         CmdEntry("panid"),
         CmdEntry("parent"),
 #if OPENTHREAD_FTD

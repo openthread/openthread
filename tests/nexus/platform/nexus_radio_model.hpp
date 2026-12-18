@@ -41,6 +41,7 @@
 #include "nexus_rf_fading.hpp"
 #include "nexus_utils.hpp"
 #include "common/numeric_limits.hpp"
+#include "radio/radio.hpp"
 
 namespace ot {
 namespace Nexus {
@@ -53,6 +54,22 @@ class Node;
  */
 struct RadioEndpoint
 {
+    static constexpr uint8_t kNumChannels = ot::Radio::kChannelMax - ot::Radio::kChannelMin + 1; ///< Channel count.
+
+    /**
+     * Initializes a `RadioEndpoint` with no noise set on any channel.
+     */
+    RadioEndpoint(void);
+
+    /**
+     * Gets the noise set for this endpoint's receiver on a given channel.
+     *
+     * @param[in] aChannel  The IEEE 802.15.4 channel number.
+     *
+     * @returns The noise in dBm, or `OT_RADIO_RSSI_INVALID` if none is set.
+     */
+    int8_t GetNoiseRssi(uint8_t aChannel) const;
+
     /**
      * Constructs a `RadioEndpoint` snapshot from a `Node`.
      *
@@ -69,6 +86,8 @@ struct RadioEndpoint
     float    mRadioRange = 0.0f;           ///< Hard radio range limit (`0.0f` for unbounded).
     int8_t   mTxPower    = 0;              ///< Transmit power in dBm.
     bool     mPowered    = false;          ///< `true` if the node is powered on.
+    uint8_t  mChannel    = 0;              ///< Current radio channel.
+    int8_t   mNoiseRssi[kNumChannels];     ///< Noise set on the node's radio per channel (`Radio::SetNoiseRssi()`).
 };
 
 /**
@@ -268,6 +287,8 @@ public:
     /**
      * Samples the instantaneous co-channel RSSI (noise floor plus active transmitters) at @p aNode.
      *
+     * The noise floor includes any noise set on @p aNode's radio (`Radio::SetNoiseRssi()`).
+     *
      * Returns `kRssiMinusInfinityDbm` when interference modeling is disabled.
      *
      * @param[in] aNode     The sampling node.
@@ -281,6 +302,8 @@ public:
     /**
      * Samples the instantaneous co-channel RSSI (noise floor plus active transmitters) at @p aEndpoint.
      *
+     * The noise floor includes any noise set on @p aEndpoint (`RadioEndpoint::mNoiseRssi`).
+     *
      * Returns `kRssiMinusInfinityDbm` when interference modeling is disabled.
      *
      * @param[in] aEndpoint  The sampling RF endpoint.
@@ -290,6 +313,34 @@ public:
      * @returns The instantaneous channel RSSI in dBm.
      */
     double SampleChannelRssi(const RadioEndpoint &aEndpoint, uint8_t aChannel, const Core &aCore);
+
+    /**
+     * Indicates whether a frame that @p aNode could receive is on the air on a given channel.
+     *
+     * Always false when interference modeling is disabled, since frames are then delivered without air time.
+     *
+     * @param[in] aNode     The receiving node.
+     * @param[in] aChannel  The IEEE 802.15.4 channel number.
+     * @param[in] aCore     The simulation core used to resolve active transmitter endpoints.
+     *
+     * @retval TRUE   A frame @p aNode could receive is being transmitted on @p aChannel.
+     * @retval FALSE  No such frame is on the air.
+     */
+    bool IsReceivableFrameOnAir(const Node &aNode, uint8_t aChannel, const Core &aCore);
+
+    /**
+     * Indicates whether a frame that @p aEndpoint could receive is on the air on a given channel.
+     *
+     * Always false when interference modeling is disabled, since frames are then delivered without air time.
+     *
+     * @param[in] aEndpoint  The receiving RF endpoint.
+     * @param[in] aChannel   The IEEE 802.15.4 channel number.
+     * @param[in] aCore      The simulation core used to resolve active transmitter endpoints.
+     *
+     * @retval TRUE   A frame @p aEndpoint could receive is being transmitted on @p aChannel.
+     * @retval FALSE  No such frame is on the air.
+     */
+    bool IsReceivableFrameOnAir(const RadioEndpoint &aEndpoint, uint8_t aChannel, const Core &aCore);
 
     /**
      * Registers an active co-channel transmission and updates mutual interference sets.
@@ -464,7 +515,8 @@ private:
     {
         return (mParams.mPreset != kInstantDefault) && mParams.mEnableInterference;
     }
-    bool   ComputeRxThresholdDbm(double &aOutFloorDbm) const;
+    double GetNoiseFloorDbm(const RadioEndpoint &aRx, uint8_t aChannel) const;
+    bool   ComputeRxThresholdDbm(double aNoiseFloorDbm, double &aOutFloorDbm) const;
     bool   ComputeRawRssi(const RadioEndpoint &aTx, const RadioEndpoint &aRx, int8_t aTxPowerDbm, double &aOutRssi);
     int8_t GetActiveTxPower(const RadioEndpoint &aTx) const;
 

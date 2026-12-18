@@ -251,7 +251,8 @@ otError RadioSpinel::CheckRadioCapabilities(otRadioCaps aRequiredRadioCaps)
     unsigned int radioCaps;
 
     SuccessOrExit(error = Get(SPINEL_PROP_RADIO_CAPS, SPINEL_DATATYPE_UINT_PACKED_S, &radioCaps));
-    sRadioCaps = static_cast<otRadioCaps>(radioCaps);
+    // The co-processor's idle-channel RSSI (`otPlatRadioGetIdleRssi()`) is not forwarded over Spinel.
+    sRadioCaps = static_cast<otRadioCaps>(radioCaps) & ~static_cast<otRadioCaps>(OT_RADIO_CAPS_IDLE_RSSI);
 
     if ((sRadioCaps & aRequiredRadioCaps) != aRequiredRadioCaps)
     {

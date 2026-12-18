@@ -270,6 +270,25 @@ bool otLinkIsRadioFilterEnabled(otInstance *aInstance)
 
 #endif // OPENTHREAD_CONFIG_MAC_FILTER_ENABLE
 
+int8_t otLinkGetNoiseFloor(otInstance *aInstance) { return AsCoreType(aInstance).Get<Mac::Mac>().GetNoiseFloor(); }
+
+#if OPENTHREAD_CONFIG_MAC_NOISE_FLOOR_ESTIMATOR_ENABLE
+void otLinkSetNoiseFloorEstimatorEnabled(otInstance *aInstance, bool aEnable)
+{
+    AsCoreType(aInstance).Get<Mac::NoiseFloorEstimator>().SetEnabled(aEnable);
+}
+
+bool otLinkIsNoiseFloorEstimatorEnabled(otInstance *aInstance)
+{
+    return AsCoreType(aInstance).Get<Mac::NoiseFloorEstimator>().IsEnabled();
+}
+
+otError otLinkGetNoiseFloorDeviation(otInstance *aInstance, uint8_t *aDeviation)
+{
+    return AsCoreType(aInstance).Get<Mac::NoiseFloorEstimator>().GetDeviation(*aDeviation);
+}
+#endif
+
 uint8_t otLinkConvertRssToLinkQuality(otInstance *aInstance, int8_t aRss)
 {
     return LinkQualityForLinkMargin(AsCoreType(aInstance).Get<Mac::Mac>().ComputeLinkMargin(aRss));

@@ -159,6 +159,9 @@ void Notifier::EmitEvents(void)
 #if OPENTHREAD_CONFIG_JAM_DETECTION_ENABLE
     Get<Utils::JamDetector>().HandleNotifierEvents(events);
 #endif
+#if OPENTHREAD_CONFIG_MAC_NOISE_FLOOR_ESTIMATOR_ENABLE
+    Get<Mac::NoiseFloorEstimator>().HandleNotifierEvents(events);
+#endif
 #if OPENTHREAD_CONFIG_OTNS_ENABLE
     Get<Utils::Otns>().HandleNotifierEvents(events);
 #endif

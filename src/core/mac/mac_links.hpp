@@ -639,7 +639,10 @@ public:
     }
 
     /**
-     * Returns the noise floor value (currently use the radio receive sensitivity value).
+     * Returns the noise floor value.
+     *
+     * This is the noise floor estimate when the noise floor estimator has one, otherwise the radio receive
+     * sensitivity.
      *
      * @returns The noise floor value in dBm.
      */

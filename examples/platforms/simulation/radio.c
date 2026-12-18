@@ -923,6 +923,17 @@ int8_t otPlatRadioGetRssi(otInstance *aInstance)
     return RadioGetRssi(sReceiveFrame.mChannel);
 }
 
+// `gRadioCaps` does not include `OT_RADIO_CAPS_IDLE_RSSI`, so the noise floor estimator does not call this by default:
+// the random high-RSSI samples of `RadioGetRssi()` would otherwise change link quality in simulation tests.
+int8_t otPlatRadioGetIdleRssi(otInstance *aInstance)
+{
+    OT_UNUSED_VARIABLE(aInstance);
+    assert(aInstance != NULL);
+
+    // Simulated frames are delivered whole, so the radio is never part-way through one here.
+    return (sState == OT_RADIO_STATE_RECEIVE) ? RadioGetRssi(sReceiveFrame.mChannel) : OT_RADIO_RSSI_INVALID;
+}
+
 otRadioCaps otPlatRadioGetCaps(otInstance *aInstance)
 {
     OT_UNUSED_VARIABLE(aInstance);

@@ -369,6 +369,17 @@ public:
     bool IsInTransmitState(void) const;
 
     /**
+     * Indicates whether the MAC layer is enabled, idle, and receiving on the PAN channel.
+     *
+     * @retval TRUE   The MAC layer is idle with the receiver on the PAN channel.
+     * @retval FALSE  The MAC layer is disabled, busy, has its receiver off when idle, or is on another channel.
+     */
+    bool IsIdleAndReceivingOnPanChannel(void) const
+    {
+        return mEnabled && mRxOnWhenIdle && (mOperation == kOperationIdle) && (mRadioChannel == mPanChannel);
+    }
+
+    /**
      * Registers a callback to provide received packet capture for IEEE 802.15.4 frames.
      *
      * @param[in]  aCallback   The packet capture callback, or `nullptr` to disable packet capture.
@@ -439,7 +450,10 @@ public:
 #endif // OPENTHREAD_CONFIG_MAC_RETRY_SUCCESS_HISTOGRAM_ENABLE
 
     /**
-     * Returns the noise floor value (currently use the radio receive sensitivity value).
+     * Returns the noise floor value.
+     *
+     * This is the noise floor estimate when the noise floor estimator has one, otherwise the radio receive
+     * sensitivity.
      *
      * @returns The noise floor value in dBm.
      */

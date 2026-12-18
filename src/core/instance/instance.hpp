@@ -89,6 +89,7 @@
 #include "crypto/mbedtls.hpp"
 #include "crypto/storage.hpp"
 #include "mac/mac.hpp"
+#include "mac/noise_floor_estimator.hpp"
 #include "meshcop/border_agent.hpp"
 #include "meshcop/border_agent_admitter.hpp"
 #include "meshcop/border_agent_ephemeral_key.hpp"
@@ -775,6 +776,10 @@ private:
     Utils::JamDetector mJamDetector;
 #endif
 
+#if OPENTHREAD_CONFIG_MAC_NOISE_FLOOR_ESTIMATOR_ENABLE
+    Mac::NoiseFloorEstimator mNoiseFloorEstimator;
+#endif
+
 #if OPENTHREAD_FTD
     MeshCoP::JoinerRouter mJoinerRouter;
     MeshCoP::Leader       mLeader;
@@ -1178,6 +1183,10 @@ template <> inline Ip6::Slaac &Instance::Get(void) { return mSlaac; }
 
 #if OPENTHREAD_CONFIG_JAM_DETECTION_ENABLE
 template <> inline Utils::JamDetector &Instance::Get(void) { return mJamDetector; }
+#endif
+
+#if OPENTHREAD_CONFIG_MAC_NOISE_FLOOR_ESTIMATOR_ENABLE
+template <> inline Mac::NoiseFloorEstimator &Instance::Get(void) { return mNoiseFloorEstimator; }
 #endif
 
 #if OPENTHREAD_CONFIG_SNTP_CLIENT_ENABLE
