@@ -49,23 +49,29 @@ readonly OT_REPORT_FILE_JSON
 
 PR_NUMBER="${PR_NUMBER:-}"
 
-export PATH=/var/tmp/gcc-arm-none-eabi-7-2018-q2-update/bin:$PATH
+export PATH=/var/tmp/arm-gnu-toolchain-14.2.rel1/bin:$PATH
 
-setup_arm_gcc_7()
+setup_arm_gcc_14()
 {
-    if arm-none-eabi-gcc --version 2>/dev/null | grep -q 'Arm Embedded Processors 7'; then
+    local gcc_version
+
+    gcc_version="$(arm-none-eabi-gcc --version 2>/dev/null || true)"
+    if [[ ${gcc_version} == *"Arm GNU Toolchain 14.2.Rel1"* ]]; then
         return 0
     fi
 
-    bash "$(dirname "$0")/install-arm-toolchain.sh" --force 7 /var/tmp/gcc-arm-none-eabi-7-2018-q2-update
+    bash "$(dirname "$0")/install-arm-toolchain.sh" --force 14.2.rel1 /var/tmp/arm-gnu-toolchain-14.2.rel1
+    hash -r
 
     arm-none-eabi-gcc --version
 }
 
-setup_ninja_build()
+setup_packages()
 {
-    sudo apt-get update
-    sudo apt-get --no-install-recommends install -y ninja-build
+    if ! command -v ninja >/dev/null 2>&1 || ! command -v xz >/dev/null 2>&1; then
+        sudo apt-get update
+        sudo apt-get --no-install-recommends install -y ninja-build xz-utils
+    fi
 }
 
 setup_repos()
@@ -83,8 +89,8 @@ setup_repos()
 
 setup()
 {
-    setup_arm_gcc_7
-    setup_ninja_build
+    setup_packages
+    setup_arm_gcc_14
     setup_repos
 }
 
@@ -234,8 +240,8 @@ generate_size_diff()
             ;;
     esac
 
-    read -r -a size_old <<<"$(size "${old_file}" | awk '{text+=$1} {bss+=$2} {data+=$3} {total+=$4} END {printf "%d %d %d %d", text, bss, data, total}')"
-    read -r -a size_new <<<"$(size "${new_file}" | awk '{text+=$1} {bss+=$2} {data+=$3} {total+=$4} END {printf "%d %d %d %d", text, bss, data, total}')"
+    read -r -a size_old <<<"$(arm-none-eabi-size "${old_file}" | awk 'NR > 1 {text+=$1; data+=$2; bss+=$3; total+=$4} END {printf "%d %d %d %d", text, data, bss, total}')"
+    read -r -a size_new <<<"$(arm-none-eabi-size "${new_file}" | awk 'NR > 1 {text+=$1; data+=$2; bss+=$3; total+=$4} END {printf "%d %d %d %d", text, data, bss, total}')"
 
     local -a size_diff
 

@@ -169,6 +169,14 @@ resolve_version()
         14 | 14.2 | 14.2.rel1)
             PRIMARY_URL="https://developer.arm.com/-/media/Files/downloads/gnu/14.2.rel1/binrel/arm-gnu-toolchain-14.2.rel1-${arch}-arm-none-eabi.tar.xz"
             MIRROR_URL="https://armkeil.blob.core.windows.net/developer/Files/downloads/gnu/14.2.rel1/binrel/arm-gnu-toolchain-14.2.rel1-${arch}-arm-none-eabi.tar.xz"
+            case "${arch}" in
+                x86_64)
+                    ARCHIVE_SHA256="62a63b981fe391a9cbad7ef51b17e49aeaa3e7b0d029b36ca1e9c3b2a9b78823"
+                    ;;
+                aarch64)
+                    ARCHIVE_SHA256="87330bab085dd8749d4ed0ad633674b9dc48b237b61069e3b481abd364d0a684"
+                    ;;
+            esac
             ;;
         15 | 15.2 | 15.2.rel1)
             PRIMARY_URL="https://developer.arm.com/-/media/Files/downloads/gnu/15.2.rel1/binrel/arm-gnu-toolchain-15.2.rel1-${arch}-arm-none-eabi.tar.xz"
