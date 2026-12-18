@@ -359,7 +359,11 @@ void RxRaTracker::ProcessPrefixInfoOption(const PrefixInfoOption &aPio, Router &
 
     if (!aPio.IsOnLinkFlagSet())
     {
-        aRouter.mOnLinkPrefixes.RemoveMatching(prefix);
+        if (aRouter.mOnLinkPrefixes.RemoveAndFreeAllMatching(prefix))
+        {
+            mPendingEvents.mOnLinkPrefixChanged = true;
+            mEventTask.Post();
+        }
         ExitNow();
     }
 
@@ -391,6 +395,8 @@ void RxRaTracker::ProcessPrefixInfoOption(const PrefixInfoOption &aPio, Router &
 
         entry->SetFrom(aPio);
         aRouter.mOnLinkPrefixes.Push(*entry);
+        mPendingEvents.mOnLinkPrefixChanged = true;
+        mEventTask.Post();
     }
     else
     {
@@ -783,7 +789,11 @@ void RxRaTracker::Evaluate(void)
     {
         ExpirationChecker expirationChecker(now);
 
-        router.mOnLinkPrefixes.RemoveAndFreeAllMatching(expirationChecker);
+        if (router.mOnLinkPrefixes.RemoveAndFreeAllMatching(expirationChecker))
+        {
+            mPendingEvents.mOnLinkPrefixChanged = true;
+            mEventTask.Post();
+        }
         router.mRoutePrefixes.RemoveAndFreeAllMatching(expirationChecker);
 #if OPENTHREAD_CONFIG_NAT64_BORDER_ROUTING_ENABLE
         router.mNat64Prefixes.RemoveAndFreeAllMatching(expirationChecker);
@@ -1204,24 +1214,23 @@ exit:
     return hasSeen;
 }
 
-bool RxRaTracker::IsPrefixOnLink(const Ip6::Prefix &aPrefix) const
+bool RxRaTracker::ContainsOverlappingOnLinkPrefix(const Ip6::Prefix &aPrefix) const
 {
-    bool isOnLink = false;
+    bool contains = false;
 
     for (const Router &router : mRouters)
     {
         for (const OnLinkPrefix &onLinkPrefix : router.mOnLinkPrefixes)
         {
-            if (aPrefix == onLinkPrefix.GetPrefix())
+            if (onLinkPrefix.GetPrefix().OverlapsWith(aPrefix))
             {
-                isOnLink = true;
-                ExitNow();
+                ExitNow(contains = true);
             }
         }
     }
 
 exit:
-    return isOnLink;
+    return contains;
 }
 
 bool RxRaTracker::ContainsRoutePrefix(const Ip6::Prefix &aPrefix) const

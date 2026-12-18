@@ -97,6 +97,7 @@ public:
         bool mInitialDiscoveryFinished : 1; ///< Indicates that the initial router discovery process is finished.
         bool mDecisionFactorChanged : 1;    ///< Indicates that a decision factor (e.g., on-link prefix) was changed.
         bool mLocalRaHeaderChanged : 1;     ///< Indicates that the tracked local RA header was changed.
+        bool mOnLinkPrefixChanged : 1;      ///< Indicates that a tracked on-link prefix was added or removed.
     };
 
     /**
@@ -320,14 +321,14 @@ public:
     bool HasSeenPreferredOnLinkPrefixAfter(const Ip6::Prefix &aPrefix, TimeMilli aTime) const;
 
     /**
-     * Indicates whether a given prefix is seen as an on-link prefix in any tracked RA.
+     * Indicates whether any tracked on-link prefix overlaps with a given prefix.
      *
      * @param[in] aPrefix  The IPv6 prefix to check.
      *
-     * @retval TRUE   The prefix is on-link.
-     * @retval FALSE  The prefix is not on-link.
+     * @retval TRUE   At least one tracked on-link prefix overlaps with @p aPrefix.
+     * @retval FALSE  No tracked on-link prefix overlaps with @p aPrefix.
      */
-    bool IsPrefixOnLink(const Ip6::Prefix &aPrefix) const;
+    bool ContainsOverlappingOnLinkPrefix(const Ip6::Prefix &aPrefix) const;
 
     /**
      * Indicates whether a given prefix is seen as a route prefix advertised by any router.

@@ -714,6 +714,7 @@ private:
         const Ip6::Prefix &GetLocalPrefix(void) const { return mLocalPrefix; }
         const Ip6::Prefix &GetFavoredPrefix(void) const { return mFavoredPrefix; }
         bool               AddressMatchesLocalPrefix(const Ip6::Address &aAddress) const;
+        bool               ContainsOverlappingOnLinkPrefix(const Ip6::Prefix &aPrefix) const;
         bool               IsInitialEvaluationDone(void) const;
         void               HandleRxRaTrackerChanged(void);
         bool               ShouldPublishUlaRoute(void) const;
@@ -996,6 +997,7 @@ private:
         {
             kPdPrefixChanged,
             kRxRaPrefixTableChanged,
+            kOnLinkPrefixChanged,
         };
 
         enum Event : uint8_t

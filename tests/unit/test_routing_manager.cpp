@@ -2119,6 +2119,176 @@ void TestOmrConfig(void)
     FinalizeTest();
 }
 
+void TestOmrPrefixOverlapValidation(void)
+{
+    static const otExtendedPanId kExtPanId1 = {{0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08}};
+
+    Ip6::Prefix                  localOnLink;
+    Ip6::Prefix                  oldLocalOnLink;
+    Ip6::Prefix                  localOmr;
+    Ip6::Prefix                  favoredOmr;
+    Ip6::Prefix                  onLinkPrefix     = PrefixFromString("2000:abba:baba::", 64);
+    Ip6::Prefix                  onLinkSupernet   = PrefixFromString("2000:abba:baba::", 48);
+    Ip6::Prefix                  onLinkSubnet     = PrefixFromString("2000:abba:baba:0:1::", 80);
+    Ip6::Prefix                  ailSlash48Prefix = PrefixFromString("2001:db8:1234::", 48);
+    Ip6::Prefix                  omrInSlash48     = PrefixFromString("2001:db8:1234:5678::", 64);
+    Ip6::Prefix                  meshLocalOmr     = PrefixFromString("fd00:1111:2222:3333::", 64);
+    Ip6::Prefix                  validHighOmr     = PrefixFromString("2001:db8:500:1::", 64);
+    Ip6::Address                 routerAddressA   = AddressFromString("fd00::aaaa");
+    Ip6::NetworkPrefix           origMeshLocal;
+    Ip6::NetworkPrefix           newMeshLocal;
+    otOperationalDataset         dataset;
+    NetworkData::RoutePreference preference;
+    uint16_t                     heapAllocations;
+
+    Log("--------------------------------------------------------------------------------------------");
+    Log("TestOmrPrefixOverlapValidation");
+
+    InitTest(/* aEnableBorderRouting */ true);
+    sInstance->Get<NetworkData::Leader>().SetContextIdReuseDelay(1);
+    heapAllocations = sHeapAllocatedPtrs.GetLength();
+
+    SuccessOrQuit(sInstance->Get<BorderRouter::RoutingManager>().GetOnLinkPrefix(localOnLink));
+    SuccessOrQuit(sInstance->Get<BorderRouter::RoutingManager>().GetOmrPrefix(localOmr));
+
+    // Allow initial routing policy evaluation so `localOnLink` enters `kAdvertising`,
+    // then change Extended PAN ID so `oldLocalOnLink` is tracked in `mOldLocalPrefixes`.
+    AdvanceTime(20000);
+
+    oldLocalOnLink = localOnLink;
+
+    SuccessOrQuit(otDatasetGetActive(sInstance, &dataset));
+    VerifyOrQuit(dataset.mComponents.mIsExtendedPanIdPresent);
+    dataset.mExtendedPanId = kExtPanId1;
+    dataset.mActiveTimestamp.mSeconds++;
+    SuccessOrQuit(otDatasetSetActive(sInstance, &dataset));
+    AdvanceTime(1000);
+
+    SuccessOrQuit(sInstance->Get<BorderRouter::RoutingManager>().GetOnLinkPrefix(localOnLink));
+    VerifyOrQuit(localOnLink != oldLocalOnLink);
+
+    // Advertise an AIL on-link prefix from router A.
+    SendRouterAdvert(routerAddressA, {Pio(onLinkPrefix, kValidLitime, kPreferredLifetime)});
+    sExpectedRios.Clear();
+    sExpectedRios.Add(localOmr);
+    AdvanceTime(10000);
+    VerifyOrQuit(sExpectedRios.SawAll());
+
+    // Verify `RxRaTracker::ContainsOverlappingOnLinkPrefix()`.
+    {
+        const BorderRouter::RxRaTracker &rxRaTracker = sInstance->Get<BorderRouter::RxRaTracker>();
+
+        VerifyOrQuit(rxRaTracker.ContainsOverlappingOnLinkPrefix(onLinkPrefix));
+        VerifyOrQuit(rxRaTracker.ContainsOverlappingOnLinkPrefix(onLinkSupernet));
+        VerifyOrQuit(rxRaTracker.ContainsOverlappingOnLinkPrefix(onLinkSubnet));
+        VerifyOrQuit(rxRaTracker.ContainsOverlappingOnLinkPrefix(PrefixFromString("::", 0)));
+        VerifyOrQuit(!rxRaTracker.ContainsOverlappingOnLinkPrefix(validHighOmr));
+    }
+
+    auto addOmrPrefix = [](const Ip6::Prefix &aPrefix) {
+        NetworkData::OnMeshPrefixConfig config;
+
+        config.Clear();
+        config.mPrefix     = aPrefix;
+        config.mStable     = true;
+        config.mSlaac      = true;
+        config.mPreferred  = true;
+        config.mOnMesh     = true;
+        config.mPreference = NetworkData::kRoutePreferenceHigh;
+        SuccessOrQuit(otBorderRouterAddOnMeshPrefix(sInstance, &config));
+    };
+
+    // High-preference OMR prefixes overlapping AIL on-link, local on-link, or old local on-link
+    // must be ignored as favored OMR.
+    addOmrPrefix(onLinkPrefix);
+    addOmrPrefix(localOnLink);
+    addOmrPrefix(oldLocalOnLink);
+    SuccessOrQuit(otBorderRouterRegister(sInstance));
+    AdvanceTime(20000);
+
+    SuccessOrQuit(sInstance->Get<BorderRouter::RoutingManager>().GetFavoredOmrPrefix(favoredOmr, preference));
+    VerifyOrQuit(favoredOmr == localOmr);
+
+    // Add a high-preference /64 OMR prefix, then advertise an overlapping /48 AIL PIO
+    // (which does not change `mFavoredOnLinkPrefix`) and verify immediate re-evaluation
+    // both on addition and expiration.
+    addOmrPrefix(omrInSlash48);
+    SuccessOrQuit(otBorderRouterRegister(sInstance));
+    AdvanceTime(10000);
+
+    SuccessOrQuit(sInstance->Get<BorderRouter::RoutingManager>().GetFavoredOmrPrefix(favoredOmr, preference));
+    VerifyOrQuit(favoredOmr == omrInSlash48);
+    VerifyOrQuit(preference == NetworkData::kRoutePreferenceHigh);
+
+    SendRouterAdvert(routerAddressA, {Pio(ailSlash48Prefix, 20, 20)});
+    AdvanceTime(10000);
+
+    SuccessOrQuit(sInstance->Get<BorderRouter::RoutingManager>().GetFavoredOmrPrefix(favoredOmr, preference));
+    VerifyOrQuit(favoredOmr == localOmr);
+
+    AdvanceTime(15000);
+
+    SuccessOrQuit(sInstance->Get<BorderRouter::RoutingManager>().GetFavoredOmrPrefix(favoredOmr, preference));
+    VerifyOrQuit(favoredOmr == omrInSlash48);
+    VerifyOrQuit(preference == NetworkData::kRoutePreferenceHigh);
+
+    SuccessOrQuit(otBorderRouterRemoveOnMeshPrefix(sInstance, &omrInSlash48));
+    SuccessOrQuit(otBorderRouterRegister(sInstance));
+    AdvanceTime(10000);
+
+    // Verify a high-preference OMR prefix overlapping the Thread mesh-local prefix is ignored.
+    addOmrPrefix(meshLocalOmr);
+    SuccessOrQuit(otBorderRouterRegister(sInstance));
+    AdvanceTime(10000);
+
+    SuccessOrQuit(sInstance->Get<BorderRouter::RoutingManager>().GetFavoredOmrPrefix(favoredOmr, preference));
+    VerifyOrQuit(favoredOmr == meshLocalOmr);
+    VerifyOrQuit(preference == NetworkData::kRoutePreferenceHigh);
+
+    origMeshLocal = sInstance->Get<Mle::Mle>().GetMeshLocalPrefix();
+    memcpy(newMeshLocal.m8, meshLocalOmr.GetBytes(), Ip6::NetworkPrefix::kSize);
+    sInstance->Get<Mle::Mle>().SetMeshLocalPrefix(newMeshLocal);
+    AdvanceTime(10000);
+
+    SuccessOrQuit(sInstance->Get<BorderRouter::RoutingManager>().GetFavoredOmrPrefix(favoredOmr, preference));
+    VerifyOrQuit(favoredOmr == localOmr);
+
+    sInstance->Get<Mle::Mle>().SetMeshLocalPrefix(origMeshLocal);
+    AdvanceTime(10000);
+
+    SuccessOrQuit(sInstance->Get<BorderRouter::RoutingManager>().GetFavoredOmrPrefix(favoredOmr, preference));
+    VerifyOrQuit(favoredOmr == meshLocalOmr);
+    VerifyOrQuit(preference == NetworkData::kRoutePreferenceHigh);
+
+    SuccessOrQuit(otBorderRouterRemoveOnMeshPrefix(sInstance, &meshLocalOmr));
+    SuccessOrQuit(otBorderRouterRegister(sInstance));
+    AdvanceTime(10000);
+
+    // A valid non-overlapping high-preference OMR prefix is still adopted as favored OMR.
+    addOmrPrefix(validHighOmr);
+    SuccessOrQuit(otBorderRouterRegister(sInstance));
+    AdvanceTime(20000);
+
+    SuccessOrQuit(sInstance->Get<BorderRouter::RoutingManager>().GetFavoredOmrPrefix(favoredOmr, preference));
+    VerifyOrQuit(favoredOmr == validHighOmr);
+    VerifyOrQuit(preference == NetworkData::kRoutePreferenceHigh);
+
+    SuccessOrQuit(otBorderRouterRemoveOnMeshPrefix(sInstance, &onLinkPrefix));
+    SuccessOrQuit(otBorderRouterRemoveOnMeshPrefix(sInstance, &localOnLink));
+    SuccessOrQuit(otBorderRouterRemoveOnMeshPrefix(sInstance, &oldLocalOnLink));
+    SuccessOrQuit(otBorderRouterRemoveOnMeshPrefix(sInstance, &validHighOmr));
+    SuccessOrQuit(otBorderRouterRegister(sInstance));
+    AdvanceTime(2000);
+
+    SuccessOrQuit(sInstance->Get<BorderRouter::RoutingManager>().SetEnabled(false));
+    AdvanceTime(3000);
+    VerifyOrQuit(sHeapAllocatedPtrs.GetLength() <= heapAllocations);
+
+    Log("End of TestOmrPrefixOverlapValidation");
+
+    FinalizeTest();
+}
+
 void TestDefaultRoute(void)
 {
     Ip6::Prefix                     localOnLink;
@@ -5973,6 +6143,49 @@ void TestDhcp6PdConflict(void)
     VerifyOmrPrefixInNetData(pdPrefix, /* aDefaultRoute */ false);
 
     //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+    // Advertise an overlapping /48 PIO from router A. This must be detected
+    // as a conflict with `pdPrefix` (/64), switching back to `localOmr`.
+
+    Log("Router A advertises overlapping /48 PIO");
+    {
+        Ip6::Prefix overlappingSlash48 = PrefixFromString("2001:db8:dead::", 48);
+
+        SendRouterAdvert(routerAddressA, {Pio(overlappingSlash48, 20, 20)});
+
+        sExpectedRios.Clear();
+        sExpectedRios.Add(localOmr);
+        AdvanceTime(10 * 1000);
+        VerifyOrQuit(sExpectedRios.SawAll());
+        VerifyOmrPrefixInNetData(localOmr, /* aDefaultRoute */ true);
+
+        // Wait for the /48 PIO to expire and verify PD prefix recovers.
+        sExpectedRios.Clear();
+        sExpectedRios.Add(pdPrefix);
+        AdvanceTime(25 * 1000);
+        VerifyOrQuit(sExpectedRios.SawAll());
+        VerifyOmrPrefixInNetData(pdPrefix, /* aDefaultRoute */ false);
+    }
+
+    //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+    // Delegate a PD prefix matching local on-link prefix. This must be detected
+    // as a conflict and `localOmr` must be used instead.
+
+    Log("Delegate PD prefix matching local on-link prefix");
+    {
+        Ip6::Prefix localOnLink;
+
+        SuccessOrQuit(sInstance->Get<BorderRouter::RoutingManager>().GetOnLinkPrefix(localOnLink));
+
+        ReportPdPrefixesAsRa({Pio(pdPrefix, 0, 0)});
+        AdvanceTime(1 * 1000);
+        VerifyNoPdOmrPrefix();
+
+        ReportPdPrefixesAsRa({Pio(localOnLink, kValidLitime, kPreferredLifetime)});
+        AdvanceTime(10 * 1000);
+        VerifyOmrPrefixInNetData(localOmr, /* aDefaultRoute */ false);
+    }
+
+    //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 
     SuccessOrQuit(sInstance->Get<BorderRouter::RoutingManager>().SetEnabled(false));
     AdvanceTime(3000);
@@ -6236,6 +6449,7 @@ int main(void)
     ot::TestSamePrefixesFromMultipleRouters();
     ot::TestOmrSelection();
     ot::TestOmrConfig();
+    ot::TestOmrPrefixOverlapValidation();
     ot::TestDefaultRoute();
     ot::TestNonUlaPioWithOnlyOnLinkFlag();
     ot::TestAdvNonUlaRoute();

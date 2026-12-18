@@ -365,6 +365,11 @@ void RoutingManager::HandleNotifierEvents(Events aEvents)
         ScheduleRoutingPolicyEvaluation(kAfterRandomDelay);
     }
 
+    if (mIsRunning && aEvents.Contains(kEventThreadMeshLocalAddrChanged))
+    {
+        mOmrPrefixManager.Evaluate();
+    }
+
     if (aEvents.Contains(kEventThreadExtPanIdChanged))
     {
         mOnLinkPrefixManager.HandleExtPanIdChange();
@@ -607,6 +612,11 @@ void RoutingManager::HandleRxRaTrackerEvents(const RxRaTracker::Events &aEvents)
         mRoutePublisher.Evaluate();
     }
 
+    if (aEvents.mOnLinkPrefixChanged)
+    {
+        mOmrPrefixManager.Evaluate();
+    }
+
     if (aEvents.mLocalRaHeaderChanged)
     {
         ScheduleRoutingPolicyEvaluation(kAfterRandomDelay);
@@ -631,6 +641,10 @@ void RoutingManager::HandleLocalOnLinkPrefixChanged(void)
 
     mRoutePublisher.Evaluate();
     Get<RxRaTracker>().HandleLocalOnLinkPrefixChanged();
+    mOmrPrefixManager.Evaluate();
+#if OPENTHREAD_CONFIG_BORDER_ROUTING_DHCP6_PD_ENABLE
+    mPdPrefixManager.CheckConflict(PdPrefixManager::kOnLinkPrefixChanged);
+#endif
     ScheduleRoutingPolicyEvaluation(kAfterRandomDelay);
 
 exit:
@@ -886,7 +900,9 @@ void RoutingManager::OmrPrefixManager::DetermineFavoredPrefixInNetData(FavoredOm
 
     while (Get<NetworkData::Leader>().GetNext(iterator, prefixConfig) == kErrorNone)
     {
-        if (!IsValidOmrPrefix(prefixConfig) || !prefixConfig.mPreferred)
+        if (!IsValidOmrPrefix(prefixConfig) || !prefixConfig.mPreferred ||
+            prefixConfig.GetPrefix().OverlapsWith(Get<Mle::Mle>().GetMeshLocalPrefix()) ||
+            Get<RoutingManager>().mOnLinkPrefixManager.ContainsOverlappingOnLinkPrefix(prefixConfig.GetPrefix()))
         {
             continue;
         }
@@ -1430,6 +1446,24 @@ exit:
     return matches;
 }
 
+bool RoutingManager::OnLinkPrefixManager::ContainsOverlappingOnLinkPrefix(const Ip6::Prefix &aPrefix) const
+{
+    bool contains = true;
+
+    VerifyOrExit(!Get<RxRaTracker>().ContainsOverlappingOnLinkPrefix(aPrefix));
+    VerifyOrExit((mLocalPrefix.GetLength() == 0) || !mLocalPrefix.OverlapsWith(aPrefix));
+
+    for (const OldPrefix &oldPrefix : mOldLocalPrefixes)
+    {
+        VerifyOrExit(!oldPrefix.mPrefix.OverlapsWith(aPrefix));
+    }
+
+    contains = false;
+
+exit:
+    return contains;
+}
+
 void RoutingManager::OnLinkPrefixManager::Evaluate(void)
 {
     VerifyOrExit(Get<RxRaTracker>().IsInitialRouterDiscoveryFinished());
@@ -1855,6 +1889,14 @@ void RoutingManager::OnLinkPrefixManager::HandleTimer(void)
     }
 
     mTimer.FireAtIfEarlier(nextExpireTime);
+
+    if (!expiredPrefixes.IsEmpty())
+    {
+        Get<RoutingManager>().mOmrPrefixManager.Evaluate();
+#if OPENTHREAD_CONFIG_BORDER_ROUTING_DHCP6_PD_ENABLE
+        Get<RoutingManager>().mPdPrefixManager.CheckConflict(PdPrefixManager::kOnLinkPrefixChanged);
+#endif
+    }
 
     Get<RoutingManager>().mRoutePublisher.Evaluate();
 }
@@ -3004,7 +3046,9 @@ exit:
 
 void RoutingManager::PdPrefixManager::CheckConflictWithOnLinkPrefixes(void)
 {
-    UpdateConflictFlag(mOnLinkPrefixConflict, Get<RxRaTracker>().IsPrefixOnLink(mPrefix.GetPrefix()), "on-link");
+    UpdateConflictFlag(mOnLinkPrefixConflict,
+                       Get<RoutingManager>().mOnLinkPrefixManager.ContainsOverlappingOnLinkPrefix(mPrefix.GetPrefix()),
+                       "on-link");
 }
 
 void RoutingManager::PdPrefixManager::CheckConflictWithRoutePrefixes(ConflictCheckEvent aEvent)
@@ -3032,6 +3076,8 @@ void RoutingManager::PdPrefixManager::CheckConflictWithRoutePrefixes(ConflictChe
     case kRxRaPrefixTableChanged:
         VerifyOrExit(mRoutePrefixConflict);
         break;
+    case kOnLinkPrefixChanged:
+        ExitNow();
     }
 
     UpdateConflictFlag(mRoutePrefixConflict, Get<RxRaTracker>().ContainsRoutePrefix(mPrefix.GetPrefix()), "route");
