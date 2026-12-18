@@ -997,6 +997,7 @@ private:
         {
             kPdPrefixChanged,
             kRxRaPrefixTableChanged,
+            kOnLinkPrefixChanged,
         };
 
         enum Event : uint8_t
