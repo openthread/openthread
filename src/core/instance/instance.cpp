@@ -343,7 +343,7 @@ Instance::Instance(void)
     OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE
 #if OPENTHREAD_CONFIG_MULTIPLE_STATIC_INSTANCE_ENABLE
     mCryptoStorageKeyRefManager.SetKeyRefExtraOffset(Crypto::Storage::KeyRefManager::kKeyRefExtraOffset * GetIdx(this));
-#else
+#elif !OPENTHREAD_PLATFORM_NEXUS
 #error "MULTIPLE_INSTANCE (without static allocation) is used with PLATFORM_KEY_REFERENCES_ENABLE " \
        "The `KeyRef` values will be shared across different `Instance` objects"
 #endif

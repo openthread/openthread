@@ -50,6 +50,17 @@ Node::Node(void)
     mCliInterpreter.SetPromptConfig(false);
 }
 
+void Node::AssignId(uint32_t aId)
+{
+    GetInstance().SetId(aId);
+
+#if OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE
+    // Persistent keys live in a single process-wide PSA key store, so each node needs its own `KeyRef` range.
+    Get<Crypto::Storage::KeyRefManager>().SetKeyRefExtraOffset(Crypto::Storage::KeyRefManager::kKeyRefExtraOffset *
+                                                               aId);
+#endif
+}
+
 void Node::Reset(void)
 {
     Instance *instance = &GetInstance();
@@ -68,6 +79,7 @@ void Node::Reset(void)
     mMdns.Reset();
     mUpstreamDns.Reset();
     mPendingTasklet = false;
+    mPendingReset   = false;
     mLastParentId   = 0xffff;
     Core::Get().ClearPendingAction(*this);
     Core::Get().CancelImpairmentEventsForNode(id);
@@ -77,11 +89,15 @@ void Node::Reset(void)
 #endif
 
     UpdateActiveInstance(instance);
+#if OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE
+    // Volatile keys live in the process-wide PSA key store and would otherwise outlive the node's reboot.
+    instance->Get<KeyManager>().DestroyTemporaryKeys();
+#endif
     instance->~Instance();
 
     mPowered = true;
     instance = new (instance) Instance();
-    instance->SetId(id);
+    AssignId(id);
     instance->AfterInit();
 
     instance->Get<Ip6::Ip6>().SetReceiveCallback(Node::HandleIp6Receive, this);

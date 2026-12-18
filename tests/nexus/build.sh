@@ -40,6 +40,7 @@ display_usage()
     echo "        long_routes     : Build OpenThread Nexus platform with LONG_ROUTES feature enabled"
     echo "        time_sync       : Build OpenThread Nexus platform with TIME_SYNC feature enabled"
     echo "        fixed_pool      : Build OpenThread Nexus platform with fixed MessagePool (override size via OT_NEXUS_NUM_MESSAGE_BUFFERS)"
+    echo "        psa             : Build OpenThread Nexus platform with PSA Crypto"
     echo "        no_tests        : Build OpenThread Nexus platform without test executables"
     echo ""
 }
@@ -71,6 +72,7 @@ time_sync=OFF
 build_tests=ON
 message_use_heap=""
 num_message_buffers=""
+crypto_lib=""
 
 case $1 in
     trel)
@@ -96,6 +98,11 @@ case $1 in
         wasm=OFF
         message_use_heap=OFF
         num_message_buffers="${OT_NEXUS_NUM_MESSAGE_BUFFERS:-}"
+        ;;
+    psa)
+        fifteenfour=ON
+        wasm=OFF
+        crypto_lib=PSA
         ;;
     no_tests)
         fifteenfour=ON
@@ -135,6 +142,7 @@ CMAKE_ARGS=(
     -DOT_TIME_SYNC="${time_sync}"
     -DOT_MESSAGE_USE_HEAP="${message_use_heap}"
     -DOT_NEXUS_NUM_MESSAGE_BUFFERS="${num_message_buffers}"
+    -DOT_CRYPTO_LIB="${crypto_lib}"
     -DOT_NEXUS_BUILD_TESTS="${build_tests}"
     -DOT_PROJECT_CONFIG="${top_srcdir}/tests/nexus/openthread-core-nexus-config.h"
 )

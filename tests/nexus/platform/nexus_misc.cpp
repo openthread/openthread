@@ -31,6 +31,10 @@
 #include <openthread/platform/entropy.h>
 #include <openthread/platform/misc.h>
 
+#if OPENTHREAD_CONFIG_CRYPTO_LIB == OPENTHREAD_CONFIG_CRYPTO_LIB_PSA
+#include <psa/crypto.h>
+#endif
+
 #include "nexus_core.hpp"
 #include "nexus_node.hpp"
 
@@ -67,6 +71,18 @@ void *otPlatCAlloc(size_t aNum, size_t aSize)
 void otPlatFree(void *aPtr) { free(aPtr); }
 
 //---------------------------------------------------------------------------------------------------------------------
+// Reset
+
+void otPlatReset(otInstance *aInstance)
+{
+    Node &node = AsNode(aInstance);
+
+    // The caller is still running on the node's `Instance`, so the reboot is deferred to the next pending action.
+    node.mPendingReset = true;
+    Core::Get().MarkPendingAction(node);
+}
+
+//---------------------------------------------------------------------------------------------------------------------
 // Entropy
 
 otError otPlatEntropyGet(uint8_t *aOutput, uint16_t aOutputLength)
@@ -88,6 +104,29 @@ exit:
     return error;
 }
 
+#if (OPENTHREAD_CONFIG_CRYPTO_LIB == OPENTHREAD_CONFIG_CRYPTO_LIB_PSA) && defined(MBEDTLS_PSA_CRYPTO_EXTERNAL_RNG)
+psa_status_t mbedtls_psa_external_get_random(mbedtls_psa_external_random_context_t *aContext,
+                                             uint8_t                               *aOutput,
+                                             size_t                                 aOutputSize,
+                                             size_t                                *aOutputLength)
+{
+    // Backed by the Nexus PRNG so that simulations stay reproducible for a given seed.
+    OT_UNUSED_VARIABLE(aContext);
+
+    for (size_t offset = 0; offset < aOutputSize;)
+    {
+        uint16_t chunk = static_cast<uint16_t>(Min<size_t>(aOutputSize - offset, NumericLimits<uint16_t>::kMax));
+
+        Core::Get().GetPrng().Fill(aOutput + offset, chunk);
+        offset += chunk;
+    }
+
+    *aOutputLength = aOutputSize;
+
+    return PSA_SUCCESS;
+}
+#endif
+
 //---------------------------------------------------------------------------------------------------------------------
 // Misc
 
@@ -100,7 +139,6 @@ void              otPlatDiagRadioReceived(otInstance *, otRadioFrame *, otError)
 void              otPlatDiagAlarmCallback(otInstance *) {}
 void              otPlatUartSendDone(void) {}
 void              otPlatUartReceived(const uint8_t *, uint16_t) {}
-void              otPlatReset(otInstance *) {}
 otError           otPlatResetToBootloader(otInstance *) { return kErrorNotImplemented; }
 otPlatResetReason otPlatGetResetReason(otInstance *) { return OT_PLAT_RESET_REASON_POWER_ON; }
 void              otPlatWakeHost(void) {}

@@ -759,7 +759,7 @@ Node &Core::CreateNodeInternal(uint32_t aNodeId)
     node = Node::Allocate();
     VerifyOrQuit(node != nullptr);
 
-    node->GetInstance().SetId(aNodeId);
+    node->AssignId(aNodeId);
 
     if (mSaveNodeLogs)
     {
@@ -1316,6 +1316,12 @@ void Core::ProcessPendingActions(void)
 void Core::ProcessPendingActions(Node &aNode)
 {
     VerifyOrExit(aNode.IsPowered());
+
+    if (aNode.mPendingReset)
+    {
+        aNode.Reset();
+        ExitNow();
+    }
 
     if (aNode.mPendingTasklet)
     {
