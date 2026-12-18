@@ -893,11 +893,11 @@ Error SubMac::EnergyScan(uint8_t aScanChannel, uint16_t aScanDuration)
         ExitNow(error = kErrorInvalidState);
     }
 
-    mTimer.Stop();
-
 #if OPENTHREAD_CONFIG_MAC_FILTER_ENABLE
     if (mRadioFilterEnabled)
     {
+        mTimer.Stop();
+        SetState(kStateEnergyScan);
         HandleEnergyScanDone(Radio::kInvalidRssi);
         ExitNow();
     }
@@ -906,10 +906,12 @@ Error SubMac::EnergyScan(uint8_t aScanChannel, uint16_t aScanDuration)
     if (RadioSupports(kCapEnergyScan))
     {
         SuccessOrExit(error = Get<Radio::Radio>().EnergyScan(aScanChannel, aScanDuration));
+        mTimer.Stop();
         SetState(kStateEnergyScan);
     }
     else if (ShouldHandle(kCapEnergyScan))
     {
+        mTimer.Stop();
         SuccessOrAssert(Get<Radio::Radio>().Receive(aScanChannel));
 
         SetState(kStateEnergyScan);
@@ -952,8 +954,13 @@ void SubMac::SampleRssi(void)
 
 void SubMac::HandleEnergyScanDone(int8_t aMaxRssi)
 {
+    VerifyOrExit(mState == kStateEnergyScan);
+
     SetState(kStateReceive);
     mCallbacks.EnergyScanDone(aMaxRssi);
+
+exit:
+    return;
 }
 
 #if OT_CONFIG_MAC_TARGET_TIME_RX_ENABLE
