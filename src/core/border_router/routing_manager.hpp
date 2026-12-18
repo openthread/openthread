@@ -801,10 +801,7 @@ private:
 
     private:
         static constexpr uint32_t kDeprecationTime    = TimeMilli::SecToMsec(300);
-        static constexpr uint8_t  kMinRioPrefixLength = OPENTHREAD_CONFIG_BORDER_ROUTING_MIN_RIO_PREFIX_LENGTH;
-
-        static_assert(kMinRioPrefixLength <= OmrPrefix::kPrefixLength,
-                      "OPENTHREAD_CONFIG_BORDER_ROUTING_MIN_RIO_PREFIX_LENGTH must be <= 64");
+        static constexpr uint8_t  kMinRioPrefixLength = 48;
 
         struct RioPrefix : public Clearable<RioPrefix>
         {

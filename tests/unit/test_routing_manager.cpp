@@ -2445,7 +2445,7 @@ void TestRioPrefixValidation(void)
     VerifyOrQuit(sExpectedRios.SawAll());
 
     // Advertise an overlapping /48 AIL PIO (without changing `mFavoredOnLinkPrefix`) and
-    // verify `validNonOmr64` is immediately deprecated, then re-advertised when the PIO expires.
+    // verify `validNonOmr64` is immediately withdrawn (lifetime 0), then re-advertised when the PIO expires.
     sRaValidated = false;
     sExpectedRios.Clear();
     sExpectedRios.Add(validNonOmr64);
@@ -2454,8 +2454,7 @@ void TestRioPrefixValidation(void)
     AdvanceTime(10000);
     VerifyOrQuit(sRaValidated);
     VerifyOrQuit(sExpectedRios[0].mSawInRa);
-    VerifyOrQuit(sExpectedRios[0].mPreference == NetworkData::kRoutePreferenceLow);
-    VerifyOrQuit(sExpectedRios[0].mLifetime <= 300);
+    VerifyOrQuit(sExpectedRios[0].mLifetime == 0);
 
     sRaValidated = false;
     sExpectedRios.Clear();

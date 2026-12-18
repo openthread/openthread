@@ -2021,7 +2021,7 @@ void RoutingManager::RioAdvertiser::Evaluate(void)
 
     for (const RioPrefix &prefix : mPrefixes)
     {
-        if (!prefix.mIsDeprecating && !ShouldAdvertise(prefix.mPrefix))
+        if (!ShouldAdvertise(prefix.mPrefix))
         {
             ExitNow(needsUpdate = true);
         }
@@ -2153,6 +2153,13 @@ Error RoutingManager::RioAdvertiser::AppendRios(RouterAdvert::TxMessage &aRaMess
     {
         if (mPrefixes.ContainsMatching(prefix.mPrefix))
         {
+            continue;
+        }
+
+        if (!ShouldAdvertise(prefix.mPrefix))
+        {
+            SuccessOrExit(error = AppendRio(prefix.mPrefix, /* aRouteLifetime */ 0, NetworkData::kRoutePreferenceLow,
+                                            aRaMessage));
             continue;
         }
 
