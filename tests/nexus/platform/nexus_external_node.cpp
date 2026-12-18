@@ -129,24 +129,52 @@ bool Core::IsExternalTxContextValid(uint32_t aTxNodeId, uint64_t aTxToken) const
            (extTx->mTx.mPhase == ExternalNode::kTxInstantActive);
 }
 
+void Core::RegisterExternalNodeInternal(uint32_t                     aNodeId,
+                                        const ExternalNodeConfig    &aConfig,
+                                        const ExternalNodeCallbacks &aCallbacks)
+{
+    std::unique_ptr<ExternalNode> extNode(new ExternalNode(aNodeId, mNextExternalInstanceToken++, aConfig, aCallbacks));
+
+    mExternalNodes.emplace(aNodeId, std::move(extNode));
+    mSpatialIndex.Upsert(aNodeId, Position{static_cast<double>(aConfig.mX), static_cast<double>(aConfig.mY),
+                                           static_cast<double>(aConfig.mZ)});
+}
+
 Error Core::RegisterExternalNode(const ExternalNodeConfig    &aConfig,
                                  const ExternalNodeCallbacks &aCallbacks,
                                  uint32_t                    &aOutNodeId)
 {
-    Error                         error = kErrorNone;
-    uint32_t                      id;
-    std::unique_ptr<ExternalNode> extNode;
+    Error    error = kErrorNone;
+    uint32_t id;
 
     aOutNodeId = kInvalidNodeId;
 
     VerifyOrExit(ot::Radio::IsChannelValid(aConfig.mChannel), error = kErrorInvalidArgs);
     SuccessOrExit(error = AllocateNodeId(id));
 
-    extNode.reset(new ExternalNode(id, mNextExternalInstanceToken++, aConfig, aCallbacks));
-    mExternalNodes.emplace(id, std::move(extNode));
-    mSpatialIndex.Upsert(id, Position{static_cast<double>(aConfig.mX), static_cast<double>(aConfig.mY),
-                                      static_cast<double>(aConfig.mZ)});
+    RegisterExternalNodeInternal(id, aConfig, aCallbacks);
     aOutNodeId = id;
+
+exit:
+    return error;
+}
+
+Error Core::RegisterExternalNodeWithId(uint32_t                     aNodeId,
+                                       const ExternalNodeConfig    &aConfig,
+                                       const ExternalNodeCallbacks &aCallbacks)
+{
+    Error error = kErrorNone;
+
+    VerifyOrExit(IsValidNodeId(aNodeId), error = kErrorInvalidArgs);
+    VerifyOrExit(ot::Radio::IsChannelValid(aConfig.mChannel), error = kErrorInvalidArgs);
+    VerifyOrExit(!HasNodeId(aNodeId), error = kErrorAlready);
+
+    if (aNodeId >= mCurNodeId)
+    {
+        mCurNodeId = NextValidNodeId(aNodeId);
+    }
+
+    RegisterExternalNodeInternal(aNodeId, aConfig, aCallbacks);
 
 exit:
     return error;

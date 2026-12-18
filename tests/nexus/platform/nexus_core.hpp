@@ -438,6 +438,27 @@ public:
                                uint32_t                    &aOutNodeId);
 
     /**
+     * Registers an external node with a caller-specified node ID.
+     *
+     * Inserts the node into `SpatialIndex` and attaches its callbacks to the shared IEEE 802.15.4 radio medium. If
+     * @p aNodeId is greater than or equal to the current auto-allocation cursor, the cursor advances to the next valid
+     * ID after @p aNodeId (wrapping to `0` after `kInvalidNodeId - 1`) so subsequent auto-allocated `CreateNode()` and
+     * `RegisterExternalNode()` calls do not collide.
+     *
+     * @param[in] aNodeId     The explicit node ID to assign. Must not be `kBroadcastNodeId` or `kInvalidNodeId`.
+     * @param[in] aConfig     Initial spatial, radio, and power configuration.
+     * @param[in] aCallbacks  Callback hooks invoked for radio RX, TX completion, and energy scan completion.
+     *
+     * @retval kErrorNone         Successfully registered the external node.
+     * @retval kErrorInvalidArgs  @p aNodeId is a reserved ID (`kBroadcastNodeId` or `kInvalidNodeId`), or
+     *                            @p aConfig.mChannel is not a valid IEEE 802.15.4 channel.
+     * @retval kErrorAlready      An in-process or external node with @p aNodeId already exists.
+     */
+    Error RegisterExternalNodeWithId(uint32_t                     aNodeId,
+                                     const ExternalNodeConfig    &aConfig,
+                                     const ExternalNodeCallbacks &aCallbacks);
+
+    /**
      * Unregisters and destroys an external node by its ID.
      *
      * Cancels all pending radio transmissions, energy scans, and deferred impairment deliveries for @p aNodeId,
@@ -753,6 +774,9 @@ private:
 
     ExternalNode       *FindExternalNodeById(uint32_t aNodeId);
     const ExternalNode *FindExternalNodeById(uint32_t aNodeId) const;
+    void                RegisterExternalNodeInternal(uint32_t                     aNodeId,
+                                                     const ExternalNodeConfig    &aConfig,
+                                                     const ExternalNodeCallbacks &aCallbacks);
     bool                IsExternalTxContextValid(uint32_t aTxNodeId, uint64_t aTxToken) const;
     bool                IsInstantTxContextValid(const InstantTxGuard &aGuard) const;
     void                CancelExternalNodeActivity(ExternalNode &aExtNode);
