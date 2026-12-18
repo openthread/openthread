@@ -29,6 +29,8 @@
 #ifndef OT_NEXUS_PLATFORM_NEXUS_NODE_HPP_
 #define OT_NEXUS_PLATFORM_NEXUS_NODE_HPP_
 
+#include <string>
+
 #include "cli/cli.hpp"
 #include "instance/instance.hpp"
 
@@ -263,15 +265,48 @@ public:
         bool IsDone(void) const { return Matches("Done"); }
 
     private:
-        static constexpr uint16_t kMaxLineSize = 256;
-
         Heap::String mLine;
     };
 
     typedef Heap::Array<CliOutputLine, 8> CliOutputArray;
 
-    void                  InputCli(const char *aFormat, ...) OT_TOOL_PRINTF_STYLE_FORMAT_ARG_CHECK(2, 3);
-    void                  ClearCliOutput(void) { mCliOutputLines.Free(), mCliCurOutputLine.Clear(); }
+    void InputCli(const char *aFormat, ...) OT_TOOL_PRINTF_STYLE_FORMAT_ARG_CHECK(2, 3);
+
+    /**
+     * Feeds a raw CLI command line to this node's CLI interpreter without `printf` formatting.
+     *
+     * Unlike `InputCli()`, this method copies @p aLine verbatim without interpreting `%` format specifiers and does
+     * not clear buffered `GetCliOutputLines()` output before executing the command.
+     *
+     * @param[in] aLine  A pointer to a null-terminated CLI command string.
+     *
+     * @retval kErrorNone          Successfully passed @p aLine to the CLI interpreter.
+     * @retval kErrorInvalidState  The node is not powered on.
+     * @retval kErrorInvalidArgs   @p aLine is `nullptr`.
+     * @retval kErrorNoBufs        @p aLine length is greater than or equal to `OPENTHREAD_CONFIG_CLI_MAX_LINE_LENGTH`.
+     */
+    Error InputCliLine(const char *aLine);
+
+    /**
+     * Sets a custom CLI output callback for this node.
+     *
+     * When @p aCallback is non-null, all CLI output produced by this node (both synchronous command output and
+     * asynchronous CLI output) is forwarded directly to @p aCallback instead of being buffered in
+     * `GetCliOutputLines()`. Setting @p aCallback to `nullptr` restores the default line-buffering behavior.
+     *
+     * The registered callback and context are preserved across `Node::Reset()` and power cycles.
+     *
+     * @param[in] aCallback  A pointer to the CLI output callback, or `nullptr` to restore default buffering.
+     * @param[in] aContext   A pointer to application-specific context passed to @p aCallback.
+     */
+    void SetCliOutputCallback(otCliOutputCallback aCallback, void *aContext = nullptr);
+
+    void ClearCliOutput(void)
+    {
+        mCliOutputLines.Free();
+        mCliCurOutputLine.clear();
+    }
+
     const CliOutputArray &GetCliOutputLines(void) { return mCliOutputLines; }
     bool                  IsCliOutputSuccess(void);
 
@@ -299,14 +334,18 @@ private:
     ~Node(void);
     void SetKeyRefOffset(void);
     void HandleIp6Receive(OwnedPtr<Message> aMessagePtr);
+    void PrepareCliForTeardown(void);
 
     static int HandleCliOutput(void *aContext, const char *aFormat, va_list aArguments)
         OT_TOOL_PRINTF_STYLE_FORMAT_ARG_CHECK(2, 0);
     int HandleCliOutput(const char *aFormat, va_list aArguments) OT_TOOL_PRINTF_STYLE_FORMAT_ARG_CHECK(2, 0);
 
-    CliOutputArray                      mCliOutputLines;
-    String<CliOutputLine::kMaxLineSize> mCliCurOutputLine;
-    Cli::Interpreter                    mCliInterpreter;
+    CliOutputArray      mCliOutputLines;
+    std::string         mCliCurOutputLine;
+    otCliOutputCallback mCliOutputCallback;
+    void               *mCliOutputContext;
+    bool                mSuppressCliOutput;
+    Cli::Interpreter    mCliInterpreter;
 
     String<32> mName;
     float      mX;
