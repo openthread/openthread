@@ -2445,26 +2445,37 @@ void TestRioPrefixValidation(void)
     VerifyOrQuit(sExpectedRios.SawAll());
 
     // Advertise an overlapping /48 AIL PIO (without changing `mFavoredOnLinkPrefix`) and
-    // verify `validNonOmr64` is immediately withdrawn (lifetime 0), then re-advertised when the PIO expires.
-    sRaValidated = false;
-    sExpectedRios.Clear();
-    sExpectedRios.Add(validNonOmr64);
+    // verify `validNonOmr64` is immediately withdrawn (lifetime 0) on the next RA, then
+    // re-advertised after the overlapping PIO expires.
+    {
+        Ip6::Nd::RouterSolicitHeader rsHeader;
 
-    SendRouterAdvert(routerAddressA, {Pio(ailSlash48, 20, 20)});
-    AdvanceTime(10000);
-    VerifyOrQuit(sRaValidated);
-    VerifyOrQuit(sExpectedRios[0].mSawInRa);
-    VerifyOrQuit(sExpectedRios[0].mLifetime == 0);
+        sRaValidated = false;
+        sExpectedRios.Clear();
+        sExpectedRios.Add(validNonOmr64);
 
-    sRaValidated = false;
-    sExpectedRios.Clear();
-    sExpectedRios.Add(validNonOmr64);
+        SendRouterAdvert(routerAddressA, {Pio(ailSlash48, 20, 20)});
+        otPlatInfraIfRecvIcmp6Nd(sInstance, kInfraIfIndex, &routerAddressA,
+                                 reinterpret_cast<const uint8_t *>(&rsHeader), sizeof(rsHeader));
+        AdvanceTime(5000);
+        VerifyOrQuit(sRaValidated);
+        VerifyOrQuit(sExpectedRios[0].mSawInRa);
+        VerifyOrQuit(sExpectedRios[0].mLifetime == 0);
 
-    AdvanceTime(20000);
-    VerifyOrQuit(sRaValidated);
-    VerifyOrQuit(sExpectedRios[0].mSawInRa);
-    VerifyOrQuit(sExpectedRios[0].mPreference == NetworkData::kRoutePreferenceMedium);
-    VerifyOrQuit(sExpectedRios[0].mLifetime == 1800);
+        AdvanceTime(20000);
+
+        sRaValidated = false;
+        sExpectedRios.Clear();
+        sExpectedRios.Add(validNonOmr64);
+
+        otPlatInfraIfRecvIcmp6Nd(sInstance, kInfraIfIndex, &routerAddressA,
+                                 reinterpret_cast<const uint8_t *>(&rsHeader), sizeof(rsHeader));
+        AdvanceTime(5000);
+        VerifyOrQuit(sRaValidated);
+        VerifyOrQuit(sExpectedRios[0].mSawInRa);
+        VerifyOrQuit(sExpectedRios[0].mPreference == NetworkData::kRoutePreferenceMedium);
+        VerifyOrQuit(sExpectedRios[0].mLifetime == 1800);
+    }
 
     SuccessOrQuit(sInstance->Get<BorderRouter::RoutingManager>().SetEnabled(false));
     AdvanceTime(3000);

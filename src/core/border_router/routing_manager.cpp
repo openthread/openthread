@@ -368,7 +368,6 @@ void RoutingManager::HandleNotifierEvents(Events aEvents)
     if (mIsRunning && aEvents.Contains(kEventThreadMeshLocalAddrChanged))
     {
         mOmrPrefixManager.Evaluate();
-        mRioAdvertiser.Evaluate();
     }
 
     if (aEvents.Contains(kEventThreadExtPanIdChanged))
@@ -616,7 +615,6 @@ void RoutingManager::HandleRxRaTrackerEvents(const RxRaTracker::Events &aEvents)
     if (aEvents.mOnLinkPrefixChanged)
     {
         mOmrPrefixManager.Evaluate();
-        mRioAdvertiser.Evaluate();
     }
 
     if (aEvents.mLocalRaHeaderChanged)
@@ -1895,7 +1893,6 @@ void RoutingManager::OnLinkPrefixManager::HandleTimer(void)
     if (!expiredPrefixes.IsEmpty())
     {
         Get<RoutingManager>().mOmrPrefixManager.Evaluate();
-        Get<RoutingManager>().mRioAdvertiser.Evaluate();
 #if OPENTHREAD_CONFIG_BORDER_ROUTING_DHCP6_PD_ENABLE
         Get<RoutingManager>().mPdPrefixManager.CheckConflict(PdPrefixManager::kOnLinkPrefixChanged);
 #endif
@@ -2011,62 +2008,6 @@ bool RoutingManager::RioAdvertiser::ShouldAdvertise(const Ip6::Prefix &aPrefix) 
 
 exit:
     return shouldAdv;
-}
-
-void RoutingManager::RioAdvertiser::Evaluate(void)
-{
-    bool needsUpdate = false;
-
-    VerifyOrExit(Get<RoutingManager>().IsInitialPolicyEvaluationDone());
-
-    for (const RioPrefix &prefix : mPrefixes)
-    {
-        if (!ShouldAdvertise(prefix.mPrefix))
-        {
-            ExitNow(needsUpdate = true);
-        }
-    }
-
-    {
-        const OmrPrefixManager         &omrPrefixManager = Get<RoutingManager>().mOmrPrefixManager;
-        NetworkData::Iterator           iterator         = NetworkData::kIteratorInit;
-        NetworkData::OnMeshPrefixConfig prefixConfig;
-
-        while (Get<NetworkData::Leader>().GetNext(iterator, prefixConfig) == kErrorNone)
-        {
-            const RioPrefix *entry;
-
-            if (!prefixConfig.mOnMesh)
-            {
-                continue;
-            }
-
-            if (IsValidOmrPrefix(prefixConfig) &&
-                (prefixConfig.GetPrefix() == omrPrefixManager.GetLocalPrefix().GetPrefix()) &&
-                !omrPrefixManager.ShouldAdvertiseLocalAsRio())
-            {
-                continue;
-            }
-
-            if (!ShouldAdvertise(prefixConfig.GetPrefix()))
-            {
-                continue;
-            }
-
-            entry = mPrefixes.FindMatching(prefixConfig.GetPrefix());
-
-            if ((entry == nullptr) || entry->mIsDeprecating)
-            {
-                ExitNow(needsUpdate = true);
-            }
-        }
-    }
-
-exit:
-    if (needsUpdate)
-    {
-        Get<RoutingManager>().ScheduleRoutingPolicyEvaluation(kAfterRandomDelay);
-    }
 }
 
 void RoutingManager::RioAdvertiser::AddPrefix(const Ip6::Prefix &aPrefix)
