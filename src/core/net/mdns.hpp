@@ -1272,7 +1272,7 @@ private:
     public:
         explicit LocalHost(Instance &aInstance);
 
-        const char         *GetName(void) const { return mName.AsCString(); }
+        const char         *GetName(void) const { return mName; }
         Error               SetName(const char *aName);
         void                GenerateName(void);
         const AddressArray &GetIp4Addresses(void) const { return mIp4Addresses; }
@@ -1314,7 +1314,7 @@ private:
 
         using EventTimer = TimerMilliIn<Core, &Core::HandleLocalHostEventTimer>;
 
-        Heap::String          mName;
+        Name::Buffer          mName;
         AddressArray          mIp4Addresses;
         AddressArray          mIp6Addresses;
         OwningList<AddrEvent> mAddrEvents;

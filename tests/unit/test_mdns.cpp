@@ -2323,6 +2323,7 @@ void TestLocalHost(void)
     const DnsMessage *dnsMsg;
     uint16_t          heapAllocations;
     DnsNameString     hostFullName;
+    const char       *hostName;
 
     Log("-------------------------------------------------------------------------------------------");
     Log("TestLocalHost");
@@ -2739,7 +2740,9 @@ void TestLocalHost(void)
         VerifyOrQuit(StringMatch(mdns->GetLocalHostName(), localHost.mName));
     }
 
+    hostName = mdns->GetLocalHostName();
     SuccessOrQuit(mdns->SetLocalHostName("itsme"));
+    VerifyOrQuit(mdns->GetLocalHostName() == hostName);
     VerifyOrQuit(StringMatch(mdns->GetLocalHostName(), "itsme"));
 
     VerifyOrQuit(mdns->SetLocalHostName("..") == kErrorInvalidArgs);
@@ -6187,15 +6190,18 @@ static void RestartWithLocalHost(Core &aMdns, LocalHost &aLocalHost, const char 
 
 static void ValidateRename(Core &aMdns, const char *aName, const char *aExpectedNewName)
 {
-    LocalHost localHost;
+    LocalHost   localHost;
+    const char *name;
 
     Log("- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -");
     Log("Validate a conflict on \"%s\" renames the local host to \"%s\"", aName, aExpectedNewName);
 
     RestartWithLocalHost(aMdns, localHost, aName, "fd00::1");
+    name = aMdns.GetLocalHostName();
     SendAddrResponse(aName, "fd00::99");
     AdvanceTime(1);
 
+    VerifyOrQuit(aMdns.GetLocalHostName() == name);
     VerifyOrQuit(StringMatch(aMdns.GetLocalHostName(), aExpectedNewName));
     SuccessOrQuit(Name::ValidateName(aMdns.GetLocalHostName()));
 }

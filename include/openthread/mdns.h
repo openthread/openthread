@@ -258,8 +258,8 @@ void otMdnsSetConflictCallback(otInstance *aInstance, otMdnsConflictCallback aCa
 /**
  * Gets the local host name.
  *
- * After the mDNS module renamed the local host on a conflict, this is the new name. A rename may free or overwrite
- * the previously returned string, so copy it if it is needed later.
+ * After the mDNS module renamed the local host on a conflict, this is the new name. The returned pointer stays valid
+ * for the lifetime of the OpenThread instance: a rename, or setting the name, changes the string it points to.
  *
  * @param[in] aInstance     The OpenThread instance.
  *

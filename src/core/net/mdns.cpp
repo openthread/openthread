@@ -1840,7 +1840,7 @@ Error Core::LocalHost::SetName(const char *aName)
     else
     {
         SuccessOrExit(error = Name::ValidateName(aName));
-        SuccessOrAssert(mName.Set(aName));
+        SuccessOrExit(error = StringCopy(mName, aName));
     }
 
 exit:
@@ -1849,12 +1849,9 @@ exit:
 
 void Core::LocalHost::GenerateName(void)
 {
-    Name::LabelBuffer name;
-    StringWriter      writer(name, sizeof(name));
+    StringWriter writer(mName, sizeof(mName));
 
     writer.Append("ot%s", Get<Mac::Mac>().GetExtAddress().ToString().AsCString());
-
-    SuccessOrAssert(mName.Set(name));
 }
 
 void Core::LocalHost::ClearAddresses(void)
@@ -2063,10 +2060,9 @@ void Core::LocalHost::SetAlternativeName(const char *aCurrentName)
 
     do
     {
-        Name::Buffer newName;
         char         suffix[kMaxNumberDigits + 3]; // '-', up to 10 digits, null char
         StringWriter suffixWriter(suffix, sizeof(suffix));
-        StringWriter writer(newName, sizeof(newName));
+        StringWriter writer(mName, sizeof(mName));
         uint16_t     length     = baseLength;
         const char  *tail       = rest;
         uint16_t     tailLength = restLength;
@@ -2089,9 +2085,8 @@ void Core::LocalHost::SetAlternativeName(const char *aCurrentName)
         }
 
         writer.Append("%.*s%s%s", static_cast<int>(length), aCurrentName, suffix, tail);
-        SuccessOrAssert(mName.Set(newName));
 
-    } while (Get<Core>().mHostEntries.ContainsMatching(mName));
+    } while (Get<Core>().mHostEntries.ContainsMatching(*this));
 }
 
 void Core::LocalHost::CountConflict(void)
