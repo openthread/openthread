@@ -446,10 +446,10 @@ void TestValidWakeAddressingAndParams(void)
         {true, 0, false, 0, 0, false, 0, 123456ULL, 1},
         {true, 42, false, 0, 0, false, 0, 0x0000000100000005ULL, 2},
         {true, 255, false, 0, 0, false, 0, NumericLimits<Radio::Time64>::kMax, 3},
-        // Only Connection Parameters present (min [1, 0], mid [6, 11], max [15, 15]).
+        // Only Connection Parameters present (min [1, 0], mid [6, 11], max [16, 15]).
         {false, 0, true, 1, 0, false, 0, 500000ULL, 4},
         {false, 0, true, 6, 11, false, 0, 600000ULL, 5},
-        {false, 0, true, 15, 15, false, 0, 700000ULL, 6},
+        {false, 0, true, 16, 15, false, 0, 700000ULL, 6},
         // Only Channel present (kChannelMin, kChannelMax, and same as listen channel).
         {false, 0, false, 0, 0, true, Radio::kChannelMin, 800000ULL, 0x100},
         {false, 0, false, 0, 0, true, Radio::kChannelMax, 900000ULL, 1000},
@@ -458,7 +458,7 @@ void TestValidWakeAddressingAndParams(void)
         {true, 18, true, 3, 9, false, 0, 0xdeadbeefcafebabeULL, 3000},
         {true, 99, false, 0, 0, true, Radio::kChannelMin + 3, 0x1122334455667788ULL, 0x01020304U},
         {false, 0, true, 12, 4, true, Radio::kChannelMax - 2, 0x8877665544332211ULL, 0xabcdef01U},
-        {true, 200, true, 15, 15, true, Radio::kChannelMin + 5, 0xfedcba9876543210ULL,
+        {true, 200, true, 16, 15, true, Radio::kChannelMin + 5, 0xfedcba9876543210ULL,
          NumericLimits<uint32_t>::kMax - 1},
     };
 
@@ -548,7 +548,7 @@ void TestValidWakeAddressingAndParams(void)
         VerifyOrQuit(UnitTester::GetRxWake(*listener).mFrameCounter == tc.mFrameCounter);
         VerifyOrQuit(UnitTester::GetRxWake(*listener).mPanId == Mac::kPanIdBroadcast);
         VerifyOrQuit(UnitTester::GetRxWake(*listener).mRendezvousTime ==
-                     (tc.mHasRendezvousTime ? tc.mRendezvousTime : 0));
+                     (tc.mHasRendezvousTime ? tc.mRendezvousTime : WakeCommand::kDefaultRendezvousTime));
         VerifyOrQuit(UnitTester::GetRxWake(*listener).mRetryInterval ==
                      (tc.mHasConnParams ? tc.mRetryInterval : WakeCommand::kDefaultRetryInterval));
         VerifyOrQuit(UnitTester::GetRxWake(*listener).mRetryCount ==
@@ -1417,25 +1417,6 @@ void TestPostAuthPayloadFailures(void)
         SuccessOrQuit(otThreadDirectListenerGetWakeInfo(instance, &seededWakeInfo));
     }
 
-    // Invalid `mRetryInterval == 0` when `mHasConnParams` is set.
-    {
-        FrameSpec    spec;
-        Mac::RxFrame rxFrame;
-        uint8_t      psduBuf[OT_RADIO_FRAME_MAX_SIZE];
-
-        spec.InitValid(peerExtAddr, AsCoreType(&keyMat), AsCoreType(&keyId));
-        spec.mFrameCounter           = nextFrameCounter++;
-        spec.mWakeCmd.mHasConnParams = true;
-        spec.mWakeCmd.mRetryInterval = 0;
-        spec.mWakeCmd.mRetryCount    = 8;
-
-        spec.BuildWakeRxFrame(rxFrame, psduBuf);
-        VerifyOrQuit(UnitTester::CallProcessRxFrame(*listener, rxFrame));
-        VerifyOrQuit(tracker.mCount == 1);
-        SuccessOrQuit(otThreadDirectListenerGetWakeInfo(instance, &wakeInfo));
-        VerifyWakeInfoMatches(wakeInfo, seededWakeInfo);
-    }
-
     // Invalid `mChannel` values when `mHasChannel` is set (`0`, `kChannelMin - 1`, `kChannelMax + 1`, `255`).
     {
         static const uint8_t kBadChannels[] = {
@@ -1464,9 +1445,9 @@ void TestPostAuthPayloadFailures(void)
         }
     }
 
-    // `Action Select` flag present (`mHasActionSelect == true` with `0x00`, `0x01`, `0xff`).
+    // Unsupported `Action Select` values (`0x01`, `0x02`, `0xff`) are ignored.
     {
-        static const uint8_t kActionValues[] = {0x00, 0x01, 0xff};
+        static const uint8_t kActionValues[] = {0x01, 0x02, 0xff};
 
         for (uint8_t actionVal : kActionValues)
         {
@@ -1485,6 +1466,25 @@ void TestPostAuthPayloadFailures(void)
             SuccessOrQuit(otThreadDirectListenerGetWakeInfo(instance, &wakeInfo));
             VerifyWakeInfoMatches(wakeInfo, seededWakeInfo);
         }
+    }
+
+    // Explicit `Action Select` with `kActionEstablishLink` (`0x00`) is accepted.
+    {
+        FrameSpec    spec;
+        Mac::RxFrame rxFrame;
+        uint8_t      psduBuf[OT_RADIO_FRAME_MAX_SIZE];
+
+        spec.InitValid(peerExtAddr, AsCoreType(&keyMat), AsCoreType(&keyId));
+        spec.mFrameCounter             = nextFrameCounter++;
+        spec.mRxTimestamp              = 555555;
+        spec.mWakeCmd.mHasActionSelect = true;
+        spec.mWakeCmd.mActionSelect    = WakeCommand::kActionEstablishLink;
+
+        spec.BuildWakeRxFrame(rxFrame, psduBuf);
+        VerifyOrQuit(UnitTester::CallProcessRxFrame(*listener, rxFrame));
+        VerifyOrQuit(tracker.mCount == 2);
+        SuccessOrQuit(otThreadDirectListenerGetWakeInfo(instance, &wakeInfo));
+        VerifyOrQuit(wakeInfo.mRxTimestamp == 555555);
     }
 
     testFreeInstance(instance);
@@ -2042,9 +2042,9 @@ void TestReplayProtection(void)
         uint8_t      psduBuf[OT_RADIO_FRAME_MAX_SIZE];
 
         spec.InitValid(peerC, AsCoreType(&keyMat1), AsCoreType(&keyId1));
-        spec.mFrameCounter           = 50;
-        spec.mWakeCmd.mHasConnParams = true;
-        spec.mWakeCmd.mRetryInterval = 0;
+        spec.mFrameCounter        = 50;
+        spec.mWakeCmd.mHasChannel = true;
+        spec.mWakeCmd.mChannel    = 0;
         spec.BuildWakeRxFrame(rxFrame, psduBuf);
         VerifyOrQuit(UnitTester::CallProcessRxFrame(*listener, rxFrame));
         VerifyOrQuit(tracker.mCount == 6);

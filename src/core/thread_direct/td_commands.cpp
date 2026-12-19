@@ -127,7 +127,7 @@ Error WakeCommand::Info::ParseFrom(const FrameData &aPayloadData)
 
         SuccessOrExit(error = payloadData.ReadUint8(byte));
         mHasConnParams = true;
-        mRetryInterval = ReadBits<uint8_t, kRetryIntervalMask>(byte);
+        mRetryInterval = ReadBits<uint8_t, kRetryIntervalMask>(byte) + 1;
         mRetryCount    = ReadBits<uint8_t, kRetryCountMask>(byte);
     }
 
@@ -176,7 +176,7 @@ Error WakeCommand::Info::PrepareIn(FrameBuilder &aBuilder) const
     {
         uint8_t byte = 0;
 
-        WriteBits<uint8_t, kRetryIntervalMask>(byte, mRetryInterval);
+        WriteBits<uint8_t, kRetryIntervalMask>(byte, static_cast<uint8_t>(mRetryInterval - 1));
         WriteBits<uint8_t, kRetryCountMask>(byte, mRetryCount);
         SuccessOrExit(error = aBuilder.AppendUint8(byte));
     }
