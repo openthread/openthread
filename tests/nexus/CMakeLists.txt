@@ -591,3 +591,4 @@ endif()
 
 ot_nexus_test(joiner_entrust_kek "nexus")
 ot_nexus_test(joiner_finalize_reject "nexus")
+ot_nexus_test(dtls_kek_auth "nexus")
