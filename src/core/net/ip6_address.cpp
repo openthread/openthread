@@ -374,10 +374,7 @@ void Address::CopyBits(uint8_t *aDst, const uint8_t *aSrc, uint8_t aNumBits)
     uint8_t numBytes  = aNumBits / kBitsPerByte;
     uint8_t extraBits = aNumBits % kBitsPerByte;
 
-    if (numBytes > 0)
-    {
-        memcpy(aDst, aSrc, numBytes);
-    }
+    memcpy(aDst, aSrc, numBytes);
 
     if (extraBits > 0)
     {
@@ -392,17 +389,10 @@ void Address::CopyBits(uint8_t *aDst, const uint8_t *aSrc, uint8_t aNumBits)
     }
 }
 
-void Address::SetMulticastNetworkPrefix(const uint8_t *aPrefix, uint8_t aPrefixLength)
+void Address::SetMulticastNetworkPrefix(const NetworkPrefix &aNetworkPrefix)
 {
-    // RFC 3306 limits the network prefix of a Prefix-Based Multicast
-    // Address to 64 bits. The network prefix field is cleared first so
-    // that its bits beyond `aPrefixLength` are zero.
-
-    aPrefixLength = Min(aPrefixLength, NetworkPrefix::kLength);
-
-    memset(&mFields.m8[kMulticastNetworkPrefixOffset], 0, NetworkPrefix::kSize);
-    CopyBits(&mFields.m8[kMulticastNetworkPrefixOffset], aPrefix, aPrefixLength);
-    mFields.m8[kMulticastNetworkPrefixLengthOffset] = aPrefixLength;
+    memcpy(&mFields.m8[kMulticastNetworkPrefixOffset], aNetworkPrefix.m8, NetworkPrefix::kSize);
+    mFields.m8[kMulticastNetworkPrefixLengthOffset] = NetworkPrefix::kLength;
 }
 
 void Address::InitAsLocator(const NetworkPrefix &aNetworkPrefix, uint16_t aLocator)

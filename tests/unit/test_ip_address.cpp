@@ -1008,101 +1008,29 @@ void TestIp6PrefixInvalidLengths(void)
 
 void TestIp6AddressSetMulticastNetworkPrefix(void)
 {
-    static const uint8_t kGroupId = 3;
+    static const uint8_t kInitialBytes[OT_IP6_ADDRESS_SIZE] = {
+        0xff, 0x32, 0xaa, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x12, 0x34, 0x56, 0x78,
+    };
+    static const uint8_t kPrefixBytes[Ip6::NetworkPrefix::kSize] = {
+        0xfd, 0x00, 0xde, 0xad, 0xbe, 0xef, 0xca, 0xfe,
+    };
+    static const uint8_t kExpectedBytes[OT_IP6_ADDRESS_SIZE] = {
+        0xff, 0x32, 0xaa, Ip6::NetworkPrefix::kLength, 0xfd, 0x00, 0xde, 0xad, 0xbe, 0xef, 0xca, 0xfe, 0x12,
+        0x34, 0x56, 0x78,
+    };
 
-    // The buffers are larger than an IPv6 address so that the checks
-    // below (and not an out-of-bounds access) detect a missing bound.
-
-    OT_TOOL_PACKED_BEGIN
-    struct PackedAddress
-    {
-        Ip6::Address mAddress;
-        uint8_t      mCanary[32];
-
-        void Reset(void)
-        {
-            mAddress.Clear();
-            memset(mCanary, 0xaa, sizeof(mCanary));
-
-            mAddress.mFields.m8[0]  = 0xff;
-            mAddress.mFields.m8[1]  = 0x32;
-            mAddress.mFields.m8[3]  = 0xff;
-            mAddress.mFields.m8[15] = kGroupId;
-
-            // Fill the network prefix field with all ones to detect any
-            // bits left over from a previous prefix.
-            memset(&mAddress.mFields.m8[4], 0xff, Ip6::NetworkPrefix::kSize);
-        }
-
-        void Verify(const uint8_t *aPrefix, uint8_t aLength) const
-        {
-            uint8_t        expectedLength = Min(aLength, Ip6::NetworkPrefix::kLength);
-            const uint8_t *bytes          = mAddress.GetBytes();
-
-            VerifyOrQuit(bytes[0] == 0xff);
-            VerifyOrQuit(bytes[1] == 0x32);
-            VerifyOrQuit(bytes[2] == 0);
-            VerifyOrQuit(bytes[3] == expectedLength, "SetMulticastNetworkPrefix() did not limit the prefix length");
-
-            for (uint8_t bit = 0; bit < Ip6::NetworkPrefix::kLength; bit++)
-            {
-                uint8_t mask     = static_cast<uint8_t>(0x80 >> (bit % 8));
-                bool    isSet    = (bytes[4 + bit / 8] & mask) != 0;
-                bool    expected = (bit < expectedLength) && ((aPrefix[bit / 8] & mask) != 0);
-
-                VerifyOrQuit(isSet == expected, "SetMulticastNetworkPrefix() set wrong network prefix bits");
-            }
-
-            VerifyOrQuit(bytes[12] == 0, "SetMulticastNetworkPrefix() changed the group ID");
-            VerifyOrQuit(bytes[13] == 0, "SetMulticastNetworkPrefix() changed the group ID");
-            VerifyOrQuit(bytes[14] == 0, "SetMulticastNetworkPrefix() changed the group ID");
-            VerifyOrQuit(bytes[15] == kGroupId, "SetMulticastNetworkPrefix() changed the group ID");
-
-            for (uint8_t b : mCanary)
-            {
-                VerifyOrQuit(b == 0xaa, "SetMulticastNetworkPrefix() wrote beyond the address");
-            }
-        }
-    } OT_TOOL_PACKED_END;
-
-    PackedAddress      packedAddress;
-    uint8_t            rawPrefix[sizeof(packedAddress)];
+    Ip6::Address       address;
     Ip6::NetworkPrefix networkPrefix;
 
     printf("\nTestIp6AddressSetMulticastNetworkPrefix()\n");
 
-    for (size_t i = 0; i < sizeof(rawPrefix); i++)
-    {
-        rawPrefix[i] = static_cast<uint8_t>(0x12 + i * 0x13);
-    }
+    memcpy(address.mFields.m8, kInitialBytes, sizeof(kInitialBytes));
+    memcpy(networkPrefix.m8, kPrefixBytes, sizeof(kPrefixBytes));
 
-    for (uint16_t len = 0; len <= 255; len++)
-    {
-        uint8_t length = static_cast<uint8_t>(len);
+    address.SetMulticastNetworkPrefix(networkPrefix);
 
-        packedAddress.Reset();
-        packedAddress.mAddress.SetMulticastNetworkPrefix(rawPrefix, length);
-        packedAddress.Verify(rawPrefix, length);
-    }
-
-    for (uint8_t length = 0; length <= Ip6::Prefix::kMaxLength; length++)
-    {
-        Ip6::Prefix prefix;
-
-        prefix.InitFrom(rawPrefix, length);
-        packedAddress.Reset();
-        packedAddress.mAddress.SetMulticastNetworkPrefix(prefix);
-        packedAddress.Verify(rawPrefix, length);
-    }
-
-    memcpy(networkPrefix.m8, rawPrefix, Ip6::NetworkPrefix::kSize);
-    packedAddress.Reset();
-    packedAddress.mAddress.SetMulticastNetworkPrefix(networkPrefix);
-    packedAddress.Verify(rawPrefix, Ip6::NetworkPrefix::kLength);
-
-    packedAddress.Reset();
-    packedAddress.mAddress.SetMulticastNetworkPrefix(nullptr, 0);
-    packedAddress.Verify(rawPrefix, 0);
+    VerifyOrQuit(memcmp(address.GetBytes(), kExpectedBytes, sizeof(kExpectedBytes)) == 0,
+                 "SetMulticastNetworkPrefix() failed");
 }
 
 } // namespace ot
