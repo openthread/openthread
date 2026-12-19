@@ -34,10 +34,12 @@
 #include "secure_transport.hpp"
 
 #include <mbedtls/debug.h>
+#include <mbedtls/platform_util.h>
 #ifdef MBEDTLS_KEY_EXCHANGE_ECDHE_ECDSA_ENABLED
 #include <mbedtls/pem.h>
 #endif
 
+#include "common/numeric_limits.hpp"
 #include "instance/instance.hpp"
 
 #if OPENTHREAD_CONFIG_SECURE_TRANSPORT_ENABLE
@@ -76,6 +78,7 @@ void SecureSession::Init(void)
     mConnectEvent   = kDisconnectedError;
     mReceiveMessage = nullptr;
     mMessageInfo.Clear();
+    ClearPendingKek();
 
     MarkAsNotUsed();
     ClearAllBytes(mSsl);
@@ -85,8 +88,45 @@ void SecureSession::Init(void)
 #endif
 }
 
+void SecureSession::ClearPendingKek(void)
+{
+    mHasPendingKek = false;
+    mbedtls_platform_zeroize(&mPendingKek, sizeof(mPendingKek));
+}
+
+void SecureSession::StagePendingKek(const uint8_t *aKeyBlock, uint16_t aKeyBlockLength)
+{
+    Crypto::Sha256       sha256;
+    Crypto::Sha256::Hash hash;
+
+    ClearPendingKek();
+
+    sha256.Start();
+    sha256.Update(aKeyBlock, aKeyBlockLength);
+    sha256.Finish(hash);
+
+    memcpy(mPendingKek.m8, hash.GetBytes(), sizeof(mPendingKek.m8));
+    mHasPendingKek = true;
+
+    mbedtls_platform_zeroize(&hash, sizeof(hash));
+}
+
+void SecureSession::CommitPendingKek(void)
+{
+    VerifyOrExit(mHasPendingKek);
+
+    // KEK is derived before peer Finished verification, so only commit it to
+    // the shared KeyManager once this session's DTLS handshake authenticates.
+    mTransport.mTimer.Get<KeyManager>().SetKek(mPendingKek);
+    ClearPendingKek();
+
+exit:
+    return;
+}
+
 void SecureSession::FreeMbedtls(void)
 {
+    ClearPendingKek();
 #if defined(MBEDTLS_SSL_SRV_C) && defined(MBEDTLS_SSL_COOKIE_C)
     if (mTransport.mDatagramTransport)
     {
@@ -263,7 +303,7 @@ Error SecureSession::Setup(void)
     }
 
 #if (MBEDTLS_VERSION_NUMBER < 0x03000000)
-    mbedtls_ssl_conf_export_keys_cb(&mConf, SecureTransport::HandleMbedtlsExportKeys, &mTransport);
+    mbedtls_ssl_conf_export_keys_cb(&mConf, SecureSession::HandleMbedtlsExportKeys, this);
 #endif
 
     mbedtls_ssl_conf_handshake_timeout(&mConf, 8000, 60000);
@@ -321,7 +361,7 @@ Error SecureSession::Setup(void)
     }
 
 #if OPENTHREAD_CONFIG_MBEDTLS_PROVIDES_SSL_KEY_EXPORT
-    mbedtls_ssl_set_export_keys_cb(&mSsl, SecureTransport::HandleMbedtlsExportKeys, &mTransport);
+    mbedtls_ssl_set_export_keys_cb(&mSsl, SecureSession::HandleMbedtlsExportKeys, this);
 #endif
 
     if (mTransport.mCipherSuite == SecureTransport::kEcjpakeWithAes128Ccm8)
@@ -544,8 +584,9 @@ void SecureSession::Process(void)
         {
             rval = mbedtls_ssl_handshake(&mSsl);
 
-            if (IsMbedtlsHandshakeOver(&mSsl))
+            if ((rval == 0) && IsMbedtlsHandshakeOver(&mSsl))
             {
+                CommitPendingKek();
                 SetState(kStateConnected);
                 mConnectEvent = kConnected;
                 mConnectedCallback.InvokeIfSet(mConnectEvent);
@@ -619,6 +660,7 @@ void SecureSession::Process(void)
         }
         else if (shouldReset)
         {
+            ClearPendingKek();
             mbedtls_ssl_session_reset(&mSsl);
 
             if (mTransport.mCipherSuite == SecureTransport::kEcjpakeWithAes128Ccm8)
@@ -930,7 +972,21 @@ exit:
 }
 
 #if OPENTHREAD_CONFIG_MBEDTLS_PROVIDES_SSL_KEY_EXPORT
-void SecureTransport::HandleMbedtlsExportKeys(void                       *aContext,
+void SecureSession::HandleMbedtlsExportKeys(void                       *aContext,
+                                            mbedtls_ssl_key_export_type aType,
+                                            const unsigned char        *aMasterSecret,
+                                            size_t                      aMasterSecretLen,
+                                            const unsigned char         aClientRandom[32],
+                                            const unsigned char         aServerRandom[32],
+                                            mbedtls_tls_prf_types       aTlsPrfType)
+{
+    SecureSession *session = static_cast<SecureSession *>(aContext);
+
+    session->mTransport.HandleMbedtlsExportKeys(*session, aType, aMasterSecret, aMasterSecretLen, aClientRandom,
+                                                aServerRandom, aTlsPrfType);
+}
+
+void SecureTransport::HandleMbedtlsExportKeys(SecureSession              &aSession,
                                               mbedtls_ssl_key_export_type aType,
                                               const unsigned char        *aMasterSecret,
                                               size_t                      aMasterSecretLen,
@@ -938,58 +994,49 @@ void SecureTransport::HandleMbedtlsExportKeys(void                       *aConte
                                               const unsigned char         aServerRandom[32],
                                               mbedtls_tls_prf_types       aTlsPrfType)
 {
-    static_cast<SecureTransport *>(aContext)->HandleMbedtlsExportKeys(aType, aMasterSecret, aMasterSecretLen,
-                                                                      aClientRandom, aServerRandom, aTlsPrfType);
-}
-
-void SecureTransport::HandleMbedtlsExportKeys(mbedtls_ssl_key_export_type aType,
-                                              const unsigned char        *aMasterSecret,
-                                              size_t                      aMasterSecretLen,
-                                              const unsigned char         aClientRandom[32],
-                                              const unsigned char         aServerRandom[32],
-                                              mbedtls_tls_prf_types       aTlsPrfType)
-{
-    Crypto::Sha256::Hash kek;
-    Crypto::Sha256       sha256;
-    unsigned char        keyBlock[kSecureTransportKeyBlockSize];
-    unsigned char        randBytes[2 * kSecureTransportRandomBufferSize];
+    unsigned char keyBlock[kSecureTransportKeyBlockSize];
+    unsigned char randBytes[2 * kSecureTransportRandomBufferSize];
 
     mKeylogCallback.InvokeIfSet(aType, aMasterSecret, aMasterSecretLen, aClientRandom, aServerRandom, aTlsPrfType);
 
     VerifyOrExit(mCipherSuite == kEcjpakeWithAes128Ccm8);
+    VerifyOrExit(aSession.IsConnecting());
     VerifyOrExit(aType == MBEDTLS_SSL_KEY_EXPORT_TLS12_MASTER_SECRET);
+    VerifyOrExit(aMasterSecret != nullptr);
 
     memcpy(randBytes, aServerRandom, kSecureTransportRandomBufferSize);
     memcpy(randBytes + kSecureTransportRandomBufferSize, aClientRandom, kSecureTransportRandomBufferSize);
 
     // Retrieve the Key block from Master secret
-    mbedtls_ssl_tls_prf(aTlsPrfType, aMasterSecret, aMasterSecretLen, "key expansion", randBytes, sizeof(randBytes),
-                        keyBlock, sizeof(keyBlock));
+    VerifyOrExit(mbedtls_ssl_tls_prf(aTlsPrfType, aMasterSecret, aMasterSecretLen, "key expansion", randBytes,
+                                     sizeof(randBytes), keyBlock, sizeof(keyBlock)) == 0);
 
-    sha256.Start();
-    sha256.Update(keyBlock, kSecureTransportKeyBlockSize);
-    sha256.Finish(kek);
-
-    mTimer.Get<KeyManager>().SetKek(kek.GetBytes());
+    // Buffer the derived KEK per session; commit happens only after peer Finished verification.
+    aSession.StagePendingKek(keyBlock, sizeof(keyBlock));
 
 exit:
+    mbedtls_platform_zeroize(keyBlock, sizeof(keyBlock));
+    mbedtls_platform_zeroize(randBytes, sizeof(randBytes));
     return;
 }
 
 #else
 
-int SecureTransport::HandleMbedtlsExportKeys(void                *aContext,
-                                             const unsigned char *aMasterSecret,
-                                             const unsigned char *aKeyBlock,
-                                             size_t               aMacLength,
-                                             size_t               aKeyLength,
-                                             size_t               aIvLength)
+int SecureSession::HandleMbedtlsExportKeys(void                *aContext,
+                                           const unsigned char *aMasterSecret,
+                                           const unsigned char *aKeyBlock,
+                                           size_t               aMacLength,
+                                           size_t               aKeyLength,
+                                           size_t               aIvLength)
 {
-    return static_cast<SecureTransport *>(aContext)->HandleMbedtlsExportKeys(aMasterSecret, aKeyBlock, aMacLength,
-                                                                             aKeyLength, aIvLength);
+    SecureSession *session = static_cast<SecureSession *>(aContext);
+
+    return session->mTransport.HandleMbedtlsExportKeys(*session, aMasterSecret, aKeyBlock, aMacLength, aKeyLength,
+                                                       aIvLength);
 }
 
-int SecureTransport::HandleMbedtlsExportKeys(const unsigned char *aMasterSecret,
+int SecureTransport::HandleMbedtlsExportKeys(SecureSession       &aSession,
+                                             const unsigned char *aMasterSecret,
                                              const unsigned char *aKeyBlock,
                                              size_t               aMacLength,
                                              size_t               aKeyLength,
@@ -997,16 +1044,17 @@ int SecureTransport::HandleMbedtlsExportKeys(const unsigned char *aMasterSecret,
 {
     OT_UNUSED_VARIABLE(aMasterSecret);
 
-    Crypto::Sha256::Hash kek;
-    Crypto::Sha256       sha256;
+    size_t keyBlockLength;
 
     VerifyOrExit(mCipherSuite == kEcjpakeWithAes128Ccm8);
+    VerifyOrExit(aSession.IsConnecting());
+    VerifyOrExit(aKeyBlock != nullptr);
 
-    sha256.Start();
-    sha256.Update(aKeyBlock, 2 * static_cast<uint16_t>(aMacLength + aKeyLength + aIvLength));
-    sha256.Finish(kek);
+    keyBlockLength = 2 * (aMacLength + aKeyLength + aIvLength);
+    VerifyOrExit(keyBlockLength <= NumericLimits<uint16_t>::kMax);
 
-    mTimer.Get<KeyManager>().SetKek(kek.GetBytes());
+    // Buffer the derived KEK per session; commit happens only after peer Finished verification.
+    aSession.StagePendingKek(aKeyBlock, static_cast<uint16_t>(keyBlockLength));
 
 exit:
     return 0;
