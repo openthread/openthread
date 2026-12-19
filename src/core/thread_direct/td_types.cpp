@@ -562,6 +562,22 @@ exit:
     return;
 }
 
+Error ListenSchedule::RebaseTo(const RadioAvailability &aRadioAvailability)
+{
+    Error    error = kErrorNone;
+    SlotInfo slotInfo;
+
+    VerifyOrExit(IsSpecified() && aRadioAvailability.IsSpecified());
+    VerifyOrExit(IsSlotGridAlignedWith(aRadioAvailability), error = kErrorInvalidArgs);
+
+    DetermineSlot(kSlotContaining, aRadioAvailability.GetStartTime(), mPeriod, slotInfo);
+    mStartTime = aRadioAvailability.GetStartTime();
+    mPhase     = SlotsUntilPhase(static_cast<uint16_t>(slotInfo.mIndex));
+
+exit:
+    return error;
+}
+
 void ListenSchedule::CopyTo(Info &aInfo) const
 {
     ClearAllBytes(aInfo);

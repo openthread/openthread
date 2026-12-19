@@ -728,6 +728,20 @@ public:
     void RebaseStartTime(Radio::Time64 aTime);
 
     /**
+     * Rebases the schedule's start time and adjusts its phase to match the start time of a given `RadioAvailability`.
+     *
+     * Does nothing and returns `kErrorNone` if either this schedule or @p aRadioAvailability is unspecified. If the
+     * start times are not slot-grid aligned (their difference is not an exact multiple of `kSlotDuration`), this
+     * schedule remains unchanged and `kErrorInvalidArgs` is returned.
+     *
+     * @param[in] aRadioAvailability  The `RadioAvailability` whose start time to rebase to.
+     *
+     * @retval kErrorNone         Successfully rebased the schedule (or no-op if either is unspecified).
+     * @retval kErrorInvalidArgs  The start times are not aligned to `kSlotDuration`.
+     */
+    Error RebaseTo(const RadioAvailability &aRadioAvailability);
+
+    /**
      * Copies the `ListenSchedule` into an `Info` structure.
      *
      * If `!IsSpecified()`, @p aInfo is cleared (`mPeriod == 0`).
