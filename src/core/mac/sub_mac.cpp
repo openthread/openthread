@@ -1697,6 +1697,19 @@ void SubMac::ScheduledTransmitter::Cancel(void)
     }
 }
 
+bool SubMac::ScheduledTransmitter::CancelRequestBy(void *aContext)
+{
+    bool matched = false;
+
+    if (IsActive() && (mRequest.mContext == aContext))
+    {
+        Cancel();
+        matched = true;
+    }
+
+    return matched;
+}
+
 void SubMac::ScheduledTransmitter::PrepareAndSchedule(const Request &aRequest)
 {
     Error    error;
@@ -1830,6 +1843,14 @@ void SubMac::TxScheduler::Update(void)
     if (mIsRunning)
     {
         mTask.Post();
+    }
+}
+
+void SubMac::TxScheduler::CancelRequestBy(void *aContext)
+{
+    if (Get<SubMac>().mScheduledTransmitter.CancelRequestBy(aContext))
+    {
+        Update();
     }
 }
 
