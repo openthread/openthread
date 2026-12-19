@@ -142,9 +142,9 @@ public:
     /**
      * Submits a message to the mesh forwarder for forwarding.
      *
-     * @param[in]  aMessagePtr  An owned pointer to a message (transfer ownership).
+     * @param[in]  aMessagePtr  An `OwnedPtr` rvalue reference to the message (takes ownership).
      */
-    void SendMessage(OwnedPtr<Message> aMessagePtr);
+    void SendMessage(OwnedPtr<Message> &&aMessagePtr);
 
 #if OPENTHREAD_CONFIG_REFERENCE_DEVICE_ENABLE
     /**
@@ -521,7 +521,7 @@ private:
                                  uint16_t                aFragmentLength,
                                  uint16_t                aSrcRloc16,
                                  Message::Priority       aPriority);
-    Error HandleDatagram(OwnedPtr<Message> aMessage, const Mac::Address &aMacSource);
+    Error HandleDatagram(OwnedPtr<Message> &&aMessage, const Mac::Address &aMacSource);
     void  ClearReassemblyList(void);
     Error RemoveUnsecureReassemblyMessage(void);
     void  HandleDiscoverComplete(void);

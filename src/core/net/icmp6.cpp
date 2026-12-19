@@ -74,7 +74,7 @@ exit:
     return error;
 }
 
-Error Icmp::SendEchoRequest(OwnedPtr<Message> aMessage, const MessageInfo &aMessageInfo, uint16_t aIdentifier)
+Error Icmp::SendEchoRequest(OwnedPtr<Message> &&aMessage, const MessageInfo &aMessageInfo, uint16_t aIdentifier)
 {
     Error error;
 

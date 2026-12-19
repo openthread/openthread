@@ -450,7 +450,7 @@ exit:
     return error;
 }
 
-Error Ip6::SendDatagram(OwnedPtr<Message> aMessage, MessageInfo &aMessageInfo, uint8_t aIpProto)
+Error Ip6::SendDatagram(OwnedPtr<Message> &&aMessage, MessageInfo &aMessageInfo, uint8_t aIpProto)
 {
     Error error;
 
@@ -1265,7 +1265,7 @@ exit:
     return error;
 }
 
-Error Ip6::SendRaw(OwnedPtr<Message> aMessagePtr)
+Error Ip6::SendRaw(OwnedPtr<Message> &&aMessagePtr)
 {
     Error  error = kErrorNone;
     Header header;
@@ -1456,7 +1456,7 @@ exit:
     return;
 }
 
-Error Ip6::HandleDatagram(OwnedPtr<Message> aMessagePtr, bool aIsReassembled, uint8_t aRecursionDepth)
+Error Ip6::HandleDatagram(OwnedPtr<Message> &&aMessagePtr, bool aIsReassembled, uint8_t aRecursionDepth)
 {
     Error   error;
     Header  header;
