@@ -592,6 +592,321 @@ static void TestRegistrationAndErrors(void)
     nexus.RemoveObserver(observer);
 }
 
+static void TestRegisterExternalNodeWithId(void)
+{
+    Core               nexus;
+    ExternalRecorder   rec{&nexus};
+    ExternalNodeConfig cfg;
+    ExternalNodeConfig badCfg;
+    RadioEndpoint      endpoint;
+
+    Log("---------------------------------------------------------------------------------------");
+    Log("TestRegisterExternalNodeWithId");
+
+    cfg.mX          = 3.0f;
+    cfg.mY          = 4.0f;
+    cfg.mZ          = 1.0f;
+    cfg.mRadioRange = 25.0f;
+    cfg.mChannel    = kTestChannel;
+    cfg.mTxPower    = -2;
+
+    VerifyOrQuit(nexus.RegisterExternalNodeWithId(kBroadcastNodeId, cfg, rec.MakeCallbacks()) == kErrorInvalidArgs);
+    VerifyOrQuit(!nexus.HasExternalNode(kBroadcastNodeId));
+    VerifyOrQuit(nexus.RegisterExternalNodeWithId(kInvalidNodeId, cfg, rec.MakeCallbacks()) == kErrorInvalidArgs);
+    VerifyOrQuit(!nexus.HasExternalNode(kInvalidNodeId));
+
+    badCfg          = cfg;
+    badCfg.mChannel = 10;
+    VerifyOrQuit(nexus.RegisterExternalNodeWithId(50, badCfg, rec.MakeCallbacks()) == kErrorInvalidArgs);
+    VerifyOrQuit(!nexus.HasExternalNode(50));
+
+    badCfg.mChannel = 27;
+    VerifyOrQuit(nexus.RegisterExternalNodeWithId(60, badCfg, rec.MakeCallbacks()) == kErrorInvalidArgs);
+    VerifyOrQuit(!nexus.HasExternalNode(60));
+
+    {
+        uint32_t probeId = kInvalidNodeId;
+
+        SuccessOrQuit(nexus.RegisterExternalNode(cfg, rec.MakeCallbacks(), probeId));
+        VerifyOrQuit(probeId == 0);
+    }
+
+    nexus.Reset();
+
+    {
+        uint32_t afterZeroId = kInvalidNodeId;
+
+        SuccessOrQuit(nexus.RegisterExternalNodeWithId(0, cfg, rec.MakeCallbacks()));
+        SuccessOrQuit(nexus.UnregisterExternalNode(0));
+        SuccessOrQuit(nexus.RegisterExternalNode(cfg, rec.MakeCallbacks(), afterZeroId));
+        VerifyOrQuit(afterZeroId == 1);
+    }
+
+    nexus.Reset();
+
+    {
+        Node    *dupNode = nullptr;
+        Node    *node10  = nullptr;
+        uint32_t extId12 = kInvalidNodeId;
+        uint32_t extId13 = kInvalidNodeId;
+
+        SuccessOrQuit(nexus.RegisterExternalNodeWithId(1, cfg, rec.MakeCallbacks()));
+        VerifyOrQuit(nexus.HasExternalNode(1));
+        VerifyOrQuit(!nexus.HasExternalNode(0));
+        VerifyOrQuit(nexus.FindNodeById(1) == nullptr);
+        VerifyOrQuit(SpatialIndexContains(nexus, 1));
+        VerifyOrQuit(nexus.SetStartTimeUs(1000ULL) == kErrorInvalidState);
+        VerifyOrQuit(nexus.FindRadioEndpoint(1, endpoint));
+        VerifyOrQuit(endpoint.mId == 1);
+        VerifyOrQuit(endpoint.mX == 3.0f);
+        VerifyOrQuit(endpoint.mY == 4.0f);
+        VerifyOrQuit(endpoint.mZ == 1.0f);
+        VerifyOrQuit(endpoint.mRadioRange == 25.0f);
+        VerifyOrQuit(endpoint.mTxPower == -2);
+        VerifyOrQuit(endpoint.mPowered);
+
+        VerifyOrQuit(nexus.RegisterExternalNodeWithId(1, cfg, rec.MakeCallbacks()) == kErrorAlready);
+        VerifyOrQuit(nexus.CreateNodeWithId(1, dupNode) == kErrorAlready);
+        VerifyOrQuit(dupNode == nullptr);
+
+        {
+            Node &node2 = nexus.CreateNode();
+
+            VerifyOrQuit(node2.GetId() == 2);
+            VerifyOrQuit(nexus.RegisterExternalNodeWithId(2, cfg, rec.MakeCallbacks()) == kErrorAlready);
+            VerifyOrQuit(!nexus.HasExternalNode(2));
+        }
+
+        SuccessOrQuit(nexus.RegisterExternalNodeWithId(10, cfg, rec.MakeCallbacks()));
+        VerifyOrQuit(nexus.HasExternalNode(10));
+        VerifyOrQuit(SpatialIndexContains(nexus, 10));
+        VerifyOrQuit(nexus.FindRadioEndpoint(10, endpoint));
+        VerifyOrQuit(endpoint.mId == 10);
+
+        VerifyOrQuit(nexus.RegisterExternalNodeWithId(kBroadcastNodeId, cfg, rec.MakeCallbacks()) == kErrorInvalidArgs);
+        VerifyOrQuit(nexus.RegisterExternalNodeWithId(kInvalidNodeId, cfg, rec.MakeCallbacks()) == kErrorInvalidArgs);
+        badCfg.mChannel = 10;
+        VerifyOrQuit(nexus.RegisterExternalNodeWithId(100, badCfg, rec.MakeCallbacks()) == kErrorInvalidArgs);
+        VerifyOrQuit(nexus.RegisterExternalNodeWithId(10, badCfg, rec.MakeCallbacks()) == kErrorInvalidArgs);
+        badCfg.mChannel = 27;
+        VerifyOrQuit(nexus.RegisterExternalNodeWithId(200, badCfg, rec.MakeCallbacks()) == kErrorInvalidArgs);
+        VerifyOrQuit(nexus.RegisterExternalNodeWithId(2, cfg, rec.MakeCallbacks()) == kErrorAlready);
+        VerifyOrQuit(nexus.RegisterExternalNodeWithId(10, cfg, rec.MakeCallbacks()) == kErrorAlready);
+        VerifyOrQuit(nexus.HasExternalNode(10));
+
+        {
+            Node &node11 = nexus.CreateNode();
+
+            VerifyOrQuit(node11.GetId() == 11);
+        }
+
+        SuccessOrQuit(nexus.RegisterExternalNode(cfg, rec.MakeCallbacks(), extId12));
+        VerifyOrQuit(extId12 == 12);
+
+        SuccessOrQuit(nexus.RegisterExternalNodeWithId(5, cfg, rec.MakeCallbacks()));
+        VerifyOrQuit(nexus.HasExternalNode(5));
+
+        SuccessOrQuit(nexus.RegisterExternalNode(cfg, rec.MakeCallbacks(), extId13));
+        VerifyOrQuit(extId13 == 13);
+
+        SuccessOrQuit(nexus.UnregisterExternalNode(5));
+        VerifyOrQuit(!nexus.HasExternalNode(5));
+        VerifyOrQuit(!SpatialIndexContains(nexus, 5));
+        SuccessOrQuit(nexus.RegisterExternalNodeWithId(5, cfg, rec.MakeCallbacks()));
+        VerifyOrQuit(nexus.HasExternalNode(5));
+        VerifyOrQuit(SpatialIndexContains(nexus, 5));
+
+        SuccessOrQuit(nexus.UnregisterExternalNode(10));
+        VerifyOrQuit(!nexus.HasExternalNode(10));
+        SuccessOrQuit(nexus.CreateNodeWithId(10, node10));
+        VerifyOrQuit(node10 != nullptr);
+        VerifyOrQuit(node10->GetId() == 10);
+
+        SuccessOrQuit(nexus.RemoveNode(2));
+        VerifyOrQuit(nexus.FindNodeById(2) == nullptr);
+        SuccessOrQuit(nexus.RegisterExternalNodeWithId(2, cfg, rec.MakeCallbacks()));
+        VerifyOrQuit(nexus.HasExternalNode(2));
+        VerifyOrQuit(nexus.FindRadioEndpoint(2, endpoint));
+        VerifyOrQuit(endpoint.mId == 2);
+
+        {
+            Node &node14 = nexus.CreateNode();
+
+            VerifyOrQuit(node14.GetId() == 14);
+        }
+    }
+
+    nexus.Reset();
+
+    {
+        Node    *inProc10      = nullptr;
+        uint32_t wrappedExt    = kInvalidNodeId;
+        uint32_t nextExt       = kInvalidNodeId;
+        uint32_t afterBcastExt = kInvalidNodeId;
+
+        SuccessOrQuit(nexus.RegisterExternalNodeWithId(kInvalidNodeId - 1, cfg, rec.MakeCallbacks()));
+        VerifyOrQuit(nexus.HasExternalNode(kInvalidNodeId - 1));
+
+        SuccessOrQuit(nexus.RegisterExternalNode(cfg, rec.MakeCallbacks(), wrappedExt));
+        VerifyOrQuit(wrappedExt == 0);
+
+        SuccessOrQuit(nexus.CreateNodeWithId(10, inProc10));
+        VerifyOrQuit(inProc10 != nullptr);
+
+        SuccessOrQuit(nexus.UnregisterExternalNode(kInvalidNodeId - 1));
+        SuccessOrQuit(nexus.RegisterExternalNodeWithId(kInvalidNodeId - 1, cfg, rec.MakeCallbacks()));
+
+        {
+            Node &afterOccupiedZero = nexus.CreateNode();
+
+            VerifyOrQuit(afterOccupiedZero.GetId() == 1);
+        }
+
+        VerifyOrQuit(nexus.RegisterExternalNodeWithId(10, cfg, rec.MakeCallbacks()) == kErrorAlready);
+        VerifyOrQuit(!nexus.HasExternalNode(10));
+        VerifyOrQuit(nexus.RegisterExternalNodeWithId(kInvalidNodeId - 1, cfg, rec.MakeCallbacks()) == kErrorAlready);
+
+        SuccessOrQuit(nexus.RegisterExternalNode(cfg, rec.MakeCallbacks(), nextExt));
+        VerifyOrQuit(nextExt == 2);
+
+        SuccessOrQuit(nexus.RegisterExternalNodeWithId(kBroadcastNodeId - 1, cfg, rec.MakeCallbacks()));
+        SuccessOrQuit(nexus.RegisterExternalNode(cfg, rec.MakeCallbacks(), afterBcastExt));
+        VerifyOrQuit(afterBcastExt == kBroadcastNodeId + 1);
+        VerifyOrQuit(!nexus.HasExternalNode(kBroadcastNodeId));
+        VerifyOrQuit(nexus.FindNodeById(kBroadcastNodeId) == nullptr);
+    }
+
+    nexus.Reset();
+
+    {
+        struct ReplaceSelfCtx
+        {
+            Core              *mCore = nullptr;
+            ExternalNodeConfig mConfig;
+            ExternalRecorder  *mReplacementRec = nullptr;
+            uint32_t           mRxCount        = 0;
+        } replaceCtx;
+
+        ExternalRecorder       txRec{&nexus};
+        ExternalRecorder       replacementRec{&nexus};
+        ExternalNodeCallbacks  replaceCb;
+        std::vector<uint8_t>   psdu = BuildDataFramePsdu(kTestPanId, kInProcShort, kExtShort, 0xa0, true, 12);
+        ExternalRadioTxRequest req;
+
+        replaceCtx.mCore           = &nexus;
+        replaceCtx.mConfig         = cfg;
+        replaceCtx.mReplacementRec = &replacementRec;
+
+        replaceCb.mContext   = &replaceCtx;
+        replaceCb.mOnRadioRx = [](uint32_t aNodeId, const ExternalRadioRxFrame &aRxFrame, ExternalRadioAck &aOutAck,
+                                  void *aContext) {
+            auto *ctx = static_cast<ReplaceSelfCtx *>(aContext);
+
+            ctx->mRxCount++;
+            if (aRxFrame.mLength >= 3)
+            {
+                ExternalRecorder::BuildImmAck(aRxFrame.mPsdu[2], aOutAck);
+            }
+
+            SuccessOrQuit(ctx->mCore->UnregisterExternalNode(aNodeId));
+            SuccessOrQuit(
+                ctx->mCore->RegisterExternalNodeWithId(aNodeId, ctx->mConfig, ctx->mReplacementRec->MakeCallbacks()));
+        };
+
+        nexus.SetRadioImpairmentHook(
+            [](const RadioPacketInfo &aInfo, std::vector<uint8_t> &aPsdu, PacketAction &aAction, void *aContext) {
+                OT_UNUSED_VARIABLE(aPsdu);
+                OT_UNUSED_VARIABLE(aContext);
+
+                if (!aInfo.mIsAck)
+                {
+                    aAction.mDuplicate        = true;
+                    aAction.mDuplicateDelayUs = 0;
+                }
+            });
+
+        SuccessOrQuit(nexus.RegisterExternalNodeWithId(1, cfg, txRec.MakeCallbacks()));
+        SuccessOrQuit(nexus.RegisterExternalNodeWithId(2, cfg, replaceCb));
+
+        req.mPsdu         = psdu.data();
+        req.mLength       = static_cast<uint16_t>(psdu.size());
+        req.mChannel      = kTestChannel;
+        req.mTxPower      = 0;
+        req.mAckRequested = true;
+
+        SuccessOrQuit(nexus.SubmitExternalRadioTx(1, req));
+        nexus.AdvanceTime(1);
+
+        VerifyOrQuit(replaceCtx.mRxCount == 1);
+        VerifyOrQuit(nexus.HasExternalNode(2));
+        VerifyOrQuit(replacementRec.mRxFrames.empty());
+        VerifyOrQuit(txRec.mTxDones.size() == 1);
+        VerifyOrQuit(txRec.mTxDones[0].mError == kErrorNoAck);
+        VerifyOrQuit(!txRec.mTxDones[0].mHasAck);
+
+        nexus.SetRadioImpairmentHook(nullptr);
+    }
+
+#if OPENTHREAD_CONFIG_RADIO_LINK_IEEE_802_15_4_ENABLE
+    nexus.Reset();
+
+    {
+        Node                  *inProc = nullptr;
+        SubMacRxCapture        subMacCap;
+        ExternalRecorder       extRec{&nexus};
+        ExternalNodeConfig     extCfg;
+        std::vector<uint8_t>   psdu = BuildDataFramePsdu(kTestPanId, kExtShort, kInProcShort, 0xa1, true, 12);
+        ExternalRadioTxRequest req;
+
+        SuccessOrQuit(nexus.CreateNodeWithId(1, inProc));
+        VerifyOrQuit(inProc != nullptr);
+        VerifyOrQuit(inProc->GetId() == 1);
+
+        inProc->SetPosition(0.0f, 0.0f, 0.0f);
+        SetupRawRadioNode(*inProc, kTestPanId, kInProcShort, kTestChannel);
+        inProc->Get<Mac::SubMac>().SetPcapCallback(HandleSubMacPcap, &subMacCap);
+
+        extCfg.mX       = 5.0f;
+        extCfg.mChannel = kTestChannel;
+        extCfg.mTxPower = 0;
+        extRec.mAutoAck = true;
+        SuccessOrQuit(nexus.RegisterExternalNodeWithId(2, extCfg, extRec.MakeCallbacks()));
+
+        req.mPsdu         = psdu.data();
+        req.mLength       = static_cast<uint16_t>(psdu.size());
+        req.mChannel      = kTestChannel;
+        req.mTxPower      = 0;
+        req.mAckRequested = true;
+
+        SuccessOrQuit(nexus.SubmitExternalRadioTx(2, req));
+        nexus.AdvanceTime(0);
+
+        VerifyOrQuit(subMacCap.mRxCount == 1);
+        VerifyOrQuit(extRec.mTxDones.size() == 1);
+        VerifyOrQuit(extRec.mTxDones[0].mNodeId == 2);
+        VerifyOrQuit(extRec.mTxDones[0].mError == kErrorNone);
+        VerifyOrQuit(extRec.mTxDones[0].mHasAck);
+        VerifyOrQuit(extRec.mTxDones[0].mAckPsdu.size() == kImmAckLen);
+        VerifyOrQuit(extRec.mTxDones[0].mAckPsdu[2] == 0xa1);
+
+        PrepareScheduledDataFrame(*inProc, kTestChannel, kTestPanId, kInProcShort, kExtShort, 0xa2, true, false, 16);
+        SuccessOrQuit(otPlatRadioScheduleTx(&inProc->GetInstance(), nexus.GetNowMicro64() + 100));
+        nexus.AdvanceTime(2);
+
+        VerifyOrQuit(extRec.mRxFrames.size() == 1);
+        VerifyOrQuit(extRec.mRxFrames[0].mNodeId == 2);
+        VerifyOrQuit(extRec.mRxFrames[0].mChannel == kTestChannel);
+        VerifyOrQuit(extRec.mRxFrames[0].mPsdu[2] == 0xa2);
+        VerifyOrQuit(nexus.GetKpiTracker().GetNodeKpi(1) != nullptr);
+        VerifyOrQuit(nexus.GetKpiTracker().GetNodeKpi(1)->mTxAcked == 1);
+        VerifyOrQuit(nexus.GetKpiTracker().GetNodeKpi(2) != nullptr);
+        VerifyOrQuit(nexus.GetKpiTracker().GetNodeKpi(2)->mMacAckFrames == 1);
+
+        inProc->Get<Mac::SubMac>().SetPcapCallback(nullptr, nullptr);
+    }
+#endif // OPENTHREAD_CONFIG_RADIO_LINK_IEEE_802_15_4_ENABLE
+}
+
 static void TestInstantRadioExternalAndHybrid(void)
 {
     Core               nexus;
@@ -1627,6 +1942,7 @@ static void TestLifecycleAndReentrancy(void)
 int main(void)
 {
     ot::Nexus::TestRegistrationAndErrors();
+    ot::Nexus::TestRegisterExternalNodeWithId();
     ot::Nexus::TestInstantRadioExternalAndHybrid();
     ot::Nexus::TestRssiAndEnergyScan();
     ot::Nexus::TestRadioImpairmentHookWithExternalNodes();
