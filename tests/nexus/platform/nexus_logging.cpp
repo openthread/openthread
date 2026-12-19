@@ -49,25 +49,24 @@ static TimestampString GetTimestamp(TimeMilli aNow)
     return string;
 }
 
-static TimestampString GetTimestamp(void)
-{
-    Core *core = Core::GetActive();
-
-    return GetTimestamp((core != nullptr) ? core->GetNow() : TimeMilli(0));
-}
-
 void Log(const char *aFormat, ...)
 {
+    Core   *core = Core::GetActive();
     va_list args;
+
+    VerifyOrExit((core == nullptr) || core->IsLogToStdoutEnabled());
 
     va_start(args, aFormat);
 
-    printf("%s ", GetTimestamp().AsCString());
+    printf("%s ", GetTimestamp((core != nullptr) ? core->GetNow() : TimeMilli(0)).AsCString());
     vprintf(aFormat, args);
     printf("\n");
     fflush(stdout);
 
     va_end(args);
+
+exit:
+    return;
 }
 
 //---------------------------------------------------------------------------------------------------------------------

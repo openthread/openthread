@@ -1609,7 +1609,8 @@ void Core::NotifyPacketObservers(uint32_t            aSenderId,
         }
     }
 
-    if ((aTxNode != nullptr) && !aDstAddr.IsNone() && !aDstAddr.IsBroadcast() && (dstNodeId == kBroadcastNodeId))
+    if ((aTxNode != nullptr) && mExternalNodes.empty() && !aDstAddr.IsNone() && !aDstAddr.IsBroadcast() &&
+        (dstNodeId == kBroadcastNodeId))
     {
         Log("ProcessRadio: Failed to resolve dstNodeId for unicast from node %u to %s", aSenderId,
             aDstAddr.ToString().AsCString());

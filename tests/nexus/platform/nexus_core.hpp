@@ -308,21 +308,23 @@ public:
     uint64_t GetReplayEventCount(void) const { return mReplay.GetEventCount(); }
 
     /**
-     * Enables or disables writing OpenThread node log lines from `otPlatLogOutput()` to `stdout`.
+     * Enables or disables writing OpenThread node logs (`otPlatLogOutput()`) and Nexus platform logs (`Nexus::Log()`)
+     * to `stdout`.
      *
      * Enabled (`true`) by default. Disabling `stdout` output does not affect saving node logs to file
      * (`OT_NEXUS_SAVE_LOGS`) or notifying attached observers via `Observer::OnLogOutput()`. This host configuration
      * setting is preserved across `Reset()`.
      *
-     * @param[in] aEnable  `true` to print node log lines to `stdout`, `false` to suppress `stdout` output.
+     * @param[in] aEnable  `true` to print logs to `stdout`, `false` to suppress `stdout` output.
      */
     void SetLogToStdout(bool aEnable) { mLogToStdout = aEnable; }
 
     /**
-     * Indicates whether OpenThread node log lines from `otPlatLogOutput()` are written to `stdout`.
+     * Indicates whether OpenThread node logs (`otPlatLogOutput()`) and Nexus platform logs (`Nexus::Log()`) are
+     * written to `stdout`.
      *
-     * @retval TRUE   Node log lines are printed to `stdout`.
-     * @retval FALSE  Node log lines are suppressed from `stdout`.
+     * @retval TRUE   Log output is printed to `stdout`.
+     * @retval FALSE  Log output is suppressed from `stdout`.
      */
     bool IsLogToStdoutEnabled(void) const { return mLogToStdout; }
 

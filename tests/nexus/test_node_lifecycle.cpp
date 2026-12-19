@@ -83,6 +83,8 @@ class TestObserver : public Observer
 public:
     TestObserver(void)
         : mStateChangeCount(0)
+        , mLinkUpdateCount(0)
+        , mPacketEventCount(0)
         , mClearEventsCount(0)
         , mLastStateChangedNodeId(kInvalidNodeId)
     {
@@ -99,9 +101,16 @@ public:
         OT_UNUSED_VARIABLE(aSrcId);
         OT_UNUSED_VARIABLE(aDstId);
         OT_UNUSED_VARIABLE(aIsActive);
+
+        mLinkUpdateCount++;
     }
 
-    void OnPacketEvent(const PacketEvent &aEvent) override { OT_UNUSED_VARIABLE(aEvent); }
+    void OnPacketEvent(const PacketEvent &aEvent) override
+    {
+        OT_UNUSED_VARIABLE(aEvent);
+
+        mPacketEventCount++;
+    }
 
     void OnClearEvents(void) override { mClearEventsCount++; }
 
@@ -112,6 +121,8 @@ public:
     bool IsConnected(void) const override { return true; }
 
     uint32_t mStateChangeCount;
+    uint32_t mLinkUpdateCount;
+    uint32_t mPacketEventCount;
     uint32_t mClearEventsCount;
     uint32_t mLastStateChangedNodeId;
 };
@@ -303,6 +314,52 @@ static bool SpatialIndexContains(const Core &aCore, uint32_t aNodeId)
     aCore.GetSpatialIndex().QueryRadius(Position{0.0, 0.0, 0.0}, -1.0, result);
     return std::find(result.begin(), result.end(), aNodeId) != result.end();
 }
+
+#if OPENTHREAD_CONFIG_RADIO_LINK_IEEE_802_15_4_ENABLE
+static void PrepareScheduledUnicastFrame(Node             &aNode,
+                                         uint8_t           aChannel,
+                                         Mac::PanId        aPanId,
+                                         Mac::ShortAddress aSrcAddr,
+                                         Mac::ShortAddress aDstAddr,
+                                         uint8_t           aDsn)
+{
+    Mac::TxFrame                &txFrame = aNode.Get<ot::Radio::Radio>().GetScheduledTxFrame();
+    Mac::TxFrame::BuildInfo      buildInfo;
+    Mac::TxFrame::PayloadBuilder payloadBuilder;
+    Mac::TxFrame::ParseInfo      frameInfo;
+
+    buildInfo.mType    = Mac::Frame::kTypeData;
+    buildInfo.mVersion = Mac::Frame::kVersion2006;
+    buildInfo.mAddrs.mSource.SetShort(aSrcAddr);
+    buildInfo.mAddrs.mDestination.SetShort(aDstAddr);
+    buildInfo.mPanIds.SetBothSourceDestination(aPanId);
+
+    txFrame.PrepareHeaders(buildInfo, payloadBuilder);
+    SuccessOrQuit(payloadBuilder.AppendUint8(0x42));
+    txFrame.FinishPayload(payloadBuilder);
+    txFrame.SetAckRequest(false);
+
+    SuccessOrQuit(frameInfo.ParseFrom(txFrame, Mac::Frame::kParseAddrFields));
+    frameInfo.WriteSequenceNum(aDsn);
+
+    txFrame.SetChannel(aChannel);
+    txFrame.SetCsmaCaEnabled(false);
+    txFrame.SetIsHeaderUpdated(true);
+    txFrame.SetIsSecurityProcessed(true);
+}
+
+static void HandleExternalNodeRx(uint32_t                    aNodeId,
+                                 const ExternalRadioRxFrame &aRxFrame,
+                                 ExternalRadioAck           &aOutAck,
+                                 void                       *aContext)
+{
+    OT_UNUSED_VARIABLE(aNodeId);
+    OT_UNUSED_VARIABLE(aRxFrame);
+    OT_UNUSED_VARIABLE(aOutAck);
+
+    (*static_cast<uint32_t *>(aContext))++;
+}
+#endif // OPENTHREAD_CONFIG_RADIO_LINK_IEEE_802_15_4_ENABLE
 
 static void TestRemoveNode(void)
 {
@@ -886,9 +943,10 @@ static void TestLogObserverAndStdoutToggle(void)
             capture.Start();
 #endif
             otPlatLogOutput(&leader.GetInstance(), OT_LOG_LEVEL_NOTE, "hello-stdout-on");
+            Log("platform-stdout-on");
 #if !defined(__EMSCRIPTEN__) && (defined(__unix__) || defined(__APPLE__))
             capture.Stop(&captured);
-            VerifyOrQuit(captured == "<000> 00:00:01.234 hello-stdout-on\n");
+            VerifyOrQuit(captured == "<000> 00:00:01.234 hello-stdout-on\n00:00:01.234 platform-stdout-on\n");
 #endif
 
             VerifyOrQuit(observer.mEntries.size() == 1);
@@ -915,6 +973,7 @@ static void TestLogObserverAndStdoutToggle(void)
                 capture.Start();
 #endif
                 otPlatLogOutput(&peer.GetInstance(), OT_LOG_LEVEL_WARN, "hello-stdout-off");
+                Log("platform-stdout-off");
 #if !defined(__EMSCRIPTEN__) && (defined(__unix__) || defined(__APPLE__))
                 capture.Stop(&captured);
                 VerifyOrQuit(captured.empty());
@@ -984,25 +1043,35 @@ static void TestLogObserverAndStdoutToggle(void)
             nexus.AddObserver(observer);
 
             observer.mEntries.clear();
+            observer.mLinkUpdateCount = 0;
             SuccessOrQuit(leader.SetLogLevel(kLogLevelInfo));
+            SuccessOrQuit(peer.SetLogLevel(kLogLevelInfo));
+            leader.SetPosition(0.0f, 0.0f, 0.0f);
+            peer.SetPosition(10.0f, 0.0f, 0.0f);
             EnableTrelMdnsIfNeeded(leader);
+            EnableTrelMdnsIfNeeded(peer);
 
 #if !defined(__EMSCRIPTEN__) && (defined(__unix__) || defined(__APPLE__))
             capture.Start();
 #endif
+            nexus.AdvanceTime(0);
             leader.Form();
             nexus.AdvanceTime(kFormTime);
+            peer.Join(leader, Node::kAsMed);
+            nexus.AdvanceTime(kAttachAsChildTime);
 #if !defined(__EMSCRIPTEN__) && (defined(__unix__) || defined(__APPLE__))
             capture.Stop(&captured);
-            VerifyOrQuit(captured.find("<000> ") == std::string::npos);
+            VerifyOrQuit(captured.empty());
 #endif
 
             VerifyOrQuit(leader.Get<Mle::Mle>().IsLeader());
+            VerifyOrQuit(peer.Get<Mle::Mle>().IsChild());
+            VerifyOrQuit(observer.mLinkUpdateCount > 0);
             VerifyOrQuit(!observer.mEntries.empty());
 
             for (const LogObserver::Entry &entry : observer.mEntries)
             {
-                VerifyOrQuit(entry.mNodeId == leader.GetId());
+                VerifyOrQuit((entry.mNodeId == leader.GetId()) || (entry.mNodeId == peer.GetId()));
                 VerifyOrQuit((entry.mLogLevel >= OT_LOG_LEVEL_CRIT) && (entry.mLogLevel <= OT_LOG_LEVEL_INFO));
                 VerifyOrQuit(!entry.mLogLine.empty());
             }
@@ -1014,10 +1083,12 @@ static void TestLogObserverAndStdoutToggle(void)
             capture.Start();
 #endif
             otPlatLogOutput(&peer.GetInstance(), OT_LOG_LEVEL_INFO, "stdout-restored");
+            Log("platform-stdout-restored");
 #if !defined(__EMSCRIPTEN__) && (defined(__unix__) || defined(__APPLE__))
             capture.Stop(&captured);
             VerifyOrQuit(captured.find("<001> ") == 0);
             VerifyOrQuit(captured.find("stdout-restored\n") != std::string::npos);
+            VerifyOrQuit(captured.find("platform-stdout-restored\n") != std::string::npos);
 #endif
         }
 
@@ -1034,6 +1105,7 @@ static void TestLogObserverAndStdoutToggle(void)
             capture.Start();
 #endif
             otPlatLogOutput(&postResetNode.GetInstance(), OT_LOG_LEVEL_NOTE, "post-reset-log");
+            Log("post-reset-platform-log");
 #if !defined(__EMSCRIPTEN__) && (defined(__unix__) || defined(__APPLE__))
             capture.Stop(&captured);
             VerifyOrQuit(captured.empty());
@@ -1048,6 +1120,72 @@ static void TestLogObserverAndStdoutToggle(void)
         nexus.SetLogToStdout(true);
         nexus.Reset();
         VerifyOrQuit(nexus.IsLogToStdoutEnabled());
+
+#if OPENTHREAD_CONFIG_RADIO_LINK_IEEE_802_15_4_ENABLE
+        {
+            static constexpr uint8_t           kChannel  = 15;
+            static constexpr Mac::PanId        kPanId    = 0x2468;
+            static constexpr Mac::ShortAddress kSrcShort = 0x1001;
+            static constexpr Mac::ShortAddress kDstShort = 0x2002;
+
+            Node                 &sender = nexus.CreateNode();
+            ExternalNodeConfig    extConfig;
+            ExternalNodeCallbacks extCallbacks;
+            uint32_t              extNodeId  = kInvalidNodeId;
+            uint32_t              extRxCount = 0;
+
+            sender.SetPosition(0.0f, 0.0f, 0.0f);
+            sender.Get<Mac::Mac>().SetEnabled(false);
+            SuccessOrQuit(otPlatRadioEnable(&sender.GetInstance()));
+            otPlatRadioSetPanId(&sender.GetInstance(), kPanId);
+            otPlatRadioSetShortAddress(&sender.GetInstance(), kSrcShort);
+            SuccessOrQuit(otPlatRadioReceive(&sender.GetInstance(), kChannel));
+
+            observer.mPacketEventCount = 0;
+
+            PrepareScheduledUnicastFrame(sender, kChannel, kPanId, kSrcShort, kDstShort, 0x11);
+            SuccessOrQuit(otPlatRadioScheduleTx(&sender.GetInstance(), nexus.GetNowMicro64() + 100));
+
+#if !defined(__EMSCRIPTEN__) && (defined(__unix__) || defined(__APPLE__))
+            capture.Start();
+#endif
+            nexus.AdvanceTime(2);
+#if !defined(__EMSCRIPTEN__) && (defined(__unix__) || defined(__APPLE__))
+            capture.Stop(&captured);
+            VerifyOrQuit(captured.find("Failed to resolve dstNodeId") != std::string::npos);
+#endif
+            VerifyOrQuit(observer.mPacketEventCount == 1);
+
+            extConfig.mX       = 5.0f;
+            extConfig.mY       = 0.0f;
+            extConfig.mZ       = 0.0f;
+            extConfig.mChannel = kChannel;
+            extConfig.mRxOn    = true;
+            extConfig.mPowered = true;
+
+            extCallbacks.mOnRadioRx = HandleExternalNodeRx;
+            extCallbacks.mContext   = &extRxCount;
+
+            SuccessOrQuit(nexus.RegisterExternalNode(extConfig, extCallbacks, extNodeId));
+            VerifyOrQuit(nexus.HasExternalNode(extNodeId));
+
+            PrepareScheduledUnicastFrame(sender, kChannel, kPanId, kSrcShort, kDstShort, 0x12);
+            SuccessOrQuit(otPlatRadioScheduleTx(&sender.GetInstance(), nexus.GetNowMicro64() + 100));
+
+#if !defined(__EMSCRIPTEN__) && (defined(__unix__) || defined(__APPLE__))
+            capture.Start();
+#endif
+            nexus.AdvanceTime(2);
+#if !defined(__EMSCRIPTEN__) && (defined(__unix__) || defined(__APPLE__))
+            capture.Stop(&captured);
+            VerifyOrQuit(captured.find("Failed to resolve dstNodeId") == std::string::npos);
+#endif
+            VerifyOrQuit(observer.mPacketEventCount == 2);
+            VerifyOrQuit(extRxCount == 1);
+
+            SuccessOrQuit(nexus.UnregisterExternalNode(extNodeId));
+        }
+#endif // OPENTHREAD_CONFIG_RADIO_LINK_IEEE_802_15_4_ENABLE
 
         nexus.RemoveObserver(observer);
     }
