@@ -1692,6 +1692,11 @@ void CoapBase::PendingRequests::AbortRequestsMatching(const Ip6::Address &aAddre
     IgnoreError(AbortAllMatching(Matcher(aAddress)));
 }
 
+void CoapBase::PendingRequests::AbortRequestsMatching(DestinationFilter aFilter, void *aContext)
+{
+    IgnoreError(AbortAllMatching(Matcher(aFilter, aContext)));
+}
+
 Error CoapBase::PendingRequests::AbortRequestsMatching(ResponseHandler aHandler, void *aContext)
 {
     return AbortAllMatching(Matcher(aHandler, aContext));
@@ -1823,6 +1828,9 @@ bool CoapBase::PendingRequests::Matcher::Matches(const Request &aRequest) const
         break;
     case kHandler:
         VerifyOrExit(aRequest.GetCallbacks().Matches(mHandler, mContext));
+        break;
+    case kDestinationFilter:
+        VerifyOrExit(mDestFilter(mContext, aRequest.GetDestinationAddress()));
         break;
     }
 

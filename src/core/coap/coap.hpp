@@ -58,6 +58,10 @@ namespace ot {
 
 class UnitTester;
 
+namespace Tmf {
+class Agent;
+}
+
 namespace Coap {
 
 /**
@@ -115,6 +119,7 @@ class TxParameters : public otCoapTxParameters
 {
     friend class CoapBase;
     friend class ResponseCache;
+    friend class Tmf::Agent;
 
 public:
     /**
@@ -324,6 +329,30 @@ public:
      * @param[in]  aAddress A reference to the specified address.
      */
     void ClearRequests(const Ip6::Address &aAddress) { mPendingRequests.AbortRequestsMatching(aAddress); }
+
+    /**
+     * Represents a filter function used to select pending requests based on their destination address.
+     *
+     * @param[in] aContext      An arbitrary context (provided when the filter is used).
+     * @param[in] aDestination  The destination IPv6 address of a pending request.
+     *
+     * @retval TRUE   The request to @p aDestination is selected.
+     * @retval FALSE  The request to @p aDestination is not selected.
+     */
+    typedef bool (*DestinationFilter)(void *aContext, const Ip6::Address &aDestination);
+
+    /**
+     * Aborts pending requests whose destination address is selected by a given filter.
+     *
+     * The response handler (if any) of each aborted request is invoked with `kErrorAbort`.
+     *
+     * @param[in] aFilter   The filter function used to select requests to abort.
+     * @param[in] aContext  An arbitrary context passed to @p aFilter.
+     */
+    void AbortRequestsTo(DestinationFilter aFilter, void *aContext)
+    {
+        mPendingRequests.AbortRequestsMatching(aFilter, aContext);
+    }
 
     /**
      * Adds a resource to the CoAP server.
@@ -921,6 +950,7 @@ private:
         void  FinalizeRequest(Request &aRequest, Error aResult, Msg *aResponse);
         void  AbortAllRequests(void);
         void  AbortRequestsMatching(const Ip6::Address &aAddress);
+        void  AbortRequestsMatching(DestinationFilter aFilter, void *aContext);
         Error AbortRequestsMatching(ResponseHandler aHandler, void *aContext);
         void  DispatchResponse(Request &aRequest, Error aResult, Msg *aResponse);
         void  DispatchResponse(Request &aRequest, Error aResult);
@@ -936,6 +966,10 @@ private:
             Matcher(void) { mMode = kAny; }
             explicit Matcher(const Ip6::Address &aSourceAddress) { mMode = kAddress, mAddress = &aSourceAddress; }
             Matcher(Handler aHandler, void *aContext) { mMode = kHandler, mHandler = aHandler, mContext = aContext; }
+            Matcher(DestinationFilter aFilter, void *aContext)
+            {
+                mMode = kDestinationFilter, mDestFilter = aFilter, mContext = aContext;
+            }
 
             bool Matches(const Request &aRequest) const;
 
@@ -945,11 +979,13 @@ private:
                 kAny,
                 kAddress,
                 kHandler,
+                kDestinationFilter,
             };
 
             MatchMode           mMode;
             const Ip6::Address *mAddress;
             Handler             mHandler;
+            DestinationFilter   mDestFilter;
             void               *mContext;
         };
 

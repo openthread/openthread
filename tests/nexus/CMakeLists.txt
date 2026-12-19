@@ -534,6 +534,7 @@ if(UNIX AND NOT EMSCRIPTEN)
 endif()
 ot_nexus_test(thread_direct_key_manager "core;nexus")
 ot_nexus_test(tmf_origin "core;nexus")
+ot_nexus_test(tmf_sleepy_child "core;nexus")
 ot_nexus_test(zero_len_external_route "core;nexus")
 
 # CLI tests

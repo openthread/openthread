@@ -245,17 +245,28 @@ Error Agent::Send(OwnedPtr<Message> &&aMessage,
                   ResponseHandler     aHandler,
                   void               *aContext)
 {
-    Error             error;
-    OwnedPtr<Message> message(aMessage.PassOwnership());
+    Error                         error;
+    OwnedPtr<Message>             message(aMessage.PassOwnership());
+    const ot::Coap::TxParameters *txParameters = nullptr;
+#if OPENTHREAD_FTD
+    ot::Coap::TxParameters sleepyChildTxParameters;
+#endif
 
     OT_ASSERT(message != nullptr);
+
+#if OPENTHREAD_FTD
+    if (DetermineSleepyChildTxParameters(*message, aMessageInfo.GetPeerAddr(), sleepyChildTxParameters))
+    {
+        txParameters = &sleepyChildTxParameters;
+    }
+#endif
 
     aMessageInfo.SetPeerPort(kUdpPort);
     aMessageInfo.SetSockAddr(aMessageInfo.GetPeerAddr().IsLinkLocalUnicastOrMulticast()
                                  ? Get<ThreadNetif>().GetLinkLocalAddress()
                                  : Get<Mle::Mle>().GetMeshLocalRloc());
 
-    SuccessOrExit(error = SendMessage(*message, aMessageInfo, aHandler, aContext));
+    SuccessOrExit(error = SendMessage(*message, aMessageInfo, txParameters, aHandler, aContext));
     message.Release();
 
 exit:
@@ -290,6 +301,126 @@ Error Agent::SendMessageToLeaderAloc(OwnedPtr<Message> &&aMessage, ResponseHandl
 {
     return SendToLocator(aMessage.PassOwnership(), Mle::Aloc16::ForLeader(), aHandler, aContext);
 }
+
+#if OPENTHREAD_FTD
+
+const Child *Agent::FindSleepyChild(const Ip6::Address &aDest) const
+{
+    const Child    *child = nullptr;
+    const Neighbor *neighbor;
+
+    VerifyOrExit(Get<Mle::Mle>().IsRouterOrLeader() && !aDest.IsMulticast());
+
+    neighbor = Get<NeighborTable>().FindNeighbor(aDest, Neighbor::kInStateValidOrRestoring);
+    VerifyOrExit((neighbor != nullptr) && Get<ChildTable>().Contains(*neighbor) && !neighbor->IsRxOnWhenIdle());
+
+    child = static_cast<const Child *>(neighbor);
+
+exit:
+    return child;
+}
+
+bool Agent::DetermineSleepyChildTxParameters(const Message          &aMessage,
+                                             const Ip6::Address     &aDest,
+                                             ot::Coap::TxParameters &aTxParameters) const
+{
+    static constexpr uint32_t kAckTimeoutGuard = 2; // in seconds
+
+    const ot::Coap::TxParameters &defaults     = ot::Coap::TxParameters::GetDefault();
+    bool                          didDetermine = false;
+    const Child                  *child        = FindSleepyChild(aDest);
+    uint32_t                      timeout;    // Worst-case time to reach the child (in msec)
+    uint32_t                      ackTimeout; // First-attempt ACK timeout for CON (in msec)
+
+    VerifyOrExit(child != nullptr);
+
+#if OPENTHREAD_CONFIG_MAC_CSL_TRANSMITTER_ENABLE
+    if (child->IsCslSynchronized())
+    {
+        timeout    = Time::UsecToMsec(Mac::CslPeriodToUsec(child->GetCslPeriod())) + Time::SecToMsec(kAckTimeoutGuard);
+        ackTimeout = timeout;
+    }
+    else
+#endif
+    {
+        // The poll period of the child is unknown, so spread the child
+        // timeout over the whole retransmission span.
+        timeout =
+            Time::SecToMsec(Min(child->GetTimeout(), kMaxSleepyChildAckTimeout - kAckTimeoutGuard) + kAckTimeoutGuard);
+        ackTimeout = timeout / ((1U << (defaults.mMaxRetransmit + 1)) - 1);
+    }
+
+    aTxParameters = defaults;
+
+    if (aMessage.ReadType() == ot::Coap::kTypeNonConfirmable)
+    {
+        // NON is sent without retransmissions
+        aTxParameters.mAckRandomFactorNumerator   = 1;
+        aTxParameters.mAckRandomFactorDenominator = 1;
+        aTxParameters.mMaxRetransmit              = 0;
+        aTxParameters.mAckTimeout                 = Max(timeout, defaults.CalculateMaxTransmitWait());
+    }
+    else
+    {
+        // For short timeouts, keep the default `mAckTimeout`
+        aTxParameters.mAckTimeout = Max(ackTimeout, defaults.mAckTimeout);
+    }
+
+    didDetermine = true;
+
+exit:
+    return didDetermine;
+}
+
+void Agent::AbortRequestsToSleepyChild(const Child &aChild)
+{
+    ChildDestFilterContext context;
+
+    VerifyOrExit(!aChild.IsRxOnWhenIdle());
+
+    context.mAgent = this;
+    context.mChild = &aChild;
+
+    AbortRequestsTo(&IsDestinationOfChild, &context);
+
+exit:
+    return;
+}
+
+bool Agent::IsDestinationOfChild(void *aContext, const Ip6::Address &aDest)
+{
+    const ChildDestFilterContext *context = static_cast<const ChildDestFilterContext *>(aContext);
+
+    return context->mAgent->IsDestinationOfChild(*context->mChild, aDest);
+}
+
+bool Agent::IsDestinationOfChild(const Child &aChild, const Ip6::Address &aDest) const
+{
+    // Mirrors the address matching in `NeighborTable::FindNeighbor()`
+    // used by `FindSleepyChild()` when the request was sent.
+
+    bool matches;
+
+    if (aDest.IsLinkLocalUnicast())
+    {
+        Mac::ExtAddress extAddress;
+
+        extAddress.SetFromIid(aDest.GetIid());
+        matches = (extAddress == aChild.GetExtAddress());
+    }
+    else if (Get<Mle::Mle>().IsRoutingLocator(aDest))
+    {
+        matches = (aDest.GetIid().GetLocator() == aChild.GetRloc16());
+    }
+    else
+    {
+        matches = aChild.HasIp6Address(aDest);
+    }
+
+    return matches;
+}
+
+#endif // OPENTHREAD_FTD
 
 Error Agent::SendResponseWithStateTlv(const Msg &aRequest, uint8_t aState)
 {
