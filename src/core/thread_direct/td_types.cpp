@@ -159,6 +159,11 @@ bool SlotGrid::IsSlotGridAlignedWith(const SlotGrid &aOther) const
     return (AbsDiff(mStartTime, aOther.mStartTime) % kSlotDuration) == 0;
 }
 
+bool SlotGrid::IsStrideAlignedWith(const SlotGrid &aOther) const
+{
+    return (AbsDiff(mStartTime, aOther.mStartTime) % kStrideDuration) == 0;
+}
+
 void SlotGrid::DetermineSlot(SlotMode aMode, Radio::Time64 aTime, uint32_t aPeriod, SlotInfo &aSlotInfo) const
 {
     // Determines the slot within the time-slot grid relative to `aTime` for a

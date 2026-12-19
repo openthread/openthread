@@ -360,6 +360,19 @@ public:
      */
     bool IsSlotGridAlignedWith(const SlotGrid &aOther) const;
 
+    /**
+     * Indicates whether this slot grid is stride-aligned with another `SlotGrid`.
+     *
+     * Two slot grids are stride-aligned if the difference between their start times is an exact multiple of
+     * `kStrideDuration`.
+     *
+     * @param[in] aOther  The other `SlotGrid` to check stride alignment against.
+     *
+     * @retval TRUE   If the two slot grids have aligned stride boundaries.
+     * @retval FALSE  If the two slot grids do not have aligned stride boundaries.
+     */
+    bool IsStrideAlignedWith(const SlotGrid &aOther) const;
+
 protected:
     enum SlotMode : uint8_t // Used in `DetermineSlot()`.
     {
