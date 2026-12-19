@@ -826,32 +826,11 @@ public:
     void SetPrefix(const Prefix &aPrefix);
 
     /**
-     * Sets the prefix content of the Prefix-Based Multicast Address.
-     *
-     * @param[in]  aPrefix         A buffer containing the prefix.
-     * @param[in]  aPrefixLength   The prefix length (in bits).
-     */
-    void SetMulticastNetworkPrefix(const uint8_t *aPrefix, uint8_t aPrefixLength);
-
-    /**
      * Sets the prefix content of Prefix-Based Multicast Address.
      *
      * @param[in]  aNetworkPrefix   A reference to a Network Prefix.
      */
-    void SetMulticastNetworkPrefix(const NetworkPrefix &aNetworkPrefix)
-    {
-        SetMulticastNetworkPrefix(aNetworkPrefix.m8, NetworkPrefix::kLength);
-    }
-
-    /**
-     * Sets the prefix content of Prefix-Based Multicast Address.
-     *
-     * @param[in]  aPrefix  An IPv6 Prefix.
-     */
-    void SetMulticastNetworkPrefix(const Prefix &aPrefix)
-    {
-        SetMulticastNetworkPrefix(aPrefix.GetBytes(), aPrefix.GetLength());
-    }
+    void SetMulticastNetworkPrefix(const NetworkPrefix &aNetworkPrefix);
 
     /**
      * Returns the Interface Identifier of the IPv6 address.

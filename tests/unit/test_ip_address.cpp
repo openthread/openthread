@@ -1044,11 +1044,39 @@ void TestIp6PrefixInvalidLengths(void)
     }
 }
 
+void TestIp6AddressSetMulticastNetworkPrefix(void)
+{
+    static const uint8_t kInitialBytes[OT_IP6_ADDRESS_SIZE] = {
+        0xff, 0x32, 0xaa, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x12, 0x34, 0x56, 0x78,
+    };
+    static const uint8_t kPrefixBytes[Ip6::NetworkPrefix::kSize] = {
+        0xfd, 0x00, 0xde, 0xad, 0xbe, 0xef, 0xca, 0xfe,
+    };
+    static const uint8_t kExpectedBytes[OT_IP6_ADDRESS_SIZE] = {
+        0xff, 0x32, 0xaa, Ip6::NetworkPrefix::kLength, 0xfd, 0x00, 0xde, 0xad, 0xbe, 0xef, 0xca, 0xfe, 0x12,
+        0x34, 0x56, 0x78,
+    };
+
+    Ip6::Address       address;
+    Ip6::NetworkPrefix networkPrefix;
+
+    printf("\nTestIp6AddressSetMulticastNetworkPrefix()\n");
+
+    memcpy(address.mFields.m8, kInitialBytes, sizeof(kInitialBytes));
+    memcpy(networkPrefix.m8, kPrefixBytes, sizeof(kPrefixBytes));
+
+    address.SetMulticastNetworkPrefix(networkPrefix);
+
+    VerifyOrQuit(memcmp(address.GetBytes(), kExpectedBytes, sizeof(kExpectedBytes)) == 0,
+                 "SetMulticastNetworkPrefix() failed");
+}
+
 } // namespace ot
 
 int main(void)
 {
     ot::TestIp6AddressSetPrefix();
+    ot::TestIp6AddressSetMulticastNetworkPrefix();
     ot::TestIp4AddressFromString();
     ot::TestIp6AddressFromString();
     ot::TestIp6PrefixFromString();

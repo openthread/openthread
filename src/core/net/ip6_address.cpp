@@ -398,10 +398,10 @@ void Address::CopyBits(uint8_t *aDst, const uint8_t *aSrc, uint8_t aNumBits)
     }
 }
 
-void Address::SetMulticastNetworkPrefix(const uint8_t *aPrefix, uint8_t aPrefixLength)
+void Address::SetMulticastNetworkPrefix(const NetworkPrefix &aNetworkPrefix)
 {
-    CopyBits(&mFields.m8[kMulticastNetworkPrefixOffset], aPrefix, aPrefixLength);
-    mFields.m8[kMulticastNetworkPrefixLengthOffset] = aPrefixLength;
+    memcpy(&mFields.m8[kMulticastNetworkPrefixOffset], aNetworkPrefix.m8, NetworkPrefix::kSize);
+    mFields.m8[kMulticastNetworkPrefixLengthOffset] = NetworkPrefix::kLength;
 }
 
 void Address::InitAsLocator(const NetworkPrefix &aNetworkPrefix, uint16_t aLocator)
