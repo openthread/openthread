@@ -799,7 +799,8 @@ private:
         void            HandleTimer(void);
 
     private:
-        static constexpr uint32_t kDeprecationTime = TimeMilli::SecToMsec(300);
+        static constexpr uint32_t kDeprecationTime    = TimeMilli::SecToMsec(300);
+        static constexpr uint8_t  kMinRioPrefixLength = 48;
 
         struct RioPrefix : public Clearable<RioPrefix>
         {
@@ -820,6 +821,8 @@ private:
             void Add(const Ip6::Prefix &aPrefix);
         };
 
+        bool  ShouldAdvertise(const Ip6::Prefix &aPrefix) const;
+        void  AddPrefix(const Ip6::Prefix &aPrefix);
         void  SetPreferenceBasedOnRole(void);
         void  UpdatePreference(RoutePreference aPreference);
         Error AppendRio(const Ip6::Prefix       &aPrefix,

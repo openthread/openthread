@@ -205,7 +205,7 @@ void Test_1_3_DBR_TC_7A(void)
     br2.Get<BorderRouter::InfraIf>().Init(kInfraIfIndex, true);
     Ip6::Prefix pre1Prefix;
     SuccessOrQuit(pre1Prefix.FromString(kPre1Prefix));
-    br2.mInfraIf.StartRouterAdvertisement(pre1Prefix);
+    br2.mInfraIf.SendRouterAdvertisement(Ip6::Address::GetLinkLocalAllNodesMulticast(), nullptr, &pre1Prefix);
 
     nexus.AdvanceTime(kBrActionTime);
 

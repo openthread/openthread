@@ -2289,6 +2289,203 @@ void TestOmrPrefixOverlapValidation(void)
     FinalizeTest();
 }
 
+void TestRioPrefixValidation(void)
+{
+    Ip6::Prefix  localOnLink;
+    Ip6::Prefix  localOmr;
+    Ip6::Prefix  meshLocal48;
+    Ip6::Prefix  onLinkPrefix   = PrefixFromString("2000:abba:baba::", 64);
+    Ip6::Prefix  onLinkSupernet = PrefixFromString("2000:abba:baba::", 48);
+    Ip6::Prefix  onLinkSubnet   = PrefixFromString("2000:abba:baba:0:1::", 80);
+    Ip6::Prefix  validNonOmr48  = PrefixFromString("2001:db8:100::", 48);
+    Ip6::Prefix  validNonOmr64  = PrefixFromString("2001:db8:200:1::", 64);
+    Ip6::Prefix  validNonOmr80  = PrefixFromString("2001:db8:300:1:2::", 80);
+    Ip6::Prefix  ailSlash48     = PrefixFromString("2001:db8:200::", 48);
+    Ip6::Address routerAddressA = AddressFromString("fd00::aaaa");
+    uint16_t     heapAllocations;
+
+    Log("--------------------------------------------------------------------------------------------");
+    Log("TestRioPrefixValidation");
+
+    InitTest(/* aEnableBorderRouting */ true);
+    sInstance->Get<NetworkData::Leader>().SetContextIdReuseDelay(1);
+    heapAllocations = sHeapAllocatedPtrs.GetLength();
+
+    SuccessOrQuit(sInstance->Get<BorderRouter::RoutingManager>().GetOnLinkPrefix(localOnLink));
+    SuccessOrQuit(sInstance->Get<BorderRouter::RoutingManager>().GetOmrPrefix(localOmr));
+
+    meshLocal48.InitFrom(sInstance->Get<Mle::Mle>().GetMeshLocalPrefix());
+    meshLocal48.SetLength(48);
+    meshLocal48.Tidy();
+
+    // Advertise an AIL on-link prefix from router A.
+    SendRouterAdvert(routerAddressA, {Pio(onLinkPrefix, kValidLitime, kPreferredLifetime)});
+    sExpectedRios.Clear();
+    sExpectedRios.Add(localOmr);
+    AdvanceTime(10000);
+    VerifyOrQuit(sExpectedRios.SawAll());
+
+    auto addOnMeshPrefix = [](const Ip6::Prefix &aPrefix, bool aSlaac) {
+        NetworkData::OnMeshPrefixConfig config;
+
+        config.Clear();
+        config.mPrefix     = aPrefix;
+        config.mStable     = true;
+        config.mSlaac      = aSlaac;
+        config.mPreferred  = true;
+        config.mOnMesh     = true;
+        config.mPreference = NetworkData::kRoutePreferenceHigh;
+        SuccessOrQuit(otBorderRouterAddOnMeshPrefix(sInstance, &config));
+    };
+
+    // OMR prefixes overlapping AIL on-link or local on-link must not be advertised as RIOs.
+    const Ip6::Prefix kRejectedOmrPrefixes[] = {onLinkPrefix, localOnLink};
+
+    for (const Ip6::Prefix &prefix : kRejectedOmrPrefixes)
+    {
+        addOnMeshPrefix(prefix, /* aSlaac */ true);
+    }
+
+    SuccessOrQuit(otBorderRouterRegister(sInstance));
+
+    sRaValidated = false;
+    sExpectedRios.Clear();
+    sExpectedRios.Add(localOmr);
+
+    for (const Ip6::Prefix &prefix : kRejectedOmrPrefixes)
+    {
+        sExpectedRios.Add(prefix);
+    }
+
+    AdvanceTime(20000);
+    VerifyOrQuit(sRaValidated);
+    VerifyOrQuit(sExpectedRios[0].mSawInRa);
+
+    for (uint16_t i = 0; i < GetArrayLength(kRejectedOmrPrefixes); i++)
+    {
+        VerifyOrQuit(!sExpectedRios[1 + i].mSawInRa);
+    }
+
+    for (const Ip6::Prefix &prefix : kRejectedOmrPrefixes)
+    {
+        SuccessOrQuit(otBorderRouterRemoveOnMeshPrefix(sInstance, &prefix));
+    }
+
+    SuccessOrQuit(otBorderRouterRegister(sInstance));
+    AdvanceTime(2000);
+
+    // Invalid-scope, overly broad (< 48), and overlapping non-OMR on-mesh prefixes must not be advertised as RIOs.
+    const Ip6::Prefix kRejectedNonOmrBatches[2][5] = {
+        {
+            PrefixFromString("::", 1),
+            PrefixFromString("fe80::", 64),
+            PrefixFromString("ff00::", 64),
+            PrefixFromString("4000::", 64),
+            PrefixFromString("2000::", 3),
+        },
+        {
+            PrefixFromString("fc00::", 7),
+            PrefixFromString("2001:db8:1::", 47),
+            onLinkSupernet,
+            onLinkSubnet,
+            meshLocal48,
+        },
+    };
+
+    for (const auto &batch : kRejectedNonOmrBatches)
+    {
+        for (const Ip6::Prefix &prefix : batch)
+        {
+            addOnMeshPrefix(prefix, /* aSlaac */ false);
+        }
+
+        SuccessOrQuit(otBorderRouterRegister(sInstance));
+
+        sRaValidated = false;
+        sExpectedRios.Clear();
+        sExpectedRios.Add(localOmr);
+
+        for (const Ip6::Prefix &prefix : batch)
+        {
+            sExpectedRios.Add(prefix);
+        }
+
+        AdvanceTime(20000);
+        VerifyOrQuit(sRaValidated);
+        VerifyOrQuit(sExpectedRios[0].mSawInRa);
+
+        for (uint16_t i = 0; i < GetArrayLength(batch); i++)
+        {
+            VerifyOrQuit(!sExpectedRios[1 + i].mSawInRa);
+        }
+
+        for (const Ip6::Prefix &prefix : batch)
+        {
+            SuccessOrQuit(otBorderRouterRemoveOnMeshPrefix(sInstance, &prefix));
+        }
+
+        SuccessOrQuit(otBorderRouterRegister(sInstance));
+        AdvanceTime(2000);
+    }
+
+    // Valid /48, /64 (non-SLAAC), and /80 non-OMR prefixes remain advertised as RIOs.
+    addOnMeshPrefix(validNonOmr48, /* aSlaac */ false);
+    addOnMeshPrefix(validNonOmr64, /* aSlaac */ false);
+    addOnMeshPrefix(validNonOmr80, /* aSlaac */ false);
+    SuccessOrQuit(otBorderRouterRegister(sInstance));
+
+    sRaValidated = false;
+    sExpectedRios.Clear();
+    sExpectedRios.Add(validNonOmr48);
+    sExpectedRios.Add(validNonOmr64);
+    sExpectedRios.Add(validNonOmr80);
+
+    AdvanceTime(20000);
+    VerifyOrQuit(sRaValidated);
+    VerifyOrQuit(sExpectedRios.SawAll());
+
+    // Advertise an overlapping /48 AIL PIO (without changing `mFavoredOnLinkPrefix`) and
+    // verify `validNonOmr64` is immediately withdrawn (lifetime 0) on the next RA, then
+    // re-advertised after the overlapping PIO expires.
+    {
+        Ip6::Nd::RouterSolicitHeader rsHeader;
+
+        sRaValidated = false;
+        sExpectedRios.Clear();
+        sExpectedRios.Add(validNonOmr64);
+
+        SendRouterAdvert(routerAddressA, {Pio(ailSlash48, 20, 20)});
+        otPlatInfraIfRecvIcmp6Nd(sInstance, kInfraIfIndex, &routerAddressA,
+                                 reinterpret_cast<const uint8_t *>(&rsHeader), sizeof(rsHeader));
+        AdvanceTime(5000);
+        VerifyOrQuit(sRaValidated);
+        VerifyOrQuit(sExpectedRios[0].mSawInRa);
+        VerifyOrQuit(sExpectedRios[0].mLifetime == 0);
+
+        AdvanceTime(20000);
+
+        sRaValidated = false;
+        sExpectedRios.Clear();
+        sExpectedRios.Add(validNonOmr64);
+
+        otPlatInfraIfRecvIcmp6Nd(sInstance, kInfraIfIndex, &routerAddressA,
+                                 reinterpret_cast<const uint8_t *>(&rsHeader), sizeof(rsHeader));
+        AdvanceTime(5000);
+        VerifyOrQuit(sRaValidated);
+        VerifyOrQuit(sExpectedRios[0].mSawInRa);
+        VerifyOrQuit(sExpectedRios[0].mPreference == NetworkData::kRoutePreferenceMedium);
+        VerifyOrQuit(sExpectedRios[0].mLifetime == 1800);
+    }
+
+    SuccessOrQuit(sInstance->Get<BorderRouter::RoutingManager>().SetEnabled(false));
+    AdvanceTime(3000);
+    VerifyOrQuit(sHeapAllocatedPtrs.GetLength() <= heapAllocations);
+
+    Log("End of TestRioPrefixValidation");
+
+    FinalizeTest();
+}
+
 void TestDefaultRoute(void)
 {
     Ip6::Prefix                     localOnLink;
@@ -6450,6 +6647,7 @@ int main(void)
     ot::TestOmrSelection();
     ot::TestOmrConfig();
     ot::TestOmrPrefixOverlapValidation();
+    ot::TestRioPrefixValidation();
     ot::TestDefaultRoute();
     ot::TestNonUlaPioWithOnlyOnLinkFlag();
     ot::TestAdvNonUlaRoute();

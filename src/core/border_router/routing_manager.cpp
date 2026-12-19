@@ -1995,6 +1995,29 @@ exit:
     return error;
 }
 
+bool RoutingManager::RioAdvertiser::ShouldAdvertise(const Ip6::Prefix &aPrefix) const
+{
+    bool shouldAdv = false;
+
+    VerifyOrExit(aPrefix.IsGlobalUnicast() || aPrefix.IsUniqueLocal());
+    VerifyOrExit(aPrefix.GetLength() >= kMinRioPrefixLength);
+    VerifyOrExit(!aPrefix.OverlapsWith(Get<Mle::Mle>().GetMeshLocalPrefix()));
+    VerifyOrExit(!Get<RoutingManager>().mOnLinkPrefixManager.ContainsOverlappingOnLinkPrefix(aPrefix));
+
+    shouldAdv = true;
+
+exit:
+    return shouldAdv;
+}
+
+void RoutingManager::RioAdvertiser::AddPrefix(const Ip6::Prefix &aPrefix)
+{
+    if (ShouldAdvertise(aPrefix))
+    {
+        mPrefixes.Add(aPrefix);
+    }
+}
+
 Error RoutingManager::RioAdvertiser::AppendRios(RouterAdvert::TxMessage &aRaMessage)
 {
     Error                           error = kErrorNone;
@@ -2022,14 +2045,14 @@ Error RoutingManager::RioAdvertiser::AppendRios(RouterAdvert::TxMessage &aRaMess
 
     if (omrPrefixManager.ShouldAdvertiseLocalAsRio())
     {
-        mPrefixes.Add(omrPrefixManager.GetLocalPrefix().GetPrefix());
+        AddPrefix(omrPrefixManager.GetLocalPrefix().GetPrefix());
     }
 
     // (2) Favored OMR prefix.
 
     if (!omrPrefixManager.GetFavoredPrefix().IsEmpty())
     {
-        mPrefixes.Add(omrPrefixManager.GetFavoredPrefix().GetPrefix());
+        AddPrefix(omrPrefixManager.GetFavoredPrefix().GetPrefix());
     }
 
     // (3) All other OMR prefixes.
@@ -2049,7 +2072,7 @@ Error RoutingManager::RioAdvertiser::AppendRios(RouterAdvert::TxMessage &aRaMess
         if (IsValidOmrPrefix(prefixConfig) &&
             (prefixConfig.GetPrefix() != omrPrefixManager.GetLocalPrefix().GetPrefix()))
         {
-            mPrefixes.Add(prefixConfig.GetPrefix());
+            AddPrefix(prefixConfig.GetPrefix());
         }
     }
 
@@ -2061,7 +2084,7 @@ Error RoutingManager::RioAdvertiser::AppendRios(RouterAdvert::TxMessage &aRaMess
     {
         if (prefixConfig.mOnMesh && !IsValidOmrPrefix(prefixConfig))
         {
-            mPrefixes.Add(prefixConfig.GetPrefix());
+            AddPrefix(prefixConfig.GetPrefix());
         }
     }
 
@@ -2071,6 +2094,13 @@ Error RoutingManager::RioAdvertiser::AppendRios(RouterAdvert::TxMessage &aRaMess
     {
         if (mPrefixes.ContainsMatching(prefix.mPrefix))
         {
+            continue;
+        }
+
+        if (!ShouldAdvertise(prefix.mPrefix))
+        {
+            SuccessOrExit(error = AppendRio(prefix.mPrefix, /* aRouteLifetime */ 0, NetworkData::kRoutePreferenceLow,
+                                            aRaMessage));
             continue;
         }
 
