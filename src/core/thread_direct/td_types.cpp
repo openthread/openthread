@@ -62,6 +62,20 @@ exit:
     return error;
 }
 
+void KeyId::WriteTo(Mac::TxFrame::ParseInfo &aFrameInfo) const
+{
+    static_assert(kSize == Mac::Frame::kKeySourceSizeMode2 + sizeof(uint8_t), "KeyId::kSize is invalid");
+
+    VerifyOrExit(aFrameInfo.mParsedSecurityHeader);
+    VerifyOrExit(aFrameInfo.mKeyIdMode == Mac::Frame::kKeyIdMode2);
+
+    aFrameInfo.WriteKeySource(m8);
+    aFrameInfo.WriteKeyIndex(m8[Mac::Frame::kKeySourceSizeMode2]);
+
+exit:
+    return;
+}
+
 KeyId::InfoString KeyId::ToString(void) const
 {
     InfoString string;

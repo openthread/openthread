@@ -124,6 +124,13 @@ public:
     Error ReadFrom(const Mac::Frame::ParseInfo &aFrameInfo);
 
     /**
+     * Writes the Key ID (Mode 2 Key Source and Key Index) into a given parsed MAC transmit frame header.
+     *
+     * @param[in,out] aFrameInfo  The parsed MAC transmit frame info to write the Key ID into.
+     */
+    void WriteTo(Mac::TxFrame::ParseInfo &aFrameInfo) const;
+
+    /**
      * Converts the Key ID to a hex string.
      *
      * @returns An `InfoString` representing the Key ID in hex format.
@@ -133,6 +140,7 @@ public:
 } OT_TOOL_PACKED_END;
 
 class KeyManager;
+class UnitTester;
 
 /**
  * Represents a registered Thread Direct key entry.
@@ -148,6 +156,7 @@ class Key : public otThreadDirectKey,
     friend class KeyManager;
     friend class LinkedListEntry<Key>;
     friend class LinkedList<Key>;
+    friend class UnitTester;
     friend class ot::Settings;
 
 public:

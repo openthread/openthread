@@ -1864,8 +1864,9 @@ void SubMac::TxScheduler::Schedule(void)
     {
         SchedInfo info(GetInstance());
 
-        // For Future: Scheduled TX users will be queried here to update `info` with
-        // their next upcoming scheduled transmission request.
+#if (OPENTHREAD_FTD || OPENTHREAD_MTD) && OPENTHREAD_CONFIG_TD_WAKE_INITIATOR_ENABLE
+        Get<ThreadDirect::InitiatorManager>().DetermineNextTx(info);
+#endif
 
         Get<SubMac>().mScheduledTransmitter.Schedule(info.GetRequest());
     }
@@ -1875,13 +1876,17 @@ void SubMac::TxScheduler::Schedule(void)
 // TxScheduler::SchedInfo
 
 SubMac::TxScheduler::SchedInfo::SchedInfo(Instance &aInstance)
-    : mNow(aInstance.Get<Radio::Radio>().GetNow())
+    : InstanceLocator(aInstance)
+    , mNow(Get<Radio::Radio>().GetNow())
     , mPriority(0)
 {
 }
 
-void SubMac::TxScheduler::SchedInfo::Update(const ScheduledTransmitter::Request &aRequest, uint8_t aPriority)
+void SubMac::TxScheduler::SchedInfo::Update(const Request &aRequest, uint8_t aPriority)
 {
+    // Selects `aRequest` if it has an earlier TX time than the current
+    // candidate (breaking ties by higher `aPriority`).
+
     bool shouldReplace = false;
 
     VerifyOrExit(aRequest.IsSpecified());
@@ -1903,6 +1908,25 @@ void SubMac::TxScheduler::SchedInfo::Update(const ScheduledTransmitter::Request 
 
 exit:
     return;
+}
+
+bool SubMac::TxScheduler::SchedInfo::KeepScheduledRequestBy(const void *aContext, uint8_t aPriority)
+{
+    // Checks if `aContext` already owns the currently scheduled TX in
+    // `mScheduledTransmitter`. If so, keeps it as a candidate via `Update()`
+    // and returns `true` (preserving an already-prepared or in-flight TX
+    // unless an earlier or higher-priority request preempts it).
+
+    const Request *request = Get<SubMac>().mScheduledTransmitter.GetScheduledRequest();
+    bool           matched = false;
+
+    if ((request != nullptr) && (request->mContext == aContext))
+    {
+        Update(*request, aPriority);
+        matched = true;
+    }
+
+    return matched;
 }
 
 #endif // OT_CONFIG_MAC_SCHEDULED_TX_ENABLE

@@ -177,8 +177,9 @@ public:
         /**
          * Determines the initial Wake transmission start time relative to @p aNow.
          *
-         * Returns @p aNow if `mStartTime` is `0`, `mStartTime` if it is in the future, or `mStartTime` adjusted
-         * forward by multiples of the Wake Interval to the upcoming transmission time at or after @p aNow.
+         * Returns @p aNow plus a short default start delay if `mStartTime` is `0`, `mStartTime` if it is in the
+         * future, or `mStartTime` adjusted forward by multiples of the Wake Interval to the upcoming transmission
+         * time at or after @p aNow.
          *
          * @param[in] aNow  The current radio time (microseconds).
          *
@@ -207,6 +208,7 @@ public:
         static constexpr uint8_t  kDefaultRendezvousTime = OT_THREAD_DIRECT_INITIATOR_RENDEZVOUS_TIME;
         static constexpr uint8_t  kDefaultRetryInterval  = OT_THREAD_DIRECT_INITIATOR_RETRY_INTERVAL;
         static constexpr uint8_t  kDefaultRetryCount     = OT_THREAD_DIRECT_INITIATOR_RETRY_COUNT;
+        static constexpr uint32_t kDefaultStartDelay     = 2000;
     };
 
     /**
@@ -225,13 +227,23 @@ public:
     Error GetRequestInfo(RequestInfo &aRequestInfo) const;
 
 private:
-    void Init(Instance &aInstance, const Config &aConfig);
-    bool Matches(const Key &aKey) const { return mKey == &aKey; }
+    using SchedInfo = Mac::SubMac::TxScheduler::SchedInfo;
+    using TxRequest = Mac::SubMac::ScheduledTransmitter::Request;
+
+    void         Init(Instance &aInstance, const Config &aConfig, Radio::Time64 aNow);
+    bool         Matches(const Key &aKey) const { return mKey == &aKey; }
+    void         DetermineNextTx(SchedInfo &aSchedInfo);
+    static Error PrepareWakeFrame(Radio::Time64 aTxTime, Mac::TxFrame &aFrame, void *aContext);
+    static void  HandleWakeTxDone(Mac::TxFrame &aTxFrame, Mac::RxFrame *aAckFrame, Error aError, void *aContext);
+    Error        PrepareWakeFrame(Radio::Time64 aTxTime, Mac::TxFrame &aFrame);
+    void         HandleWakeTxDone(Mac::TxFrame &aTxFrame, Mac::RxFrame *aAckFrame, Error aError);
 
     Initiator                *mNext;
     Key                      *mKey;
     Callback<DoneCallback>    mDoneCallback;
     Callback<RequestCallback> mRequestCallback;
+    Radio::Time64             mWakeStartTime;
+    Radio::Time64             mNextWakeTxTime;
     Mac::ExtAddress           mDstExtAddress;
     uint32_t                  mWakeInterval;
     uint32_t                  mWakeDuration;
@@ -251,6 +263,7 @@ private:
 class InitiatorManager : public InstanceLocator, private NonCopyable
 {
     friend class ot::Instance;
+    friend class ot::Mac::SubMac;
     friend class Initiator;
     friend class KeyManager;
     friend class UnitTester;
@@ -329,9 +342,12 @@ public:
 private:
     static constexpr uint16_t kMaxInitiators = OPENTHREAD_CONFIG_TD_WAKE_INITIATOR_MAX_CONCURRENT;
 
+    using SchedInfo = Mac::SubMac::TxScheduler::SchedInfo;
+
     Initiator *AllocateInitiator(void);
     void       FreeInitiator(Initiator &aInitiator);
     void       HandleKeyUnregistered(Key &aKey);
+    void       DetermineNextTx(SchedInfo &aSchedInfo);
 
     LinkedList<Initiator> mInitiators;
 #if !OPENTHREAD_CONFIG_TD_WAKE_INITIATOR_USE_HEAP_ENABLE
