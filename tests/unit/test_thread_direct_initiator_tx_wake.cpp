@@ -85,7 +85,25 @@ otError otPlatRadioCancelScheduledTx(otInstance *)
 class UnitTester
 {
 public:
+    using TimedRx              = Initiator::TimedRx;
+    using ConnWindowSearchMode = Initiator::ConnWindowSearchMode;
+
+    static constexpr ConnWindowSearchMode kNextConnWindowAtOrAfter  = Initiator::kNextConnWindowAtOrAfter;
+    static constexpr ConnWindowSearchMode kPrevConnWindowAtOrBefore = Initiator::kPrevConnWindowAtOrBefore;
+
+    static constexpr uint32_t kRendezvousTimeUnit = Initiator::kRendezvousTimeUnit;
+    static constexpr uint32_t kRetryIntervalUnit  = Initiator::kRetryIntervalUnit;
+    static constexpr uint32_t kConnWindowDuration = Initiator::kConnWindowDuration;
+
     static void SetKeyFrameCounter(Key &aKey, uint32_t aFrameCounter) { aKey.SetFrameCounters(aFrameCounter); }
+
+    static Error DetermineConnWindow(const Initiator     &aInitiator,
+                                     ConnWindowSearchMode aMode,
+                                     Radio::Time64        aTime,
+                                     TimedRx             &aTimedRx)
+    {
+        return aInitiator.DetermineConnWindow(aMode, aTime, aTimedRx);
+    }
 };
 
 //----------------------------------------------------------------------------------------------------------------------
@@ -744,6 +762,312 @@ void TestFrameCounterExhaustion(void)
     testFreeInstance(instance);
 }
 
+static Error FindExpectedConnWindowBruteForce(Radio::Time64                    aWakeStartTime,
+                                              uint32_t                         aWakeInterval,
+                                              uint32_t                         aWakeDuration,
+                                              uint8_t                          aRendezvousTime,
+                                              uint8_t                          aRetryInterval,
+                                              uint8_t                          aRetryCount,
+                                              UnitTester::ConnWindowSearchMode aMode,
+                                              Radio::Time64                    aTime,
+                                              TimeWindow                      &aWindow)
+{
+    Error         error = kErrorNotFound;
+    uint64_t      maxWakeIndex;
+    uint64_t      rendezvousOffset;
+    uint64_t      retryInterval;
+    Radio::Time64 bestStart = 0;
+    bool          found     = false;
+
+    aWindow.Clear();
+
+    maxWakeIndex     = (aWakeDuration - 1) / aWakeInterval;
+    rendezvousOffset = static_cast<uint64_t>(aRendezvousTime) * UnitTester::kRendezvousTimeUnit;
+    retryInterval    = static_cast<uint64_t>(aRetryInterval) * UnitTester::kRetryIntervalUnit;
+
+    for (uint64_t i = 0; i <= maxWakeIndex; i++)
+    {
+        for (uint8_t k = 0; k <= aRetryCount; k++)
+        {
+            Radio::Time64 start = aWakeStartTime + i * aWakeInterval + rendezvousOffset + k * retryInterval;
+            Radio::Time64 end   = start + UnitTester::kConnWindowDuration;
+
+            switch (aMode)
+            {
+            case UnitTester::kNextConnWindowAtOrAfter:
+                if ((end > aTime) && (!found || (start < bestStart)))
+                {
+                    bestStart = start;
+                    found     = true;
+                }
+                break;
+
+            case UnitTester::kPrevConnWindowAtOrBefore:
+                if ((start <= aTime) && (!found || (start > bestStart)))
+                {
+                    bestStart = start;
+                    found     = true;
+                }
+                break;
+            }
+        }
+    }
+
+    VerifyOrExit(found);
+
+    aWindow.Init(bestStart, UnitTester::kConnWindowDuration);
+    error = kErrorNone;
+
+exit:
+    return error;
+}
+
+void TestDetermineConnWindow(void)
+{
+    struct ConnWindowCase
+    {
+        uint32_t mWakeInterval;
+        uint32_t mWakeDuration;
+        uint8_t  mRendezvousTime;
+        uint8_t  mRetryInterval;
+        uint8_t  mRetryCount;
+        uint8_t  mLinkChannel;
+    };
+
+    static const ConnWindowCase kCases[] = {
+        // Default spec parameters (7.5 ms interval, 1.09 s duration, R=15, RI=3, RC=8, same channel).
+        {7500, 1090000, 15, 3, 8, 0},
+        // Single wake frame, zero retries, default rendezvous time, custom link channel.
+        {7500, 1, 0, 1, 0, 15},
+        // Exact multiple duration (2 wake frames: i=0 and i=1, not i=2).
+        {15000, 30000, 10, 4, 2, 0},
+        // Non-multiple RI with gaps between windows (W=7.5 ms, RI=10 ms).
+        {7500, 60000, 12, 4, 3, 25},
+        // Overlapping windows from RI < kConnWindowDuration (RI=2.5 ms < 3 ms).
+        {7500, 100000, 15, 1, 8, 0},
+        // Cross-wake overlap that bridges middle of burst, followed by a real gap at the tail (W=5 ms, RI=12.5 ms).
+        {5000, 55000, 0, 5, 1, 11},
+        // Wake interval <= kConnWindowDuration (W=2 ms <= 3 ms).
+        {2000, 25000, 5, 2, 2, 0},
+        // CoEx 15 ms wake interval with max RI=16 (40 ms) and max RC=15.
+        {15000, 100000, 20, 16, 15, 26},
+        // Back-to-back touching windows (W=3 ms == kConnWindowDuration).
+        {3000, 15000, 4, 3, 2, 0},
+    };
+
+    static const UnitTester::ConnWindowSearchMode kModes[] = {
+        UnitTester::kNextConnWindowAtOrAfter,
+        UnitTester::kPrevConnWindowAtOrBefore,
+    };
+
+    Instance          *instance;
+    otThreadDirectKey *key;
+    Radio::Time64      startTime = 1000000ULL;
+
+    printf("TestDetermineConnWindow()\n");
+    ResetPlatformState(startTime);
+
+    instance = InitTestInstance();
+    key      = RegisterTestKey(instance, 0x80);
+
+    for (const ConnWindowCase &tc : kCases)
+    {
+        otThreadDirectInitiatorConfig config;
+        otThreadDirectInitiator      *initiator;
+        Radio::Time64                 queryTime;
+        uint32_t                      windowCount = 0;
+        uint8_t                       effectiveRendezvousTime;
+        uint8_t                       expectedChannel;
+
+        sRadioNow = startTime;
+
+        ClearAllBytes(config);
+        config.mKey            = key;
+        config.mHasConnParams  = true;
+        config.mWakeInterval   = tc.mWakeInterval;
+        config.mWakeDuration   = tc.mWakeDuration;
+        config.mRendezvousTime = tc.mRendezvousTime;
+        config.mRetryInterval  = tc.mRetryInterval;
+        config.mRetryCount     = tc.mRetryCount;
+        config.mLinkChannel    = tc.mLinkChannel;
+        config.mStartTime      = startTime;
+
+        effectiveRendezvousTime = AsCoreType(&config).GetRendezvousTime();
+        expectedChannel         = AsCoreType(&config).GetLinkChannel();
+
+        initiator = otThreadDirectInitiatorStart(instance, &config);
+        VerifyOrQuit(initiator != nullptr);
+
+        // Walk through every distinct window and verify boundary queries in both search modes against the oracle.
+        queryTime = 0;
+
+        while (true)
+        {
+            UnitTester::TimedRx actual;
+            TimeWindow          expected;
+            Error               actualErr;
+            Error               expectedErr;
+
+            actualErr   = UnitTester::DetermineConnWindow(AsCoreType(initiator), UnitTester::kNextConnWindowAtOrAfter,
+                                                          queryTime, actual);
+            expectedErr = FindExpectedConnWindowBruteForce(startTime, tc.mWakeInterval, tc.mWakeDuration,
+                                                           effectiveRendezvousTime, tc.mRetryInterval, tc.mRetryCount,
+                                                           UnitTester::kNextConnWindowAtOrAfter, queryTime, expected);
+
+            VerifyOrQuit(actualErr == expectedErr);
+
+            if (actualErr == kErrorNotFound)
+            {
+                UnitTester::TimedRx prevActual;
+                TimeWindow          prevExpected;
+
+                VerifyOrQuit(!actual.IsSpecified());
+
+                // At `queryTime` (after last window ended), `kPrevConnWindowAtOrBefore` must still find the last one.
+                SuccessOrQuit(UnitTester::DetermineConnWindow(
+                    AsCoreType(initiator), UnitTester::kPrevConnWindowAtOrBefore, queryTime, prevActual));
+                SuccessOrQuit(FindExpectedConnWindowBruteForce(
+                    startTime, tc.mWakeInterval, tc.mWakeDuration, effectiveRendezvousTime, tc.mRetryInterval,
+                    tc.mRetryCount, UnitTester::kPrevConnWindowAtOrBefore, queryTime, prevExpected));
+                VerifyOrQuit(prevActual.GetStartTime() == prevExpected.GetStartTime());
+                VerifyOrQuit(prevActual.GetDuration() == prevExpected.GetDuration());
+                VerifyOrQuit(prevActual.GetChannel() == expectedChannel);
+                break;
+            }
+
+            VerifyOrQuit(actual.IsSpecified());
+            VerifyOrQuit(actual.GetStartTime() == expected.GetStartTime());
+            VerifyOrQuit(actual.GetDuration() == expected.GetDuration());
+            VerifyOrQuit(actual.GetChannel() == expectedChannel);
+            windowCount++;
+
+            // Verify boundary probes around this window in both search modes: start-1, start, start+1, end-1, end.
+            {
+                Radio::Time64 probes[] = {
+                    actual.GetStartTime() - 1, actual.GetStartTime(), actual.GetStartTime() + 1,
+                    actual.GetEndTime() - 1,   actual.GetEndTime(),
+                };
+
+                for (Radio::Time64 probe : probes)
+                {
+                    for (UnitTester::ConnWindowSearchMode mode : kModes)
+                    {
+                        UnitTester::TimedRx probeActual;
+                        TimeWindow          probeExpected;
+                        Error               probeActualErr;
+                        Error               probeExpectedErr;
+
+                        probeActualErr =
+                            UnitTester::DetermineConnWindow(AsCoreType(initiator), mode, probe, probeActual);
+                        probeExpectedErr = FindExpectedConnWindowBruteForce(
+                            startTime, tc.mWakeInterval, tc.mWakeDuration, effectiveRendezvousTime, tc.mRetryInterval,
+                            tc.mRetryCount, mode, probe, probeExpected);
+
+                        VerifyOrQuit(probeActualErr == probeExpectedErr);
+
+                        if (probeActualErr == kErrorNone)
+                        {
+                            VerifyOrQuit(probeActual.IsSpecified());
+                            VerifyOrQuit(probeActual.GetStartTime() == probeExpected.GetStartTime());
+                            VerifyOrQuit(probeActual.GetDuration() == probeExpected.GetDuration());
+                            VerifyOrQuit(probeActual.GetChannel() == expectedChannel);
+                        }
+                        else
+                        {
+                            VerifyOrQuit(!probeActual.IsSpecified());
+                        }
+                    }
+                }
+            }
+
+            queryTime = actual.GetEndTime();
+        }
+
+        VerifyOrQuit(windowCount > 0);
+
+        otThreadDirectInitiatorStop(initiator);
+        DrainTasklets(instance);
+    }
+
+    // Verify large duration (100 s) in both search modes at boundaries.
+    {
+        otThreadDirectInitiatorConfig config;
+        otThreadDirectInitiator      *initiator;
+        UnitTester::TimedRx           win;
+        uint64_t                      expectedMaxIndex;
+        Radio::Time64                 expectedFirstStart;
+        Radio::Time64                 expectedLastStart;
+        Radio::Time64                 expectedLastEnd;
+
+        sRadioNow = startTime;
+
+        ClearAllBytes(config);
+        config.mKey            = key;
+        config.mHasConnParams  = true;
+        config.mWakeInterval   = 7500;
+        config.mWakeDuration   = 100 * Time::kOneSecondInUsec;
+        config.mRendezvousTime = 15;
+        config.mRetryInterval  = 3;
+        config.mRetryCount     = 8;
+        config.mStartTime      = startTime;
+
+        initiator = otThreadDirectInitiatorStart(instance, &config);
+        VerifyOrQuit(initiator != nullptr);
+
+        expectedMaxIndex = (config.mWakeDuration - 1) / config.mWakeInterval;
+        expectedFirstStart =
+            startTime + static_cast<uint64_t>(config.mRendezvousTime) * UnitTester::kRendezvousTimeUnit;
+        expectedLastStart =
+            expectedFirstStart + expectedMaxIndex * config.mWakeInterval +
+            static_cast<uint64_t>(config.mRetryCount) * config.mRetryInterval * UnitTester::kRetryIntervalUnit;
+        expectedLastEnd = expectedLastStart + UnitTester::kConnWindowDuration;
+
+        // `kNextConnWindowAtOrAfter`: before first, just before last end, and at last end.
+        SuccessOrQuit(UnitTester::DetermineConnWindow(AsCoreType(initiator), UnitTester::kNextConnWindowAtOrAfter,
+                                                      startTime, win));
+        VerifyOrQuit(win.GetStartTime() == expectedFirstStart);
+        VerifyOrQuit(win.GetDuration() == UnitTester::kConnWindowDuration);
+
+        SuccessOrQuit(UnitTester::DetermineConnWindow(AsCoreType(initiator), UnitTester::kNextConnWindowAtOrAfter,
+                                                      expectedLastEnd - 1, win));
+        VerifyOrQuit(win.GetStartTime() == expectedLastStart);
+        VerifyOrQuit(win.GetDuration() == UnitTester::kConnWindowDuration);
+
+        VerifyOrQuit(UnitTester::DetermineConnWindow(AsCoreType(initiator), UnitTester::kNextConnWindowAtOrAfter,
+                                                     expectedLastEnd, win) == kErrorNotFound);
+        VerifyOrQuit(!win.IsSpecified());
+
+        VerifyOrQuit(UnitTester::DetermineConnWindow(AsCoreType(initiator), UnitTester::kNextConnWindowAtOrAfter,
+                                                     Radio::kMaxTime64, win) == kErrorNotFound);
+        VerifyOrQuit(!win.IsSpecified());
+
+        // `kPrevConnWindowAtOrBefore`: just before first, at first start, after last end, and at `kMaxTime64`.
+        VerifyOrQuit(UnitTester::DetermineConnWindow(AsCoreType(initiator), UnitTester::kPrevConnWindowAtOrBefore,
+                                                     expectedFirstStart - 1, win) == kErrorNotFound);
+        VerifyOrQuit(!win.IsSpecified());
+
+        SuccessOrQuit(UnitTester::DetermineConnWindow(AsCoreType(initiator), UnitTester::kPrevConnWindowAtOrBefore,
+                                                      expectedFirstStart, win));
+        VerifyOrQuit(win.GetStartTime() == expectedFirstStart);
+        VerifyOrQuit(win.GetDuration() == UnitTester::kConnWindowDuration);
+
+        SuccessOrQuit(UnitTester::DetermineConnWindow(AsCoreType(initiator), UnitTester::kPrevConnWindowAtOrBefore,
+                                                      expectedLastEnd + 100000, win));
+        VerifyOrQuit(win.GetStartTime() == expectedLastStart);
+        VerifyOrQuit(win.GetDuration() == UnitTester::kConnWindowDuration);
+
+        SuccessOrQuit(UnitTester::DetermineConnWindow(AsCoreType(initiator), UnitTester::kPrevConnWindowAtOrBefore,
+                                                      Radio::kMaxTime64, win));
+        VerifyOrQuit(win.GetStartTime() == expectedLastStart);
+        VerifyOrQuit(win.GetDuration() == UnitTester::kConnWindowDuration);
+
+        otThreadDirectInitiatorStop(initiator);
+        DrainTasklets(instance);
+    }
+
+    testFreeInstance(instance);
+}
+
 #endif // OPENTHREAD_CONFIG_TD_WAKE_INITIATOR_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE
 
 } // namespace ThreadDirect
@@ -757,6 +1081,7 @@ int main(void)
     ot::ThreadDirect::TestConcurrentInitiatorsAndPreemption();
     ot::ThreadDirect::TestStopAndKeyUnregisterCancellation();
     ot::ThreadDirect::TestFrameCounterExhaustion();
+    ot::ThreadDirect::TestDetermineConnWindow();
 
     printf("All tests passed!\n");
 #else

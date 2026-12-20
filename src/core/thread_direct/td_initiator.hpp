@@ -227,11 +227,26 @@ public:
     Error GetRequestInfo(RequestInfo &aRequestInfo) const;
 
 private:
+    static constexpr uint32_t kRendezvousTimeUnit = SlotGrid::kSlotDuration;
+    static constexpr uint32_t kRetryIntervalUnit  = 2500; // in usec
+    static constexpr uint32_t kConnWindowDuration = 3000; // in usec
+
     using SchedInfo = Mac::SubMac::TxScheduler::SchedInfo;
     using TxRequest = Mac::SubMac::ScheduledTransmitter::Request;
+    using TimedRx   = Mac::SubMac::TimedRx;
+
+    enum ConnWindowSearchMode : uint8_t
+    {
+        kNextConnWindowAtOrAfter,
+        kPrevConnWindowAtOrBefore,
+    };
 
     void         Init(Instance &aInstance, const Config &aConfig, Radio::Time64 aNow);
     bool         Matches(const Key &aKey) const { return mKey == &aKey; }
+    uint32_t     DetermineRendezvousTimeInUsec(void) const;
+    uint32_t     DetermineRetryIntervalInUsec(void) const;
+    uint8_t      DetermineLinkChannel(void) const;
+    Error        DetermineConnWindow(ConnWindowSearchMode aMode, Radio::Time64 aTime, TimedRx &aTimedRx) const;
     void         DetermineNextTx(SchedInfo &aSchedInfo);
     static Error PrepareWakeFrame(Radio::Time64 aTxTime, Mac::TxFrame &aFrame, void *aContext);
     static void  HandleWakeTxDone(Mac::TxFrame &aTxFrame, Mac::RxFrame *aAckFrame, Error aError, void *aContext);
