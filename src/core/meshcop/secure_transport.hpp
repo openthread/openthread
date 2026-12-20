@@ -805,6 +805,11 @@ protected:
     SecureTransport(Instance &aInstance, LinkSecurityMode aLayerTwoSecurity, bool aDatagramTransport);
     ~SecureTransport(void) { Close(); }
 
+    /**
+     * Enables updating the `KeyManager` KEK when an EC-JPAKE handshake authenticates on this transport.
+     */
+    void EnableKekUpdate(void) { mAllowKekUpdate = true; }
+
 #if OPENTHREAD_CONFIG_TLS_API_ENABLE
     void SetExtension(Extension &aExtension) { mExtension = &aExtension; }
 #endif
@@ -892,6 +897,7 @@ private:
     bool                            mIsOpen : 1;
     bool                            mIsClosing : 1;
     bool                            mVerifyPeerCertificate : 1;
+    bool                            mAllowKekUpdate : 1;
     CipherSuite                     mCipherSuite;
     uint8_t                         mPskLength;
     uint16_t                        mMaxConnectionAttempts;

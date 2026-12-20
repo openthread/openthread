@@ -113,7 +113,7 @@ void SecureSession::StagePendingKek(const uint8_t *aKeyBlock, uint16_t aKeyBlock
 
 void SecureSession::CommitPendingKek(void)
 {
-    VerifyOrExit(mHasPendingKek);
+    VerifyOrExit(mTransport.mAllowKekUpdate && mHasPendingKek);
 
     // KEK is derived before peer Finished verification, so only commit it to
     // the shared KeyManager once this session's DTLS handshake authenticates.
@@ -740,6 +740,7 @@ SecureTransport::SecureTransport(Instance &aInstance, LinkSecurityMode aLayerTwo
     , mIsOpen(false)
     , mIsClosing(false)
     , mVerifyPeerCertificate(true)
+    , mAllowKekUpdate(false)
     , mCipherSuite(kUnspecifiedCipherSuite)
     , mPskLength(0)
     , mMaxConnectionAttempts(0)
@@ -999,6 +1000,7 @@ void SecureTransport::HandleMbedtlsExportKeys(SecureSession              &aSessi
 
     mKeylogCallback.InvokeIfSet(aType, aMasterSecret, aMasterSecretLen, aClientRandom, aServerRandom, aTlsPrfType);
 
+    VerifyOrExit(mAllowKekUpdate);
     VerifyOrExit(mCipherSuite == kEcjpakeWithAes128Ccm8);
     VerifyOrExit(aSession.IsConnecting());
     VerifyOrExit(aType == MBEDTLS_SSL_KEY_EXPORT_TLS12_MASTER_SECRET);
@@ -1011,7 +1013,6 @@ void SecureTransport::HandleMbedtlsExportKeys(SecureSession              &aSessi
     VerifyOrExit(mbedtls_ssl_tls_prf(aTlsPrfType, aMasterSecret, aMasterSecretLen, "key expansion", randBytes,
                                      sizeof(randBytes), keyBlock, sizeof(keyBlock)) == 0);
 
-    // Buffer the derived KEK per session; commit happens only after peer Finished verification.
     aSession.StagePendingKek(keyBlock, sizeof(keyBlock));
 
 exit:
@@ -1046,6 +1047,7 @@ int SecureTransport::HandleMbedtlsExportKeys(SecureSession       &aSession,
 
     size_t keyBlockLength;
 
+    VerifyOrExit(mAllowKekUpdate);
     VerifyOrExit(mCipherSuite == kEcjpakeWithAes128Ccm8);
     VerifyOrExit(aSession.IsConnecting());
     VerifyOrExit(aKeyBlock != nullptr);
@@ -1053,7 +1055,6 @@ int SecureTransport::HandleMbedtlsExportKeys(SecureSession       &aSession,
     keyBlockLength = 2 * (aMacLength + aKeyLength + aIvLength);
     VerifyOrExit(keyBlockLength <= NumericLimits<uint16_t>::kMax);
 
-    // Buffer the derived KEK per session; commit happens only after peer Finished verification.
     aSession.StagePendingKek(aKeyBlock, static_cast<uint16_t>(keyBlockLength));
 
 exit:

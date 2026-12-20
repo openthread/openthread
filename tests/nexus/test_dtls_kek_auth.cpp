@@ -30,6 +30,7 @@
 #include <string.h>
 
 #include "meshcop/border_agent.hpp"
+#include "meshcop/border_agent_ephemeral_key.hpp"
 #include "meshcop/commissioner.hpp"
 #include "meshcop/joiner.hpp"
 #include "meshcop/joiner_router.hpp"
@@ -78,8 +79,9 @@ static void VerifyKekEquals(Node &aNode, const Kek &aExpected)
     VerifyOrQuit(memcmp(actual.m8, aExpected.m8, sizeof(actual.m8)) == 0);
 }
 
-// Tests A, B, E: Unauthenticated wrong-PSK DTLS handshakes (single and repeated) and post-failure
-// session cleanup must leave Border Agent KeyManager::mKek unchanged (both unset and sentinel KEK).
+// Unauthenticated wrong-PSK DTLS handshakes (single and repeated), post-failure session cleanup,
+// and authenticated non-KEK Border Agent (PSKc and ephemeral-key) sessions must all leave
+// Border Agent KeyManager::mKek unchanged (both unset and sentinel KEK).
 void TestUnauthInfraIfAndCleanup(void)
 {
     Core  nexus;
@@ -87,6 +89,7 @@ void TestUnauthInfraIfAndCleanup(void)
     Node &rogue = nexus.CreateNode();
     Node &comm  = nexus.CreateNode();
     Kek   origKek;
+    Pskc  pskc;
 
     br.SetName("BR");
     rogue.SetName("ROGUE_LAN");
@@ -102,6 +105,8 @@ void TestUnauthInfraIfAndCleanup(void)
     dst.SetAddress(br.mInfraIf.GetLinkLocalAddress());
     dst.SetPort(br.Get<MeshCoP::BorderAgent::Manager>().GetUdpPort());
 
+    br.Get<KeyManager>().GetPskc(pskc);
+
     // 1) Initial unset KEK remains unset after wrong-PSK probe.
     VerifyOrQuit(!br.Get<KeyManager>().IsKekSet());
     SuccessOrQuit(rogue.Get<Tmf::SecureAgent>().SetPsk(kWrongPskc, sizeof(kWrongPskc)));
@@ -116,7 +121,20 @@ void TestUnauthInfraIfAndCleanup(void)
     VerifyOrQuit(!br.Get<KeyManager>().IsKekSet());
     VerifyOrQuit(br.Get<MeshCoP::BorderAgent::Manager>().GetCounters().mPskcSecureSessionFailures == 1);
 
-    // 2) Active sentinel KEK remains intact immediately and after 10s session cleanup across 5 repeated probes.
+    // 2) Authenticated Border Agent PSKc session must leave unset KEK unset.
+    SuccessOrQuit(comm.Get<Tmf::SecureAgent>().SetPsk(pskc.m8, Pskc::kSize));
+    SuccessOrQuit(comm.Get<Tmf::SecureAgent>().Open(0));
+    SuccessOrQuit(comm.Get<Tmf::SecureAgent>().Connect(dst));
+    nexus.AdvanceTime(1500);
+    VerifyOrQuit(comm.Get<Tmf::SecureAgent>().IsConnected());
+    VerifyOrQuit(br.Get<MeshCoP::BorderAgent::Manager>().GetCounters().mPskcSecureSessionSuccesses == 1);
+    VerifyOrQuit(!br.Get<KeyManager>().IsKekSet());
+    comm.Get<Tmf::SecureAgent>().Disconnect();
+    nexus.AdvanceTime(3000);
+    comm.Get<Tmf::SecureAgent>().Close();
+
+    // 3) Active sentinel KEK remains intact immediately and after session cleanup across 5 repeated
+    //    wrong-PSK probes, followed by authenticated Border Agent PSKc and ePSKc sessions.
     SetSentinelKek(br, origKek);
 
     for (uint8_t i = 0; i < 5; i++)
@@ -141,20 +159,53 @@ void TestUnauthInfraIfAndCleanup(void)
 
     VerifyOrQuit(br.Get<MeshCoP::BorderAgent::Manager>().GetCounters().mPskcSecureSessionFailures == 6);
 
-    // 3) Negative control: valid External Commissioner authenticates cleanly.
-    Pskc pskc;
-    br.Get<KeyManager>().GetPskc(pskc);
     SuccessOrQuit(comm.Get<Tmf::SecureAgent>().SetPsk(pskc.m8, Pskc::kSize));
     SuccessOrQuit(comm.Get<Tmf::SecureAgent>().Open(0));
     SuccessOrQuit(comm.Get<Tmf::SecureAgent>().Connect(dst));
     nexus.AdvanceTime(1500);
     VerifyOrQuit(comm.Get<Tmf::SecureAgent>().IsConnected());
-    VerifyOrQuit(br.Get<MeshCoP::BorderAgent::Manager>().GetCounters().mPskcSecureSessionSuccesses == 1);
+    VerifyOrQuit(br.Get<MeshCoP::BorderAgent::Manager>().GetCounters().mPskcSecureSessionSuccesses == 2);
+    VerifyKekEquals(br, origKek);
+    comm.Get<Tmf::SecureAgent>().Disconnect();
+    nexus.AdvanceTime(3000);
     comm.Get<Tmf::SecureAgent>().Close();
+    VerifyKekEquals(br, origKek);
+
+#if OPENTHREAD_CONFIG_BORDER_AGENT_EPHEMERAL_KEY_ENABLE
+    {
+        static const char kEpskcKey[] = "12345678";
+        Ip6::SockAddr     epskcDst;
+
+        br.Get<MeshCoP::BorderAgent::EphemeralKeyManager>().SetEnabled(true);
+        SuccessOrQuit(br.Get<MeshCoP::BorderAgent::EphemeralKeyManager>().Start(kEpskcKey, 0, 0));
+        VerifyOrQuit(br.Get<MeshCoP::BorderAgent::EphemeralKeyManager>().GetState() ==
+                     MeshCoP::BorderAgent::EphemeralKeyManager::kStateStarted);
+
+        epskcDst.SetAddress(br.mInfraIf.GetLinkLocalAddress());
+        epskcDst.SetPort(br.Get<MeshCoP::BorderAgent::EphemeralKeyManager>().GetUdpPort());
+
+        SuccessOrQuit(
+            comm.Get<Tmf::SecureAgent>().SetPsk(reinterpret_cast<const uint8_t *>(kEpskcKey), sizeof(kEpskcKey) - 1));
+        SuccessOrQuit(comm.Get<Tmf::SecureAgent>().Open(0));
+        SuccessOrQuit(comm.Get<Tmf::SecureAgent>().Connect(epskcDst));
+        nexus.AdvanceTime(1500);
+
+        VerifyOrQuit(comm.Get<Tmf::SecureAgent>().IsConnected());
+        VerifyOrQuit(br.Get<MeshCoP::BorderAgent::EphemeralKeyManager>().GetState() ==
+                     MeshCoP::BorderAgent::EphemeralKeyManager::kStateConnected);
+        VerifyKekEquals(br, origKek);
+
+        comm.Get<Tmf::SecureAgent>().Disconnect();
+        nexus.AdvanceTime(3000);
+        comm.Get<Tmf::SecureAgent>().Close();
+        br.Get<MeshCoP::BorderAgent::EphemeralKeyManager>().Stop();
+        VerifyKekEquals(br, origKek);
+    }
+#endif // OPENTHREAD_CONFIG_BORDER_AGENT_EPHEMERAL_KEY_ENABLE
 }
 
-// Tests C & D: Legitimate 1-hop and 2-hop Joiner commissioning succeed even when an unauthenticated
-// InfraIf attacker fires wrong-PSK DTLS handshakes at the exact millisecond BR enters its active KEK window.
+// Legitimate 1-hop and 2-hop Joiner commissioning succeed even when unauthenticated wrong-PSK probes
+// and authenticated Border Agent PSKc sessions connect at the exact millisecond BR enters its active KEK window.
 void TestLegitAndTimedTwoHopCommissioning(void)
 {
     // 1-hop control + concurrent unauth probing
@@ -221,20 +272,24 @@ void TestLegitAndTimedTwoHopCommissioning(void)
     // 2-hop Joiner <-> JoinerRouter <-> BR[Commissioner + BorderAgent] timed attack at SetKek() window
     {
         Core  nexus;
-        Node &br     = nexus.CreateNode();
-        Node &jr     = nexus.CreateNode();
-        Node &joiner = nexus.CreateNode();
-        Node &rogue  = nexus.CreateNode();
+        Node &br      = nexus.CreateNode();
+        Node &jr      = nexus.CreateNode();
+        Node &joiner  = nexus.CreateNode();
+        Node &rogue   = nexus.CreateNode();
+        Node &extComm = nexus.CreateNode();
+        Pskc  pskc;
 
         br.SetName("BR_2HOP");
         jr.SetName("JR_2HOP");
         joiner.SetName("JOINER_2HOP");
         rogue.SetName("ROGUE_2HOP");
+        extComm.SetName("COMM_2HOP");
         nexus.AdvanceTime(0);
 
         br.Form();
         nexus.AdvanceTime(kFormTime);
         VerifyOrQuit(br.Get<Mle::Mle>().IsLeader());
+        br.Get<KeyManager>().GetPskc(pskc);
 
         jr.Join(br, Node::kAsFtd);
         nexus.AdvanceTime(kAttachRouterTime);
@@ -275,6 +330,10 @@ void TestLegitAndTimedTwoHopCommissioning(void)
                 SuccessOrQuit(rogue.Get<Tmf::SecureAgent>().SetPsk(kWrongPskc, sizeof(kWrongPskc)));
                 SuccessOrQuit(rogue.Get<Tmf::SecureAgent>().Open(0));
                 SuccessOrQuit(rogue.Get<Tmf::SecureAgent>().Connect(dst));
+
+                SuccessOrQuit(extComm.Get<Tmf::SecureAgent>().SetPsk(pskc.m8, Pskc::kSize));
+                SuccessOrQuit(extComm.Get<Tmf::SecureAgent>().Open(0));
+                SuccessOrQuit(extComm.Get<Tmf::SecureAgent>().Connect(dst));
                 fired = true;
             }
 
@@ -292,7 +351,10 @@ void TestLegitAndTimedTwoHopCommissioning(void)
         joiner.Get<KeyManager>().GetNetworkKey(joinerNetKey);
         VerifyOrQuit(brNetKey == joinerNetKey);
         nexus.AdvanceTime(3000);
+        VerifyOrQuit(extComm.Get<Tmf::SecureAgent>().IsConnected());
+        VerifyOrQuit(br.Get<MeshCoP::BorderAgent::Manager>().GetCounters().mPskcSecureSessionSuccesses >= 1);
         VerifyOrQuit(br.Get<MeshCoP::BorderAgent::Manager>().GetCounters().mPskcSecureSessionFailures >= 1);
+        extComm.Get<Tmf::SecureAgent>().Close();
     }
 }
 
@@ -301,11 +363,15 @@ namespace {
 class SingleSessionDtlsNode : public InstanceLocator, public Dtls::Transport, public Dtls::Session
 {
 public:
-    explicit SingleSessionDtlsNode(Node &aNode)
+    explicit SingleSessionDtlsNode(Node &aNode, bool aEnableKekUpdate = true)
         : InstanceLocator(aNode.GetInstance())
         , Dtls::Transport(aNode.GetInstance(), kWithLinkSecurity)
         , Dtls::Session(static_cast<Dtls::Transport &>(*this))
     {
+        if (aEnableKekUpdate)
+        {
+            EnableKekUpdate();
+        }
         SetAcceptCallback(HandleAccept, this);
     }
 
@@ -318,6 +384,7 @@ private:
     }
 };
 
+#if OPENTHREAD_CONFIG_MBEDTLS_PROVIDES_SSL_KEY_EXPORT
 struct RelayCtx
 {
     Dtls::Transport *mServer          = nullptr;
@@ -399,7 +466,6 @@ static void PumpRelay(Core &aNexus, RelayCtx &aCtx, bool aDropServerOnceExported
     }
 }
 
-#if OPENTHREAD_CONFIG_MBEDTLS_PROVIDES_SSL_KEY_EXPORT
 static void IncrementKeyExportCounter(void *,
                                       mbedtls_ssl_key_export_type aType,
                                       const unsigned char *,
@@ -413,7 +479,7 @@ static void IncrementKeyExportCounter(void *,
         sKeyExportCounter++;
     }
 }
-#endif
+#endif // OPENTHREAD_CONFIG_MBEDTLS_PROVIDES_SSL_KEY_EXPORT
 
 class MultiSessionServer : public InstanceLocator, public Dtls::Transport
 {
@@ -430,10 +496,14 @@ public:
         }
     };
 
-    explicit MultiSessionServer(Node &aNode)
+    explicit MultiSessionServer(Node &aNode, bool aEnableKekUpdate = true)
         : InstanceLocator(aNode.GetInstance())
         , Dtls::Transport(aNode.GetInstance(), kWithLinkSecurity)
     {
+        if (aEnableKekUpdate)
+        {
+            EnableKekUpdate();
+        }
         SetAcceptCallback(HandleAccept, this);
         SetRemoveSessionCallback(HandleRemove, this);
     }
@@ -461,7 +531,7 @@ uint32_t MultiSessionServer::sActiveCount = 0;
 
 } // namespace
 
-// Tests F & G: Session reuse and natural 65s DTLS handshake timeout / cancellation discard pending KEKs.
+// Session reuse and natural DTLS handshake timeout (~116s cumulative 8s..60s backoff) discard pending KEKs.
 void TestSessionReuseAndTimeout(void)
 {
     Core  nexus;
@@ -494,7 +564,7 @@ void TestSessionReuseAndTimeout(void)
     SuccessOrQuit(server.SetPsk(kValidPsk, sizeof(kValidPsk)));
     SuccessOrQuit(server.Open(kTestDtlsPort));
 
-    // 1) Reuse Test F: failed wrong-PSK handshake leaves sentinel KEK intact, followed by valid handshake
+    // 1) Failed wrong-PSK handshake leaves sentinel KEK intact, followed by valid handshake
     //    committing the exact valid KEK matching nodeGood.
     SetSentinelKek(nodeServer, origKek);
 
@@ -534,7 +604,9 @@ void TestSessionReuseAndTimeout(void)
         goodClient.Close();
     }
 
-    // 2) Drive explicit natural 65s DTLS handshake timeout on client after key export (server final flight dropped).
+#if OPENTHREAD_CONFIG_MBEDTLS_PROVIDES_SSL_KEY_EXPORT
+    // 2) Drive explicit natural DTLS handshake timeout (8s..60s backoff, ~116s total) on client after
+    //    key export (server final flight dropped).
     server.Close();
     nexus.AdvanceTime(3 * Time::kOneSecondInMsec);
 
@@ -553,9 +625,7 @@ void TestSessionReuseAndTimeout(void)
 
         SetSentinelKek(nodeGood, origKek);
         sKeyExportCounter = 0;
-#if OPENTHREAD_CONFIG_MBEDTLS_PROVIDES_SSL_KEY_EXPORT
         static_cast<MeshCoP::SecureTransport &>(client).SetKeylogCallback(IncrementKeyExportCounter, nullptr);
-#endif
         SuccessOrQuit(deadServer.SetPsk(kValidPsk, sizeof(kValidPsk)));
         SuccessOrQuit(client.SetPsk(kValidPsk, sizeof(kValidPsk)));
         SuccessOrQuit(deadServer.Open(RelayServerToClient, &relay));
@@ -564,9 +634,7 @@ void TestSessionReuseAndTimeout(void)
         SuccessOrQuit(client.Connect(serverSock));
         PumpRelay(nexus, relay, true);
 
-#if OPENTHREAD_CONFIG_MBEDTLS_PROVIDES_SSL_KEY_EXPORT
         VerifyOrQuit(sKeyExportCounter >= 1);
-#endif
         VerifyOrQuit(!client.IsConnected());
         VerifyKekEquals(nodeGood, origKek);
 
@@ -582,9 +650,13 @@ void TestSessionReuseAndTimeout(void)
         client.Close();
         deadServer.Close();
     }
+#else
+    server.Close();
+    nexus.AdvanceTime(3 * Time::kOneSecondInMsec);
+#endif // OPENTHREAD_CONFIG_MBEDTLS_PROVIDES_SSL_KEY_EXPORT
 }
 
-// Test H: Concurrent multi-session isolation on one Dtls::Transport server:
+// Concurrent multi-session isolation on one Dtls::Transport server:
 // Session 1 (node1, valid PSK) runs concurrently alongside Session 2 (node2, wrong PSK) and
 // Session 3 (node3, aborted mid-handshake). Failing/aborted sessions must not clobber origKek or
 // Session 1's pending key material; Session 1 finishes with matching client/server KEKs.
@@ -676,6 +748,7 @@ void TestMultiSessionIsolation(void)
     nexus.AdvanceTime(3 * Time::kOneSecondInMsec);
     VerifyOrQuit(MultiSessionServer::sActiveCount == 0);
 
+#if OPENTHREAD_CONFIG_MBEDTLS_PROVIDES_SSL_KEY_EXPORT
     // 2) Deterministic interleaved pending-KEK isolation: pause valid Session A right before its
     //    ClientKeyExchange+CCS+Finished reaches server, run wrong-PSK Session B to failure on the
     //    same server transport, then resume Session A and confirm Session A commits its own KEK.
@@ -793,9 +866,7 @@ void TestMultiSessionIsolation(void)
 
         SetSentinelKek(node0, origKek);
         sKeyExportCounter = 0;
-#if OPENTHREAD_CONFIG_MBEDTLS_PROVIDES_SSL_KEY_EXPORT
         static_cast<MeshCoP::SecureTransport &>(cliA).SetKeylogCallback(IncrementKeyExportCounter, nullptr);
-#endif
         SuccessOrQuit(muxServer.SetPsk(kValidPsk, sizeof(kValidPsk)));
         SuccessOrQuit(cliA.SetPsk(kValidPsk, sizeof(kValidPsk)));
         SuccessOrQuit(cliB.SetPsk(kWrongPsk, sizeof(kWrongPsk)));
@@ -807,9 +878,7 @@ void TestMultiSessionIsolation(void)
         mux.mHoldA = false;
         SuccessOrQuit(cliA.Connect(serverSock));
         pumpMux(32, true);
-#if OPENTHREAD_CONFIG_MBEDTLS_PROVIDES_SSL_KEY_EXPORT
         VerifyOrQuit(sKeyExportCounter == 1);
-#endif
         VerifyOrQuit(mux.mHoldA);
         VerifyOrQuit(!cliA.IsConnected());
         VerifyKekEquals(node0, origKek);
@@ -848,6 +917,7 @@ void TestMultiSessionIsolation(void)
         mux.mToCliB.DequeueAndFreeAll();
         VerifyOrQuit(MultiSessionServer::sActiveCount == 0);
     }
+#endif // OPENTHREAD_CONFIG_MBEDTLS_PROVIDES_SSL_KEY_EXPORT
 }
 
 } // namespace Nexus

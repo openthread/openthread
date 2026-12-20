@@ -135,10 +135,14 @@ static const uint8_t kTestPsk[] = {0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xe
 class TestCoapSecure : public Coap::Dtls::Transport, public Coap::SecureSession
 {
 public:
-    explicit TestCoapSecure(Instance &aInstance)
+    explicit TestCoapSecure(Instance &aInstance, bool aEnableKekUpdate = false)
         : Coap::Dtls::Transport(aInstance, kNoLinkSecurity)
         , Coap::SecureSession(aInstance, static_cast<Coap::Dtls::Transport &>(*this))
     {
+        if (aEnableKekUpdate)
+        {
+            EnableKekUpdate();
+        }
         Coap::Dtls::Transport::SetAcceptCallback(HandleAccept, this);
     }
 
@@ -166,6 +170,7 @@ struct TestLink
 {
     MessageQueue mClientToServer;
     MessageQueue mServerToClient;
+    uint32_t     mServerTxCount = 0;
 };
 
 static Error HandleClientTransmit(void *aContext, Message &aMessage, const Ip6::MessageInfo &aMessageInfo)
@@ -178,7 +183,9 @@ static Error HandleClientTransmit(void *aContext, Message &aMessage, const Ip6::
 static Error HandleServerTransmit(void *aContext, Message &aMessage, const Ip6::MessageInfo &aMessageInfo)
 {
     OT_UNUSED_VARIABLE(aMessageInfo);
-    static_cast<TestLink *>(aContext)->mServerToClient.Enqueue(aMessage);
+    TestLink *link = static_cast<TestLink *>(aContext);
+    link->mServerTxCount++;
+    link->mServerToClient.Enqueue(aMessage);
     return kErrorNone;
 }
 
@@ -478,8 +485,8 @@ void TestDtlsInvalidPskPreservesKek(void)
     VerifyOrQuit(!instance->Get<KeyManager>().IsKekSet());
 
     {
-        TestCoapSecure server(*instance);
-        TestCoapSecure client(*instance);
+        TestCoapSecure server(*instance, /* aEnableKekUpdate */ true);
+        TestCoapSecure client(*instance, /* aEnableKekUpdate */ true);
         TestLink       link;
 
         SuccessOrQuit(server.SetPsk(kTestPsk, sizeof(kTestPsk)));
@@ -500,7 +507,7 @@ void TestDtlsInvalidPskPreservesKek(void)
 
     // 2) Set sentinel KEK: single and repeated wrong-PSK handshakes and cleanup must preserve it.
     {
-        TestCoapSecure server(*instance);
+        TestCoapSecure server(*instance, /* aEnableKekUpdate */ true);
         TestLink       link;
         Kek            origKek;
 
@@ -510,9 +517,15 @@ void TestDtlsInvalidPskPreservesKek(void)
 
         for (uint8_t attempt = 0; attempt < 5; attempt++)
         {
-            TestCoapSecure client(*instance);
+            TestCoapSecure client(*instance, /* aEnableKekUpdate */ true);
             uint8_t        badPsk[sizeof(kWrongPsk)];
+#if OPENTHREAD_CONFIG_MBEDTLS_PROVIDES_SSL_KEY_EXPORT
+            KeylogVerifyContext serverKeylog;
+            ClearAllBytes(serverKeylog);
+            static_cast<MeshCoP::SecureTransport &>(server).SetKeylogCallback(HandleTestKeylog, &serverKeylog);
+#endif
 
+            link.mServerTxCount = 0;
             memcpy(badPsk, kWrongPsk, sizeof(badPsk));
             badPsk[0] ^= attempt;
 
@@ -523,13 +536,17 @@ void TestDtlsInvalidPskPreservesKek(void)
 
             VerifyOrQuit(!client.IsConnected());
             VerifyOrQuit(!server.IsConnected());
+            VerifyOrQuit(link.mServerTxCount >= 2);
+#if OPENTHREAD_CONFIG_MBEDTLS_PROVIDES_SSL_KEY_EXPORT
+            VerifyOrQuit(serverKeylog.mExportCount == 1);
+#endif
             VerifyKekEquals(*instance, origKek);
 
             client.Disconnect();
             client.Cleanup();
             client.Close();
 
-            server.Disconnect();
+            server.Close();
             while (otTaskletsArePending(instance))
             {
                 otTaskletsProcess(instance);
@@ -537,6 +554,8 @@ void TestDtlsInvalidPskPreservesKek(void)
             link.mClientToServer.DequeueAndFreeAll();
             link.mServerToClient.DequeueAndFreeAll();
             VerifyKekEquals(*instance, origKek);
+
+            SuccessOrQuit(server.Open(HandleServerTransmit, &link));
         }
 
         server.Cleanup();
@@ -561,7 +580,7 @@ void TestDtlsSessionReuseDiscardsStalePendingKek(void)
     VerifyOrQuit(instance != nullptr);
 
     {
-        TestCoapSecure server(*instance);
+        TestCoapSecure server(*instance, /* aEnableKekUpdate */ true);
         TestLink       link;
         Kek            origKek;
 
@@ -571,7 +590,7 @@ void TestDtlsSessionReuseDiscardsStalePendingKek(void)
 
         // Attempt 1: failed wrong-PSK handshake on reusable single server session.
         {
-            TestCoapSecure badClient(*instance);
+            TestCoapSecure badClient(*instance, /* aEnableKekUpdate */ true);
             SuccessOrQuit(badClient.SetPsk(kWrongPsk, sizeof(kWrongPsk)));
             SuccessOrQuit(badClient.Open(HandleClientTransmit, &link));
             SuccessOrQuit(badClient.Connect(serverSockAddr));
@@ -598,7 +617,7 @@ void TestDtlsSessionReuseDiscardsStalePendingKek(void)
 
         // Attempt 2: valid-PSK handshake on reused server object must commit ONLY session #2's KEK.
         {
-            TestCoapSecure validClient(*instance);
+            TestCoapSecure validClient(*instance, /* aEnableKekUpdate */ true);
 #if OPENTHREAD_CONFIG_MBEDTLS_PROVIDES_SSL_KEY_EXPORT
             KeylogVerifyContext keylogCtx;
             ClearAllBytes(keylogCtx);
@@ -629,9 +648,34 @@ void TestDtlsSessionReuseDiscardsStalePendingKek(void)
         }
     }
 
+    // Attempt 3: authenticated EC-JPAKE handshake on non-KEK transports must not alter KeyManager KEK.
+    {
+        TestCoapSecure nonKekServer(*instance);
+        TestCoapSecure nonKekClient(*instance);
+        TestLink       link;
+        Kek            origKek;
+
+        SetSentinelKek(*instance, origKek);
+        SuccessOrQuit(nonKekServer.SetPsk(kTestPsk, sizeof(kTestPsk)));
+        SuccessOrQuit(nonKekClient.SetPsk(kTestPsk, sizeof(kTestPsk)));
+        SuccessOrQuit(nonKekServer.Open(HandleServerTransmit, &link));
+        SuccessOrQuit(nonKekClient.Open(HandleClientTransmit, &link));
+
+        SuccessOrQuit(nonKekClient.Connect(serverSockAddr));
+        PumpExchange(*instance, nonKekClient, nonKekServer, link, clientPeerInfo, serverPeerInfo);
+
+        VerifyOrQuit(nonKekClient.IsConnected());
+        VerifyOrQuit(nonKekServer.IsConnected());
+        VerifyKekEquals(*instance, origKek);
+
+        DrainAndClose(*instance, nonKekClient, nonKekServer, link);
+        VerifyKekEquals(*instance, origKek);
+    }
+
     testFreeInstance(instance);
 }
 
+#if OPENTHREAD_CONFIG_MBEDTLS_PROVIDES_SSL_KEY_EXPORT
 void TestDtlsTimeoutAndCancellationDiscardPendingKek(void)
 {
     Instance        *instance;
@@ -645,19 +689,18 @@ void TestDtlsTimeoutAndCancellationDiscardPendingKek(void)
     instance = static_cast<Instance *>(testInitInstance());
     VerifyOrQuit(instance != nullptr);
 
-    // Subcase G1/G2/G3: interrupt after client key export (ClientKeyExchange) before server Finished arrives.
+    // Interrupt after client key export (ClientKeyExchange) before server Finished arrives.
     for (uint8_t mode = 0; mode < 3; mode++)
     {
-        TestCoapSecure server(*instance);
-        TestCoapSecure client(*instance);
-        TestLink       link;
-        Kek            origKek;
-        uint32_t       steps = 0;
-#if OPENTHREAD_CONFIG_MBEDTLS_PROVIDES_SSL_KEY_EXPORT
+        TestCoapSecure      server(*instance, /* aEnableKekUpdate */ true);
+        TestCoapSecure      client(*instance, /* aEnableKekUpdate */ true);
+        TestLink            link;
+        Kek                 origKek;
+        uint32_t            steps = 0;
         KeylogVerifyContext clientKeylog;
+
         ClearAllBytes(clientKeylog);
         static_cast<MeshCoP::SecureTransport &>(client).SetKeylogCallback(HandleTestKeylog, &clientKeylog);
-#endif
 
         SetSentinelKek(*instance, origKek);
         SuccessOrQuit(server.SetPsk(kTestPsk, sizeof(kTestPsk)));
@@ -727,6 +770,7 @@ void TestDtlsTimeoutAndCancellationDiscardPendingKek(void)
 
     testFreeInstance(instance);
 }
+#endif // OPENTHREAD_CONFIG_MBEDTLS_PROVIDES_SSL_KEY_EXPORT
 
 void TestDtlsKeyDerivationFailureAndCompatibility(void)
 {
@@ -743,8 +787,8 @@ void TestDtlsKeyDerivationFailureAndCompatibility(void)
 
     // 1) Corrupted handshake flight (tamper ClientKeyExchange/Finished flight): KEK must stay unchanged.
     {
-        TestCoapSecure server(*instance);
-        TestCoapSecure client(*instance);
+        TestCoapSecure server(*instance, /* aEnableKekUpdate */ true);
+        TestCoapSecure client(*instance, /* aEnableKekUpdate */ true);
         TestLink       link;
         Kek            origKek;
         uint32_t       steps          = 0;
@@ -849,7 +893,9 @@ int main(void)
     ot::TestCoapSecureSendOwnedPtrConnected();
     ot::TestDtlsInvalidPskPreservesKek();
     ot::TestDtlsSessionReuseDiscardsStalePendingKek();
+#if OPENTHREAD_CONFIG_MBEDTLS_PROVIDES_SSL_KEY_EXPORT
     ot::TestDtlsTimeoutAndCancellationDiscardPendingKek();
+#endif
     ot::TestDtlsKeyDerivationFailureAndCompatibility();
 #endif
 #endif
