@@ -793,7 +793,7 @@ void TestRadioAvailabilityRebaseStartTime(void)
 
                 VerifyOrQuit(rebased.GetStartTime() >= queryTime);
                 VerifyOrQuit((rebased.GetStartTime() - queryTime) < kStrideDur);
-                VerifyOrQuit((AbsDiff(rebased.GetStartTime(), orig.GetStartTime()) % kStrideDur) == 0);
+                VerifyOrQuit(rebased.IsStrideAlignedWith(orig));
                 VerifyOrQuit(rebased.Compare(orig) == RadioAvailability::kMatch);
                 VerifyOrQuit(orig.Compare(rebased) == RadioAvailability::kMatch);
             }
@@ -944,9 +944,9 @@ void TestSlotGridIsAlignedWith(void)
     static const uint8_t  kBitmapA[]     = {0xaa};
     static const uint8_t  kBitmapB[]     = {0x0f, 0xf0};
     static const uint64_t kSlotDur       = SlotGrid::kSlotDuration;
-    static const uint64_t kBaseStartTime = 500000;
-    static const uint64_t kFwdShifts[]   = {1, 5, 1000};
-    static const uint64_t kBwdShifts[]   = {1, 5, 100};
+    static const uint64_t kBaseStartTime = 500123;
+    static const uint64_t kFwdShifts[]   = {1, 5, 15, 16, 17, 48, 1000};
+    static const uint64_t kBwdShifts[]   = {1, 5, 15, 16, 17, 48, 100};
     static const uint64_t kBadOffsets[]  = {1, kSlotDur / 2, kSlotDur - 1, 3 * kSlotDur + 1, 5 * kSlotDur - 1};
 
     RadioAvailability ramA;
@@ -963,21 +963,34 @@ void TestSlotGridIsAlignedWith(void)
     VerifyOrQuit(ramB.IsSlotGridAlignedWith(ramA));
     VerifyOrQuit(ramA.IsSlotGridAlignedWith(slw));
     VerifyOrQuit(slw.IsSlotGridAlignedWith(ramA));
+    VerifyOrQuit(ramA.IsStrideAlignedWith(ramA));
+    VerifyOrQuit(ramA.IsStrideAlignedWith(ramB));
+    VerifyOrQuit(ramB.IsStrideAlignedWith(ramA));
+    VerifyOrQuit(ramA.IsStrideAlignedWith(slw));
+    VerifyOrQuit(slw.IsStrideAlignedWith(ramA));
 
     // Aligned forward shifts.
     for (uint64_t shift : kFwdShifts)
     {
+        bool strideAligned = ((shift % SlotGrid::kStrideSlots) == 0);
+
         SuccessOrQuit(slw.Init(kBaseStartTime + shift * kSlotDur, 10, 0, 1, 0));
         VerifyOrQuit(ramA.IsSlotGridAlignedWith(slw));
         VerifyOrQuit(slw.IsSlotGridAlignedWith(ramA));
+        VerifyOrQuit(ramA.IsStrideAlignedWith(slw) == strideAligned);
+        VerifyOrQuit(slw.IsStrideAlignedWith(ramA) == strideAligned);
     }
 
     // Aligned backward shifts.
     for (uint64_t shift : kBwdShifts)
     {
+        bool strideAligned = ((shift % SlotGrid::kStrideSlots) == 0);
+
         SuccessOrQuit(slw.Init(kBaseStartTime - shift * kSlotDur, 10, 0, 1, 0));
         VerifyOrQuit(ramA.IsSlotGridAlignedWith(slw));
         VerifyOrQuit(slw.IsSlotGridAlignedWith(ramA));
+        VerifyOrQuit(ramA.IsStrideAlignedWith(slw) == strideAligned);
+        VerifyOrQuit(slw.IsStrideAlignedWith(ramA) == strideAligned);
     }
 
     // Unaligned forward and backward offsets.
@@ -986,21 +999,36 @@ void TestSlotGridIsAlignedWith(void)
         SuccessOrQuit(slw.Init(kBaseStartTime + offset, 10, 0, 1, 0));
         VerifyOrQuit(!ramA.IsSlotGridAlignedWith(slw));
         VerifyOrQuit(!slw.IsSlotGridAlignedWith(ramA));
+        VerifyOrQuit(!ramA.IsStrideAlignedWith(slw));
+        VerifyOrQuit(!slw.IsStrideAlignedWith(ramA));
 
         SuccessOrQuit(slw.Init(kBaseStartTime - offset, 10, 0, 1, 0));
         VerifyOrQuit(!ramA.IsSlotGridAlignedWith(slw));
         VerifyOrQuit(!slw.IsSlotGridAlignedWith(ramA));
+        VerifyOrQuit(!ramA.IsStrideAlignedWith(slw));
+        VerifyOrQuit(!slw.IsStrideAlignedWith(ramA));
     }
 
-    // Start time at 0 with a large aligned offset.
+    // Start time at 0 with a large aligned offset (1000000 slots = 62500 strides).
     SuccessOrQuit(ramB.Init(0, RadioAvailability::kSlotDuration625Usec, 8, kBitmapA));
     SuccessOrQuit(slw.Init(1000000 * kSlotDur, 10, 0, 1, 0));
     VerifyOrQuit(ramB.IsSlotGridAlignedWith(slw));
     VerifyOrQuit(slw.IsSlotGridAlignedWith(ramB));
+    VerifyOrQuit(ramB.IsStrideAlignedWith(slw));
+    VerifyOrQuit(slw.IsStrideAlignedWith(ramB));
 
     SuccessOrQuit(slw.Init(1000000 * kSlotDur + 1, 10, 0, 1, 0));
     VerifyOrQuit(!ramB.IsSlotGridAlignedWith(slw));
     VerifyOrQuit(!slw.IsSlotGridAlignedWith(ramB));
+    VerifyOrQuit(!ramB.IsStrideAlignedWith(slw));
+    VerifyOrQuit(!slw.IsStrideAlignedWith(ramB));
+
+    // Slot-aligned but not stride-aligned offset (1 slot past a stride boundary).
+    SuccessOrQuit(slw.Init(1000001 * kSlotDur, 10, 0, 1, 0));
+    VerifyOrQuit(ramB.IsSlotGridAlignedWith(slw));
+    VerifyOrQuit(slw.IsSlotGridAlignedWith(ramB));
+    VerifyOrQuit(!ramB.IsStrideAlignedWith(slw));
+    VerifyOrQuit(!slw.IsStrideAlignedWith(ramB));
 
     printf("TestSlotGridIsAlignedWith() passed\n");
 }
@@ -1618,7 +1646,7 @@ void TestListenScheduleRebaseStartTime(void)
                 VerifyOrQuit(rebased.IsSpecified());
                 VerifyOrQuit(rebased.GetStartTime() >= queryTime);
                 VerifyOrQuit((rebased.GetStartTime() - queryTime) < kStrideDur);
-                VerifyOrQuit((AbsDiff(rebased.GetStartTime(), orig.GetStartTime()) % kStrideDur) == 0);
+                VerifyOrQuit(rebased.IsStrideAlignedWith(orig));
                 VerifyOrQuit(rebased.GetPeriod() == orig.GetPeriod());
                 VerifyOrQuit(rebased.GetPhase() < rebased.GetPeriod());
                 VerifyOrQuit(rebased.GetMinDuration() == orig.GetMinDuration());
