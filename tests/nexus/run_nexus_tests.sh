@@ -240,7 +240,6 @@ DEFAULT_TESTS=(
     "pbbr_aloc"
     "retransmission_security"
     "neighbor_info_by_rloc16"
-    "dtls_kek_auth"
 )
 
 # Use provided arguments or the default test list

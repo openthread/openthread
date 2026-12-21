@@ -729,12 +729,11 @@ void TestDtlsTimeoutAndCancellationDiscardPendingKek(void)
                 client.HandleReceive(*message, serverPeerInfo);
             }
 
-#if OPENTHREAD_CONFIG_MBEDTLS_PROVIDES_SSL_KEY_EXPORT
             if (clientKeylog.mExportCount > 0)
             {
                 break;
             }
-#endif
+
             if (link.mClientToServer.GetHead() != nullptr)
             {
                 message.Reset(link.mClientToServer.GetHead());
@@ -743,9 +742,7 @@ void TestDtlsTimeoutAndCancellationDiscardPendingKek(void)
             }
         }
 
-#if OPENTHREAD_CONFIG_MBEDTLS_PROVIDES_SSL_KEY_EXPORT
         VerifyOrQuit(clientKeylog.mExportCount == 1);
-#endif
         VerifyOrQuit(!client.IsConnected());
         VerifyOrQuit(!server.IsConnected());
         VerifyKekEquals(*instance, origKek);
