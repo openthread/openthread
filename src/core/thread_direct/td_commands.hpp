@@ -64,10 +64,20 @@ protected:
 class WakeCommand : private CommandUtils
 {
 public:
+    /**
+     * Defines Action Select values for the Wake Command.
+     */
+    enum ActionSelect : uint8_t
+    {
+        kActionEstablishLink = 0x00, ///< TD Link Establishment.
+    };
+
     static constexpr uint8_t kSubCmdId = 0x01; ///< Wake Command Sub-ID.
 
-    static constexpr uint8_t kDefaultRetryInterval = 1; ///< Default Retry Interval.
-    static constexpr uint8_t kDefaultRetryCount    = 8; ///< Default Retry Count.
+    static constexpr uint8_t kDefaultRendezvousTime = 15; ///< Default Rendezvous Time (in 625 us units).
+    static constexpr uint8_t kDefaultRetryInterval  = 3;  ///< Default Retry Interval (in 2.5 ms units).
+    static constexpr uint8_t kDefaultRetryCount     = 8;  ///< Default Retry Count.
+    static constexpr uint8_t kDefaultActionSelect   = kActionEstablishLink; ///< Default Action Select value.
 
     /**
      * Represents the Wake Command payload information.
@@ -110,6 +120,43 @@ public:
          */
         Error PrepareIn(FrameBuilder &aBuilder) const;
 
+        /**
+         * Gets the effective Rendezvous Time (returning `kDefaultRendezvousTime` if `mHasRendezvousTime` is `FALSE`).
+         *
+         * @returns The effective Rendezvous Time (in units of 625 us).
+         */
+        uint8_t GetRendezvousTime(void) const { return mHasRendezvousTime ? mRendezvousTime : kDefaultRendezvousTime; }
+
+        /**
+         * Gets the effective Retry Interval (returning `kDefaultRetryInterval` if `mHasConnParams` is `FALSE`).
+         *
+         * @returns The effective Retry Interval (in units of 2.5 ms).
+         */
+        uint8_t GetRetryInterval(void) const { return mHasConnParams ? mRetryInterval : kDefaultRetryInterval; }
+
+        /**
+         * Gets the effective Retry Count (returning `kDefaultRetryCount` if `mHasConnParams` is `FALSE`).
+         *
+         * @returns The effective Retry Count.
+         */
+        uint8_t GetRetryCount(void) const { return mHasConnParams ? mRetryCount : kDefaultRetryCount; }
+
+        /**
+         * Gets the effective RX channel (returning @p aDefaultChannel if `mHasChannel` is `FALSE`).
+         *
+         * @param[in] aDefaultChannel  The default channel to return when `mHasChannel` is `FALSE`.
+         *
+         * @returns The effective RX channel.
+         */
+        uint8_t GetChannelOr(uint8_t aDefaultChannel) const { return mHasChannel ? mChannel : aDefaultChannel; }
+
+        /**
+         * Gets the effective Action Select value (returning `kDefaultActionSelect` if `mHasActionSelect` is `FALSE`).
+         *
+         * @returns The effective Action Select value.
+         */
+        uint8_t GetActionSelect(void) const { return mHasActionSelect ? mActionSelect : kDefaultActionSelect; }
+
         bool    mHasRendezvousTime : 1; ///< Whether Rendezvous Time is present.
         bool    mHasConnParams : 1;     ///< Whether Connection Parameters are present.
         bool    mHasChannel : 1;        ///< Whether Channel is present.
@@ -131,7 +178,7 @@ private:
     static constexpr uint8_t kRetryCountMask    = (0xf << 0);
 
     static constexpr uint8_t kMinRetryInterval = 1;
-    static constexpr uint8_t kMaxRetryInterval = 15;
+    static constexpr uint8_t kMaxRetryInterval = 16;
     static constexpr uint8_t kMaxRetryCount    = 15;
 };
 

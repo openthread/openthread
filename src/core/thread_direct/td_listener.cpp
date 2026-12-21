@@ -276,12 +276,11 @@ bool Listener::ProcessRxFrame(Mac::RxFrame::ParseInfo &aFrameInfo)
 
     VerifyOrExit(cmdInfo.IsValid());
 
-    // If Action Select is present, a future-defined post-wake action is
-    // being requested rather than default TD Link establishment. Since no
-    // Action Select values are defined in the spec yet, we simply ignore
-    // the Wake frame and continue listening.
+    // Only TD Link Establishment (`kActionEstablishLink`, which is also the
+    // default when Action Select is omitted) is supported. Ignore Wake frames
+    // requesting any other post-wake action and continue listening.
 
-    VerifyOrExit(!cmdInfo.mHasActionSelect);
+    VerifyOrExit(cmdInfo.GetActionSelect() == WakeCommand::kActionEstablishLink);
 
     if (peer == nullptr)
     {
@@ -298,10 +297,10 @@ bool Listener::ProcessRxFrame(Mac::RxFrame::ParseInfo &aFrameInfo)
     mRxWake.mExtAddress     = aFrameInfo.mAddrs.mSource.GetExtended();
     mRxWake.mFrameCounter   = aFrameInfo.mFrameCounter;
     mRxWake.mPanId          = aFrameInfo.mPanIds.GetDestinationOr(Mac::kPanIdBroadcast);
-    mRxWake.mRendezvousTime = cmdInfo.mHasRendezvousTime ? cmdInfo.mRendezvousTime : 0;
-    mRxWake.mRetryInterval  = cmdInfo.mHasConnParams ? cmdInfo.mRetryInterval : WakeCommand::kDefaultRetryInterval;
-    mRxWake.mRetryCount     = cmdInfo.mHasConnParams ? cmdInfo.mRetryCount : WakeCommand::kDefaultRetryCount;
-    mRxWake.mLinkChannel    = cmdInfo.mHasChannel ? cmdInfo.mChannel : mTimedRx.GetChannel();
+    mRxWake.mRendezvousTime = cmdInfo.GetRendezvousTime();
+    mRxWake.mRetryInterval  = cmdInfo.GetRetryInterval();
+    mRxWake.mRetryCount     = cmdInfo.GetRetryCount();
+    mRxWake.mLinkChannel    = cmdInfo.GetChannelOr(mTimedRx.GetChannel());
 
     mWakeCallback.InvokeIfSet();
 

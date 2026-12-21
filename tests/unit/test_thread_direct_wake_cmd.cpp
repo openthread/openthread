@@ -150,7 +150,7 @@ struct TestCase
             if (mHasConnParams)
             {
                 SuccessOrQuit(data.ReadUint8(byte));
-                VerifyOrQuit(byte == ((mRetryInterval << 4) | (mRetryCount & 0x0f)));
+                VerifyOrQuit(byte == ((((mRetryInterval - 1) & 0x0f) << 4) | (mRetryCount & 0x0f)));
             }
 
             if (mHasChannel)
@@ -189,7 +189,7 @@ static const TestCase kTestCases[] = {
     {kHasRendezvous, 255, kNoConnParam, 0, 0, kNoChan, 0, kNoAction, 0, kValid},
     {kNoRendezvous, 0, kHasConnParam, 1, 0, kNoChan, 0, kNoAction, 0, kValid},
     {kNoRendezvous, 0, kHasConnParam, 5, 12, kNoChan, 0, kNoAction, 0, kValid},
-    {kNoRendezvous, 0, kHasConnParam, 15, 15, kNoChan, 0, kNoAction, 0, kValid},
+    {kNoRendezvous, 0, kHasConnParam, 16, 15, kNoChan, 0, kNoAction, 0, kValid},
     {kNoRendezvous, 0, kNoConnParam, 0, 0, kHasChan, Radio::kChannelMin, kNoAction, 0, kValid},
     {kNoRendezvous, 0, kNoConnParam, 0, 0, kHasChan, Radio::kChannelMax, kNoAction, 0, kValid},
     {kNoRendezvous, 0, kNoConnParam, 0, 0, kNoChan, 0, kHasAction, 0, kValid},
@@ -205,15 +205,14 @@ static const TestCase kTestCases[] = {
     {kHasRendezvous, 56, kNoConnParam, 0, 0, kHasChan, Radio::kChannelMin + 8, kHasAction, 0x44, kValid},
     {kNoRendezvous, 0, kHasConnParam, 7, 14, kHasChan, Radio::kChannelMin + 5, kHasAction, 0x66, kValid},
     {kHasRendezvous, 0, kHasConnParam, 1, 0, kHasChan, Radio::kChannelMin, kHasAction, 0, kValid},
-    {kHasRendezvous, 255, kHasConnParam, 15, 15, kHasChan, Radio::kChannelMax, kHasAction, 255, kValid},
+    {kHasRendezvous, 255, kHasConnParam, 16, 15, kHasChan, Radio::kChannelMax, kHasAction, 255, kValid},
 
     // Invalid field values (still encoded and parsed as-is without error):
-    {kNoRendezvous, 0, kHasConnParam, 0, 8, kNoChan, 0, kNoAction, 0, kInvalid},
     {kNoRendezvous, 0, kNoConnParam, 0, 0, kHasChan, 0, kNoAction, 0, kInvalid},
     {kNoRendezvous, 0, kNoConnParam, 0, 0, kHasChan, Radio::kChannelMin - 1, kNoAction, 0, kInvalid},
     {kNoRendezvous, 0, kNoConnParam, 0, 0, kHasChan, Radio::kChannelMax + 1, kNoAction, 0, kInvalid},
     {kNoRendezvous, 0, kNoConnParam, 0, 0, kHasChan, 255, kNoAction, 0, kInvalid},
-    {kHasRendezvous, 255, kHasConnParam, 0, 15, kHasChan, 255, kHasAction, 255, kInvalid},
+    {kHasRendezvous, 255, kHasConnParam, 16, 15, kHasChan, 255, kHasAction, 255, kInvalid},
 };
 
 void TestWakeCommandPrepareAndParse(void)
@@ -242,23 +241,46 @@ void TestWakeCommandPrepareAndParse(void)
 
         VerifyOrQuit(parsedInfo.IsValid() == testCase.mIsValid);
         VerifyWakeInfoMatches(parsedInfo, info);
+
+        VerifyOrQuit(parsedInfo.GetRendezvousTime() ==
+                     (testCase.mHasRendezvousTime ? testCase.mRendezvousTime : WakeCommand::kDefaultRendezvousTime));
+        VerifyOrQuit(parsedInfo.GetRetryInterval() ==
+                     (testCase.mHasConnParams ? testCase.mRetryInterval : WakeCommand::kDefaultRetryInterval));
+        VerifyOrQuit(parsedInfo.GetRetryCount() ==
+                     (testCase.mHasConnParams ? testCase.mRetryCount : WakeCommand::kDefaultRetryCount));
+        VerifyOrQuit(parsedInfo.GetChannelOr(20) == (testCase.mHasChannel ? testCase.mChannel : 20));
+        VerifyOrQuit(parsedInfo.GetActionSelect() ==
+                     (testCase.mHasActionSelect ? testCase.mActionSelect : WakeCommand::kDefaultActionSelect));
     }
 
-    // Check `IsValid()` for values exceeding 4-bit nibble limits (> 15) and ignored fields when `mHas*` flags are
-    // false.
+    // Check `IsValid()` and default getters for values exceeding 4-bit nibble limits (> 15) and ignored fields when
+    // `mHas*` flags are false.
     {
         WakeCommand::Info info;
 
         info.Clear();
-        info.mRetryInterval = 0;
-        info.mRetryCount    = 255;
-        info.mChannel       = 0;
+        info.mRendezvousTime = 99;
+        info.mRetryInterval  = 0;
+        info.mRetryCount     = 255;
+        info.mChannel        = 0;
+        info.mActionSelect   = 0x42;
         VerifyOrQuit(info.IsValid());
+        VerifyOrQuit(info.GetRendezvousTime() == WakeCommand::kDefaultRendezvousTime);
+        VerifyOrQuit(info.GetRetryInterval() == WakeCommand::kDefaultRetryInterval);
+        VerifyOrQuit(info.GetRetryCount() == WakeCommand::kDefaultRetryCount);
+        VerifyOrQuit(info.GetChannelOr(20) == 20);
+        VerifyOrQuit(info.GetActionSelect() == WakeCommand::kDefaultActionSelect);
 
         info.Clear();
         info.mHasConnParams = true;
-        info.mRetryInterval = 16;
+        info.mRetryInterval = 0;
         info.mRetryCount    = WakeCommand::kDefaultRetryCount;
+        VerifyOrQuit(!info.IsValid());
+
+        info.mRetryInterval = 16;
+        VerifyOrQuit(info.IsValid());
+
+        info.mRetryInterval = 17;
         VerifyOrQuit(!info.IsValid());
 
         info.mRetryInterval = 255;
@@ -351,7 +373,7 @@ void TestWakeCommandForwardCompatibility(void)
         expectedInfo.mHasRendezvousTime = true;
         expectedInfo.mRendezvousTime    = 0x14;
         expectedInfo.mHasConnParams     = true;
-        expectedInfo.mRetryInterval     = 3;
+        expectedInfo.mRetryInterval     = 4;
         expectedInfo.mRetryCount        = 8;
 
         PopulateDirtyWakeInfo(parsedInfo);
@@ -376,7 +398,7 @@ void TestWakeCommandForwardCompatibility(void)
         expectedInfo.mHasRendezvousTime = true;
         expectedInfo.mRendezvousTime    = 0x10;
         expectedInfo.mHasConnParams     = true;
-        expectedInfo.mRetryInterval     = 2;
+        expectedInfo.mRetryInterval     = 3;
         expectedInfo.mRetryCount        = 5;
         expectedInfo.mHasChannel        = true;
         expectedInfo.mChannel           = Radio::kChannelMin;
