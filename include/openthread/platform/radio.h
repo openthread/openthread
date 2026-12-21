@@ -139,6 +139,7 @@ enum
     OT_RADIO_CAPS_TRANSMIT_FRAME_POWER = 1 << 9,  ///< Radio supports setting per-frame transmit power.
     OT_RADIO_CAPS_ALT_SHORT_ADDR       = 1 << 10, ///< Radio supports setting alternate short address.
     OT_RADIO_CAPS_SCHEDULED_TX         = 1 << 11, ///< Radio supports scheduling frame TX (`otPlatRadioScheduleTx()`).
+    OT_RADIO_CAPS_IDLE_RSSI            = 1 << 12, ///< Radio supports `otPlatRadioGetIdleRssi()`.
 };
 
 #define OT_PANID_BROADCAST 0xffff ///< IEEE 802.15.4 Broadcast PAN ID
@@ -1617,6 +1618,29 @@ extern void otPlatRadioScheduledTxDone(otInstance *aInstance, otRadioFrame *aAck
  * @returns The RSSI in dBm when it is valid. `OT_RADIO_RSSI_INVALID` when RSSI is invalid.
  */
 int8_t otPlatRadioGetRssi(otInstance *aInstance);
+
+/**
+ * Return an RSSI measurement of the channel taken while the radio is idle in receive state.
+ *
+ * This function is optional. OpenThread uses it to estimate the noise floor on the operating channel (see
+ * `OPENTHREAD_CONFIG_MAC_NOISE_FLOOR_ESTIMATOR_ENABLE`), and calls it only when `otPlatRadioGetCaps()` includes
+ * `OT_RADIO_CAPS_IDLE_RSSI`. A platform that implements it MUST include that capability. Without it, no noise floor
+ * estimate is made and the radio receive sensitivity is used as the noise floor.
+ *
+ * Unlike `otPlatRadioGetRssi()`, the measurement MUST NOT include energy from an IEEE 802.15.4 frame that this radio
+ * is receiving or transmitting (including an acknowledgment). `OT_RADIO_RSSI_INVALID` MUST be returned when:
+ *
+ * - The radio is not in receive state.
+ * - The radio is receiving or transmitting a frame.
+ * - No valid measurement is available immediately.
+ *
+ * This function MUST NOT block waiting for a valid measurement.
+ *
+ * @param[in] aInstance The OpenThread instance structure.
+ *
+ * @returns The RSSI in dBm when it is valid. `OT_RADIO_RSSI_INVALID` when RSSI is invalid.
+ */
+int8_t otPlatRadioGetIdleRssi(otInstance *aInstance);
 
 /**
  * Begin the energy scan sequence on the radio.

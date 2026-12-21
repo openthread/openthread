@@ -1462,6 +1462,27 @@ exit:
     return;
 }
 
+int8_t Core::SampleRssi(Node &aNode, uint8_t aChannel)
+{
+    int8_t rssi;
+
+    if (mRadioModel.IsTimedMode())
+    {
+        rssi = ClipRssiToInt8(mRadioModel.SampleChannelRssi(aNode, aChannel, *this));
+    }
+    else
+    {
+        rssi = aNode.mRadio.GetNoiseRssi(aChannel);
+
+        if (rssi == OT_RADIO_RSSI_INVALID)
+        {
+            rssi = Radio::kRadioSensitivity;
+        }
+    }
+
+    return rssi;
+}
+
 void Core::HandleEnergyScanDone(void *aContext) { Core::Get().HandleEnergyScanDone(*static_cast<Node *>(aContext)); }
 
 void Core::HandleEnergyScanDone(Node &aNode)
@@ -1491,7 +1512,7 @@ void Core::HandleEnergyScanDone(Node &aNode)
     else
     {
         IgnoreReturnValue(mRadioModel.EndEnergyScan(aNode.GetId(), scanChannel));
-        maxRssi = Radio::kRadioSensitivity;
+        maxRssi = SampleRssi(aNode, scanChannel);
     }
 
     radio.mState   = Radio::kStateReceive;

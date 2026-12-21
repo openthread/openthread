@@ -553,6 +553,8 @@ openthread_core_files = [
   "mac/mac_ltvs.hpp",
   "mac/mac_types.cpp",
   "mac/mac_types.hpp",
+  "mac/noise_floor_estimator.cpp",
+  "mac/noise_floor_estimator.hpp",
   "mac/scan_result.cpp",
   "mac/scan_result.hpp",
   "mac/sub_mac.cpp",

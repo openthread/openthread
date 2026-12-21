@@ -826,6 +826,63 @@ void otLinkSetRadioFilterEnabled(otInstance *aInstance, bool aFilterEnabled);
 bool otLinkIsRadioFilterEnabled(otInstance *aInstance);
 
 /**
+ * Gets the noise floor used to compute link margin and link quality.
+ *
+ * When the noise floor estimator is enabled and has sampled the channel, this is the running average of the channel
+ * RSSI. Otherwise, it is the radio receive sensitivity.
+ *
+ * @param[in]  aInstance  A pointer to an OpenThread instance.
+ *
+ * @returns The noise floor in dBm.
+ *
+ * @sa otLinkSetNoiseFloorEstimatorEnabled
+ */
+int8_t otLinkGetNoiseFloor(otInstance *aInstance);
+
+/**
+ * Enables or disables the noise floor estimator.
+ *
+ * Is available when `OPENTHREAD_CONFIG_MAC_NOISE_FLOOR_ESTIMATOR_ENABLE` configuration is enabled.
+ *
+ * The estimator is enabled by default. While enabled, a device whose receiver stays on when idle periodically samples
+ * the RSSI on its operating channel and uses the running average of those samples as its noise floor. Sleepy devices,
+ * and platforms that do not implement `otPlatRadioGetIdleRssi()`, use the radio receive sensitivity. Disabling the
+ * estimator discards its average and restores the radio receive sensitivity as the noise floor.
+ *
+ * @param[in] aInstance  A pointer to an OpenThread instance.
+ * @param[in] aEnable    TRUE to enable the estimator, FALSE to disable it.
+ */
+void otLinkSetNoiseFloorEstimatorEnabled(otInstance *aInstance, bool aEnable);
+
+/**
+ * Indicates whether the noise floor estimator is enabled.
+ *
+ * Is available when `OPENTHREAD_CONFIG_MAC_NOISE_FLOOR_ESTIMATOR_ENABLE` configuration is enabled.
+ *
+ * @param[in] aInstance  A pointer to an OpenThread instance.
+ *
+ * @retval TRUE   The noise floor estimator is enabled.
+ * @retval FALSE  The noise floor estimator is disabled.
+ */
+bool otLinkIsNoiseFloorEstimatorEnabled(otInstance *aInstance);
+
+/**
+ * Gets the average deviation of the noise floor estimator's RSSI samples from its estimate.
+ *
+ * Is available when `OPENTHREAD_CONFIG_MAC_NOISE_FLOOR_ESTIMATOR_ENABLE` configuration is enabled.
+ *
+ * This is a diagnostic: a running average, weighted like the estimate, of how far each RSSI sample lies from the
+ * estimate. It does not affect link margin or link quality.
+ *
+ * @param[in]  aInstance   A pointer to an OpenThread instance.
+ * @param[out] aDeviation  A pointer to output the deviation in dB.
+ *
+ * @retval OT_ERROR_NONE           Successfully retrieved the deviation.
+ * @retval OT_ERROR_INVALID_STATE  There is no estimate (estimator disabled or not sampling, or no valid sample yet).
+ */
+otError otLinkGetNoiseFloorDeviation(otInstance *aInstance, uint8_t *aDeviation);
+
+/**
  * Converts received signal strength to link quality.
  *
  * @param[in]  aInstance  A pointer to an OpenThread instance.

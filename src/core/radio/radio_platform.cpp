@@ -285,6 +285,13 @@ extern "C" OT_TOOL_WEAK otRadioTime64 otPlatRadioGetNow(otInstance *aInstance)
     return otPlatTimeGet();
 }
 
+extern "C" OT_TOOL_WEAK int8_t otPlatRadioGetIdleRssi(otInstance *aInstance)
+{
+    OT_UNUSED_VARIABLE(aInstance);
+
+    return OT_RADIO_RSSI_INVALID;
+}
+
 extern "C" OT_TOOL_WEAK uint32_t otPlatRadioGetBusSpeed(otInstance *aInstance)
 {
     OT_UNUSED_VARIABLE(aInstance);

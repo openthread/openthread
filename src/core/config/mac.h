@@ -662,6 +662,53 @@
 #endif
 
 /**
+ * @def OPENTHREAD_CONFIG_MAC_NOISE_FLOOR_ESTIMATOR_ENABLE
+ *
+ * Define to 1 to enable the noise floor estimator.
+ *
+ * When enabled, a device whose receiver stays on when idle periodically samples the RSSI on its operating channel and
+ * keeps a running average of it. That average is used as the noise floor when computing link margin and link quality.
+ * Sleepy devices, and any device before its first valid sample, use the radio receive sensitivity instead.
+ *
+ * Samples are taken with `otPlatRadioGetIdleRssi()`, and only when the radio reports the `OT_RADIO_CAPS_IDLE_RSSI`
+ * capability. A radio without it gets no estimate, takes no samples, and keeps using the receive sensitivity. Hosts
+ * using a radio co-processor (RCP) clear this capability, since the co-processor's idle RSSI is not forwarded.
+ *
+ * The estimate is rounded down to a whole dBm, so after the noise rises it can read up to about 1 dB below a steady
+ * input. Link margin is then overstated by up to about 1 dB, never understated.
+ *
+ * Link margin reported through Enhanced-ACK Probing (Link Metrics) is computed by the platform with the fixed noise
+ * floor given to `otLinkMetricsInit()`, not with this estimate.
+ *
+ * The estimator can also be disabled at run time (`otLinkSetNoiseFloorEstimatorEnabled()`), which restores the
+ * receive sensitivity as the noise floor.
+ */
+#ifndef OPENTHREAD_CONFIG_MAC_NOISE_FLOOR_ESTIMATOR_ENABLE
+#define OPENTHREAD_CONFIG_MAC_NOISE_FLOOR_ESTIMATOR_ENABLE 1
+#endif
+
+/**
+ * @def OPENTHREAD_CONFIG_MAC_NOISE_FLOOR_ESTIMATOR_SAMPLE_INTERVAL
+ *
+ * Specifies the interval (in msec) between RSSI samples taken by the noise floor estimator.
+ */
+#ifndef OPENTHREAD_CONFIG_MAC_NOISE_FLOOR_ESTIMATOR_SAMPLE_INTERVAL
+#define OPENTHREAD_CONFIG_MAC_NOISE_FLOOR_ESTIMATOR_SAMPLE_INTERVAL 250
+#endif
+
+/**
+ * @def OPENTHREAD_CONFIG_MAC_NOISE_FLOOR_ESTIMATOR_SAMPLE_WEIGHT
+ *
+ * Specifies the weight, out of 256, that the noise floor estimator gives each new RSSI sample when updating its
+ * running average (in dB). The current average keeps the remaining weight. Must be in the range [1, 255].
+ *
+ * The default of 7 with the default sample interval of 250 msec gives a time constant of about 9 seconds.
+ */
+#ifndef OPENTHREAD_CONFIG_MAC_NOISE_FLOOR_ESTIMATOR_SAMPLE_WEIGHT
+#define OPENTHREAD_CONFIG_MAC_NOISE_FLOOR_ESTIMATOR_SAMPLE_WEIGHT 7
+#endif
+
+/**
  * @}
  */
 

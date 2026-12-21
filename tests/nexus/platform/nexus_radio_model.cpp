@@ -43,6 +43,20 @@
 namespace ot {
 namespace Nexus {
 
+RadioEndpoint::RadioEndpoint(void)
+{
+    for (int8_t &noise : mNoiseRssi)
+    {
+        noise = OT_RADIO_RSSI_INVALID;
+    }
+}
+
+int8_t RadioEndpoint::GetNoiseRssi(uint8_t aChannel) const
+{
+    return ot::Radio::IsChannelValid(aChannel) ? mNoiseRssi[aChannel - ot::Radio::kChannelMin]
+                                               : ot::Radio::kInvalidRssi;
+}
+
 RadioEndpoint RadioEndpoint::FromNode(const Node &aNode)
 {
     RadioEndpoint endpoint;
@@ -54,6 +68,12 @@ RadioEndpoint RadioEndpoint::FromNode(const Node &aNode)
     endpoint.mRadioRange = aNode.GetRadioRange();
     endpoint.mTxPower    = aNode.mRadio.mTxPower;
     endpoint.mPowered    = aNode.IsPowered();
+    endpoint.mChannel    = aNode.mRadio.mChannel;
+
+    for (uint8_t channel = ot::Radio::kChannelMin; channel <= ot::Radio::kChannelMax; channel++)
+    {
+        endpoint.mNoiseRssi[channel - ot::Radio::kChannelMin] = aNode.mRadio.GetNoiseRssi(channel);
+    }
 
     return endpoint;
 }
@@ -284,14 +304,30 @@ double RadioModel::ComputeDistance(const RadioEndpoint &aTx, const RadioEndpoint
     return std::hypot(dx, dy, dz);
 }
 
-bool RadioModel::ComputeRxThresholdDbm(double &aOutFloorDbm) const
+double RadioModel::GetNoiseFloorDbm(const RadioEndpoint &aRx, uint8_t aChannel) const
+{
+    // Noise set on the node's own radio adds to the ambient floor, so it can only raise the floor. The receive range
+    // computed from the ambient floor alone (`GetMaxSearchRadius()`) therefore stays an upper bound.
+
+    double floorDbm  = mParams.mNoiseFloorDbm;
+    int8_t nodeNoise = aRx.GetNoiseRssi(aChannel);
+
+    if (nodeNoise != OT_RADIO_RSSI_INVALID)
+    {
+        floorDbm = std::isfinite(floorDbm) ? AddSignalPowersDbm(nodeNoise, floorDbm) : nodeNoise;
+    }
+
+    return floorDbm;
+}
+
+bool RadioModel::ComputeRxThresholdDbm(double aNoiseFloorDbm, double &aOutFloorDbm) const
 {
     bool   valid = false;
     double noiseThreshold;
 
-    VerifyOrExit(std::isfinite(mParams.mNoiseFloorDbm) && std::isfinite(mParams.mSnrMinThresholdDb));
+    VerifyOrExit(std::isfinite(aNoiseFloorDbm) && std::isfinite(mParams.mSnrMinThresholdDb));
 
-    noiseThreshold = mParams.mNoiseFloorDbm + mParams.mSnrMinThresholdDb;
+    noiseThreshold = aNoiseFloorDbm + mParams.mSnrMinThresholdDb;
     VerifyOrExit(std::isfinite(noiseThreshold));
 
     aOutFloorDbm = Max(static_cast<double>(Radio::kRadioSensitivity), noiseThreshold);
@@ -452,7 +488,7 @@ bool RadioModel::ShouldDropPacket(const RadioEndpoint &aTx, const RadioEndpoint 
         }
     }
 
-    VerifyOrExit(ComputeRxThresholdDbm(floorDbm));
+    VerifyOrExit(ComputeRxThresholdDbm(GetNoiseFloorDbm(aRx, aRx.mChannel), floorDbm));
 
     {
         double rssiDbm = static_cast<double>(aRssi);
@@ -508,7 +544,7 @@ double RadioModel::GetMaxSearchRadius(const RadioEndpoint &aTx) const
     {
         double floorDbm;
 
-        VerifyOrExit(ComputeRxThresholdDbm(floorDbm));
+        VerifyOrExit(ComputeRxThresholdDbm(mParams.mNoiseFloorDbm, floorDbm));
         VerifyOrExit(static_cast<double>(ClipRssiToInt8(mParams.mRssiMinDbm)) < floorDbm);
         VerifyOrExit(kRssiMinDbm < floorDbm);
 
@@ -545,7 +581,8 @@ double RadioModel::SampleChannelRssi(const RadioEndpoint &aEndpoint, uint8_t aCh
 
     VerifyOrExit(IsInterferenceEnabled());
 
-    totalDbm = std::isfinite(mParams.mNoiseFloorDbm) ? mParams.mNoiseFloorDbm : kRssiMinusInfinityDbm;
+    totalDbm = GetNoiseFloorDbm(aEndpoint, aChannel);
+    totalDbm = std::isfinite(totalDbm) ? totalDbm : kRssiMinusInfinityDbm;
 
     {
         auto chIt = mActiveTxByCh.find(aChannel);
@@ -578,6 +615,46 @@ double RadioModel::SampleChannelRssi(const RadioEndpoint &aEndpoint, uint8_t aCh
 
 exit:
     return totalDbm;
+}
+
+bool RadioModel::IsReceivableFrameOnAir(const Node &aNode, uint8_t aChannel, const Core &aCore)
+{
+    return IsReceivableFrameOnAir(RadioEndpoint::FromNode(aNode), aChannel, aCore);
+}
+
+bool RadioModel::IsReceivableFrameOnAir(const RadioEndpoint &aEndpoint, uint8_t aChannel, const Core &aCore)
+{
+    bool onAir = false;
+    auto chIt  = mActiveTxByCh.find(aChannel);
+
+    VerifyOrExit(IsInterferenceEnabled());
+    VerifyOrExit(chIt != mActiveTxByCh.end());
+
+    for (uint32_t txId : chIt->second)
+    {
+        RadioEndpoint txEndpoint;
+        double        rssi;
+
+        if (txId == aEndpoint.mId)
+        {
+            continue;
+        }
+
+        if (!aCore.FindRadioEndpoint(txId, txEndpoint) || !txEndpoint.mPowered)
+        {
+            continue;
+        }
+
+        if (ComputeRawRssi(txEndpoint, aEndpoint, GetActiveTxPower(txEndpoint), rssi) &&
+            !ShouldDropPacket(txEndpoint, aEndpoint, ClipRssiToInt8(rssi)))
+        {
+            onAir = true;
+            break;
+        }
+    }
+
+exit:
+    return onAir;
 }
 
 void RadioModel::BeginTx(uint32_t aTxNodeId, uint8_t aChannel, int8_t aTxPowerDbm)
@@ -703,7 +780,8 @@ bool RadioModel::EvaluateRxSuccess(const RadioEndpoint &aTx,
 
     VerifyOrExit(mActiveTx.find(aRx.mId) == mActiveTx.end());
 
-    powIntfMax = std::isfinite(mParams.mNoiseFloorDbm) ? mParams.mNoiseFloorDbm : kRssiMinusInfinityDbm;
+    powIntfMax = GetNoiseFloorDbm(aRx, aChannel);
+    powIntfMax = std::isfinite(powIntfMax) ? powIntfMax : kRssiMinusInfinityDbm;
 
     if ((txIt != mActiveTx.end()) && (txIt->second.mChannel == aChannel))
     {

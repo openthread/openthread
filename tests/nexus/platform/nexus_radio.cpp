@@ -40,12 +40,7 @@ namespace Nexus {
 
 extern "C" {
 
-otRadioCaps otPlatRadioGetCaps(otInstance *aInstance)
-{
-    OT_UNUSED_VARIABLE(aInstance);
-    return OT_RADIO_CAPS_TRANSMIT_SEC | OT_RADIO_CAPS_ALT_SHORT_ADDR | OT_RADIO_CAPS_SCHEDULED_TX |
-           OT_RADIO_CAPS_ENERGY_SCAN;
-}
+otRadioCaps otPlatRadioGetCaps(otInstance *aInstance) { return AsNode(aInstance).mRadio.mCaps; }
 
 int8_t otPlatRadioGetReceiveSensitivity(otInstance *aInstance)
 {
@@ -255,29 +250,39 @@ otRadioTime64 otPlatRadioGetNow(otInstance *aInstance)
     return Core::Get().GetNowMicro64();
 }
 
+static bool CanSampleRssi(Node &aNode)
+{
+    const Radio &radio = aNode.mRadio;
+
+    return aNode.IsPowered() && (radio.mState == Radio::kStateReceive) && !radio.mEnergyScanning &&
+           !radio.IsTimedTxActive() && !radio.IsAckTxBusy() && ot::Radio::IsChannelValid(radio.mChannel);
+}
+
 int8_t otPlatRadioGetRssi(otInstance *aInstance)
 {
-    int8_t      rssi  = OT_RADIO_RSSI_INVALID;
-    Node       &node  = AsNode(aInstance);
-    Radio      &radio = node.mRadio;
-    Core       &core  = Core::Get();
-    RadioModel &model = core.GetRadioModel();
+    int8_t rssi = OT_RADIO_RSSI_INVALID;
+    Node  &node = AsNode(aInstance);
 
-    VerifyOrExit(node.IsPowered());
-    VerifyOrExit(radio.mState == Radio::kStateReceive);
-    VerifyOrExit(!radio.mEnergyScanning);
-    VerifyOrExit(!radio.IsTimedTxActive());
-    VerifyOrExit(!radio.IsAckTxBusy());
-    VerifyOrExit(ot::Radio::IsChannelValid(radio.mChannel));
+    VerifyOrExit(CanSampleRssi(node));
+    rssi = Core::Get().SampleRssi(node, node.mRadio.mChannel);
 
-    if (model.IsTimedMode())
-    {
-        rssi = ClipRssiToInt8(model.SampleChannelRssi(node, radio.mChannel, core));
-    }
-    else
-    {
-        rssi = Radio::kRadioSensitivity;
-    }
+exit:
+    return rssi;
+}
+
+int8_t otPlatRadioGetIdleRssi(otInstance *aInstance)
+{
+    int8_t rssi = OT_RADIO_RSSI_INVALID;
+    Node  &node = AsNode(aInstance);
+    Core  &core = Core::Get();
+
+    VerifyOrExit(CanSampleRssi(node));
+
+    // The reading must not include a frame being received, so none is taken while a frame this node could receive
+    // is on the air. Outside timed mode, frames are delivered whole and never overlap a reading.
+    VerifyOrExit(!core.GetRadioModel().IsReceivableFrameOnAir(node, node.mRadio.mChannel, core));
+
+    rssi = core.SampleRssi(node, node.mRadio.mChannel);
 
 exit:
     return rssi;
@@ -517,7 +522,8 @@ otError otPlatRadioConfigureEnhAckProbing(otInstance         *aInstance,
 // Radio
 
 Radio::Radio(void)
-    : mEnergyScanning(false)
+    : mCaps(kDefaultCaps)
+    , mEnergyScanning(false)
     , mAckSelfNodeId(kInvalidNodeId)
     , mPendingAckCount(0)
     , mAckOnAirCount(0)
@@ -526,6 +532,26 @@ Radio::Radio(void)
     , mEnergyScanEventId(Scheduler::kInvalidEventId)
 {
     Reset();
+}
+
+void Radio::SetNoiseRssi(int8_t aRssi)
+{
+    for (int8_t &rssi : mNoiseRssi)
+    {
+        rssi = aRssi;
+    }
+}
+
+void Radio::SetNoiseRssi(uint8_t aChannel, int8_t aRssi)
+{
+    VerifyOrQuit(ot::Radio::IsChannelValid(aChannel));
+    mNoiseRssi[aChannel - ot::Radio::kChannelMin] = aRssi;
+}
+
+int8_t Radio::GetNoiseRssi(uint8_t aChannel) const
+{
+    return ot::Radio::IsChannelValid(aChannel) ? mNoiseRssi[aChannel - ot::Radio::kChannelMin]
+                                               : ot::Radio::kInvalidRssi;
 }
 
 void Radio::Reset(void)
@@ -544,6 +570,7 @@ void Radio::Reset(void)
     mCcaEnergyDetectThreshold = kDefaultCcaEnergyDetectThreshold;
     mPanId                    = 0;
     mScheduledTxTime          = 0;
+    SetNoiseRssi(OT_RADIO_RSSI_INVALID);
     mSrcMatchShortEntries.Clear();
     mSrcMatchExtEntries.Clear();
     mLinkMetricsEntries.Clear();

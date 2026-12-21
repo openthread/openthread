@@ -357,6 +357,19 @@ public:
     const RadioModel &GetRadioModel(void) const { return mRadioModel; }
 
     /**
+     * Samples the channel RSSI that a node's radio reports.
+     *
+     * In timed mode this is the radio model's channel RSSI. Otherwise it is the noise set on the node's radio
+     * (`Radio::SetNoiseRssi()`), or the receive sensitivity if none is set.
+     *
+     * @param[in] aNode     The sampling node.
+     * @param[in] aChannel  The IEEE 802.15.4 channel number.
+     *
+     * @returns The RSSI in dBm.
+     */
+    int8_t SampleRssi(Node &aNode, uint8_t aChannel);
+
+    /**
      * Returns the KPI tracker owned by the simulation core.
      *
      * @returns A reference to the `KpiTracker` instance.
