@@ -987,6 +987,122 @@ public:
 
         testFreeInstance(instance);
     }
+
+    static void TestCancelRequestBy(void)
+    {
+        Instance             *instance;
+        Mac::SubMac          *subMac;
+        ScheduledTransmitter *tx;
+        TxScheduler          *scheduler;
+        Client                client1;
+        Client                client2;
+
+        printf("TestCancelRequestBy()\n");
+        ResetPlatformState();
+
+        instance  = testInitInstance();
+        subMac    = &instance->Get<Mac::SubMac>();
+        tx        = &GetTransmitter(*subMac);
+        scheduler = &GetTxScheduler(*subMac);
+
+        client1.Reset();
+        client2.Reset();
+
+        SuccessOrQuit(subMac->Enable());
+
+        while (otTaskletsArePending(instance))
+        {
+            otTaskletsProcess(instance);
+        }
+
+        // Idle state: `CancelRequestBy()` is a no-op and does not post the scheduler tasklet.
+        VerifyOrQuit(!tx->CancelRequestBy(&client1));
+        VerifyOrQuit(!tx->CancelRequestBy(nullptr));
+        scheduler->CancelRequestBy(&client1);
+        scheduler->CancelRequestBy(nullptr);
+        VerifyOrQuit(!tx->IsActive());
+        VerifyOrQuit(sCancelScheduledTxCount == 0);
+        VerifyOrQuit(!otTaskletsArePending(instance));
+
+        // Scheduled state: non-matching context is a no-op, while matching context cancels and posts the tasklet.
+        tx->Schedule(client1.MakeRequest(100000));
+        VerifyOrQuit(tx->IsActive());
+        VerifyOrQuit(tx->GetTxTime() == 100000);
+
+        scheduler->CancelRequestBy(&client2);
+        VerifyOrQuit(tx->IsActive());
+        VerifyOrQuit(tx->GetTxTime() == 100000);
+        VerifyOrQuit(sCancelScheduledTxCount == 0);
+        VerifyOrQuit(!otTaskletsArePending(instance));
+
+        sCancelReturnError = OT_ERROR_NONE;
+        scheduler->CancelRequestBy(&client1);
+        VerifyOrQuit(!tx->IsActive());
+        VerifyOrQuit(sCancelScheduledTxCount == 1);
+        VerifyOrQuit(otTaskletsArePending(instance));
+        otTaskletsProcess(instance);
+        VerifyOrQuit(!otTaskletsArePending(instance));
+
+        // Scheduled state with busy cancel: suppresses `TxDoneCallback` for the canceled context.
+        tx->Schedule(client1.MakeRequest(200000));
+        VerifyOrQuit(tx->IsActive());
+
+        sCancelReturnError = OT_ERROR_BUSY;
+        scheduler->CancelRequestBy(&client1);
+        VerifyOrQuit(!tx->IsActive());
+        VerifyOrQuit(sCancelScheduledTxCount == 2);
+        VerifyOrQuit(otTaskletsArePending(instance));
+        otTaskletsProcess(instance);
+        VerifyOrQuit(!otTaskletsArePending(instance));
+
+        // While already in `kCanceling`, `CancelRequestBy()` is a no-op.
+        VerifyOrQuit(!tx->CancelRequestBy(nullptr));
+        scheduler->CancelRequestBy(&client1);
+        scheduler->CancelRequestBy(nullptr);
+        VerifyOrQuit(sCancelScheduledTxCount == 2);
+        VerifyOrQuit(!otTaskletsArePending(instance));
+
+        otPlatRadioScheduledTxDone(instance, nullptr, OT_ERROR_NONE);
+        VerifyOrQuit(!tx->IsActive());
+        VerifyOrQuit(client1.mTxDoneCount == 0);
+        VerifyOrQuit(otTaskletsArePending(instance));
+        otTaskletsProcess(instance);
+        VerifyOrQuit(!otTaskletsArePending(instance));
+
+        // `kCancelingAndPending` state: `client1` busy-canceling, `client2` pending.
+        tx->Schedule(client1.MakeRequest(300000));
+        VerifyOrQuit(tx->IsActive());
+        VerifyOrQuit(client1.mPrepareCount == 3);
+
+        sCancelReturnError = OT_ERROR_BUSY;
+        tx->Schedule(client2.MakeRequest(400000));
+        VerifyOrQuit(tx->IsActive());
+        VerifyOrQuit(tx->GetTxTime() == 400000);
+        VerifyOrQuit(sCancelScheduledTxCount == 3);
+        VerifyOrQuit(client2.mPrepareCount == 0);
+
+        // Non-matching context (`client1`) leaves pending `client2` intact.
+        scheduler->CancelRequestBy(&client1);
+        VerifyOrQuit(tx->IsActive());
+        VerifyOrQuit(tx->GetTxTime() == 400000);
+        VerifyOrQuit(!otTaskletsArePending(instance));
+
+        // Matching pending context (`client2`) drops pending request and posts the tasklet.
+        scheduler->CancelRequestBy(&client2);
+        VerifyOrQuit(!tx->IsActive());
+        VerifyOrQuit(otTaskletsArePending(instance));
+        otTaskletsProcess(instance);
+        VerifyOrQuit(!otTaskletsArePending(instance));
+
+        // When `client1` TX completes, neither `client1` TxDone nor `client2` Prepare is invoked.
+        otPlatRadioScheduledTxDone(instance, nullptr, OT_ERROR_NONE);
+        VerifyOrQuit(!tx->IsActive());
+        VerifyOrQuit(client1.mTxDoneCount == 0);
+        VerifyOrQuit(client2.mPrepareCount == 0);
+        VerifyOrQuit(client2.mTxDoneCount == 0);
+
+        testFreeInstance(instance);
+    }
 };
 
 #endif // OT_CONFIG_MAC_SCHEDULED_TX_ENABLE
@@ -1006,6 +1122,7 @@ int main(void)
     ot::UnitTester::TestReentrantScheduleFromTxDone();
     ot::UnitTester::TestTxSchedulerSchedInfo();
     ot::UnitTester::TestTxSchedulerTaskAndLifecycle();
+    ot::UnitTester::TestCancelRequestBy();
 
     printf("All tests passed!\n");
 #else

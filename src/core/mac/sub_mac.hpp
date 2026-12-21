@@ -809,6 +809,7 @@ private:
         Radio::Time64 GetTxTime(void) const { return mRequest.mTxTime; }
         void          Schedule(const Request &aRequest);
         void          Cancel(void);
+        bool          CancelRequestBy(void *aContext);
         void          HandleTxDone(RxFrame *aAckFrame, Error aError);
 
     private:
@@ -853,6 +854,7 @@ private:
         void Start(void);
         void Stop(void);
         void Update(void);
+        void CancelRequestBy(void *aContext);
         void HandleTask(void) { Schedule(); }
         void HandleTxDone(void) { Update(); }
 
