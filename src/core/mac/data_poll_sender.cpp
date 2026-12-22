@@ -505,14 +505,7 @@ uint32_t DataPollSender::DetermineMaxPollPeriod(void) const
 #if OPENTHREAD_CONFIG_MAC_CSL_RECEIVER_ENABLE && OPENTHREAD_CONFIG_MAC_CSL_AUTO_SYNC_ENABLE
     if (Get<Mle::Mle>().IsCslEnabled())
     {
-        // A CSL timeout of zero indicates that the child timeout is
-        // used as the CSL timeout (see `AppendCslTimeoutTlv()`).
-
-        if (Get<Mle::Mle>().GetCslTimeout() != 0)
-        {
-            timeout = Min(timeout, Get<Mle::Mle>().GetCslTimeout());
-        }
-
+        timeout   = Min(timeout, Get<Mle::Mle>().GetCslTimeout());
         pollAhead = kRetxPollPeriod;
     }
 #endif

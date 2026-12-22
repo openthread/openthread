@@ -44,14 +44,14 @@ static uint32_t GetTxDataPollCount(Node &aNode) { return aNode.Get<Mac::Mac>().G
 
 void TestCslTimeoutZero(void)
 {
-    // A CSL timeout of zero is accepted by `otLinkSetCslTimeout()`. The CSL Timeout TLV
-    // then carries the child timeout (`AppendCslTimeoutTlv()`), so the SSED keep-alive
-    // data poll period must follow the child timeout and not collapse to the minimum
-    // poll period.
+    // A CSL timeout of zero is not valid. `Mle::SetCslTimeout()` must reject it and
+    // keep the current value, so the keep-alive data poll period of an SSED does not
+    // collapse to the minimum poll period.
 
     Core     nexus;
     Node    &leader = nexus.CreateNode();
     Node    &ssed   = nexus.CreateNode();
+    uint32_t cslTimeout;
     uint32_t pollsBefore;
     uint32_t polls;
 
@@ -72,8 +72,9 @@ void TestCslTimeoutZero(void)
     VerifyOrQuit(ssed.Get<Mle::Mle>().IsChild());
     VerifyOrQuit(ssed.Get<Mle::Mle>().IsCslEnabled());
 
-    Log("Child timeout %lu s, CSL timeout %lu s", ToUlong(ssed.Get<Mle::Mle>().GetTimeout()),
-        ToUlong(ssed.Get<Mle::Mle>().GetCslTimeout()));
+    cslTimeout = ssed.Get<Mle::Mle>().GetCslTimeout();
+    VerifyOrQuit(cslTimeout > 0);
+    Log("Child timeout %lu s, CSL timeout %lu s", ToUlong(ssed.Get<Mle::Mle>().GetTimeout()), ToUlong(cslTimeout));
 
     pollsBefore = GetTxDataPollCount(ssed);
     nexus.AdvanceTime(kIdleCheckWindow);
@@ -82,14 +83,15 @@ void TestCslTimeoutZero(void)
         ToUlong(ssed.Get<DataPollSender>().GetKeepAlivePollPeriod()));
     VerifyOrQuit(polls <= kMaxPollsPerWindow);
 
-    SuccessOrQuit(ssed.Get<Mle::Mle>().SetCslTimeout(0));
+    VerifyOrQuit(ssed.Get<Mle::Mle>().SetCslTimeout(0) == kErrorInvalidArgs);
+    VerifyOrQuit(ssed.Get<Mle::Mle>().GetCslTimeout() == cslTimeout);
     nexus.AdvanceTime(kIdleCheckWindow);
 
     pollsBefore = GetTxDataPollCount(ssed);
     nexus.AdvanceTime(kIdleCheckWindow);
     polls = GetTxDataPollCount(ssed) - pollsBefore;
-    Log("CSL timeout 0: %lu data polls in %lu ms, poll period %lu ms", ToUlong(polls), ToUlong(kIdleCheckWindow),
-        ToUlong(ssed.Get<DataPollSender>().GetKeepAlivePollPeriod()));
+    Log("After rejected CSL timeout 0: %lu data polls in %lu ms, poll period %lu ms", ToUlong(polls),
+        ToUlong(kIdleCheckWindow), ToUlong(ssed.Get<DataPollSender>().GetKeepAlivePollPeriod()));
     VerifyOrQuit(ssed.Get<Mle::Mle>().IsChild());
     VerifyOrQuit(polls <= kMaxPollsPerWindow);
 }
