@@ -1037,14 +1037,14 @@ uint16_t otLinkGetCcaFailureRate(otInstance *aInstance);
 /**
  * Enables or disables the link layer.
  *
- * @note The link layer may only be enabled / disabled when the Thread Interface is disabled.
+ * @note The link layer may only be enabled / disabled when the Thread interface and raw link-layer are disabled.
  *
  * @param[in]  aInstance     A pointer to an OpenThread instance.
  * @param[in]  aEnable       true to enable the link layer, or false otherwise.
  *
  * @retval OT_ERROR_NONE          Successfully enabled / disabled the link layer.
- * @retval OT_ERROR_INVALID_STATE Could not disable the link layer because
- *                                the Thread interface is enabled.
+ * @retval OT_ERROR_INVALID_STATE Could not enable / disable the link layer because the Thread interface or raw
+ *                                link-layer is enabled.
  */
 otError otLinkSetEnabled(otInstance *aInstance, bool aEnable);
 
