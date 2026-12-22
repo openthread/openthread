@@ -63,14 +63,15 @@ Error SecureSession::SendMessage(Message &aMessage, ResponseHandler aHandler, vo
     return IsConnected() ? CoapBase::SendMessage(aMessage, GetMessageInfo(), aHandler, aContext) : kErrorInvalidState;
 }
 
-Error SecureSession::SendMessage(OwnedPtr<Message> aMessage, ResponseHandler aHandler, void *aContext)
+Error SecureSession::SendMessage(OwnedPtr<Message> &&aMessage, ResponseHandler aHandler, void *aContext)
 {
-    Error error;
+    Error             error;
+    OwnedPtr<Message> message(aMessage.PassOwnership());
 
-    OT_ASSERT(aMessage != nullptr);
+    OT_ASSERT(message != nullptr);
 
-    SuccessOrExit(error = SendMessage(*aMessage, aHandler, aContext));
-    aMessage.Release();
+    SuccessOrExit(error = SendMessage(*message, aHandler, aContext));
+    message.Release();
 
 exit:
     return error;
@@ -81,17 +82,9 @@ Error SecureSession::SendMessage(Message &aMessage)
     return IsConnected() ? CoapBase::SendMessage(aMessage, GetMessageInfo()) : kErrorInvalidState;
 }
 
-Error SecureSession::SendMessage(OwnedPtr<Message> aMessage)
+Error SecureSession::SendMessage(OwnedPtr<Message> &&aMessage)
 {
-    Error error;
-
-    OT_ASSERT(aMessage != nullptr);
-
-    SuccessOrExit(error = SendMessage(*aMessage));
-    aMessage.Release();
-
-exit:
-    return error;
+    return SendMessage(aMessage.PassOwnership(), nullptr, nullptr);
 }
 
 Error SecureSession::SendMessageWithResponseHandlerSeparateParams(Message                      &aMessage,
