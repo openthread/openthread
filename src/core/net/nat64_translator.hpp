@@ -322,7 +322,6 @@ private:
         bool          Matches(const Ip6::Headers &aIp6Headers) const;
         bool          Matches(const Ip4::Headers &aIp4Headers) const;
         bool          Matches(const ExpirationChecker &aChecker) const { return aChecker.IsExpired(mExpirationTime); }
-        bool          Matches(const Mapping &aMapping) const { return this == &aMapping; }
 #if OPENTHREAD_CONFIG_NAT64_PORT_TRANSLATION_ENABLE
         bool Matches(const uint16_t aPort) const { return mTranslatedPortOrId == aPort; }
 #else

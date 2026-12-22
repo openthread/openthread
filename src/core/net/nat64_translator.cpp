@@ -565,7 +565,7 @@ void Translator::EvictStaleMapping(void)
 
     if (evictCandidate != nullptr)
     {
-        mActiveMappings.RemoveMatching(*evictCandidate);
+        mActiveMappings.RemoveAndFree(*evictCandidate);
     }
 
 exit:
