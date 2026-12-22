@@ -48,6 +48,9 @@ RegisterLogModule("LinkRaw");
 LinkRaw::LinkRaw(Instance &aInstance)
     : InstanceLocator(aInstance)
     , mReceiveChannel(Radio::kDefaultChannel)
+#if OPENTHREAD_MTD || OPENTHREAD_FTD
+    , mWasMacEnabled(false)
+#endif
     , mReceiveDoneCallback(nullptr)
     , mTransmitDoneCallback(nullptr)
     , mEnergyScanDoneCallback(nullptr)
@@ -67,6 +70,9 @@ void LinkRaw::Init(void)
     mTransmitDoneCallback   = nullptr;
     mReceiveDoneCallback    = nullptr;
     mReceiveChannel         = Radio::kDefaultChannel;
+#if OPENTHREAD_MTD || OPENTHREAD_FTD
+    mWasMacEnabled = false;
+#endif
 #if OPENTHREAD_RADIO
     mSubMac.Init();
 #endif
@@ -75,48 +81,74 @@ void LinkRaw::Init(void)
 Error LinkRaw::SetReceiveDone(otLinkRawReceiveDone aCallback)
 {
     Error error  = kErrorNone;
-    bool  enable = aCallback != nullptr;
+    bool  enable = (aCallback != nullptr);
 
     LogDebg("Enabled(%s)", (enable ? "true" : "false"));
 
 #if OPENTHREAD_MTD || OPENTHREAD_FTD
     VerifyOrExit(!Get<ThreadNetif>().IsUp(), error = kErrorInvalidState);
+#endif
 
-    // In MTD/FTD build, `Mac` has already enabled sub-mac. We ensure to
-    // disable/enable MAC layer when link-raw is being enabled/disabled to
-    // avoid any conflict in control of radio and sub-mac between `Mac` and
-    // `LinkRaw`. in RADIO build, we directly enable/disable sub-mac.
-
-    if (!enable)
+    if (enable == IsEnabled())
     {
+        mReceiveDoneCallback = aCallback;
+        ExitNow();
+    }
+
+    if (enable)
+    {
+#if OPENTHREAD_MTD || OPENTHREAD_FTD
+        // In MTD/FTD build, disable `Mac` before enabling `SubMac` for
+        // `LinkRaw` to avoid any conflict over radio and sub-mac control.
+        VerifyOrExit(Get<Mac>().IsIdle(), error = kErrorBusy);
+
+        mWasMacEnabled = Get<Mac>().IsEnabled();
+        Get<Mac>().SetEnabled(false);
+#endif
+
+        error = mSubMac.Enable();
+
+        if (error != kErrorNone)
+        {
+#if OPENTHREAD_MTD || OPENTHREAD_FTD
+            if (mWasMacEnabled)
+            {
+                mWasMacEnabled = false;
+                Get<Mac>().SetEnabled(true);
+            }
+#endif
+            ExitNow();
+        }
+
+        mReceiveDoneCallback = aCallback;
+    }
+    else
+    {
+#if OPENTHREAD_MTD || OPENTHREAD_FTD
         // When disabling link-raw, make sure there is no ongoing
         // transmit or scan operation. Otherwise Mac will attempt to
         // handle an unexpected "done" callback.
         VerifyOrExit(!mSubMac.IsTransmittingOrScanning(), error = kErrorBusy);
-    }
-
-    Get<Mac>().SetEnabled(!enable);
-#else
-    if (enable)
-    {
-        SuccessOrExit(error = mSubMac.Enable());
-    }
-    else
-    {
-        IgnoreError(mSubMac.Disable());
-    }
 #endif
 
-    if (!enable)
-    {
+        IgnoreError(mSubMac.Disable());
+
         // An ongoing transmission or energy scan is dropped without
         // completing it, so make sure its done callback is not invoked
-        // later.
+        // later. Clear `mReceiveDoneCallback` before restoring `Mac` so
+        // `SubMac` routes subsequent callbacks back to `Mac`.
         mTransmitDoneCallback   = nullptr;
         mEnergyScanDoneCallback = nullptr;
-    }
+        mReceiveDoneCallback    = nullptr;
 
-    mReceiveDoneCallback = aCallback;
+#if OPENTHREAD_MTD || OPENTHREAD_FTD
+        if (mWasMacEnabled)
+        {
+            mWasMacEnabled = false;
+            Get<Mac>().SetEnabled(true);
+        }
+#endif
+    }
 
 exit:
     return error;

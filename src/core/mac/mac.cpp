@@ -105,7 +105,18 @@ void Mac::Init(void)
 
 void Mac::SetEnabled(bool aEnable)
 {
-    VerifyOrExit(mEnabled != aEnable);
+    if (mEnabled == aEnable)
+    {
+        if (!aEnable)
+        {
+            // Flush any deferred `mLinks.Disable()` once the ongoing
+            // operation has finished (e.g., when `LinkRaw` takes over
+            // inside a scan completion callback).
+            PerformNextOperation();
+        }
+
+        ExitNow();
+    }
 
     mEnabled = aEnable;
 
@@ -631,7 +642,12 @@ void Mac::PerformNextOperation(void)
         mDelayingSleep    = false;
         mShouldDelaySleep = false;
 #endif
-        mLinks.Disable();
+#if OPENTHREAD_CONFIG_LINK_RAW_ENABLE
+        if (!Get<LinkRaw>().IsEnabled())
+#endif
+        {
+            mLinks.Disable();
+        }
         ExitNow();
     }
 
