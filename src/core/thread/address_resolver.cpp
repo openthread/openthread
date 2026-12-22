@@ -981,8 +981,6 @@ void AddressResolver::HandleIcmpReceive(void                *aContext,
                                         const otMessageInfo *aMessageInfo,
                                         const otIcmp6Header *aIcmpHeader)
 {
-    OT_UNUSED_VARIABLE(aMessageInfo);
-
     static_cast<AddressResolver *>(aContext)->HandleIcmpReceive(AsCoreType(aMessage), AsCoreType(aMessageInfo),
                                                                 AsCoreType(aIcmpHeader));
 }
@@ -991,12 +989,15 @@ void AddressResolver::HandleIcmpReceive(Message                &aMessage,
                                         const Ip6::MessageInfo &aMessageInfo,
                                         const Ip6::Icmp6Header &aIcmpHeader)
 {
-    OT_UNUSED_VARIABLE(aMessageInfo);
-
     Ip6::Header ip6Header;
 
     VerifyOrExit(aIcmpHeader.GetType() == Ip6::Icmp6Header::kTypeDstUnreach);
     VerifyOrExit(aIcmpHeader.GetCode() == Ip6::Icmp6Header::kCodeDstUnreachNoRoute);
+
+    // Thread 1.4, Section 5.5.2.1: Cache errors are sent between RLOCs.
+    VerifyOrExit(Get<Mle::Mle>().IsRoutingLocator(aMessageInfo.GetPeerAddr()));
+    VerifyOrExit(Get<Mle::Mle>().IsRoutingLocator(aMessageInfo.GetSockAddr()));
+
     SuccessOrExit(aMessage.Read(aMessage.GetOffset(), ip6Header));
 
     Remove(ip6Header.GetDestination(), kReasonReceivedIcmpDstUnreachNoRoute);
