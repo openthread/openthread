@@ -1789,15 +1789,25 @@ otError otPlatRadioGetCoexMetrics(otInstance *aInstance, otRadioCoexMetrics *aCo
  * `otPlatRadioSetExtendedAddress()`, `otPlatRadioAddSrcMatchExtEntry()`, and `otPlatRadioClearSrcMatchExtEntry()`,
  * which use little-endian byte order for the Extended MAC address.
  *
+ * When CSL is enabled (@p aCslPeriod is non-zero), the platform populates the CSL IE (CSL period and phase) in
+ * outgoing frames that contain a CSL IE (`mCslPresent` set in `mTxInfo`), and includes a CSL IE in the enhanced
+ * acks it generates for frames received from the CSL receiver's peer (matching @p aShortAddr or @p aExtAddr).
+ *
+ * Enabling CSL with @p aShortAddr set to `OT_RADIO_INVALID_SHORT_ADDR` and @p aExtAddr set to NULL requests omitting
+ * the CSL IE from enhanced acks: the platform keeps populating the CSL IE in outgoing frames, but does not include a
+ * CSL IE in any enhanced ack it generates. An enhanced ack which then contains no IE may be sent unsecured, even if
+ * the acknowledged frame is secured. A platform which does not support omitting the CSL IE from enhanced acks returns
+ * `OT_ERROR_FAILED` or `OT_ERROR_INVALID_ARGS` and keeps its current CSL configuration.
+ *
  * @param[in]  aInstance     The OpenThread instance structure.
  * @param[in]  aCslPeriod    CSL period, 0 for disabling CSL. CSL period is in unit of 10 symbols.
- * @param[in]  aShortAddr    The short source address of CSL receiver's peer.
- * @param[in]  aExtAddr      The extended source address of CSL receiver's peer. The @p aExtAddr assumes big-endian
- *                           byte order.
- *
- * @note Platforms should use CSL peer addresses to include CSL IE when generating enhanced acks.
+ * @param[in]  aShortAddr    The short source address of CSL receiver's peer, or `OT_RADIO_INVALID_SHORT_ADDR` to omit
+ *                           the CSL IE from enhanced acks.
+ * @param[in]  aExtAddr      The extended source address of CSL receiver's peer, or NULL to omit the CSL IE from
+ *                           enhanced acks. The @p aExtAddr assumes big-endian byte order.
  *
  * @retval  OT_ERROR_NOT_IMPLEMENTED Radio driver doesn't support CSL.
+ * @retval  OT_ERROR_INVALID_ARGS    The combination of @p aShortAddr and @p aExtAddr is not supported.
  * @retval  OT_ERROR_FAILED          Other platform specific errors.
  * @retval  OT_ERROR_NONE            Successfully enabled or disabled CSL.
  */

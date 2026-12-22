@@ -771,7 +771,39 @@ public:
      * @retval  kErrorNone           Successfully generated Enh Ack.
      * @retval  kErrorParse          @p aRxFrame has incorrect format.
      */
-    Error GenerateEnhAck(const RxFrame &aRxFrame, bool aIsFramePending, const uint8_t *aIeData, uint8_t aIeLength);
+    Error GenerateEnhAck(const RxFrame &aRxFrame, bool aIsFramePending, const uint8_t *aIeData, uint8_t aIeLength)
+    {
+        return GenerateEnhAck(aRxFrame, aIsFramePending, aIeData, aIeLength, kSecureAsRxFrame);
+    }
+
+    /**
+     * Generate an unsecured Enh-Ack without IEs in this frame object.
+     *
+     * Unlike `GenerateEnhAck()`, the Enh-Ack is not secured even if @p aRxFrame is secured.
+     *
+     * @param[in]    aRxFrame           A reference to the received frame.
+     * @param[in]    aIsFramePending    Value of the ACK's frame pending bit.
+     *
+     * @retval  kErrorNone           Successfully generated Enh Ack.
+     * @retval  kErrorParse          @p aRxFrame has incorrect format.
+     */
+    Error GenerateUnsecuredEnhAck(const RxFrame &aRxFrame, bool aIsFramePending)
+    {
+        return GenerateEnhAck(aRxFrame, aIsFramePending, nullptr, 0, kUnsecured);
+    }
+
+private:
+    enum AckSecurity : uint8_t
+    {
+        kSecureAsRxFrame,
+        kUnsecured,
+    };
+
+    Error GenerateEnhAck(const RxFrame &aRxFrame,
+                         bool           aIsFramePending,
+                         const uint8_t *aIeData,
+                         uint8_t        aIeLength,
+                         AckSecurity    aAckSecurity);
 };
 
 /**

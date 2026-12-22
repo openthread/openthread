@@ -454,10 +454,11 @@ otError otPlatRadioEnableCsl(otInstance         *aInstance,
                              otShortAddress      aShortAddr,
                              const otExtAddress *aExtAddr)
 {
-    Error  error = kErrorNone;
-    Radio &radio = AsNode(aInstance).mRadio;
+    Error  error           = kErrorNone;
+    Radio &radio           = AsNode(aInstance).mRadio;
+    bool   omitEnhAckCslIe = (aShortAddr == OT_RADIO_INVALID_SHORT_ADDR) && (aExtAddr == nullptr);
 
-    if (aCslPeriod > 0)
+    if ((aCslPeriod > 0) && !omitEnhAckCslIe)
     {
         VerifyOrExit((aShortAddr != OT_RADIO_BROADCAST_SHORT_ADDR) && (aShortAddr != OT_RADIO_INVALID_SHORT_ADDR),
                      error = kErrorFailed);
