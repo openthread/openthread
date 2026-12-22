@@ -65,8 +65,8 @@ struct ErrorResponder
 
 static void RecordError(void *aContext, otMessage *, const otMessageInfo *aInfo, const otIcmp6Header *aHeader)
 {
-    if (AsCoreType(aHeader).GetType() == Ip6::Icmp6Header::kTypeDstUnreach &&
-        AsCoreType(aHeader).GetCode() == Ip6::Icmp6Header::kCodeDstUnreachNoRoute)
+    if ((AsCoreType(aHeader).GetType() == Ip6::Icmp6Header::kTypeDstUnreach) &&
+        (AsCoreType(aHeader).GetCode() == Ip6::Icmp6Header::kCodeDstUnreachNoRoute))
     {
         *static_cast<Ip6::MessageInfo *>(aContext) = AsCoreType(aInfo);
     }
@@ -109,8 +109,8 @@ void TestAddressResolverIcmp(void)
 
     const uint16_t rloc = router.Get<Mle::Mle>().GetRloc16();
     VerifyOrQuit(leader.Get<RouterTable>().GetNextHop(rloc) == relay.Get<Mle::Mle>().GetRloc16());
-    local.InitAsSlaacOrigin(64, true);
-    remote.InitAsSlaacOrigin(64, true);
+    local.InitAsSlaacOrigin(OT_IP6_PREFIX_BITSIZE, true);
+    remote.InitAsSlaacOrigin(OT_IP6_PREFIX_BITSIZE, true);
     SuccessOrQuit(local.GetAddress().FromString("fd00:db8:1::1"));
     SuccessOrQuit(remote.GetAddress().FromString("fd00:db8:1::2"));
     SuccessOrQuit(leader.Get<ThreadNetif>().AddExternalUnicastAddress(local));
