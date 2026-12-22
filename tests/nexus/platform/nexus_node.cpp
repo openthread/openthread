@@ -29,6 +29,9 @@
 #include "nexus_node.hpp"
 
 #include <cmath>
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
 
 #include "nexus_utils.hpp"
 
@@ -39,6 +42,9 @@ namespace Nexus {
 
 Node::Node(void)
     : Platform(static_cast<Instance &>(*this))
+    , mCliOutputCallback(nullptr)
+    , mCliOutputContext(nullptr)
+    , mSuppressCliOutput(true)
     , mCliInterpreter(static_cast<Instance *>(this), HandleCliOutput, this)
     , mX(0.0f)
     , mY(0.0f)
@@ -49,10 +55,12 @@ Node::Node(void)
     , mResetCount(0)
 {
     mCliInterpreter.SetPromptConfig(false);
+    mSuppressCliOutput = false;
 }
 
 Node::~Node(void)
 {
+    PrepareCliForTeardown();
 #if OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE
     // Keys live in the process-wide PSA key store, so they are removed together with the node.
     Get<KeyManager>().DestroyTemporaryKeys();
@@ -60,6 +68,15 @@ Node::~Node(void)
 #if OT_CONFIG_THREAD_DIRECT_ENABLE
     Get<ThreadDirect::KeyManager>().UnregisterAllKeys();
 #endif
+#endif
+}
+
+void Node::PrepareCliForTeardown(void)
+{
+    mSuppressCliOutput = true;
+    mCliInterpreter.SetEmittingCommandOutput(false);
+#if OPENTHREAD_CONFIG_DNS_CLIENT_ENABLE
+    Get<Dns::Client>().Stop();
 #endif
 }
 
@@ -100,6 +117,8 @@ void Node::Reset(void)
 #endif
 
     UpdateActiveInstance(instance);
+    PrepareCliForTeardown();
+    mCliInterpreter.Finalize();
 #if OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE
     // Volatile keys live in the process-wide PSA key store and would otherwise outlive the node's reboot.
     instance->Get<KeyManager>().DestroyTemporaryKeys();
@@ -111,6 +130,11 @@ void Node::Reset(void)
     instance->SetId(id);
     SetKeyRefOffset();
     instance->AfterInit();
+
+    new (&mCliInterpreter) Cli::Interpreter(instance, HandleCliOutput, this);
+    mCliInterpreter.SetPromptConfig(false);
+    mCliCurOutputLine.clear();
+    mSuppressCliOutput = false;
 
     instance->Get<Ip6::Ip6>().SetReceiveCallback(Node::HandleIp6Receive, this);
 
@@ -455,21 +479,52 @@ Node::CliOutputLine &Node::CliOutputLine::operator=(CliOutputLine &&aOther)
 
 void Node::InputCli(const char *aFormat, ...)
 {
-    static constexpr uint16_t kMaxCommandSize = 256;
-
     va_list      args;
-    char         command[kMaxCommandSize];
-    StringWriter writer(command, kMaxCommandSize);
+    char         command[OPENTHREAD_CONFIG_CLI_MAX_LINE_LENGTH];
+    StringWriter writer(command, sizeof(command));
+
+    VerifyOrExit(IsPowered() && (aFormat != nullptr));
 
     va_start(args, aFormat);
     writer.AppendVarArgs(aFormat, args);
+    va_end(args);
+
     VerifyOrExit(!writer.IsTruncated());
 
     ClearCliOutput();
+    UpdateActiveInstance(&GetInstance());
     mCliInterpreter.ProcessLine(command);
 
 exit:
-    va_end(args);
+    return;
+}
+
+Error Node::InputCliLine(const char *aLine)
+{
+    Error    error = kErrorNone;
+    char     command[OPENTHREAD_CONFIG_CLI_MAX_LINE_LENGTH];
+    uint16_t length;
+
+    VerifyOrExit(IsPowered(), error = kErrorInvalidState);
+    VerifyOrExit(aLine != nullptr, error = kErrorInvalidArgs);
+
+    length = StringLength(aLine, sizeof(command));
+    VerifyOrExit(length < sizeof(command), error = kErrorNoBufs);
+
+    memcpy(command, aLine, length + 1);
+
+    UpdateActiveInstance(&GetInstance());
+    mCliInterpreter.ProcessLine(command);
+
+exit:
+    return error;
+}
+
+void Node::SetCliOutputCallback(otCliOutputCallback aCallback, void *aContext)
+{
+    mCliOutputCallback = aCallback;
+    mCliOutputContext  = (aCallback != nullptr) ? aContext : nullptr;
+    mCliCurOutputLine.clear();
 }
 
 int Node::HandleCliOutput(void *aContext, const char *aFormat, va_list aArguments)
@@ -479,54 +534,81 @@ int Node::HandleCliOutput(void *aContext, const char *aFormat, va_list aArgument
 
 int Node::HandleCliOutput(const char *aFormat, va_list aArguments)
 {
-    uint16_t length;
+    static constexpr size_t kInitialBufferSize = 256;
 
-    // Generate output - determine number of chars written
-    length = mCliCurOutputLine.GetLength();
+    int         length = 0;
+    char        stackBuffer[kInitialBufferSize];
+    std::string heapBuffer;
+    const char *formatted;
+    int         written;
+    va_list     argsCopy;
+    size_t      formattedLength;
+    size_t      lineStart = 0;
 
-    mCliCurOutputLine.AppendVarArgs(aFormat, aArguments);
-    VerifyOrQuit(!mCliCurOutputLine.IsTruncated());
+    VerifyOrExit(!mSuppressCliOutput);
 
-    length = mCliCurOutputLine.GetLength() - length;
+    if (mCliOutputCallback != nullptr)
+    {
+        ExitNow(length = mCliOutputCallback(mCliOutputContext, aFormat, aArguments));
+    }
 
-    // Search for `\n` and parse lines one by one
+    va_copy(argsCopy, aArguments);
+    written = vsnprintf(stackBuffer, sizeof(stackBuffer), aFormat, argsCopy);
+    va_end(argsCopy);
+
+    VerifyOrExit(written >= 0, length = written);
+
+    if (static_cast<size_t>(written) < sizeof(stackBuffer))
+    {
+        formatted       = stackBuffer;
+        formattedLength = static_cast<size_t>(written);
+    }
+    else
+    {
+        heapBuffer.resize(static_cast<size_t>(written) + 1);
+        written = vsnprintf(&heapBuffer[0], heapBuffer.size(), aFormat, aArguments);
+        VerifyOrExit(written >= 0, length = written);
+
+        formatted       = heapBuffer.c_str();
+        formattedLength = Min<size_t>(static_cast<size_t>(written), heapBuffer.size() - 1);
+    }
+
+    length = static_cast<int>(formattedLength);
+    mCliCurOutputLine.append(formatted, formattedLength);
 
     while (true)
     {
-        char           lineString[CliOutputLine::kMaxLineSize];
-        char          *end;
-        CliOutputLine *lineEnrry;
+        size_t         newlinePos = mCliCurOutputLine.find('\n', lineStart);
+        size_t         lineEnd;
+        CliOutputLine *lineEntry;
 
-        SuccessOrQuit(StringCopy(lineString, mCliCurOutputLine.AsCString()));
-
-        end = AsNonConst(StringFind(lineString, '\n'));
-        VerifyOrExit(end != nullptr);
-
-        mCliCurOutputLine.Clear();
-        mCliCurOutputLine.Append("%s", end + 1);
-
-        *end = kNullChar;
-
-        if (end > &lineString[0])
+        if (newlinePos == std::string::npos)
         {
-            end--;
-
-            if (*end == '\r')
-            {
-                *end = kNullChar;
-            }
+            break;
         }
 
-        // Push the full line into the `mCliOutputLines` array
+        lineEnd = newlinePos;
 
-        lineEnrry = mCliOutputLines.PushBack();
-        VerifyOrQuit(lineEnrry != nullptr);
+        if ((lineEnd > lineStart) && (mCliCurOutputLine[lineEnd - 1] == '\r'))
+        {
+            lineEnd--;
+        }
 
-        SuccessOrQuit(lineEnrry->mLine.Set(lineString));
+        lineEntry = mCliOutputLines.PushBack();
+        VerifyOrQuit(lineEntry != nullptr);
+
+        SuccessOrQuit(lineEntry->mLine.Set(mCliCurOutputLine.substr(lineStart, lineEnd - lineStart).c_str()));
+
+        lineStart = newlinePos + 1;
+    }
+
+    if (lineStart > 0)
+    {
+        mCliCurOutputLine.erase(0, lineStart);
     }
 
 exit:
-    return static_cast<int>(length);
+    return length;
 }
 
 bool Node::IsCliOutputSuccess(void)
