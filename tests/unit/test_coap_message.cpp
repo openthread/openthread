@@ -651,6 +651,66 @@ public:
         testFreeInstance(instance);
     }
 
+#if OPENTHREAD_CONFIG_COAP_API_ENABLE
+    static void TestCoapSendResponseApiFailure(void)
+    {
+        Instance          *instance;
+        otMessage         *message;
+        Ip6::MessageInfo   messageInfo;
+        otCoapTxParameters txParams;
+        SendTestContext    context;
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+        uint16_t initialFreeBuffers;
+#endif
+
+        printf("TestCoapSendResponseApiFailure()\n");
+
+        instance = static_cast<Instance *>(testInitInstance());
+        VerifyOrQuit(instance != nullptr);
+
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+        initialFreeBuffers = instance->Get<MessagePool>().GetFreeBufferCount();
+#endif
+
+        ClearAllBytes(context);
+
+        message = otCoapNewMessage(instance, nullptr);
+        VerifyOrQuit(message != nullptr);
+        AsCoreType(message).RegisterTxCallback(HandleMessageFreed, &context);
+
+        VerifyOrQuit(otCoapSendResponseWithParameters(instance, message, &messageInfo, nullptr) == OT_ERROR_PARSE);
+        VerifyOrQuit(context.mFreedCount == 0);
+
+        SuccessOrQuit(otCoapMessageInit(message, OT_COAP_TYPE_NON_CONFIRMABLE, OT_COAP_CODE_CHANGED));
+
+        txParams.mAckTimeout                 = OT_COAP_MIN_ACK_TIMEOUT;
+        txParams.mAckRandomFactorNumerator   = 3;
+        txParams.mAckRandomFactorDenominator = 2;
+        txParams.mMaxRetransmit              = OT_COAP_MAX_RETRANSMIT + 1;
+
+        VerifyOrQuit(otCoapSendResponseWithParameters(instance, message, &messageInfo, &txParams) ==
+                     OT_ERROR_INVALID_ARGS);
+        VerifyOrQuit(context.mFreedCount == 0);
+
+        VerifyOrQuit(otCoapSendResponseWithParameters(instance, message, &messageInfo, nullptr) ==
+                     OT_ERROR_INVALID_STATE);
+        VerifyOrQuit(context.mFreedCount == 0);
+
+        AsCoreType(message).SetOrigin(Message::kOriginThreadNetif);
+        VerifyOrQuit(otCoapSendResponse(instance, message, &messageInfo) == OT_ERROR_INVALID_ARGS);
+        VerifyOrQuit(context.mFreedCount == 0);
+
+        otMessageFree(message);
+        VerifyOrQuit(context.mFreedCount == 1);
+
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+        VerifyOrQuit(instance->Get<MessagePool>().GetFreeBufferCount() == initialFreeBuffers);
+#endif
+
+        testFreeInstance(instance);
+    }
+#endif // OPENTHREAD_CONFIG_COAP_API_ENABLE
+
 #if OPENTHREAD_CONFIG_COAP_BLOCKWISE_TRANSFER_ENABLE
     static void TestCoapBlockwisePrepareNextBlockRequest(void)
     {
@@ -955,6 +1015,9 @@ int main(void)
     ot::UnitTester::TestCoapMessageOwnedPtr();
     ot::UnitTester::TestCoapMessageErrorCleanup();
     ot::UnitTester::TestCoapSendOwnedPtr();
+#if OPENTHREAD_CONFIG_COAP_API_ENABLE
+    ot::UnitTester::TestCoapSendResponseApiFailure();
+#endif
 #if OPENTHREAD_CONFIG_COAP_BLOCKWISE_TRANSFER_ENABLE
     ot::UnitTester::TestCoapBlockwisePrepareNextBlockRequest();
     ot::UnitTester::TestCoapBlockwiseEmptyBlockPayloadMarker();

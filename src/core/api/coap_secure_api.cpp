@@ -223,7 +223,7 @@ otError otCoapSecureSendResponse(otInstance *aInstance, otMessage *aMessage, con
 {
     OT_UNUSED_VARIABLE(aMessageInfo);
 
-    return AsCoreType(aInstance).Get<Coap::ApplicationCoapSecure>().SendMessage(AsCoapMessage(aMessage));
+    return otCoapSecureSendRequest(aInstance, aMessage, /* aHandler */ nullptr, /* aContext */ nullptr);
 }
 
 #endif // OPENTHREAD_CONFIG_COAP_SECURE_API_ENABLE

@@ -58,28 +58,22 @@ void SecureSession::Cleanup(void)
     mTransmitTask.Unpost();
 }
 
-Error SecureSession::SendMessage(Message &aMessage, ResponseHandler aHandler, void *aContext)
-{
-    return IsConnected() ? CoapBase::SendMessage(aMessage, GetMessageInfo(), aHandler, aContext) : kErrorInvalidState;
-}
-
 Error SecureSession::SendMessage(OwnedPtr<Message> &&aMessage, ResponseHandler aHandler, void *aContext)
 {
-    Error             error;
-    OwnedPtr<Message> message(aMessage.PassOwnership());
+    Error error = kErrorInvalidState;
 
-    OT_ASSERT(message != nullptr);
+    OT_ASSERT(aMessage != nullptr);
 
-    SuccessOrExit(error = SendMessage(*message, aHandler, aContext));
-    message.Release();
+    if (IsConnected())
+    {
+        error = CoapBase::SendMessage(aMessage.PassOwnership(), GetMessageInfo(), aHandler, aContext);
+    }
+    else
+    {
+        aMessage.Free();
+    }
 
-exit:
     return error;
-}
-
-Error SecureSession::SendMessage(Message &aMessage)
-{
-    return IsConnected() ? CoapBase::SendMessage(aMessage, GetMessageInfo()) : kErrorInvalidState;
 }
 
 Error SecureSession::SendMessage(OwnedPtr<Message> &&aMessage)

@@ -312,15 +312,8 @@ otError otCoapSendResponseWithParameters(otInstance               *aInstance,
                                          const otMessageInfo      *aMessageInfo,
                                          const otCoapTxParameters *aTxParameters)
 {
-    otError error;
-
-    VerifyOrExit(!AsCoreType(aMessage).IsOriginThreadNetif(), error = kErrorInvalidArgs);
-
-    error = AsCoreType(aInstance).Get<Coap::ApplicationCoap>().SendMessage(
-        AsCoapMessage(aMessage), AsCoreType(aMessageInfo), AsCoreTypePtr(aTxParameters), nullptr, nullptr);
-
-exit:
-    return error;
+    return otCoapSendRequestWithParameters(aInstance, aMessage, aMessageInfo, /* aHandler */ nullptr,
+                                           /* aContext */ nullptr, aTxParameters);
 }
 
 otError otCoapSendResponse(otInstance *aInstance, otMessage *aMessage, const otMessageInfo *aMessageInfo)
