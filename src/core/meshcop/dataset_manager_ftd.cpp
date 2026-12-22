@@ -113,18 +113,14 @@ Error DatasetManager::ProcessSetOrReplaceRequest(MgmtCommand          aCommand,
         {
             VerifyOrExit(!aInfo.mAffectsConnectivity);
         }
-
-        // Thread specification allows partial dataset changes for
-        // MGMT_ACTIVE_SET.req/MGMT_PENDING_SET.req from Commissioner
-        // based on existing active dataset.
-
-        if (aCommand == kMgmtSet)
-        {
-            IgnoreError(Get<ActiveDatasetManager>().Read(aInfo.mDataset));
-        }
     }
 
-    if (aCommand == kMgmtReplace)
+    if (aCommand == kMgmtSet)
+    {
+        // Merge partial MGMT_ACTIVE_SET / MGMT_PENDING_SET onto the existing Active Dataset.
+        IgnoreError(Get<ActiveDatasetManager>().Read(aInfo.mDataset));
+    }
+    else if (aCommand == kMgmtReplace)
     {
         // MGMT_ACTIVE_REPLACE can only be used by commissioner.
 
