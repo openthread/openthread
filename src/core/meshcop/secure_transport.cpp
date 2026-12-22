@@ -977,8 +977,8 @@ void SecureSession::HandleMbedtlsExportKeys(void                       *aContext
                                             mbedtls_ssl_key_export_type aType,
                                             const unsigned char        *aMasterSecret,
                                             size_t                      aMasterSecretLen,
-                                            const unsigned char         aClientRandom[32],
-                                            const unsigned char         aServerRandom[32],
+                                            const unsigned char         aClientRandom[kSecureTransportRandomBufferSize],
+                                            const unsigned char         aServerRandom[kSecureTransportRandomBufferSize],
                                             mbedtls_tls_prf_types       aTlsPrfType)
 {
     SecureSession *session = static_cast<SecureSession *>(aContext);
@@ -991,9 +991,9 @@ void SecureTransport::HandleMbedtlsExportKeys(SecureSession              &aSessi
                                               mbedtls_ssl_key_export_type aType,
                                               const unsigned char        *aMasterSecret,
                                               size_t                      aMasterSecretLen,
-                                              const unsigned char         aClientRandom[32],
-                                              const unsigned char         aServerRandom[32],
-                                              mbedtls_tls_prf_types       aTlsPrfType)
+                                              const unsigned char   aClientRandom[kSecureTransportRandomBufferSize],
+                                              const unsigned char   aServerRandom[kSecureTransportRandomBufferSize],
+                                              mbedtls_tls_prf_types aTlsPrfType)
 {
     unsigned char keyBlock[kSecureTransportKeyBlockSize];
     unsigned char randBytes[2 * kSecureTransportRandomBufferSize];

@@ -104,6 +104,8 @@ namespace ot {
 
 namespace MeshCoP {
 
+static constexpr size_t kSecureTransportRandomBufferSize = 32;
+
 class SecureTransport;
 class Dtls;
 #if OPENTHREAD_CONFIG_BLE_TCAT_ENABLE
@@ -300,8 +302,8 @@ private:
                                         mbedtls_ssl_key_export_type aType,
                                         const unsigned char        *aMasterSecret,
                                         size_t                      aMasterSecretLen,
-                                        const unsigned char         aClientRandom[32],
-                                        const unsigned char         aServerRandom[32],
+                                        const unsigned char         aClientRandom[kSecureTransportRandomBufferSize],
+                                        const unsigned char         aServerRandom[kSecureTransportRandomBufferSize],
                                         mbedtls_tls_prf_types       aTlsPrfType);
 #else
     static int HandleMbedtlsExportKeys(void                *aContext,
@@ -347,7 +349,7 @@ class SecureTransport : private NonCopyable
 
 public:
     static constexpr size_t  kSecureTransportKeyBlockSize     = 40;
-    static constexpr size_t  kSecureTransportRandomBufferSize = 32;
+    static constexpr size_t  kSecureTransportRandomBufferSize = MeshCoP::kSecureTransportRandomBufferSize;
     static constexpr uint8_t kPskMaxLength                    = 32; ///< Maximum PSK length.
 
     /**
