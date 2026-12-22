@@ -433,6 +433,179 @@ void TestNat64Counters(void)
     VerifyOrQuit(iter.GetNext(mapping) == kErrorNotFound);
 
     Log("End of TestNat64Counters");
+
+    testFreeInstance(sInstance);
+}
+
+static void HandleMessageFreed(const otMessage *aMessage, otError aError, void *aContext)
+{
+    OT_UNUSED_VARIABLE(aMessage);
+
+    VerifyOrQuit(aError == kErrorDrop);
+    (*static_cast<uint32_t *>(aContext))++;
+}
+
+void TestNat64SendMessage(void)
+{
+    static const uint8_t kIp6UdpPacket[] = {
+        0x60, 0x08, 0x6e, 0x38, 0x00, 0x0c, 0x11, 0x40, 0xfd, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0xfd, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        172,  16,   243,  197,  0xab, 0xcd, 0x12, 0x34, 0x00, 0x0c, 0xe3, 0x31, 0x61, 0x62, 0x63, 0x64,
+    };
+
+    static const uint8_t kIp4UdpPacket[] = {0x45, 0x00, 0x00, 0x20, 0x00, 0x00, 0x00, 0x00, 0x3f, 0x11, 0xa0,
+                                            0x4d, 172,  16,   243,  197,  192,  168,  123,  1,    0xab, 0xcd,
+                                            0x12, 0x34, 0x00, 0x0c, 0xa1, 0x8d, 0x61, 0x62, 0x63, 0x64};
+
+    static const uint8_t kMalformedIp4Packet[] = {0x45, 0x00, 0x00, 0x20, 0x00, 0x00, 0x00, 0x00, 0x3f, 0x11,
+                                                  0xa0, 0x4c, 172,  16,   243,  197,  192,  168,  123};
+
+    Ip6::Prefix                prefix;
+    Ip4::Cidr                  cidr;
+    Ip6::Netif::UnicastAddress unicastAddress;
+    OwnedPtr<Message>          message;
+    otMessage                 *rawMessage;
+    uint32_t                   freedCount = 0;
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+    uint16_t initialFreeBuffers;
+#endif
+
+    Log("--------------------------------------------------------------------------------------------");
+    Log("TestNat64SendMessage");
+
+    sInstance = testInitInstance();
+    VerifyOrQuit(sInstance != nullptr);
+
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+    initialFreeBuffers = sInstance->Get<MessagePool>().GetFreeBufferCount();
+#endif
+
+    Log(" Send when translator is disabled");
+
+    message.Reset(sInstance->Get<Translator>().NewIp4Message(Message::Settings::GetDefault()));
+    VerifyOrQuit(message != nullptr);
+    message->RegisterTxCallback(HandleMessageFreed, &freedCount);
+    VerifyOrQuit(sInstance->Get<Translator>().SendMessage(message.PassOwnership()) == kErrorDrop);
+    VerifyOrQuit(message == nullptr);
+    VerifyOrQuit(freedCount == 1);
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+    VerifyOrQuit(sInstance->Get<MessagePool>().GetFreeBufferCount() == initialFreeBuffers);
+#endif
+
+    SuccessOrQuit(prefix.FromString("fd01::/96"));
+    SuccessOrQuit(cidr.FromString("192.168.123.1/32"));
+
+    SuccessOrQuit(sInstance->Get<Translator>().SetIp4Cidr(cidr));
+    sInstance->Get<Translator>().SetNat64Prefix(prefix);
+    sInstance->Get<Translator>().SetEnabled(true);
+
+    Log(" Send empty IPv4 message");
+
+    message.Reset(sInstance->Get<Translator>().NewIp4Message(Message::Settings::GetDefault()));
+    VerifyOrQuit(message != nullptr);
+    message->RegisterTxCallback(HandleMessageFreed, &freedCount);
+    VerifyOrQuit(sInstance->Get<Translator>().SendMessage(message.PassOwnership()) == kErrorDrop);
+    VerifyOrQuit(message == nullptr);
+    VerifyOrQuit(freedCount == 2);
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+    VerifyOrQuit(sInstance->Get<MessagePool>().GetFreeBufferCount() == initialFreeBuffers);
+#endif
+
+    Log(" Send malformed IPv4 message");
+
+    message.Reset(sInstance->Get<Translator>().NewIp4Message(Message::Settings::GetDefault()));
+    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(message->AppendBytes(kMalformedIp4Packet, sizeof(kMalformedIp4Packet)));
+    message->RegisterTxCallback(HandleMessageFreed, &freedCount);
+    VerifyOrQuit(sInstance->Get<Translator>().SendMessage(message.PassOwnership()) == kErrorDrop);
+    VerifyOrQuit(message == nullptr);
+    VerifyOrQuit(freedCount == 3);
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+    VerifyOrQuit(sInstance->Get<MessagePool>().GetFreeBufferCount() == initialFreeBuffers);
+#endif
+
+    Log(" Send IPv4 message with no active mapping");
+
+    message.Reset(sInstance->Get<Translator>().NewIp4Message(Message::Settings::GetDefault()));
+    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(message->AppendBytes(kIp4UdpPacket, sizeof(kIp4UdpPacket)));
+    message->RegisterTxCallback(HandleMessageFreed, &freedCount);
+    VerifyOrQuit(sInstance->Get<Translator>().SendMessage(message.PassOwnership()) == kErrorDrop);
+    VerifyOrQuit(message == nullptr);
+    VerifyOrQuit(freedCount == 4);
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+    VerifyOrQuit(sInstance->Get<MessagePool>().GetFreeBufferCount() == initialFreeBuffers);
+#endif
+
+    SuccessOrQuit(sInstance->Get<Ip6::Ip6>().NewMessage(message));
+    SuccessOrQuit(message->AppendBytes(kIp6UdpPacket, sizeof(kIp6UdpPacket)));
+    SuccessOrQuit(sInstance->Get<Translator>().TranslateIp6ToIp4(*message));
+    message.Free();
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+    VerifyOrQuit(sInstance->Get<MessagePool>().GetFreeBufferCount() == initialFreeBuffers);
+#endif
+
+    Log(" Send valid IPv4 message with SendRaw error");
+
+    message.Reset(sInstance->Get<Translator>().NewIp4Message(Message::Settings::GetDefault()));
+    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(message->AppendBytes(kIp4UdpPacket, sizeof(kIp4UdpPacket)));
+    message->SetOrigin(Message::kOriginThreadNetif);
+    message->RegisterTxCallback(HandleMessageFreed, &freedCount);
+    VerifyOrQuit(sInstance->Get<Translator>().SendMessage(message.PassOwnership()) == kErrorInvalidArgs);
+    VerifyOrQuit(message == nullptr);
+    VerifyOrQuit(freedCount == 5);
+    VerifyOrQuit(sInstance->Get<Translator>().GetCounters().mUdp.m4To6Packets == 1);
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+    VerifyOrQuit(sInstance->Get<MessagePool>().GetFreeBufferCount() == initialFreeBuffers);
+#endif
+
+    Log(" Send valid IPv4 message succeeding");
+
+    unicastAddress.Clear();
+    SuccessOrQuit(unicastAddress.GetAddress().FromString("fd02::1"));
+    unicastAddress.mPrefixLength = 64;
+    unicastAddress.mPreferred    = true;
+    unicastAddress.mValid        = true;
+    SuccessOrQuit(sInstance->Get<ThreadNetif>().AddExternalUnicastAddress(unicastAddress));
+
+    message.Reset(sInstance->Get<Translator>().NewIp4Message(Message::Settings::GetDefault()));
+    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(message->AppendBytes(kIp4UdpPacket, sizeof(kIp4UdpPacket)));
+    message->RegisterTxCallback(HandleMessageFreed, &freedCount);
+    SuccessOrQuit(sInstance->Get<Translator>().SendMessage(message.PassOwnership()));
+    VerifyOrQuit(message == nullptr);
+    VerifyOrQuit(freedCount == 6);
+    VerifyOrQuit(sInstance->Get<Translator>().GetCounters().mUdp.m4To6Packets == 2);
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+    VerifyOrQuit(sInstance->Get<MessagePool>().GetFreeBufferCount() == initialFreeBuffers);
+#endif
+
+    Log(" Send via otNat64Send C API");
+
+    rawMessage = otIp4NewMessage(sInstance, nullptr);
+    VerifyOrQuit(rawMessage != nullptr);
+    AsCoreType(rawMessage).RegisterTxCallback(HandleMessageFreed, &freedCount);
+    VerifyOrQuit(otNat64Send(sInstance, rawMessage) == OT_ERROR_DROP);
+    VerifyOrQuit(freedCount == 7);
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+    VerifyOrQuit(sInstance->Get<MessagePool>().GetFreeBufferCount() == initialFreeBuffers);
+#endif
+
+    rawMessage = otIp4NewMessage(sInstance, nullptr);
+    VerifyOrQuit(rawMessage != nullptr);
+    SuccessOrQuit(AsCoreType(rawMessage).AppendBytes(kIp4UdpPacket, sizeof(kIp4UdpPacket)));
+    AsCoreType(rawMessage).RegisterTxCallback(HandleMessageFreed, &freedCount);
+    SuccessOrQuit(otNat64Send(sInstance, rawMessage));
+    VerifyOrQuit(freedCount == 8);
+    VerifyOrQuit(sInstance->Get<Translator>().GetCounters().mUdp.m4To6Packets == 3);
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+    VerifyOrQuit(sInstance->Get<MessagePool>().GetFreeBufferCount() == initialFreeBuffers);
+#endif
+
+    Log("End of TestNat64SendMessage");
+
+    testFreeInstance(sInstance);
 }
 
 } // namespace Nat64
@@ -445,6 +618,7 @@ int main(void)
 #if OPENTHREAD_CONFIG_NAT64_TRANSLATOR_ENABLE
     ot::Nat64::TestNat64Translation();
     ot::Nat64::TestNat64Counters();
+    ot::Nat64::TestNat64SendMessage();
     printf("All tests passed\n");
 #else
     printf("NAT64 is not enabled\n");

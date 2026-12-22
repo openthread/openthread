@@ -85,12 +85,13 @@ exit:
     return message.Release();
 }
 
-Error Translator::SendMessage(OwnedPtr<Message> aMessagePtr)
+Error Translator::SendMessage(OwnedPtr<Message> &&aMessagePtr)
 {
-    Error error = kErrorDrop;
+    Error             error = kErrorDrop;
+    OwnedPtr<Message> message(aMessagePtr.PassOwnership());
 
-    SuccessOrExit(TranslateIp4ToIp6(*aMessagePtr));
-    error = Get<Ip6::Ip6>().SendRaw(aMessagePtr.PassOwnership());
+    SuccessOrExit(TranslateIp4ToIp6(*message));
+    error = Get<Ip6::Ip6>().SendRaw(message.PassOwnership());
 
 exit:
     return error;

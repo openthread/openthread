@@ -157,7 +157,7 @@ public:
     /**
      * Translates an IPv4 datagram to an IPv6 datagram and sends it via Thread interface.
      *
-     * @param[in] aMessagePtr   An owned pointer to a message (ownership is transferred to the method).
+     * @param[in] aMessagePtr   An `OwnedPtr` rvalue reference to the message to send (always takes ownership).
      *
      * @retval kErrorNone     Successfully processed the message.
      * @retval kErrorDrop     Message was well-formed but not fully processed due to datagram processing rules.
@@ -165,7 +165,7 @@ public:
      * @retval kErrorNoRoute  No route to host.
      * @retval kErrorParse    Encountered a malformed header when processing the message.
      */
-    Error SendMessage(OwnedPtr<Message> aMessagePtr);
+    Error SendMessage(OwnedPtr<Message> &&aMessagePtr);
 
     /**
      * Allocate a new message buffer for sending an IPv4 message (which will be translated into an IPv6 datagram by
