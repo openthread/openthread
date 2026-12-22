@@ -48,6 +48,11 @@ otError otLinkRawSetReceiveDone(otInstance *aInstance, otLinkRawReceiveDone aCal
 
 bool otLinkRawIsEnabled(otInstance *aInstance) { return AsCoreType(aInstance).Get<Mac::LinkRaw>().IsEnabled(); }
 
+bool otLinkRawIsTransmittingOrScanning(otInstance *aInstance)
+{
+    return AsCoreType(aInstance).Get<Mac::LinkRaw>().IsTransmittingOrScanning();
+}
+
 otError otLinkRawSetShortAddress(otInstance *aInstance, uint16_t aShortAddress)
 {
     return AsCoreType(aInstance).Get<Mac::LinkRaw>().SetShortAddress(aShortAddress);

@@ -78,6 +78,14 @@ public:
     bool IsEnabled(void) const { return mReceiveDoneCallback != nullptr; }
 
     /**
+     * Indicates whether the raw link-layer is busy transmitting or scanning.
+     *
+     * @retval TRUE   The raw link-layer is enabled and a transmission or energy scan is ongoing.
+     * @retval FALSE  The raw link-layer is disabled, or no transmission or energy scan is ongoing.
+     */
+    bool IsTransmittingOrScanning(void) const { return IsEnabled() && mSubMac.IsTransmittingOrScanning(); }
+
+    /**
      * Enables/disables the raw link-layer.
      *
      * @param[in]  aCallback  A pointer to a function called on receipt of a IEEE 802.15.4 frame, `nullptr` to disable
