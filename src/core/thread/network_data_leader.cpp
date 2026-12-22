@@ -589,10 +589,10 @@ exit:
     return;
 }
 
-Coap::Message *Leader::ProcessCommissionerGetRequest(const Coap::Message &aMessage) const
+OwnedPtr<Coap::Message> Leader::ProcessCommissionerGetRequest(const Coap::Message &aMessage) const
 {
+    Error                   error    = kErrorNone;
     OwnedPtr<Coap::Message> response = Get<Tmf::Agent>().AllocateAndInitPriorityResponseFor(aMessage);
-    Coap::Message          *result   = nullptr;
     OffsetRange             offsetRange;
 
     VerifyOrExit(response != nullptr);
@@ -610,7 +610,7 @@ Coap::Message *Leader::ProcessCommissionerGetRequest(const Coap::Message &aMessa
 
             if (FindCommissioningDataSubTlv(type, subTlvInfo) == kErrorNone)
             {
-                SuccessOrExit(subTlvInfo.mTlv->AppendTo(*response));
+                SuccessOrExit(error = subTlvInfo.mTlv->AppendTo(*response));
             }
         }
     }
@@ -622,14 +622,17 @@ Coap::Message *Leader::ProcessCommissionerGetRequest(const Coap::Message &aMessa
 
         if (dataTlv != nullptr)
         {
-            SuccessOrExit(response->AppendBytes(dataTlv->GetValue(), dataTlv->GetLength()));
+            SuccessOrExit(error = response->AppendBytes(dataTlv->GetValue(), dataTlv->GetLength()));
         }
     }
 
-    result = response.Release();
-
 exit:
-    return result;
+    if (error != kErrorNone)
+    {
+        response.Free();
+    }
+
+    return response;
 }
 
 Error Leader::FindBorderAgentRloc(uint16_t &aRloc16) const

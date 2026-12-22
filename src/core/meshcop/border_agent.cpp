@@ -1068,8 +1068,7 @@ void Manager::CoapDtlsSession::HandleTmfDatasetGet(Coap::Message &aMessage, Uri 
     {
     case kUriActiveGet:
         Log<kUriActiveGet>(kReceive);
-        response.Reset(
-            Get<ActiveDatasetManager>().ProcessGetRequest(aMessage, DatasetManager::kIgnoreSecurityPolicyFlags));
+        response = Get<ActiveDatasetManager>().ProcessGetRequest(aMessage, DatasetManager::kIgnoreSecurityPolicyFlags);
         Get<Manager>().mCounters.mMgmtActiveGets++;
 #if OPENTHREAD_CONFIG_BORDER_AGENT_EPHEMERAL_KEY_ENABLE && OPENTHREAD_CONFIG_HISTORY_TRACKER_ENABLE
         if (Get<EphemeralKeyManager>().OwnsSession(*this))
@@ -1081,8 +1080,7 @@ void Manager::CoapDtlsSession::HandleTmfDatasetGet(Coap::Message &aMessage, Uri 
 
     case kUriPendingGet:
         Log<kUriPendingGet>(kReceive);
-        response.Reset(
-            Get<PendingDatasetManager>().ProcessGetRequest(aMessage, DatasetManager::kIgnoreSecurityPolicyFlags));
+        response = Get<PendingDatasetManager>().ProcessGetRequest(aMessage, DatasetManager::kIgnoreSecurityPolicyFlags);
         Get<Manager>().mCounters.mMgmtPendingGets++;
 #if OPENTHREAD_CONFIG_BORDER_AGENT_EPHEMERAL_KEY_ENABLE && OPENTHREAD_CONFIG_HISTORY_TRACKER_ENABLE
         if (Get<EphemeralKeyManager>().OwnsSession(*this))
@@ -1094,7 +1092,7 @@ void Manager::CoapDtlsSession::HandleTmfDatasetGet(Coap::Message &aMessage, Uri 
 
     case kUriCommissionerGet:
         Log<kUriCommissionerGet>(kReceive);
-        response.Reset(Get<NetworkData::Leader>().ProcessCommissionerGetRequest(aMessage));
+        response = Get<NetworkData::Leader>().ProcessCommissionerGetRequest(aMessage);
         break;
 
     default:
