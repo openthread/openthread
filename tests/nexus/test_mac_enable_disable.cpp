@@ -39,8 +39,7 @@ static constexpr uint32_t kScanChannelMask    = (1U << 11) | (1U << 12);
 static constexpr uint16_t kEnergyScanDuration = 200;
 static constexpr uint16_t kLongScanDuration   = 5000;
 static constexpr int8_t   kLateEnergyScanRssi = -50;
-static constexpr uint32_t kWaitStepUs         = 50;
-static constexpr uint32_t kMaxWaitSteps       = 40000; // 2 seconds of `kWaitStepUs` steps.
+static constexpr uint16_t kMaxWaitSteps       = 1000;
 
 struct ScanContext
 {
@@ -72,33 +71,27 @@ void HandleEnergyScanResult(otEnergyScanResult *aResult, void *aContext)
 
 bool IsRadioEnabled(Node &aNode) { return aNode.mRadio.mState != Radio::kStateDisabled; }
 
-struct DisableOnTxContext
+void EnableTimedRadio(Core &aNexus)
 {
-    Node *mNode;
-    bool  mDisabled;
-    bool  mWasInTransmitState;
-    bool  mRadioEnabledAfterDisable;
-};
+    RadioModel::Params params = RadioModel::Params::FromPreset(RadioModel::kIdeal);
 
-void HandlePcapDisableMacOnTx(const otRadioFrame *aFrame, bool aIsTx, void *aContext)
+    params.mEnableInterference = true;
+    aNexus.GetRadioModel().SetParams(params);
+}
+
+void DropNonAckFramesFromNode(const RadioPacketInfo &aInfo,
+                              std::vector<uint8_t>  &aPsdu,
+                              PacketAction          &aAction,
+                              void                  *aContext)
 {
-    // Disables the MAC when a frame tx starts, i.e., while the
-    // MAC transmit operation is ongoing.
+    OT_UNUSED_VARIABLE(aPsdu);
 
-    DisableOnTxContext &context = *static_cast<DisableOnTxContext *>(aContext);
-    Mac::Mac           &mac     = context.mNode->Get<Mac::Mac>();
+    uint32_t txNodeId = *static_cast<const uint32_t *>(aContext);
 
-    OT_UNUSED_VARIABLE(aFrame);
-
-    VerifyOrExit(aIsTx && !context.mDisabled);
-
-    context.mWasInTransmitState = mac.IsInTransmitState();
-    mac.SetEnabled(false);
-    context.mDisabled                 = true;
-    context.mRadioEnabledAfterDisable = IsRadioEnabled(*context.mNode);
-
-exit:
-    return;
+    if (!aInfo.mIsAck && (aInfo.mTxNodeId == txNodeId))
+    {
+        aAction.mDrop = true;
+    }
 }
 
 void TestMacDisableWhileIdle(void)
@@ -185,6 +178,7 @@ void TestMacDisableDuringActiveScan(void)
     Log("------------------------------------------------------------------------------------------------------");
     Log("TestMacDisableDuringActiveScan");
 
+    EnableTimedRadio(nexus);
     nexus.AdvanceTime(0);
 
     // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -233,6 +227,7 @@ void TestMacReenableDuringActiveScan(void)
     Log("------------------------------------------------------------------------------------------------------");
     Log("TestMacReenableDuringActiveScan");
 
+    EnableTimedRadio(nexus);
     nexus.AdvanceTime(0);
 
     // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -271,11 +266,12 @@ void TestMacDisableWhileActiveScanWaits(void)
     Mac::Mac    &mac    = node.Get<Mac::Mac>();
     Mac::SubMac &subMac = node.Get<Mac::SubMac>();
     ScanContext  context;
-    uint32_t     steps;
+    uint16_t     steps;
 
     Log("------------------------------------------------------------------------------------------------------");
     Log("TestMacDisableWhileActiveScanWaits");
 
+    EnableTimedRadio(nexus);
     nexus.AdvanceTime(0);
 
     // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -288,7 +284,7 @@ void TestMacDisableWhileActiveScanWaits(void)
     for (steps = 0; subMac.IsTransmittingOrScanning(); steps++)
     {
         VerifyOrQuit(steps < kMaxWaitSteps);
-        nexus.AdvanceTimeUs(kWaitStepUs);
+        nexus.AdvanceTime(1);
     }
 
     VerifyOrQuit(mac.IsActiveScanInProgress());
@@ -355,16 +351,16 @@ void TestMacDisableDuringEnergyScan(void)
 
 void TestMacDisableDuringDirectTx(void)
 {
-    Core               nexus;
-    Node              &leader = nexus.CreateNode();
-    Node              &child  = nexus.CreateNode();
-    Mac::Mac          &mac    = leader.Get<Mac::Mac>();
-    DisableOnTxContext context;
-    uint32_t           txTotal;
+    Core      nexus;
+    Node     &leader = nexus.CreateNode();
+    Node     &child  = nexus.CreateNode();
+    Mac::Mac &mac    = leader.Get<Mac::Mac>();
+    uint32_t  txTotal;
 
     Log("------------------------------------------------------------------------------------------------------");
     Log("TestMacDisableDuringDirectTx");
 
+    EnableTimedRadio(nexus);
     nexus.AdvanceTime(0);
 
     leader.Form();
@@ -378,19 +374,17 @@ void TestMacDisableDuringDirectTx(void)
     // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
     Log("Disable MAC while a direct frame tx is ongoing");
 
-    context.mNode     = &leader;
-    context.mDisabled = false;
-    leader.Get<Mac::SubMac>().SetPcapCallback(HandlePcapDisableMacOnTx, &context);
-
     leader.SendEchoRequest(child.Get<Mle::Mle>().GetMeshLocalEid());
-    nexus.AdvanceTime(Time::kOneSecondInMsec);
+    nexus.AdvanceTime(0);
 
-    leader.Get<Mac::SubMac>().SetPcapCallback(nullptr, nullptr);
+    VerifyOrQuit(mac.IsInTransmitState());
 
-    VerifyOrQuit(context.mDisabled);
-    VerifyOrQuit(context.mWasInTransmitState);
-    VerifyOrQuit(context.mRadioEnabledAfterDisable);
+    mac.SetEnabled(false);
+
     VerifyOrQuit(!mac.IsEnabled());
+    VerifyOrQuit(IsRadioEnabled(leader));
+
+    nexus.AdvanceTime(Time::kOneSecondInMsec);
 
     VerifyOrQuit(!mac.IsInTransmitState());
     VerifyOrQuit(!IsRadioEnabled(leader));
@@ -411,15 +405,17 @@ void TestMacDisableDuringDirectTx(void)
 void TestMacDisableWhileWaitingForData(void)
 {
     Core      nexus;
-    Node     &leader = nexus.CreateNode();
-    Node     &sed    = nexus.CreateNode();
-    Mac::Mac &mac    = sed.Get<Mac::Mac>();
+    Node     &leader   = nexus.CreateNode();
+    Node     &sed      = nexus.CreateNode();
+    Mac::Mac &mac      = sed.Get<Mac::Mac>();
+    uint32_t  leaderId = leader.GetId();
     uint32_t  txDataPoll;
-    uint32_t  steps;
+    uint16_t  steps;
 
     Log("------------------------------------------------------------------------------------------------------");
     Log("TestMacDisableWhileWaitingForData");
 
+    EnableTimedRadio(nexus);
     nexus.AdvanceTime(0);
 
     leader.Form();
@@ -433,19 +429,21 @@ void TestMacDisableWhileWaitingForData(void)
     // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
     Log("Disable MAC while waiting for data after a poll ack with frame pending");
 
-    // The leader acks the data poll with frame pending set but has no
-    // frame to send, so the SED keeps waiting for data.
+    // Drop non-ACK frames from the leader (such as its empty data frame reply)
+    // so the SED stays waiting for data after the poll ACK.
 
+    nexus.SetRadioImpairmentHook(DropNonAckFramesFromNode, &leaderId);
     SuccessOrQuit(leader.Get<ot::Radio::Radio>().AddSrcMatchShortEntry(sed.Get<Mle::Mle>().GetRloc16()));
     SuccessOrQuit(sed.Get<DataPollSender>().SendDataPoll());
 
     for (steps = 0; mac.IsInTransmitState() || (sed.mRadio.mState != Radio::kStateReceive); steps++)
     {
         VerifyOrQuit(steps < kMaxWaitSteps);
-        nexus.AdvanceTimeUs(kWaitStepUs);
+        nexus.AdvanceTime(1);
     }
 
     mac.SetEnabled(false);
+    nexus.SetRadioImpairmentHook(nullptr);
 
     VerifyOrQuit(!mac.IsEnabled());
     VerifyOrQuit(!IsRadioEnabled(sed));
@@ -458,6 +456,10 @@ void TestMacDisableWhileWaitingForData(void)
 
     txDataPoll = mac.GetCounters().mTxDataPoll;
     SuccessOrQuit(sed.Get<DataPollSender>().SendDataPoll());
+    nexus.AdvanceTime(0);
+
+    VerifyOrQuit(mac.IsInTransmitState());
+
     nexus.AdvanceTime(Time::kOneSecondInMsec);
 
     VerifyOrQuit(mac.GetCounters().mTxDataPoll > txDataPoll);
