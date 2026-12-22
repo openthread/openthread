@@ -196,7 +196,11 @@ struct ExternalNode
     void          SetRadioRange(float aRadioRange);
     RadioEndpoint ToRadioEndpoint(void) const;
     bool          CanReceiveOnChannel(uint8_t aChannel) const;
+    bool          CanReceiveTimedOnChannel(uint8_t aChannel) const;
     bool          IsTxActive(void) const { return mTx.IsActive(); }
+    bool          IsAckPending(void) const { return mPendingAckCount > 0; }
+    bool          IsAckOnAir(void) const { return mAckOnAirCount > 0; }
+    bool          IsAckTxBusy(void) const { return IsAckPending() || IsAckOnAir(); }
 
     uint32_t                         mId                      = kInvalidNodeId;
     uint64_t                         mInstanceToken           = 0;
@@ -214,6 +218,8 @@ struct ExternalNode
     bool                             mEnergyScanning          = false;
     bool                             mHasPendingInfraIfAction = false;
     uint8_t                          mEnergyScanChannel       = 0;
+    uint16_t                         mPendingAckCount         = 0;
+    uint16_t                         mAckOnAirCount           = 0;
     Scheduler::EventId               mEnergyScanEventId       = Scheduler::kInvalidEventId;
     ExternalNodeCallbacks            mCallbacks;
     TxState                          mTx;

@@ -106,9 +106,12 @@ struct Radio
         TxType             mTxType;
         uint8_t            mChannel;
         bool               mAckFramePending : 1;
+        bool               mAckIsExternal : 1;
         int8_t             mAckRxRssi;
         uint32_t           mTxNodeId;
         uint32_t           mAckNodeId;
+        uint64_t           mAckExtInstanceToken;
+        uint64_t           mAckExtPowerOffCount;
         uint64_t           mTxEndTimeUs;
         uint64_t           mAckSfdTimeUs;
         Scheduler::EventId mEventId;
