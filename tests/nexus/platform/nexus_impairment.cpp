@@ -99,7 +99,7 @@ void PacketImpairment::ScheduleRadioRxDelivery(Scheduler      &aScheduler,
     mPendingRadioRxEvents.emplace(eventPtr, std::move(event));
 }
 
-void PacketImpairment::CancelForNode(Scheduler &aScheduler, uint32_t aNodeId)
+void PacketImpairment::CancelInfraIfForNode(Scheduler &aScheduler, uint32_t aNodeId)
 {
     for (auto it = mPendingInfraIfEvents.begin(); it != mPendingInfraIfEvents.end();)
     {
@@ -125,6 +125,11 @@ void PacketImpairment::CancelForNode(Scheduler &aScheduler, uint32_t aNodeId)
             ++it;
         }
     }
+}
+
+void PacketImpairment::CancelForNode(Scheduler &aScheduler, uint32_t aNodeId)
+{
+    CancelInfraIfForNode(aScheduler, aNodeId);
 
     for (auto it = mPendingRadioRxEvents.begin(); it != mPendingRadioRxEvents.end();)
     {

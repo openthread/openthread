@@ -425,10 +425,11 @@ public:
      * Registers an external node with the simulation core.
      *
      * Allocates a unique node ID from the shared `Core` ID sequence so it never collides with in-process `Node` IDs,
-     * inserts the node into `SpatialIndex`, and attaches its callbacks to the shared IEEE 802.15.4 radio medium.
+     * inserts the node into `SpatialIndex`, and attaches its callbacks to the shared IEEE 802.15.4 radio and
+     * infrastructure-interface media.
      *
-     * @param[in]  aConfig     Initial spatial, radio, and power configuration.
-     * @param[in]  aCallbacks  Callback hooks invoked for radio RX, TX completion, and energy scan completion.
+     * @param[in]  aConfig     Initial spatial, radio, power, and infrastructure-interface configuration.
+     * @param[in]  aCallbacks  Callback hooks invoked for radio RX, TX completion, energy scan, and InfraIf RX.
      * @param[out] aOutNodeId  Receives the allocated unique node ID on success, or `kInvalidNodeId` on error.
      *
      * @retval kErrorNone         Successfully registered the external node.
@@ -442,14 +443,14 @@ public:
     /**
      * Registers an external node with a caller-specified node ID.
      *
-     * Inserts the node into `SpatialIndex` and attaches its callbacks to the shared IEEE 802.15.4 radio medium. If
-     * @p aNodeId is greater than or equal to the current auto-allocation cursor, the cursor advances to the next valid
-     * ID after @p aNodeId (wrapping to `0` after `kInvalidNodeId - 1`) so subsequent auto-allocated `CreateNode()` and
-     * `RegisterExternalNode()` calls do not collide.
+     * Inserts the node into `SpatialIndex` and attaches its callbacks to the shared IEEE 802.15.4 radio and
+     * infrastructure-interface media. If @p aNodeId is greater than or equal to the current auto-allocation cursor,
+     * the cursor advances to the next valid ID after @p aNodeId (wrapping to `0` after `kInvalidNodeId - 1`) so
+     * subsequent auto-allocated `CreateNode()` and `RegisterExternalNode()` calls do not collide.
      *
      * @param[in] aNodeId     The explicit node ID to assign. Must not be `kBroadcastNodeId` or `kInvalidNodeId`.
-     * @param[in] aConfig     Initial spatial, radio, and power configuration.
-     * @param[in] aCallbacks  Callback hooks invoked for radio RX, TX completion, and energy scan completion.
+     * @param[in] aConfig     Initial spatial, radio, power, and infrastructure-interface configuration.
+     * @param[in] aCallbacks  Callback hooks invoked for radio RX, TX completion, energy scan, and InfraIf RX.
      *
      * @retval kErrorNone         Successfully registered the external node.
      * @retval kErrorInvalidArgs  @p aNodeId is a reserved ID (`kBroadcastNodeId` or `kInvalidNodeId`), or
@@ -463,8 +464,9 @@ public:
     /**
      * Unregisters and destroys an external node by its ID.
      *
-     * Cancels all pending radio transmissions, energy scans, and deferred impairment deliveries for @p aNodeId,
-     * removes it from `SpatialIndex`, and notifies attached observers via `Observer::OnNodeRemoved()`.
+     * Cancels all pending radio transmissions, energy scans, queued infrastructure-interface packets, scheduled
+     * infrastructure-interface link deliveries, and deferred impairment deliveries for @p aNodeId, removes it from
+     * `SpatialIndex` and `InfraIfLinkModel`, and notifies attached observers via `Observer::OnNodeRemoved()`.
      *
      * @param[in] aNodeId  The ID of the external node to unregister.
      *
@@ -512,8 +514,9 @@ public:
     /**
      * Sets the power state of an external node.
      *
-     * Powering off cancels all pending radio transmissions, energy scans, and deferred impairment deliveries for
-     * @p aNodeId.
+     * Powering off cancels all pending radio transmissions, energy scans, queued infrastructure-interface packets,
+     * scheduled infrastructure-interface link deliveries, and deferred impairment deliveries for @p aNodeId, and
+     * removes @p aNodeId from `InfraIfLinkModel`.
      *
      * @param[in] aNodeId   The external node ID.
      * @param[in] aPowered  `true` to power on the external node, `false` to abruptly power it off.
@@ -536,6 +539,21 @@ public:
      * @retval kErrorInvalidArgs  @p aChannel is not a valid IEEE 802.15.4 channel.
      */
     Error SetExternalNodeRadioState(uint32_t aNodeId, uint8_t aChannel, int8_t aTxPower, bool aRxOn);
+
+    /**
+     * Enables or disables infrastructure-interface participation for an external node.
+     *
+     * Disabling clears any queued outbound infrastructure-interface packets, cancels pending deferred
+     * infrastructure-interface deliveries targeting @p aNodeId without affecting radio activity, and removes @p aNodeId
+     * from `InfraIfLinkModel`.
+     *
+     * @param[in] aNodeId   The external node ID.
+     * @param[in] aEnabled  `true` to enable InfraIf packet delivery and transmission, `false` to disable.
+     *
+     * @retval kErrorNone      Successfully updated InfraIf state.
+     * @retval kErrorNotFound  No external node with @p aNodeId exists.
+     */
+    Error SetExternalNodeInfraIfEnabled(uint32_t aNodeId, bool aEnabled);
 
     /**
      * Submits an IEEE 802.15.4 radio frame transmission from an external node onto the shared medium.
@@ -584,6 +602,24 @@ public:
      * @retval kErrorBusy          The external node is already scanning or transmitting.
      */
     Error StartExternalNodeEnergyScan(uint32_t aNodeId, uint8_t aChannel, uint16_t aDurationMs);
+
+    /**
+     * Submits a raw IPv6 packet from an external node onto the shared infrastructure interface.
+     *
+     * Delivery occurs during `AdvanceTime()` / `AdvanceTimeUs()` with Ethernet PCAP capture, optional
+     * `InfraIfImpairmentHook` processing, and optional `InfraIfLinkModel` modeling.
+     *
+     * @param[in] aNodeId  The source external node ID.
+     * @param[in] aBytes   Pointer to raw IPv6 packet bytes.
+     * @param[in] aLength  Length of @p aBytes in bytes.
+     *
+     * @retval kErrorNone          Successfully enqueued the packet for delivery.
+     * @retval kErrorNotFound      No external node with @p aNodeId exists.
+     * @retval kErrorInvalidState  The external node is powered off or has InfraIf disabled.
+     * @retval kErrorInvalidArgs   @p aBytes is `nullptr`, @p aLength is smaller than `sizeof(Ip6::Header)`, or the
+     *                             IPv6 version field is not `6`.
+     */
+    Error SubmitExternalInfraIfPacket(uint32_t aNodeId, const uint8_t *aBytes, uint16_t aLength);
 
     //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
     // Test specific helper methods
@@ -784,6 +820,9 @@ private:
     void                CancelExternalNodeActivity(ExternalNode &aExtNode);
     void                CancelExternalTx(ExternalNode &aExtNode);
     void                CancelExternalEnergyScan(ExternalNode &aExtNode);
+    void                MarkExternalPendingInfraIf(ExternalNode &aExtNode);
+    void                ClearExternalPendingInfraIf(ExternalNode &aExtNode);
+    void                ProcessExternalInfraIf(uint32_t aNodeId);
     bool                DeliverInstantToExternalNode(const InstantTxGuard &aTxGuard,
                                                      const RadioEndpoint  &aTxEndpoint,
                                                      uint32_t              aRxNodeId,
@@ -821,7 +860,7 @@ private:
                             const Mac::TxFrame::ParseInfo &aTxFrameInfo,
                             const InstantAckInfo          &aAckInfo,
                             Radio::Frame                  &aOutAckFrame);
-    void  DeliverInfraIfPacket(const PacketImpairment::InfraIfDelivery &aDelivery);
+    void  DeliverInfraIfPacket(const PacketImpairment::InfraIfDelivery &aDelivery, uint8_t aCopyCount = 1);
     void  DeliverInfraIfPacketToNode(Node &aRxNode, const uint8_t *aBytes, uint16_t aLength, bool aLinkSecurityEnabled);
     void  CompleteRadioTx(Node         &aNode,
                           Radio::Frame &aTxFrame,
@@ -852,6 +891,18 @@ private:
                            int8_t                         aAckRxRssi,
                            Radio::Frame                  &aAckFrame);
     void  ProcessInfraIf(Node &aNode);
+    void  DispatchInfraIfPacket(uint32_t           aSrcNodeId,
+                                const Ip6::Header &aHeader,
+                                const uint8_t     *aBytes,
+                                uint16_t           aLength,
+                                bool               aLinkSecurityEnabled);
+    bool  DeliverInfraIfPacketDirect(uint32_t                     aSrcNodeId,
+                                     uint32_t                     aTargetNodeId,
+                                     bool                         aLinkSecurityEnabled,
+                                     const uint8_t               *aBytes,
+                                     uint16_t                     aLength,
+                                     const std::vector<uint32_t> *aExcludedDstNodeIds = nullptr,
+                                     uint8_t                      aCopyCount          = 1);
     bool  ShouldBypassInfraIfLinkModel(const uint8_t *aBytes, uint16_t aLength) const;
     void  SubmitInfraIfLinkDelivery(uint32_t                     aSrcNodeId,
                                     uint32_t                     aTargetNodeId,
@@ -912,10 +963,12 @@ private:
     PacketImpairment                             mImpairment;
     std::map<uint64_t, ScheduledInfraIfDelivery> mPendingInfraIfDeliveries;
     std::deque<Node *>                           mPendingActionNodes;
+    std::deque<uint32_t>                         mPendingExternalInfraIfNodes;
     Array<NetworkKey, 16>                        mNetworkKeys;
     Array<TestVar, 128>                          mTestVars;
     Ip6::Prefix                                  mLowpanContexts[16];
     uint32_t                                     mCurNodeId;
+    uint64_t                                     mResetCount;
     uint64_t                                     mNextExternalInstanceToken;
     uint64_t                                     mNextExternalTxToken;
     uint32_t                                     mNextKeyRefIndex;

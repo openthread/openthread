@@ -234,6 +234,18 @@ public:
     void ScheduleRadioRxDelivery(Scheduler &aScheduler, uint64_t aDeliveryTimeUs, RadioRxDelivery aDelivery);
 
     /**
+     * Cancels all pending deferred infrastructure-interface deliveries targeting @p aNodeId.
+     *
+     * For unicast infrastructure-interface deliveries targeting @p aNodeId, the scheduled events are canceled and
+     * removed immediately. For pending broadcast infrastructure-interface deliveries, @p aNodeId is excluded so it
+     * does not receive stale packets even if re-enabled or powered back on before delivery.
+     *
+     * @param[in] aScheduler  The discrete-event scheduler.
+     * @param[in] aNodeId     The node ID whose pending infrastructure-interface deliveries should be canceled.
+     */
+    void CancelInfraIfForNode(Scheduler &aScheduler, uint32_t aNodeId);
+
+    /**
      * Cancels all pending deferred deliveries targeting @p aNodeId.
      *
      * For unicast infrastructure-interface deliveries and radio RX deliveries targeting @p aNodeId, the scheduled

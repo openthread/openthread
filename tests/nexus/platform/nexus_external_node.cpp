@@ -28,6 +28,7 @@
 
 #include "nexus_external_node.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <string.h>
 #include <utility>
@@ -37,6 +38,7 @@
 #include "nexus_node.hpp"
 #include "common/code_utils.hpp"
 #include "common/num_utils.hpp"
+#include "common/numeric_limits.hpp"
 
 namespace ot {
 namespace Nexus {
@@ -67,6 +69,7 @@ ExternalNode::ExternalNode(uint32_t                     aId,
     , mTxPower(aConfig.mTxPower)
     , mRxOn(aConfig.mRxOn)
     , mPowered(aConfig.mPowered)
+    , mInfraIfEnabled(aConfig.mInfraIfEnabled)
     , mCallbacks(aCallbacks)
 {
     SetRadioRange(aConfig.mRadioRange);
@@ -272,6 +275,29 @@ exit:
     return error;
 }
 
+Error Core::SetExternalNodeInfraIfEnabled(uint32_t aNodeId, bool aEnabled)
+{
+    Error         error   = kErrorNone;
+    ExternalNode *extNode = FindExternalNodeById(aNodeId);
+
+    VerifyOrExit(extNode != nullptr, error = kErrorNotFound);
+    VerifyOrExit(extNode->mInfraIfEnabled != aEnabled);
+
+    extNode->mInfraIfEnabled = aEnabled;
+
+    if (!aEnabled)
+    {
+        extNode->mInfraIfDisableCount++;
+        ClearExternalPendingInfraIf(*extNode);
+        mImpairment.CancelInfraIfForNode(mScheduler, aNodeId);
+        CancelPendingInfraIfDeliveriesForTarget(aNodeId);
+        mInfraIfLinkModel.RemoveNode(aNodeId);
+    }
+
+exit:
+    return error;
+}
+
 Error Core::SubmitExternalRadioTx(uint32_t aNodeId, const ExternalRadioTxRequest &aRequest)
 {
     Error         error   = kErrorNone;
@@ -347,11 +373,34 @@ exit:
     return error;
 }
 
+Error Core::SubmitExternalInfraIfPacket(uint32_t aNodeId, const uint8_t *aBytes, uint16_t aLength)
+{
+    Error         error   = kErrorNone;
+    ExternalNode *extNode = FindExternalNodeById(aNodeId);
+    Ip6::Header   header;
+
+    VerifyOrExit(extNode != nullptr, error = kErrorNotFound);
+    VerifyOrExit(extNode->mPowered && extNode->mInfraIfEnabled, error = kErrorInvalidState);
+    VerifyOrExit((aBytes != nullptr) && (aLength >= sizeof(Ip6::Header)), error = kErrorInvalidArgs);
+
+    memcpy(&header, aBytes, sizeof(header));
+    VerifyOrExit(header.IsVersion6(), error = kErrorInvalidArgs);
+
+    extNode->mPendingInfraIfTx.emplace_back(aBytes, aBytes + aLength);
+    MarkExternalPendingInfraIf(*extNode);
+
+exit:
+    return error;
+}
+
 void Core::CancelExternalNodeActivity(ExternalNode &aExtNode)
 {
     CancelExternalTx(aExtNode);
     CancelExternalEnergyScan(aExtNode);
+    ClearExternalPendingInfraIf(aExtNode);
     mImpairment.CancelForNode(mScheduler, aExtNode.mId);
+    CancelPendingInfraIfDeliveriesForTarget(aExtNode.mId);
+    mInfraIfLinkModel.RemoveNode(aExtNode.mId);
 }
 
 void Core::CancelExternalTx(ExternalNode &aExtNode)
@@ -839,6 +888,79 @@ void Core::HandleExternalEnergyScanDone(ExternalNode &aExtNode)
     if (callback != nullptr)
     {
         callback(nodeId, maxRssi, context);
+    }
+
+exit:
+    return;
+}
+
+void Core::MarkExternalPendingInfraIf(ExternalNode &aExtNode)
+{
+    VerifyOrExit(aExtNode.mPowered && aExtNode.mInfraIfEnabled && !aExtNode.mHasPendingInfraIfAction);
+
+    aExtNode.mHasPendingInfraIfAction = true;
+    mPendingExternalInfraIfNodes.push_back(aExtNode.mId);
+
+exit:
+    return;
+}
+
+void Core::ClearExternalPendingInfraIf(ExternalNode &aExtNode)
+{
+    aExtNode.mPendingInfraIfTx.clear();
+
+    VerifyOrExit(aExtNode.mHasPendingInfraIfAction);
+
+    aExtNode.mHasPendingInfraIfAction = false;
+    mPendingExternalInfraIfNodes.erase(
+        std::remove(mPendingExternalInfraIfNodes.begin(), mPendingExternalInfraIfNodes.end(), aExtNode.mId),
+        mPendingExternalInfraIfNodes.end());
+
+exit:
+    return;
+}
+
+void Core::ProcessExternalInfraIf(uint32_t aNodeId)
+{
+    ExternalNode *extNode = FindExternalNodeById(aNodeId);
+    uint64_t      resetCount;
+    uint64_t      instanceToken;
+    uint64_t      powerOffCount;
+    uint64_t      infraIfDisableCount;
+
+    VerifyOrExit(extNode != nullptr);
+
+    extNode->mHasPendingInfraIfAction = false;
+
+    resetCount          = mResetCount;
+    instanceToken       = extNode->mInstanceToken;
+    powerOffCount       = extNode->mPowerOffCount;
+    infraIfDisableCount = extNode->mInfraIfDisableCount;
+
+    while ((mResetCount == resetCount) && ((extNode = FindExternalNodeById(aNodeId)) != nullptr) &&
+           (extNode->mInstanceToken == instanceToken) && (extNode->mPowerOffCount == powerOffCount) &&
+           (extNode->mInfraIfDisableCount == infraIfDisableCount) && extNode->mPowered && extNode->mInfraIfEnabled &&
+           !extNode->mPendingInfraIfTx.empty())
+    {
+        std::vector<uint8_t> packet = std::move(extNode->mPendingInfraIfTx.front());
+        Ip6::Header          header;
+
+        extNode->mPendingInfraIfTx.pop_front();
+
+        if ((packet.size() < sizeof(Ip6::Header)) || (packet.size() > NumericLimits<uint16_t>::kMax))
+        {
+            continue;
+        }
+
+        memcpy(&header, packet.data(), sizeof(header));
+
+        if (!header.IsVersion6())
+        {
+            continue;
+        }
+
+        DispatchInfraIfPacket(aNodeId, header, packet.data(), static_cast<uint16_t>(packet.size()),
+                              /* aLinkSecurityEnabled */ true);
     }
 
 exit:

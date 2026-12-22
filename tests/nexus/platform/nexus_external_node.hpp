@@ -36,7 +36,9 @@
 
 #include "openthread-core-config.h"
 
+#include <deque>
 #include <stdint.h>
+#include <vector>
 
 #include <openthread/platform/radio.h>
 
@@ -50,18 +52,19 @@ namespace ot {
 namespace Nexus {
 
 /**
- * Holds initial spatial, radio, and power configuration for an external node.
+ * Holds initial spatial, radio, power, and infrastructure-interface configuration for an external node.
  */
 struct ExternalNodeConfig
 {
-    float   mX          = 0.0f; ///< X coordinate.
-    float   mY          = 0.0f; ///< Y coordinate.
-    float   mZ          = 0.0f; ///< Z coordinate.
-    float   mRadioRange = 0.0f; ///< Hard radio range limit (`<= 0.0f` for unbounded range).
-    uint8_t mChannel    = 11;   ///< IEEE 802.15.4 channel number.
-    int8_t  mTxPower    = 0;    ///< Transmit power in dBm.
-    bool    mRxOn       = true; ///< `true` if receiver is active when idle.
-    bool    mPowered    = true; ///< `true` if the external node is initially powered on.
+    float   mX              = 0.0f;  ///< X coordinate.
+    float   mY              = 0.0f;  ///< Y coordinate.
+    float   mZ              = 0.0f;  ///< Z coordinate.
+    float   mRadioRange     = 0.0f;  ///< Hard radio range limit (`<= 0.0f` for unbounded range).
+    uint8_t mChannel        = 11;    ///< IEEE 802.15.4 channel number.
+    int8_t  mTxPower        = 0;     ///< Transmit power in dBm.
+    bool    mRxOn           = true;  ///< `true` if receiver is active when idle.
+    bool    mPowered        = true;  ///< `true` if the external node is initially powered on.
+    bool    mInfraIfEnabled = false; ///< `true` to participate in infrastructure-interface traffic.
 };
 
 /**
@@ -140,9 +143,20 @@ struct ExternalNodeCallbacks
      */
     using EnergyScanDoneCallback = void (*)(uint32_t aNodeId, int8_t aMaxRssi, void *aContext);
 
+    /**
+     * Callback invoked when an infrastructure-interface IPv6 packet is delivered to the external node.
+     *
+     * @param[in] aNodeId   The receiving external node ID.
+     * @param[in] aBytes    Pointer to the raw IPv6 packet bytes (valid during callback).
+     * @param[in] aLength   Length of @p aBytes in bytes.
+     * @param[in] aContext  Opaque user context registered with the external node.
+     */
+    using InfraIfRxCallback = void (*)(uint32_t aNodeId, const uint8_t *aBytes, uint16_t aLength, void *aContext);
+
     RadioRxCallback        mOnRadioRx        = nullptr; ///< Radio frame RX callback.
     RadioTxDoneCallback    mOnRadioTxDone    = nullptr; ///< Radio TX completion callback.
     EnergyScanDoneCallback mOnEnergyScanDone = nullptr; ///< Energy scan completion callback.
+    InfraIfRxCallback      mOnInfraIfRx      = nullptr; ///< Infrastructure-interface IPv6 RX callback.
     void                  *mContext          = nullptr; ///< Opaque user context passed to all callbacks.
 };
 
@@ -184,22 +198,26 @@ struct ExternalNode
     bool          CanReceiveOnChannel(uint8_t aChannel) const;
     bool          IsTxActive(void) const { return mTx.IsActive(); }
 
-    uint32_t              mId                = kInvalidNodeId;
-    uint64_t              mInstanceToken     = 0;
-    uint64_t              mPowerOffCount     = 0;
-    float                 mX                 = 0.0f;
-    float                 mY                 = 0.0f;
-    float                 mZ                 = 0.0f;
-    float                 mRadioRange        = 0.0f;
-    uint8_t               mChannel           = 11;
-    int8_t                mTxPower           = 0;
-    bool                  mRxOn              = true;
-    bool                  mPowered           = true;
-    bool                  mEnergyScanning    = false;
-    uint8_t               mEnergyScanChannel = 0;
-    Scheduler::EventId    mEnergyScanEventId = Scheduler::kInvalidEventId;
-    ExternalNodeCallbacks mCallbacks;
-    TxState               mTx;
+    uint32_t                         mId                      = kInvalidNodeId;
+    uint64_t                         mInstanceToken           = 0;
+    uint64_t                         mPowerOffCount           = 0;
+    uint64_t                         mInfraIfDisableCount     = 0;
+    float                            mX                       = 0.0f;
+    float                            mY                       = 0.0f;
+    float                            mZ                       = 0.0f;
+    float                            mRadioRange              = 0.0f;
+    uint8_t                          mChannel                 = 11;
+    int8_t                           mTxPower                 = 0;
+    bool                             mRxOn                    = true;
+    bool                             mPowered                 = true;
+    bool                             mInfraIfEnabled          = false;
+    bool                             mEnergyScanning          = false;
+    bool                             mHasPendingInfraIfAction = false;
+    uint8_t                          mEnergyScanChannel       = 0;
+    Scheduler::EventId               mEnergyScanEventId       = Scheduler::kInvalidEventId;
+    ExternalNodeCallbacks            mCallbacks;
+    TxState                          mTx;
+    std::deque<std::vector<uint8_t>> mPendingInfraIfTx;
 };
 
 } // namespace Nexus
