@@ -467,6 +467,9 @@ public:
     /**
      * Starts/Stops the Link layer. It may only be used when the Netif Interface is down.
      *
+     * When stopping, MAC operations already in progress (e.g., a frame transmission or a scan) still complete and
+     * invoke their callbacks. Disabling the radio links waits until they finish.
+     *
      * @param[in]  aEnable The requested State for the MAC layer. true - Start, false - Stop.
      */
     void SetEnabled(bool aEnable);
@@ -694,6 +697,7 @@ private:
     void  Scan(Operation aScanOperation, uint32_t aScanChannels, uint16_t aScanDuration);
     Error UpdateScanChannel(void);
     void  PerformActiveScan(void);
+    void  FinishActiveScan(void);
     void  ReportActiveScanResult(const RxFrame::ParseInfo *aBeaconFrameInfo);
     void  PerformEnergyScan(void);
     void  ReportEnergyScanResult(int8_t aRssi) const;

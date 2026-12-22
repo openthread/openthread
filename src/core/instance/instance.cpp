@@ -506,6 +506,10 @@ void Instance::Finalize(void)
     Get<Mle::Mle>().Stop();
     Get<ThreadNetif>().Down();
     Get<Mac::Mac>().SetEnabled(false);
+#if OPENTHREAD_CONFIG_RADIO_LINK_TREL_ENABLE
+    // `Mac` defers disabling its links while an operation is ongoing.
+    Get<Trel::Link>().Disable();
+#endif
 #if OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE
     Get<KeyManager>().DestroyTemporaryKeys();
 #endif
