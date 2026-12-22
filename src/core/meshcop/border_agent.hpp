@@ -310,7 +310,7 @@ private:
 
         CoapDtlsSession(Instance &aInstance, Dtls::Transport &aDtlsTransport);
 
-        Error ForwardToCommissioner(OwnedPtr<Coap::Message> aForwardMessage, const Message &aMessage);
+        Error ForwardToCommissioner(OwnedPtr<Coap::Message> &&aForwardMessage, const Message &aMessage);
         Error ForwardUdpRelay(const Message &aMessage);
         Error ForwardUdpProxy(const Message &aMessage, const Ip6::MessageInfo &aMessageInfo);
         void  HandleTmfCommissionerKeepAlive(Coap::Msg &aMsg);

@@ -898,7 +898,7 @@ exit:
     return;
 }
 
-Error Admitter::CommissionerPetitioner::SendToLeader(OwnedPtr<Coap::Message> aMessage, Coap::ResponseHandler aHandler)
+Error Admitter::CommissionerPetitioner::SendToLeader(OwnedPtr<Coap::Message> &&aMessage, Coap::ResponseHandler aHandler)
 {
     return Get<Tmf::Agent>().SendMessageToLeaderAloc(aMessage.PassOwnership(), aHandler,
                                                      (aHandler != nullptr) ? this : nullptr);
