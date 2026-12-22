@@ -231,6 +231,21 @@ otError otMacFrameGenerateEnhAck(const otRadioFrame *aFrame,
                                  otRadioFrame       *aAckFrame);
 
 /**
+ * Generate an unsecured Enh-Ack without IEs for @p aFrame.
+ *
+ * Unlike `otMacFrameGenerateEnhAck()`, the Enh-Ack is not secured even if @p aFrame is secured. Used when omitting the
+ * CSL IE from Enh-Acks leaves no IE in the Enh-Ack (see `otMacFrameIsCslIeOmittedFromEnhAck()`).
+ *
+ * @param[in]    aFrame             A pointer to the frame.
+ * @param[in]    aIsFramePending    Value of the ACK's frame pending bit.
+ * @param[out]   aAckFrame          A pointer to the ack frame to be generated.
+ *
+ * @retval  OT_ERROR_NONE           Successfully generated Enh Ack in @p aAckFrame.
+ * @retval  OT_ERROR_PARSE          @p aFrame has incorrect format.
+ */
+otError otMacFrameGenerateUnsecuredEnhAck(const otRadioFrame *aFrame, bool aIsFramePending, otRadioFrame *aAckFrame);
+
+/**
  * Set CSL IE content into the frame.
  *
  * @param[in,out]   aFrame         A pointer to the frame to be modified.
@@ -391,6 +406,8 @@ otError otMacFrameProcessTransmitSecurity(otRadioFrame *aFrame, otRadioContext *
 /**
  * Indicates whether the 15.4 frame's source address matches the short or extended address of the CSL receiver's peer.
  *
+ * No frame matches when the CSL IE is omitted from Enh-Acks (see `otMacFrameIsCslIeOmittedFromEnhAck()`).
+ *
  * @param[in]   aFrame          The target 15.4 frame. MUST NOT be `NULL`.
  * @param[in]   aRadioContext   The radio context accessible in ISR.
  *
@@ -399,6 +416,19 @@ otError otMacFrameProcessTransmitSecurity(otRadioFrame *aFrame, otRadioContext *
  *                  peer.
  */
 bool otMacFrameSrcAddrMatchCslReceiverPeer(const otRadioFrame *aFrame, const otRadioContext *aRadioContext);
+
+/**
+ * Indicates whether the CSL IE is omitted from Enh-Acks.
+ *
+ * The CSL IE is omitted from Enh-Acks when CSL is enabled without a CSL receiver's peer address (see
+ * `otPlatRadioEnableCsl()`).
+ *
+ * @param[in]   aRadioContext   The radio context accessible in ISR.
+ *
+ * @retval  TRUE    The CSL IE is omitted from Enh-Acks.
+ * @retval  FALSE   The CSL IE is not omitted from Enh-Acks.
+ */
+bool otMacFrameIsCslIeOmittedFromEnhAck(const otRadioContext *aRadioContext);
 
 #ifdef __cplusplus
 } // extern "C"

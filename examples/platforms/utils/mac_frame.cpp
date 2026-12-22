@@ -257,6 +257,14 @@ otError otMacFrameGenerateEnhAck(const otRadioFrame *aFrame,
     return static_cast<Mac::TxFrame *>(aAckFrame)->GenerateEnhAck(*static_cast<const Mac::RxFrame *>(aFrame),
                                                                   aIsFramePending, aIeData, aIeLength);
 }
+
+otError otMacFrameGenerateUnsecuredEnhAck(const otRadioFrame *aFrame, bool aIsFramePending, otRadioFrame *aAckFrame)
+{
+    assert(aFrame != nullptr && aAckFrame != nullptr);
+
+    return static_cast<Mac::TxFrame *>(aAckFrame)->GenerateUnsecuredEnhAck(*static_cast<const Mac::RxFrame *>(aFrame),
+                                                                           aIsFramePending);
+}
 #endif
 
 #if OPENTHREAD_CONFIG_MAC_CSL_RECEIVER_ENABLE
@@ -512,13 +520,14 @@ bool otMacFrameSrcAddrMatchCslReceiverPeer(const otRadioFrame *aFrame, const otR
     bool                  matches = false;
     Mac::Frame::ParseInfo frameInfo;
 
+    VerifyOrExit(aRadioContext->mCslShortAddress != Mac::kShortAddrInvalid);
+
     SuccessOrExit(ParseAddrFields(aFrame, frameInfo));
 
     switch (frameInfo.mAddrs.mSource.GetType())
     {
     case Mac::Address::kTypeShort:
-        VerifyOrExit(aRadioContext->mCslShortAddress != Mac::kShortAddrBroadcast &&
-                     aRadioContext->mCslShortAddress != Mac::kShortAddrInvalid);
+        VerifyOrExit(aRadioContext->mCslShortAddress != Mac::kShortAddrBroadcast);
         VerifyOrExit(frameInfo.mAddrs.mSource.GetShort() == aRadioContext->mCslShortAddress);
         matches = true;
         break;
@@ -535,4 +544,9 @@ bool otMacFrameSrcAddrMatchCslReceiverPeer(const otRadioFrame *aFrame, const otR
 
 exit:
     return matches;
+}
+
+bool otMacFrameIsCslIeOmittedFromEnhAck(const otRadioContext *aRadioContext)
+{
+    return (aRadioContext->mCslPeriod > 0) && (aRadioContext->mCslShortAddress == Mac::kShortAddrInvalid);
 }

@@ -209,6 +209,31 @@ static void TestEnhAckError(uint8_t aCurKeyId, uint8_t aAckKeyId, Error aExpecte
     VerifyOrQuit(context.mPrevMacFrameCounter == kPrevMacFrameCounter);
 }
 
+static void TestUnsecuredEnhAck(void)
+{
+    static constexpr uint8_t kKeyId = 5;
+
+    otRadioContext context;
+    Radio::Frame   rxFrame;
+    Radio::Frame   ackFrame;
+
+    Log("Unsecured Enh-ACK to a secured frame");
+
+    InitRadioContext(context, kKeyId);
+    PrepareSecuredFrame(rxFrame, Mac::Frame::kVersion2015, kKeyId);
+    SuccessOrQuit(otMacFrameGenerateUnsecuredEnhAck(&rxFrame, /* aIsFramePending */ false, &ackFrame));
+
+    VerifyOrQuit(otMacFrameIsAck(&ackFrame));
+    VerifyOrQuit(!otMacFrameIsSecurityEnabled(&ackFrame));
+
+    SuccessOrQuit(otMacFrameProcessTransmitSecurity(&ackFrame, &context));
+
+    VerifyOrQuit(ackFrame.mInfo.mTxInfo.mAesKey == nullptr);
+    VerifyOrQuit(!ackFrame.IsSecurityProcessed());
+    VerifyOrQuit(context.mMacFrameCounter == kMacFrameCounter);
+    VerifyOrQuit(context.mPrevMacFrameCounter == kPrevMacFrameCounter);
+}
+
 void TestMacFrameTxSecurity(void)
 {
     Core  nexus;
@@ -238,6 +263,8 @@ void TestMacFrameTxSecurity(void)
     TestEnhAckError(5, 9, kErrorSecurity);
     TestEnhAckError(5, 0, kErrorFailed);
     TestEnhAckError(0, 1, kErrorSecurity);
+
+    TestUnsecuredEnhAck();
 }
 
 } // namespace Nexus

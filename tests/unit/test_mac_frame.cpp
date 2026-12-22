@@ -917,6 +917,37 @@ void TestMacFrameAckGeneration(void)
     VerifyOrQuit(ackInfo.mSequenceNum == 142);
     VerifyOrQuit(csl->GetPeriod() == 3125 && csl->GetPhase() == 3105);
 
+    // Enh-ACK without IEs to the same secured frame is secured.
+    SuccessOrQuit(ackFrame.GenerateEnhAck(receivedFrame, false, nullptr, 0));
+
+    VerifyOrQuit(ackFrame.mLength == 19);
+    SuccessOrQuit(ackInfo.ParseFrom(ackFrame, Mac::Frame::kParseFully));
+    VerifyOrQuit(ackInfo.mType == Mac::Frame::kTypeAck);
+    VerifyOrQuit(ackInfo.mIsSecurityEnabled);
+    VerifyOrQuit(ackInfo.mKeyIndex == 1);
+    VerifyOrQuit(!ackInfo.mIsIePresent);
+    VerifyOrQuit(ackInfo.mSequenceNum == 142);
+
+    // Unsecured Enh-ACK to the same secured frame.
+    SuccessOrQuit(ackFrame.GenerateUnsecuredEnhAck(receivedFrame, false));
+
+    VerifyOrQuit(ackFrame.mLength == 9);
+    SuccessOrQuit(ackInfo.ParseFrom(ackFrame, Mac::Frame::kParseFully));
+    VerifyOrQuit(ackInfo.mType == Mac::Frame::kTypeAck);
+    VerifyOrQuit(!ackInfo.mIsSecurityEnabled);
+    VerifyOrQuit(!ackInfo.mIsIePresent);
+    VerifyOrQuit(ackInfo.mPanIds.IsDestinationPresent());
+    VerifyOrQuit(ackInfo.mPanIds.GetDestination() == 0xface);
+    VerifyOrQuit(ackInfo.mAddrs.mDestination.IsShort());
+    VerifyOrQuit(ackInfo.mAddrs.mDestination.GetShort() == 0x2400);
+    VerifyOrQuit(ackInfo.mVersion == Mac::Frame::kVersion2015);
+    VerifyOrQuit(ackInfo.mSequenceNum == 142);
+
+    SuccessOrQuit(ackFrame.GenerateEnhAck(receivedFrame, false, ie_data, sizeof(ie_data)));
+    SuccessOrQuit(ackInfo.ParseFrom(ackFrame, Mac::Frame::kParseFully));
+    csl = ackInfo.Find<Mac::CslIe>();
+    VerifyOrQuit(csl != nullptr);
+
 #if OPENTHREAD_CONFIG_MAC_CSL_RECEIVER_ENABLE
     ackFrame.UpdateCslIe(123, 456);
     SuccessOrQuit(ackInfo.ParseFrom(ackFrame, Mac::Frame::kParseFully));
