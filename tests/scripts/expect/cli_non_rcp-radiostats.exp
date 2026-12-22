@@ -34,7 +34,7 @@ setup_two_nodes "-"
 
 switch_node 2
 set addr [get_ipaddr mleid]
-send "pollperiod 3000\n"
+send "pollperiod 1000\n"
 expect_line "Done"
 send "radio stats clear\n"
 expect_line "Done"
@@ -42,8 +42,8 @@ expect_line "Done"
 switch_node 1
 for {set i 1} {$i <= 10} {incr i} {
     send "ping $addr\n"
-    sleep 3
     expect "16 bytes from $addr: icmp_seq="
+    expect_line "Done"
 }
 
 switch_node 2
@@ -54,4 +54,5 @@ expect -re {Tx Time: \d+\.\d+s \(\d+\.\d+%\)}
 expect -re {Rx Time: \d+\.\d+s \(\d+\.\d+%\)}
 expect -re {Sleep Time: \d+\.\d+s \(\d+\.\d+%\)}
 expect -re {Disabled Time: \d+\.\d+s \(\d+\.\d+%\)}
+expect_line "Done"
 dispose_all
