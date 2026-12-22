@@ -168,14 +168,16 @@ public:
         void SetCslPhase(uint16_t aPhase) { mCslPhase = aPhase; }
 
         /**
-         * Returns the time (local milliseconds `TimeMilli`) when the last frame containing a CSL IE was heard.
+         * Returns the time (local milliseconds `TimeMilli`) of the last CSL synchronization, i.e., when the last
+         * frame containing a CSL IE was heard or the last CSL transmission was acknowledged.
          *
          * @returns The last heard time.
          */
         TimeMilli GetCslLastHeard(void) const { return mCslLastHeard; }
 
         /**
-         * Sets the time (local milliseconds `TimeMilli`) when the last frame containing a CSL IE was heard.
+         * Sets the time (local milliseconds `TimeMilli`) of the last CSL synchronization, i.e., when the last
+         * frame containing a CSL IE was heard or the last CSL transmission was acknowledged.
          *
          * @param[in] aCslLastHeard  The last heard time.
          */
