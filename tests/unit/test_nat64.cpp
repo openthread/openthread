@@ -435,6 +435,63 @@ void TestNat64Counters(void)
     Log("End of TestNat64Counters");
 }
 
+void TestNat64SourcePrefixValidation(void)
+{
+    Ip6::Prefix                        prefix;
+    Ip4::Cidr                          cidr;
+    Translator::AddressMappingIterator iter;
+    Translator::AddressMapping         mapping;
+
+    Log("--------------------------------------------------------------------------------------------");
+    Log("TestNat64SourcePrefixValidation");
+
+    sInstance = testInitInstance();
+    VerifyOrQuit(sInstance != nullptr);
+
+    SuccessOrQuit(prefix.FromString("fd01::/96"));
+    SuccessOrQuit(cidr.FromString("192.168.123.0/24"));
+
+    SuccessOrQuit(sInstance->Get<Translator>().SetIp4Cidr(cidr));
+    sInstance->Get<Translator>().SetNat64Prefix(prefix);
+    sInstance->Get<Translator>().SetEnabled(true);
+
+    // Both source and destination inside NAT64 prefix: must be dropped with no mapping.
+    {
+        // fd01::a00:63          fd01::ac10:f3c5       UDP      52     43981 -> 4660 Len=4
+        const uint8_t kIp6Packet[] = {
+            0x60, 0x08, 0x6e, 0x38, 0x00, 0x0c, 0x11, 0x40, 0xfd, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 10,   0,    0,    99,   0xfd, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            172,  16,   243,  197,  0xab, 0xcd, 0x12, 0x34, 0x00, 0x0c, 0xd8, 0xd0, 0x61, 0x62, 0x63, 0x64,
+        };
+
+        Verify6To4("Source matching NAT64 prefix", kIp6Packet, kErrorDrop);
+    }
+
+    iter.Init(*sInstance);
+    VerifyOrQuit(iter.GetNext(mapping) == kErrorNotFound);
+    VerifyOrQuit(sInstance->Get<Translator>().GetErrorCounters().mCount6To4[OT_NAT64_DROP_REASON_ILLEGAL_PACKET] == 1);
+
+    // Source inside NAT64 prefix, destination outside: must abort (not drop).
+    {
+        // fd01::ac10:f3c5       fd02::1               UDP      52     43981 -> 4660 Len=4
+        const uint8_t kIp6Packet[] = {
+            0x60, 0x00, 0x00, 0x00, 0x00, 0x0c, 0x11, 0x3f, 0xfd, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 172,  16,   243,  197,  0xfd, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x01, 0xab, 0xcd, 0x12, 0x34, 0x00, 0x0c, 0xe3, 0x31, 0x61, 0x62, 0x63, 0x64,
+        };
+
+        Verify6To4("Source matching NAT64 prefix, non-NAT64 dest", kIp6Packet, kErrorAbort);
+    }
+
+    iter.Init(*sInstance);
+    VerifyOrQuit(iter.GetNext(mapping) == kErrorNotFound);
+    VerifyOrQuit(sInstance->Get<Translator>().GetErrorCounters().mCount6To4[OT_NAT64_DROP_REASON_ILLEGAL_PACKET] == 1);
+
+    Log("End of TestNat64SourcePrefixValidation");
+
+    testFreeInstance(sInstance);
+}
+
 } // namespace Nat64
 } // namespace ot
 
@@ -445,6 +502,7 @@ int main(void)
 #if OPENTHREAD_CONFIG_NAT64_TRANSLATOR_ENABLE
     ot::Nat64::TestNat64Translation();
     ot::Nat64::TestNat64Counters();
+    ot::Nat64::TestNat64SourcePrefixValidation();
     printf("All tests passed\n");
 #else
     printf("NAT64 is not enabled\n");
