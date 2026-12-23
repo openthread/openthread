@@ -384,6 +384,14 @@ do_markdown_check()
         | xargs -0 -n10 -P"${OT_BUILD_JOBS}" npx prettier@2.0.4 --check
 }
 
+run_yapf()
+{
+    # Rely on yapf's own -p parallelism rather than xargs -P so a single parent
+    # process populates yapf's grammar pickle cache before spawning workers.
+    printf '%s\0' "${OT_MATCHED_FILES[@]}" \
+        | xargs -0 python3 -m yapf --verbose --style '{based_on_style: google, column_limit: 119}' -p "$@" --
+}
+
 do_python_format()
 {
     echo -e '========================================'
@@ -396,8 +404,7 @@ do_python_format()
         return 0
     fi
 
-    printf '%s\0' "${OT_MATCHED_FILES[@]}" \
-        | xargs -0 -n10 -P"${OT_BUILD_JOBS}" python3 -m yapf --verbose --style '{based_on_style: google, column_limit: 119}' -ipr
+    run_yapf -i
 }
 
 do_python_check()
@@ -412,8 +419,7 @@ do_python_check()
         return 0
     fi
 
-    printf '%s\0' "${OT_MATCHED_FILES[@]}" \
-        | xargs -0 -n10 -P"${OT_BUILD_JOBS}" python3 -m yapf --verbose --style '{based_on_style: google, column_limit: 119}' -dpr
+    run_yapf -d
 }
 
 do_shell_format()
