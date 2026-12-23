@@ -41,24 +41,18 @@ namespace Nexus {
 // Return a normal ICMP error for the actual echo request, using the test node's assigned addresses.
 struct ErrorResponder
 {
-    Node        &mNode;
-    Ip6::Address mSource;
+    Node            &mNode;
+    Ip6::MessageInfo mErrorInfo;
 
-    static void HandleRequest(void                *aContext,
-                              otMessage           *aMessage,
-                              const otMessageInfo *aInfo,
-                              const otIcmp6Header *aHeader)
+    static void HandleRequest(void *aContext, otMessage *aMessage, const otMessageInfo *, const otIcmp6Header *aHeader)
     {
-        ErrorResponder  &responder = *static_cast<ErrorResponder *>(aContext);
-        Ip6::MessageInfo info;
+        ErrorResponder &responder = *static_cast<ErrorResponder *>(aContext);
 
         if (AsCoreType(aHeader).GetType() == Ip6::Icmp6Header::kTypeEchoRequest)
         {
-            info.SetSockAddr(responder.mSource);
-            info.SetPeerAddr(AsCoreType(aInfo).GetPeerAddr());
             SuccessOrQuit(responder.mNode.Get<Ip6::Icmp>().SendError(Ip6::Icmp6Header::kTypeDstUnreach,
-                                                                     Ip6::Icmp6Header::kCodeDstUnreachNoRoute, info,
-                                                                     AsCoreType(aMessage)));
+                                                                     Ip6::Icmp6Header::kCodeDstUnreachNoRoute,
+                                                                     responder.mErrorInfo, AsCoreType(aMessage)));
         }
     }
 };
@@ -123,21 +117,30 @@ void TestAddressResolverIcmp(void)
     VerifyOrQuit(resolver.LookUp(eid) == rloc);
 
     Log("Keep the mapping when either endpoint of an error is not an RLOC");
-    ErrorResponder     responder{router, eid};
+    Ip6::Address leaderAloc;
+    leader.Get<Mle::Mle>().ComposeLeaderAloc(leaderAloc);
+    ErrorResponder     responder{router, {}};
     Ip6::Icmp::Handler handler(ErrorResponder::HandleRequest, &responder);
     SuccessOrQuit(leader.Get<Ip6::Icmp>().RegisterHandler(observer));
     SuccessOrQuit(router.Get<Ip6::Icmp>().RegisterHandler(handler));
     const otIcmp6EchoMode echoMode = router.Get<Ip6::Icmp>().GetEchoMode();
     router.Get<Ip6::Icmp>().SetEchoMode(OT_ICMP6_ECHO_HANDLER_DISABLED);
-    nexus.SendAndVerifyNoEchoResponse(leader, leader.Get<Mle::Mle>().GetMeshLocalRloc(), eid);
-    VerifyOrQuit(received.GetPeerAddr() == eid);
-    VerifyOrQuit(received.GetSockAddr() == leader.Get<Mle::Mle>().GetMeshLocalRloc());
-    VerifyOrQuit(resolver.LookUp(eid) == rloc);
-    responder.mSource = router.Get<Mle::Mle>().GetMeshLocalRloc();
-    nexus.SendAndVerifyNoEchoResponse(leader, local.GetAddress(), eid);
-    VerifyOrQuit(received.GetPeerAddr() == router.Get<Mle::Mle>().GetMeshLocalRloc());
-    VerifyOrQuit(received.GetSockAddr() == local.GetAddress());
-    VerifyOrQuit(resolver.LookUp(eid) == rloc);
+
+    auto verifyMappingPreserved = [&](const Ip6::Address &aSource, const Ip6::Address &aDestination) {
+        received = Ip6::MessageInfo();
+        responder.mErrorInfo.SetSockAddr(aSource);
+        responder.mErrorInfo.SetPeerAddr(aDestination);
+        nexus.SendAndVerifyNoEchoResponse(leader, eid);
+        VerifyOrQuit(received.GetPeerAddr() == aSource);
+        VerifyOrQuit(received.GetSockAddr() == aDestination);
+        VerifyOrQuit(resolver.LookUp(eid) == rloc);
+    };
+
+    verifyMappingPreserved(eid, leader.Get<Mle::Mle>().GetMeshLocalRloc());
+    verifyMappingPreserved(router.Get<Mle::Mle>().GetMeshLocalRloc(), local.GetAddress());
+    verifyMappingPreserved(router.Get<Mle::Mle>().GetMeshLocalEid(), leader.Get<Mle::Mle>().GetMeshLocalRloc());
+    verifyMappingPreserved(router.Get<Mle::Mle>().GetMeshLocalRloc(), leaderAloc);
+
     SuccessOrQuit(router.Get<Ip6::Icmp>().UnregisterHandler(handler));
 
     router.Get<Ip6::Icmp>().SetEchoMode(echoMode);

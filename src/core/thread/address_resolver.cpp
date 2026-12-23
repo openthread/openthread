@@ -994,7 +994,8 @@ void AddressResolver::HandleIcmpReceive(Message                &aMessage,
     VerifyOrExit(aIcmpHeader.GetType() == Ip6::Icmp6Header::kTypeDstUnreach);
     VerifyOrExit(aIcmpHeader.GetCode() == Ip6::Icmp6Header::kCodeDstUnreachNoRoute);
 
-    // Thread 1.4, Section 5.5.2.1: Cache errors are sent between RLOCs.
+    // Thread 1.4, Section 5.5.2.1: Cache errors are sent between RLOCs over Thread.
+    VerifyOrExit(aMessage.IsOriginThreadNetif());
     VerifyOrExit(Get<Mle::Mle>().IsRoutingLocator(aMessageInfo.GetPeerAddr()));
     VerifyOrExit(Get<Mle::Mle>().IsRoutingLocator(aMessageInfo.GetSockAddr()));
 
