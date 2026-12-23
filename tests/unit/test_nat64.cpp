@@ -445,6 +445,59 @@ static void HandleMessageFreed(const otMessage *aMessage, otError aError, void *
     (*static_cast<uint32_t *>(aContext))++;
 }
 
+void TestNat64NewIp4Message(void)
+{
+    Message::Settings settings(kNoLinkSecurity, Message::kPriorityHigh);
+    otMessageSettings invalidSettings = {true, Message::kNumPriorities};
+    uint32_t          freedCount      = 0;
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+    uint16_t initialFreeBuffers;
+#endif
+
+    Log("--------------------------------------------------------------------------------------------");
+    Log("TestNat64NewIp4Message");
+
+    sInstance = testInitInstance();
+    VerifyOrQuit(sInstance != nullptr);
+
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+    initialFreeBuffers = sInstance->Get<MessagePool>().GetFreeBufferCount();
+#endif
+
+    {
+        OwnedPtr<Message> message = sInstance->Get<Translator>().NewIp4Message(Message::Settings::GetDefault());
+
+        VerifyOrQuit(message != nullptr);
+        VerifyOrQuit(message->GetType() == Message::kTypeIp4);
+        VerifyOrQuit(message->GetPriority() == Message::kPriorityNormal);
+        VerifyOrQuit(message->IsLinkSecurityEnabled());
+        message->RegisterTxCallback(HandleMessageFreed, &freedCount);
+
+        message = sInstance->Get<Translator>().NewIp4Message(settings);
+        VerifyOrQuit(freedCount == 1);
+        VerifyOrQuit(message != nullptr);
+        VerifyOrQuit(message->GetType() == Message::kTypeIp4);
+        VerifyOrQuit(message->GetPriority() == Message::kPriorityHigh);
+        VerifyOrQuit(!message->IsLinkSecurityEnabled());
+        message->RegisterTxCallback(HandleMessageFreed, &freedCount);
+    }
+
+    VerifyOrQuit(freedCount == 2);
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+    VerifyOrQuit(sInstance->Get<MessagePool>().GetFreeBufferCount() == initialFreeBuffers);
+#endif
+
+    VerifyOrQuit(sInstance->Get<Translator>().NewIp4Message(Message::Settings::From(&invalidSettings)) == nullptr);
+    VerifyOrQuit(otIp4NewMessage(sInstance, &invalidSettings) == nullptr);
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+    VerifyOrQuit(sInstance->Get<MessagePool>().GetFreeBufferCount() == initialFreeBuffers);
+#endif
+
+    Log("End of TestNat64NewIp4Message");
+
+    testFreeInstance(sInstance);
+}
+
 void TestNat64SendMessage(void)
 {
     static const uint8_t kIp6UdpPacket[] = {
@@ -482,7 +535,7 @@ void TestNat64SendMessage(void)
 
     Log(" Send when translator is disabled");
 
-    message.Reset(sInstance->Get<Translator>().NewIp4Message(Message::Settings::GetDefault()));
+    message = sInstance->Get<Translator>().NewIp4Message(Message::Settings::GetDefault());
     VerifyOrQuit(message != nullptr);
     message->RegisterTxCallback(HandleMessageFreed, &freedCount);
     VerifyOrQuit(sInstance->Get<Translator>().SendMessage(message.PassOwnership()) == kErrorDrop);
@@ -501,7 +554,7 @@ void TestNat64SendMessage(void)
 
     Log(" Send empty IPv4 message");
 
-    message.Reset(sInstance->Get<Translator>().NewIp4Message(Message::Settings::GetDefault()));
+    message = sInstance->Get<Translator>().NewIp4Message(Message::Settings::GetDefault());
     VerifyOrQuit(message != nullptr);
     message->RegisterTxCallback(HandleMessageFreed, &freedCount);
     VerifyOrQuit(sInstance->Get<Translator>().SendMessage(message.PassOwnership()) == kErrorDrop);
@@ -513,7 +566,7 @@ void TestNat64SendMessage(void)
 
     Log(" Send malformed IPv4 message");
 
-    message.Reset(sInstance->Get<Translator>().NewIp4Message(Message::Settings::GetDefault()));
+    message = sInstance->Get<Translator>().NewIp4Message(Message::Settings::GetDefault());
     VerifyOrQuit(message != nullptr);
     SuccessOrQuit(message->AppendBytes(kMalformedIp4Packet, sizeof(kMalformedIp4Packet)));
     message->RegisterTxCallback(HandleMessageFreed, &freedCount);
@@ -526,7 +579,7 @@ void TestNat64SendMessage(void)
 
     Log(" Send IPv4 message with no active mapping");
 
-    message.Reset(sInstance->Get<Translator>().NewIp4Message(Message::Settings::GetDefault()));
+    message = sInstance->Get<Translator>().NewIp4Message(Message::Settings::GetDefault());
     VerifyOrQuit(message != nullptr);
     SuccessOrQuit(message->AppendBytes(kIp4UdpPacket, sizeof(kIp4UdpPacket)));
     message->RegisterTxCallback(HandleMessageFreed, &freedCount);
@@ -547,7 +600,7 @@ void TestNat64SendMessage(void)
 
     Log(" Send valid IPv4 message with SendRaw error");
 
-    message.Reset(sInstance->Get<Translator>().NewIp4Message(Message::Settings::GetDefault()));
+    message = sInstance->Get<Translator>().NewIp4Message(Message::Settings::GetDefault());
     VerifyOrQuit(message != nullptr);
     SuccessOrQuit(message->AppendBytes(kIp4UdpPacket, sizeof(kIp4UdpPacket)));
     message->SetOrigin(Message::kOriginThreadNetif);
@@ -569,7 +622,7 @@ void TestNat64SendMessage(void)
     unicastAddress.mValid        = true;
     SuccessOrQuit(sInstance->Get<ThreadNetif>().AddExternalUnicastAddress(unicastAddress));
 
-    message.Reset(sInstance->Get<Translator>().NewIp4Message(Message::Settings::GetDefault()));
+    message = sInstance->Get<Translator>().NewIp4Message(Message::Settings::GetDefault());
     VerifyOrQuit(message != nullptr);
     SuccessOrQuit(message->AppendBytes(kIp4UdpPacket, sizeof(kIp4UdpPacket)));
     message->RegisterTxCallback(HandleMessageFreed, &freedCount);
@@ -618,6 +671,7 @@ int main(void)
 #if OPENTHREAD_CONFIG_NAT64_TRANSLATOR_ENABLE
     ot::Nat64::TestNat64Translation();
     ot::Nat64::TestNat64Counters();
+    ot::Nat64::TestNat64NewIp4Message();
     ot::Nat64::TestNat64SendMessage();
     printf("All tests passed\n");
 #else
