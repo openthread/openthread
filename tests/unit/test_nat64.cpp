@@ -433,6 +433,8 @@ void TestNat64Counters(void)
     VerifyOrQuit(iter.GetNext(mapping) == kErrorNotFound);
 
     Log("End of TestNat64Counters");
+
+    testFreeInstance(sInstance);
 }
 
 void TestNat64SourcePrefixValidation(void)
