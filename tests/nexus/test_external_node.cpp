@@ -39,7 +39,9 @@
 
 #include <openthread/platform/radio.h>
 
+#include "common/encoding.hpp"
 #include "common/numeric_limits.hpp"
+#include "lib/pcapng/pcapng.hpp"
 #include "platform/nexus_core.hpp"
 #include "platform/nexus_node.hpp"
 #include "platform/nexus_observer.hpp"
@@ -53,6 +55,9 @@ static constexpr Mac::PanId        kTestPanId    = 0x2468;
 static constexpr Mac::ShortAddress kInProcShort  = 0x1001;
 static constexpr Mac::ShortAddress kExtShort     = 0x2002;
 static constexpr uint16_t          kImmAckLen    = 5;
+static constexpr uint8_t           kCustomProto  = 253;
+static constexpr uint16_t          kEchoId       = 0x4321;
+static constexpr uint16_t          kEchoSeq      = 0x0007;
 
 #ifndef __EMSCRIPTEN__
 class TempFile
@@ -182,6 +187,13 @@ struct RecordedScanDone
     uint64_t mDoneUs  = 0;
 };
 
+struct RecordedInfraIfRx
+{
+    uint32_t             mNodeId      = kInvalidNodeId;
+    uint64_t             mDeliveredUs = 0;
+    std::vector<uint8_t> mPacket;
+};
+
 struct ExternalRecorder
 {
     explicit ExternalRecorder(Core *aCore)
@@ -196,6 +208,7 @@ struct ExternalRecorder
         cb.mOnRadioRx        = HandleRadioRx;
         cb.mOnRadioTxDone    = HandleRadioTxDone;
         cb.mOnEnergyScanDone = HandleEnergyScanDone;
+        cb.mOnInfraIfRx      = HandleInfraIfRx;
         cb.mContext          = this;
 
         return cb;
@@ -269,12 +282,215 @@ struct ExternalRecorder
         self->mScanDones.push_back(rec);
     }
 
-    Core                         *mCore    = nullptr;
-    bool                          mAutoAck = false;
-    std::vector<RecordedRxFrame>  mRxFrames;
-    std::vector<RecordedTxDone>   mTxDones;
-    std::vector<RecordedScanDone> mScanDones;
+    static void HandleInfraIfRx(uint32_t aNodeId, const uint8_t *aBytes, uint16_t aLength, void *aContext)
+    {
+        ExternalRecorder *self = static_cast<ExternalRecorder *>(aContext);
+        RecordedInfraIfRx rec;
+
+        rec.mNodeId      = aNodeId;
+        rec.mDeliveredUs = (self->mCore != nullptr) ? self->mCore->GetNowMicro64() : 0;
+
+        if ((aBytes != nullptr) && (aLength > 0))
+        {
+            rec.mPacket.assign(aBytes, aBytes + aLength);
+        }
+
+        self->mInfraRxs.push_back(std::move(rec));
+    }
+
+    Core                          *mCore    = nullptr;
+    bool                           mAutoAck = false;
+    std::vector<RecordedRxFrame>   mRxFrames;
+    std::vector<RecordedTxDone>    mTxDones;
+    std::vector<RecordedScanDone>  mScanDones;
+    std::vector<RecordedInfraIfRx> mInfraRxs;
 };
+
+static uint16_t ComputeIp6Checksum(const Ip6::Address &aSource,
+                                   const Ip6::Address &aDestination,
+                                   uint8_t             aNextHeader,
+                                   const uint8_t      *aPayload,
+                                   uint16_t            aPayloadLen)
+{
+    uint32_t sum = 0;
+
+    auto addBytes = [&sum](const uint8_t *aData, uint16_t aLen) {
+        uint16_t i = 0;
+
+        for (; (i + 1) < aLen; i += 2)
+        {
+            sum += (static_cast<uint32_t>(aData[i]) << 8) | aData[i + 1];
+        }
+
+        if (i < aLen)
+        {
+            sum += static_cast<uint32_t>(aData[i]) << 8;
+        }
+    };
+
+    addBytes(aSource.GetBytes(), sizeof(Ip6::Address));
+    addBytes(aDestination.GetBytes(), sizeof(Ip6::Address));
+    sum += aPayloadLen;
+    sum += aNextHeader;
+    addBytes(aPayload, aPayloadLen);
+
+    while ((sum >> 16) != 0)
+    {
+        sum = (sum & 0xffffu) + (sum >> 16);
+    }
+
+    return static_cast<uint16_t>(~sum);
+}
+
+static std::vector<uint8_t> BuildRawIp6Packet(const Ip6::Address &aSource,
+                                              const Ip6::Address &aDestination,
+                                              uint8_t             aNextHeader,
+                                              const uint8_t      *aPayload,
+                                              uint16_t            aPayloadLen,
+                                              uint8_t             aHopLimit = 64)
+{
+    Ip6::Header          ip6Header;
+    std::vector<uint8_t> packet(sizeof(Ip6::Header) + aPayloadLen);
+
+    ip6Header.Clear();
+    ip6Header.InitVersionTrafficClassFlow();
+    ip6Header.SetPayloadLength(aPayloadLen);
+    ip6Header.SetNextHeader(aNextHeader);
+    ip6Header.SetHopLimit(aHopLimit);
+    ip6Header.SetSource(aSource);
+    ip6Header.SetDestination(aDestination);
+
+    memcpy(packet.data(), &ip6Header, sizeof(ip6Header));
+
+    if (aPayloadLen > 0)
+    {
+        memcpy(packet.data() + sizeof(ip6Header), aPayload, aPayloadLen);
+    }
+
+    return packet;
+}
+
+static std::vector<uint8_t> BuildIcmp6EchoRequest(const Ip6::Address &aSource,
+                                                  const Ip6::Address &aDestination,
+                                                  uint16_t            aId,
+                                                  uint16_t            aSeq,
+                                                  uint16_t            aDataLen = 8)
+{
+    std::vector<uint8_t> icmp(8 + aDataLen, 0);
+    uint16_t             checksum;
+
+    icmp[0] = Ip6::Icmp6Header::kTypeEchoRequest;
+    icmp[1] = 0;
+    BigEndian::WriteUint16(aId, &icmp[4]);
+    BigEndian::WriteUint16(aSeq, &icmp[6]);
+
+    for (uint16_t i = 0; i < aDataLen; i++)
+    {
+        icmp[8 + i] = static_cast<uint8_t>(0xa0 + i);
+    }
+
+    checksum =
+        ComputeIp6Checksum(aSource, aDestination, Ip6::kProtoIcmp6, icmp.data(), static_cast<uint16_t>(icmp.size()));
+    BigEndian::WriteUint16(checksum, &icmp[2]);
+
+    return BuildRawIp6Packet(aSource, aDestination, Ip6::kProtoIcmp6, icmp.data(), static_cast<uint16_t>(icmp.size()));
+}
+
+#ifndef __EMSCRIPTEN__
+struct ParsedEthernetFrame
+{
+    uint8_t              mDstMac[Pcapng::EthernetHeader::kAddressSize] = {};
+    uint8_t              mSrcMac[Pcapng::EthernetHeader::kAddressSize] = {};
+    uint16_t             mEtherType                                    = 0;
+    uint64_t             mTimestampUs                                  = 0;
+    std::vector<uint8_t> mPayload;
+};
+
+static void ReadEthernetPcapFrames(const char *aFilename, std::vector<ParsedEthernetFrame> &aFrames)
+{
+    static constexpr uint32_t kBlockTypeSectionHeader        = 0x0a0d0d0a;
+    static constexpr uint32_t kBlockTypeInterfaceDescription = 0x00000001;
+    static constexpr uint32_t kBlockTypeEnhancedPacket       = 0x00000006;
+    static constexpr uint32_t kInterfaceIdEthernet           = 1;
+
+    FILE   *file;
+    uint8_t shb[Pcapng::Encoder::kSectionHeaderBlockSize];
+    uint8_t blockHeader[8];
+
+    aFrames.clear();
+    file = fopen(aFilename, "rb");
+    VerifyOrQuit(file != nullptr);
+
+    VerifyOrQuit(fread(shb, 1, sizeof(shb), file) == sizeof(shb));
+    VerifyOrQuit(LittleEndian::ReadUint32(shb) == kBlockTypeSectionHeader);
+
+    for (;;)
+    {
+        size_t   bytesRead = fread(blockHeader, 1, sizeof(blockHeader), file);
+        uint32_t blockType;
+        uint32_t blockLength;
+        uint32_t bodyLength;
+        uint8_t  trailer[4];
+
+        if (bytesRead == 0)
+        {
+            break;
+        }
+
+        VerifyOrQuit(bytesRead == sizeof(blockHeader));
+
+        blockType   = LittleEndian::ReadUint32(blockHeader);
+        blockLength = LittleEndian::ReadUint32(blockHeader + 4);
+        VerifyOrQuit((blockLength >= 12) && (blockLength <= Pcapng::Encoder::kMaxEthernetFrameBlockSize) &&
+                     ((blockLength % sizeof(uint32_t)) == 0));
+
+        bodyLength = blockLength - sizeof(blockHeader) - sizeof(trailer);
+
+        if (blockType == kBlockTypeEnhancedPacket)
+        {
+            std::vector<uint8_t> body(bodyLength);
+            uint32_t             interfaceId;
+
+            VerifyOrQuit(bodyLength >= 20);
+            VerifyOrQuit(fread(body.data(), 1, bodyLength, file) == bodyLength);
+
+            interfaceId = LittleEndian::ReadUint32(body.data());
+
+            if (interfaceId == kInterfaceIdEthernet)
+            {
+                uint64_t            tsHigh = LittleEndian::ReadUint32(body.data() + 4);
+                uint64_t            tsLow  = LittleEndian::ReadUint32(body.data() + 8);
+                uint32_t            capLen = LittleEndian::ReadUint32(body.data() + 12);
+                const uint8_t      *pkt    = body.data() + 20;
+                ParsedEthernetFrame frame;
+
+                VerifyOrQuit((capLen >= Pcapng::Encoder::kEthernetHeaderSize) && ((20u + capLen) <= bodyLength));
+
+                memcpy(frame.mDstMac, pkt, sizeof(frame.mDstMac));
+                memcpy(frame.mSrcMac, pkt + 6, sizeof(frame.mSrcMac));
+                frame.mEtherType   = BigEndian::ReadUint16(pkt + 12);
+                frame.mTimestampUs = (tsHigh << 32) | tsLow;
+                frame.mPayload.assign(pkt + Pcapng::Encoder::kEthernetHeaderSize, pkt + capLen);
+
+                aFrames.push_back(std::move(frame));
+            }
+        }
+        else if (blockType == kBlockTypeInterfaceDescription)
+        {
+            VerifyOrQuit(fseek(file, static_cast<long>(bodyLength), SEEK_CUR) == 0);
+        }
+        else
+        {
+            VerifyOrQuit(false);
+        }
+
+        VerifyOrQuit(fread(trailer, 1, sizeof(trailer), file) == sizeof(trailer));
+        VerifyOrQuit(LittleEndian::ReadUint32(trailer) == blockLength);
+    }
+
+    VerifyOrQuit(fclose(file) == 0);
+}
+#endif // !__EMSCRIPTEN__
 
 static bool SpatialIndexContains(const Core &aCore, uint32_t aNodeId)
 {
@@ -1936,6 +2152,997 @@ static void TestLifecycleAndReentrancy(void)
     }
 }
 
+static void TestExternalInfraIfConfigAndErrors(void)
+{
+    Core                 nexus;
+    Node                &inProc = nexus.CreateNode();
+    ExternalRecorder     recA{&nexus};
+    ExternalRecorder     recB{&nexus};
+    ExternalNodeConfig   cfg;
+    uint32_t             extA = kInvalidNodeId;
+    uint32_t             extB = kInvalidNodeId;
+    Ip6::Address         addrA;
+    Ip6::Address         addrB;
+    uint8_t              payload[4] = {0x10, 0x20, 0x30, 0x40};
+    std::vector<uint8_t> rawPkt;
+
+    Log("---------------------------------------------------------------------------------------");
+    Log("TestExternalInfraIfConfigAndErrors");
+
+    VerifyOrQuit(!cfg.mInfraIfEnabled);
+
+    SuccessOrQuit(addrA.FromString("fe80::1"));
+    SuccessOrQuit(addrB.FromString("fe80::2"));
+    rawPkt = BuildRawIp6Packet(addrA, addrB, kCustomProto, payload, sizeof(payload));
+
+    cfg.mChannel = kTestChannel;
+    SuccessOrQuit(nexus.RegisterExternalNode(cfg, recA.MakeCallbacks(), extA));
+
+    cfg.mInfraIfEnabled = true;
+    SuccessOrQuit(nexus.RegisterExternalNode(cfg, recB.MakeCallbacks(), extB));
+
+    VerifyOrQuit(nexus.SetExternalNodeInfraIfEnabled(999, true) == kErrorNotFound);
+    VerifyOrQuit(nexus.SetExternalNodeInfraIfEnabled(inProc.GetId(), true) == kErrorNotFound);
+    VerifyOrQuit(nexus.SubmitExternalInfraIfPacket(999, rawPkt.data(), static_cast<uint16_t>(rawPkt.size())) ==
+                 kErrorNotFound);
+    VerifyOrQuit(nexus.SubmitExternalInfraIfPacket(inProc.GetId(), rawPkt.data(),
+                                                   static_cast<uint16_t>(rawPkt.size())) == kErrorNotFound);
+
+    VerifyOrQuit(nexus.SubmitExternalInfraIfPacket(extA, rawPkt.data(), static_cast<uint16_t>(rawPkt.size())) ==
+                 kErrorInvalidState);
+
+    SuccessOrQuit(nexus.SetExternalNodeInfraIfEnabled(extA, false));
+    SuccessOrQuit(nexus.SetExternalNodeInfraIfEnabled(extA, true));
+    SuccessOrQuit(nexus.SetExternalNodeInfraIfEnabled(extA, true));
+
+    VerifyOrQuit(nexus.SubmitExternalInfraIfPacket(extA, nullptr, static_cast<uint16_t>(rawPkt.size())) ==
+                 kErrorInvalidArgs);
+    VerifyOrQuit(nexus.SubmitExternalInfraIfPacket(extA, rawPkt.data(), 0) == kErrorInvalidArgs);
+    VerifyOrQuit(nexus.SubmitExternalInfraIfPacket(extA, rawPkt.data(), sizeof(Ip6::Header) - 1) == kErrorInvalidArgs);
+
+    {
+        std::vector<uint8_t> badVersion = rawPkt;
+
+        badVersion[0] = 0x45;
+        VerifyOrQuit(nexus.SubmitExternalInfraIfPacket(extA, badVersion.data(),
+                                                       static_cast<uint16_t>(badVersion.size())) == kErrorInvalidArgs);
+    }
+
+    SuccessOrQuit(nexus.SetExternalNodePowered(extA, false));
+    VerifyOrQuit(nexus.SubmitExternalInfraIfPacket(extA, rawPkt.data(), static_cast<uint16_t>(rawPkt.size())) ==
+                 kErrorInvalidState);
+
+    SuccessOrQuit(nexus.SetExternalNodePowered(extA, true));
+    SuccessOrQuit(nexus.SubmitExternalInfraIfPacket(extA, rawPkt.data(), static_cast<uint16_t>(rawPkt.size())));
+    SuccessOrQuit(nexus.SetExternalNodeInfraIfEnabled(extA, false));
+    nexus.AdvanceTime(5);
+    VerifyOrQuit(recB.mInfraRxs.empty());
+
+    SuccessOrQuit(nexus.SetExternalNodeInfraIfEnabled(extA, true));
+    SuccessOrQuit(nexus.SubmitExternalInfraIfPacket(extA, rawPkt.data(), static_cast<uint16_t>(rawPkt.size())));
+    SuccessOrQuit(nexus.SetExternalNodePowered(extA, false));
+    nexus.AdvanceTime(5);
+    VerifyOrQuit(recB.mInfraRxs.empty());
+
+    SuccessOrQuit(nexus.SetExternalNodePowered(extA, true));
+    SuccessOrQuit(nexus.SubmitExternalInfraIfPacket(extA, rawPkt.data(), static_cast<uint16_t>(rawPkt.size())));
+    nexus.AdvanceTime(0);
+    VerifyOrQuit(recB.mInfraRxs.size() == 1);
+    VerifyOrQuit(recB.mInfraRxs[0].mPacket == rawPkt);
+
+    recB.mInfraRxs.clear();
+    SuccessOrQuit(nexus.SubmitExternalInfraIfPacket(extA, rawPkt.data(), static_cast<uint16_t>(rawPkt.size())));
+    SuccessOrQuit(nexus.UnregisterExternalNode(extA));
+    nexus.AdvanceTime(5);
+    VerifyOrQuit(recB.mInfraRxs.empty());
+
+    {
+        ExternalRecorder   recOff{&nexus};
+        ExternalNodeConfig offCfg;
+        uint32_t           extOff = kInvalidNodeId;
+
+        offCfg.mChannel        = kTestChannel;
+        offCfg.mPowered        = false;
+        offCfg.mInfraIfEnabled = true;
+        SuccessOrQuit(nexus.RegisterExternalNode(offCfg, recOff.MakeCallbacks(), extOff));
+
+        VerifyOrQuit(nexus.SubmitExternalInfraIfPacket(extOff, rawPkt.data(), static_cast<uint16_t>(rawPkt.size())) ==
+                     kErrorInvalidState);
+
+        SuccessOrQuit(nexus.SubmitExternalInfraIfPacket(extB, rawPkt.data(), static_cast<uint16_t>(rawPkt.size())));
+        nexus.AdvanceTime(0);
+        VerifyOrQuit(recOff.mInfraRxs.empty());
+
+        SuccessOrQuit(nexus.SetExternalNodePowered(extOff, true));
+        SuccessOrQuit(nexus.SubmitExternalInfraIfPacket(extB, rawPkt.data(), static_cast<uint16_t>(rawPkt.size())));
+        nexus.AdvanceTime(0);
+        VerifyOrQuit(recOff.mInfraRxs.size() == 1);
+        VerifyOrQuit(recOff.mInfraRxs[0].mPacket == rawPkt);
+
+        recB.mInfraRxs.clear();
+        SuccessOrQuit(nexus.SubmitExternalInfraIfPacket(extOff, rawPkt.data(), static_cast<uint16_t>(rawPkt.size())));
+        nexus.AdvanceTime(0);
+        VerifyOrQuit(recB.mInfraRxs.size() == 1);
+        VerifyOrQuit(recB.mInfraRxs[0].mPacket == rawPkt);
+    }
+}
+
+static void TestExternalInfraIfBridgingAndPcap(void)
+{
+    Core                  nexus;
+    Node                 &host  = nexus.CreateNode();
+    Node                 &host2 = nexus.CreateNode();
+    ExternalRecorder      recA{&nexus};
+    ExternalRecorder      recB{&nexus};
+    ExternalRecorder      recC{&nexus};
+    ExternalNodeConfig    cfg;
+    ExternalNodeCallbacks nullCb;
+    uint32_t              extA      = kInvalidNodeId;
+    uint32_t              extB      = kInvalidNodeId;
+    uint32_t              extC      = kInvalidNodeId;
+    uint32_t              extNullCb = kInvalidNodeId;
+    Ip6::Address          extAddr;
+    Ip6::Address          otherAddr;
+    std::vector<uint8_t>  echoReq;
+    std::vector<uint8_t>  mcastPkt;
+    std::vector<uint8_t>  rawPkt;
+#ifndef __EMSCRIPTEN__
+    TempFile pcapFile;
+#endif
+
+    Log("---------------------------------------------------------------------------------------");
+    Log("TestExternalInfraIfBridgingAndPcap");
+
+#ifndef __EMSCRIPTEN__
+    SuccessOrQuit(nexus.StartPcap(pcapFile.GetPath()));
+#endif
+
+    cfg.mChannel        = kTestChannel;
+    cfg.mInfraIfEnabled = true;
+    SuccessOrQuit(nexus.RegisterExternalNode(cfg, recA.MakeCallbacks(), extA));
+    SuccessOrQuit(nexus.RegisterExternalNode(cfg, recB.MakeCallbacks(), extB));
+    SuccessOrQuit(nexus.RegisterExternalNode(cfg, nullCb, extNullCb));
+
+    cfg.mInfraIfEnabled = false;
+    SuccessOrQuit(nexus.RegisterExternalNode(cfg, recC.MakeCallbacks(), extC));
+
+    SuccessOrQuit(extAddr.FromString("fe80::200:ff:fe00:cafe"));
+    echoReq = BuildIcmp6EchoRequest(extAddr, host.mInfraIf.GetLinkLocalAddress(), kEchoId, kEchoSeq);
+
+    SuccessOrQuit(nexus.SubmitExternalInfraIfPacket(extA, echoReq.data(), static_cast<uint16_t>(echoReq.size())));
+    nexus.AdvanceTime(0);
+
+    VerifyOrQuit(recA.mInfraRxs.size() == 1);
+    VerifyOrQuit(recB.mInfraRxs.size() == 1);
+    VerifyOrQuit(recC.mInfraRxs.empty());
+
+    {
+        const std::vector<uint8_t> &reply = recA.mInfraRxs[0].mPacket;
+        Ip6::Header                 replyIp6;
+
+        VerifyOrQuit(reply.size() >= sizeof(Ip6::Header) + 8);
+        memcpy(&replyIp6, reply.data(), sizeof(replyIp6));
+        VerifyOrQuit(replyIp6.IsVersion6());
+        VerifyOrQuit(replyIp6.GetSource() == host.mInfraIf.GetLinkLocalAddress());
+        VerifyOrQuit(replyIp6.GetDestination() == extAddr);
+        VerifyOrQuit(replyIp6.GetNextHeader() == Ip6::kProtoIcmp6);
+        VerifyOrQuit(reply[sizeof(Ip6::Header)] == Ip6::Icmp6Header::kTypeEchoReply);
+        VerifyOrQuit(BigEndian::ReadUint16(&reply[sizeof(Ip6::Header) + 4]) == kEchoId);
+        VerifyOrQuit(BigEndian::ReadUint16(&reply[sizeof(Ip6::Header) + 6]) == kEchoSeq);
+        VerifyOrQuit(recB.mInfraRxs[0].mPacket == reply);
+    }
+
+    recA.mInfraRxs.clear();
+    recB.mInfraRxs.clear();
+    recC.mInfraRxs.clear();
+
+    host.mInfraIf.SendEchoRequest(host.mInfraIf.GetLinkLocalAddress(), host2.mInfraIf.GetLinkLocalAddress(), 0x1111, 8);
+    nexus.AdvanceTime(0);
+    VerifyOrQuit(recA.mInfraRxs.empty());
+    VerifyOrQuit(recB.mInfraRxs.empty());
+    VerifyOrQuit(recC.mInfraRxs.empty());
+
+    {
+        Ip6::Prefix pioPrefix;
+
+        SuccessOrQuit(pioPrefix.FromString("2001:db8:cafe::/64"));
+        host.mInfraIf.SendRouterAdvertisement(Ip6::Address::GetLinkLocalAllNodesMulticast(), &pioPrefix, nullptr);
+        nexus.AdvanceTime(0);
+
+        VerifyOrQuit(recA.mInfraRxs.size() == 1);
+        VerifyOrQuit(recB.mInfraRxs.size() == 1);
+        VerifyOrQuit(recC.mInfraRxs.empty());
+    }
+
+    SuccessOrQuit(otherAddr.FromString("fe80::200:ff:fe00:babe"));
+    {
+        uint8_t payload[4] = {1, 2, 3, 4};
+
+        mcastPkt = BuildRawIp6Packet(extAddr, Ip6::Address::GetLinkLocalAllNodesMulticast(), kCustomProto, payload,
+                                     sizeof(payload));
+        rawPkt   = BuildRawIp6Packet(extAddr, otherAddr, kCustomProto, payload, sizeof(payload));
+
+        recA.mInfraRxs.clear();
+        recB.mInfraRxs.clear();
+        recC.mInfraRxs.clear();
+
+        SuccessOrQuit(nexus.SubmitExternalInfraIfPacket(extA, mcastPkt.data(), static_cast<uint16_t>(mcastPkt.size())));
+        SuccessOrQuit(nexus.SubmitExternalInfraIfPacket(extA, rawPkt.data(), static_cast<uint16_t>(rawPkt.size())));
+        nexus.AdvanceTime(0);
+
+        VerifyOrQuit(recA.mInfraRxs.empty());
+        VerifyOrQuit(recB.mInfraRxs.size() == 2);
+        VerifyOrQuit(recB.mInfraRxs[0].mPacket == mcastPkt);
+        VerifyOrQuit(recB.mInfraRxs[1].mPacket == rawPkt);
+        VerifyOrQuit(recC.mInfraRxs.empty());
+
+        SuccessOrQuit(nexus.SetExternalNodeInfraIfEnabled(extC, true));
+        SuccessOrQuit(
+            nexus.SubmitExternalInfraIfPacket(extNullCb, rawPkt.data(), static_cast<uint16_t>(rawPkt.size())));
+        nexus.AdvanceTime(0);
+
+        VerifyOrQuit(recA.mInfraRxs.size() == 1);
+        VerifyOrQuit(recA.mInfraRxs[0].mPacket == rawPkt);
+        VerifyOrQuit(recB.mInfraRxs.size() == 3);
+        VerifyOrQuit(recC.mInfraRxs.size() == 1);
+        VerifyOrQuit(recC.mInfraRxs[0].mPacket == rawPkt);
+    }
+
+#ifndef __EMSCRIPTEN__
+    {
+        static constexpr uint16_t kOversizedPayloadLen =
+            Pcapng::Encoder::kSnapLength - Pcapng::Encoder::kEthernetHeaderSize - sizeof(Ip6::Header) + 8;
+
+        uint64_t             pcapCountBefore = nexus.GetPcapFrameCount();
+        std::vector<uint8_t> oversizedPayload(kOversizedPayloadLen, 0x55);
+        std::vector<uint8_t> oversizedPkt =
+            BuildRawIp6Packet(extAddr, otherAddr, kCustomProto, oversizedPayload.data(), kOversizedPayloadLen);
+        std::vector<ParsedEthernetFrame> frames;
+        InfraIf::LinkLayerAddress        extAMac;
+        InfraIf::LinkLayerAddress        hostMac;
+        const uint8_t                    bcastMac[6]  = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
+        const uint8_t                    mcastMac[6]  = {0x33, 0x33, 0x00, 0x00, 0x00, 0x01};
+        bool                             sawExtToHost = false;
+        bool                             sawHostToExt = false;
+        bool                             sawExtMcast  = false;
+        bool                             sawExtToExt  = false;
+
+        recB.mInfraRxs.clear();
+        SuccessOrQuit(
+            nexus.SubmitExternalInfraIfPacket(extA, oversizedPkt.data(), static_cast<uint16_t>(oversizedPkt.size())));
+        nexus.AdvanceTime(0);
+        VerifyOrQuit(nexus.GetPcapFrameCount() == pcapCountBefore);
+        VerifyOrQuit(recB.mInfraRxs.size() == 1);
+        VerifyOrQuit(recB.mInfraRxs[0].mPacket.size() == oversizedPkt.size());
+
+        nexus.StopPcap();
+
+        InfraIf::GetLinkLayerAddress(extA, extAMac);
+        host.mInfraIf.GetLinkLayerAddress(hostMac);
+        ReadEthernetPcapFrames(pcapFile.GetPath(), frames);
+        VerifyOrQuit(frames.size() >= 6);
+
+        for (const ParsedEthernetFrame &frame : frames)
+        {
+            VerifyOrQuit(frame.mEtherType == 0x86dd);
+
+            if ((memcmp(frame.mSrcMac, extAMac.GetBytes(), 6) == 0) &&
+                (memcmp(frame.mDstMac, hostMac.GetBytes(), 6) == 0) && (frame.mPayload == echoReq))
+            {
+                sawExtToHost = true;
+            }
+            else if ((memcmp(frame.mSrcMac, hostMac.GetBytes(), 6) == 0) && (memcmp(frame.mDstMac, bcastMac, 6) == 0) &&
+                     (frame.mPayload.size() >= sizeof(Ip6::Header) + 8) &&
+                     (frame.mPayload[sizeof(Ip6::Header)] == Ip6::Icmp6Header::kTypeEchoReply))
+            {
+                sawHostToExt = true;
+            }
+            else if ((memcmp(frame.mSrcMac, extAMac.GetBytes(), 6) == 0) && (memcmp(frame.mDstMac, mcastMac, 6) == 0) &&
+                     (frame.mPayload == mcastPkt))
+            {
+                sawExtMcast = true;
+            }
+            else if ((memcmp(frame.mSrcMac, extAMac.GetBytes(), 6) == 0) && (memcmp(frame.mDstMac, bcastMac, 6) == 0) &&
+                     (frame.mPayload == rawPkt))
+            {
+                sawExtToExt = true;
+            }
+        }
+
+        VerifyOrQuit(sawExtToHost);
+        VerifyOrQuit(sawHostToExt);
+        VerifyOrQuit(sawExtMcast);
+        VerifyOrQuit(sawExtToExt);
+    }
+#endif // !__EMSCRIPTEN__
+}
+
+static void TestExternalInfraIfImpairmentAndLinkModel(void)
+{
+    Log("---------------------------------------------------------------------------------------");
+    Log("TestExternalInfraIfImpairmentAndLinkModel");
+
+    {
+        Core                 nexus;
+        ExternalRecorder     recA{&nexus};
+        ExternalRecorder     recB{&nexus};
+        ExternalNodeConfig   cfg;
+        uint32_t             extA = kInvalidNodeId;
+        uint32_t             extB = kInvalidNodeId;
+        Ip6::Address         addrA;
+        Ip6::Address         addrB;
+        uint8_t              payload[4] = {0xaa, 0xbb, 0xcc, 0xdd};
+        std::vector<uint8_t> rawPkt;
+        uint64_t             t0;
+
+        cfg.mChannel        = kTestChannel;
+        cfg.mInfraIfEnabled = true;
+        SuccessOrQuit(nexus.RegisterExternalNode(cfg, recA.MakeCallbacks(), extA));
+        SuccessOrQuit(nexus.RegisterExternalNode(cfg, recB.MakeCallbacks(), extB));
+
+        SuccessOrQuit(addrA.FromString("fe80::10"));
+        SuccessOrQuit(addrB.FromString("fe80::20"));
+        rawPkt = BuildRawIp6Packet(addrA, addrB, kCustomProto, payload, sizeof(payload));
+
+        nexus.SetInfraIfImpairmentHook(
+            [](const InfraIfPacketInfo &aInfo, std::vector<uint8_t> &aPacket, PacketAction &aAction, void *aContext) {
+                OT_UNUSED_VARIABLE(aInfo);
+                OT_UNUSED_VARIABLE(aPacket);
+                OT_UNUSED_VARIABLE(aContext);
+
+                aAction.mDrop      = true;
+                aAction.mDuplicate = true;
+            });
+
+        SuccessOrQuit(nexus.SubmitExternalInfraIfPacket(extA, rawPkt.data(), static_cast<uint16_t>(rawPkt.size())));
+        nexus.AdvanceTime(20);
+        VerifyOrQuit(recB.mInfraRxs.empty());
+
+        nexus.SetInfraIfImpairmentHook(
+            [](const InfraIfPacketInfo &aInfo, std::vector<uint8_t> &aPacket, PacketAction &aAction, void *aContext) {
+                OT_UNUSED_VARIABLE(aInfo);
+                OT_UNUSED_VARIABLE(aContext);
+
+                aPacket.back() ^= 0xff;
+                aAction.mDelayUs = 15000;
+            });
+
+        t0 = nexus.GetNowMicro64();
+        SuccessOrQuit(nexus.SubmitExternalInfraIfPacket(extA, rawPkt.data(), static_cast<uint16_t>(rawPkt.size())));
+        nexus.AdvanceTime(14);
+        VerifyOrQuit(recB.mInfraRxs.empty());
+        nexus.AdvanceTime(1);
+        VerifyOrQuit(recB.mInfraRxs.size() == 1);
+        VerifyOrQuit(recB.mInfraRxs[0].mDeliveredUs == (t0 + 15000));
+        VerifyOrQuit(recB.mInfraRxs[0].mPacket.back() == static_cast<uint8_t>(rawPkt.back() ^ 0xff));
+
+        nexus.SetInfraIfImpairmentHook(
+            [](const InfraIfPacketInfo &aInfo, std::vector<uint8_t> &aPacket, PacketAction &aAction, void *aContext) {
+                OT_UNUSED_VARIABLE(aInfo);
+                OT_UNUSED_VARIABLE(aPacket);
+                OT_UNUSED_VARIABLE(aContext);
+
+                aAction.mDelayUs          = 0;
+                aAction.mDuplicate        = true;
+                aAction.mDuplicateDelayUs = 0;
+            });
+
+        recB.mInfraRxs.clear();
+        t0 = nexus.GetNowMicro64();
+        SuccessOrQuit(nexus.SubmitExternalInfraIfPacket(extA, rawPkt.data(), static_cast<uint16_t>(rawPkt.size())));
+        nexus.AdvanceTime(0);
+        VerifyOrQuit(recB.mInfraRxs.size() == 2);
+        VerifyOrQuit(recB.mInfraRxs[0].mDeliveredUs == t0);
+        VerifyOrQuit(recB.mInfraRxs[1].mDeliveredUs == t0);
+
+        nexus.SetInfraIfImpairmentHook(
+            [](const InfraIfPacketInfo &aInfo, std::vector<uint8_t> &aPacket, PacketAction &aAction, void *aContext) {
+                OT_UNUSED_VARIABLE(aInfo);
+                OT_UNUSED_VARIABLE(aPacket);
+                OT_UNUSED_VARIABLE(aContext);
+
+                aAction.mDelayUs          = 5000;
+                aAction.mDuplicate        = true;
+                aAction.mDuplicateDelayUs = 7000;
+            });
+
+        recB.mInfraRxs.clear();
+        t0 = nexus.GetNowMicro64();
+        SuccessOrQuit(nexus.SubmitExternalInfraIfPacket(extA, rawPkt.data(), static_cast<uint16_t>(rawPkt.size())));
+        nexus.AdvanceTime(20);
+        VerifyOrQuit(recB.mInfraRxs.size() == 2);
+        VerifyOrQuit(recB.mInfraRxs[0].mDeliveredUs == (t0 + 5000));
+        VerifyOrQuit(recB.mInfraRxs[1].mDeliveredUs == (t0 + 12000));
+
+        {
+            ExternalRecorder       recC{&nexus};
+            uint32_t               extC = kInvalidNodeId;
+            std::vector<uint8_t>   psdu = BuildDataFramePsdu(kTestPanId, kInProcShort, kExtShort, 0x61, false, 12);
+            ExternalRadioTxRequest req;
+
+            SuccessOrQuit(nexus.RegisterExternalNode(cfg, recC.MakeCallbacks(), extC));
+
+            nexus.SetRadioImpairmentHook(
+                [](const RadioPacketInfo &aInfo, std::vector<uint8_t> &aPsdu, PacketAction &aAction, void *aContext) {
+                    OT_UNUSED_VARIABLE(aInfo);
+                    OT_UNUSED_VARIABLE(aPsdu);
+                    OT_UNUSED_VARIABLE(aContext);
+                    aAction.mDelayUs = 10000;
+                });
+            nexus.SetInfraIfImpairmentHook([](const InfraIfPacketInfo &aInfo, std::vector<uint8_t> &aPacket,
+                                              PacketAction &aAction, void *aContext) {
+                OT_UNUSED_VARIABLE(aInfo);
+                OT_UNUSED_VARIABLE(aPacket);
+                OT_UNUSED_VARIABLE(aContext);
+                aAction.mDelayUs = 10000;
+            });
+
+            recB.mRxFrames.clear();
+            recB.mInfraRxs.clear();
+
+            req.mPsdu         = psdu.data();
+            req.mLength       = static_cast<uint16_t>(psdu.size());
+            req.mChannel      = kTestChannel;
+            req.mAckRequested = false;
+
+            SuccessOrQuit(nexus.SubmitExternalRadioTx(extA, req));
+            SuccessOrQuit(nexus.SubmitExternalInfraIfPacket(extA, rawPkt.data(), static_cast<uint16_t>(rawPkt.size())));
+            nexus.AdvanceTime(2);
+
+            SuccessOrQuit(nexus.SetExternalNodeInfraIfEnabled(extB, false));
+            SuccessOrQuit(nexus.SetExternalNodeInfraIfEnabled(extB, true));
+            nexus.AdvanceTime(20);
+
+            VerifyOrQuit(recB.mInfraRxs.empty());
+            VerifyOrQuit(recB.mRxFrames.size() == 1);
+            VerifyOrQuit(recC.mInfraRxs.size() == 1);
+            VerifyOrQuit(recC.mInfraRxs[0].mPacket == rawPkt);
+
+            nexus.SetRadioImpairmentHook(nullptr);
+            nexus.SetInfraIfImpairmentHook(nullptr);
+            SuccessOrQuit(nexus.UnregisterExternalNode(extC));
+        }
+
+        {
+            struct ReplaceInProcTargetCtx
+            {
+                Core              *mCore   = nullptr;
+                uint32_t           mNodeId = kInvalidNodeId;
+                ExternalNodeConfig mConfig;
+                ExternalRecorder  *mExtRec   = nullptr;
+                bool               mReplaced = false;
+            } replaceCtx;
+
+            Node                &targetHost = nexus.CreateNode();
+            ExternalRecorder     replacedRec{&nexus};
+            std::vector<uint8_t> toHostPkt = BuildRawIp6Packet(addrA, targetHost.mInfraIf.GetLinkLocalAddress(),
+                                                               kCustomProto, payload, sizeof(payload));
+
+            replaceCtx.mCore   = &nexus;
+            replaceCtx.mNodeId = targetHost.GetId();
+            replaceCtx.mConfig = cfg;
+            replaceCtx.mExtRec = &replacedRec;
+
+            nexus.SetInfraIfImpairmentHook(
+                [](const InfraIfPacketInfo &aInfo, std::vector<uint8_t> &aPacket, PacketAction &aAction,
+                   void *aContext) {
+                    OT_UNUSED_VARIABLE(aPacket);
+                    OT_UNUSED_VARIABLE(aAction);
+
+                    auto *c = static_cast<ReplaceInProcTargetCtx *>(aContext);
+
+                    if (!c->mReplaced && (aInfo.mDstNodeId == c->mNodeId))
+                    {
+                        c->mReplaced = true;
+                        SuccessOrQuit(c->mCore->RemoveNode(c->mNodeId));
+                        SuccessOrQuit(
+                            c->mCore->RegisterExternalNodeWithId(c->mNodeId, c->mConfig, c->mExtRec->MakeCallbacks()));
+                    }
+                },
+                &replaceCtx);
+
+            SuccessOrQuit(
+                nexus.SubmitExternalInfraIfPacket(extA, toHostPkt.data(), static_cast<uint16_t>(toHostPkt.size())));
+            nexus.AdvanceTime(5);
+
+            VerifyOrQuit(replaceCtx.mReplaced);
+            VerifyOrQuit(replacedRec.mInfraRxs.empty());
+
+            nexus.SetInfraIfImpairmentHook(nullptr);
+            SuccessOrQuit(nexus.UnregisterExternalNode(replaceCtx.mNodeId));
+        }
+    }
+
+    {
+        static constexpr uint64_t kLatencyUs    = 20000;
+        static constexpr uint64_t kBitrateBps   = 800000;
+        static constexpr uint64_t kExpectedTxUs = 1000;
+        static constexpr uint16_t kPayloadLen   = 60;
+
+        Core                 nexus;
+        ExternalRecorder     recA{&nexus};
+        ExternalRecorder     recB{&nexus};
+        ExternalNodeConfig   cfg;
+        InfraIfLinkParams    params;
+        uint32_t             extA = kInvalidNodeId;
+        uint32_t             extB = kInvalidNodeId;
+        Ip6::Address         globalA;
+        Ip6::Address         globalB;
+        Ip6::Address         linkLocalA;
+        Ip6::Address         linkLocalB;
+        uint8_t              payload[kPayloadLen];
+        std::vector<uint8_t> globalPkt;
+        std::vector<uint8_t> linkLocalPkt;
+        uint64_t             t0;
+
+        memset(payload, 0x33, sizeof(payload));
+        SuccessOrQuit(globalA.FromString("2001:db8:1::1"));
+        SuccessOrQuit(globalB.FromString("2001:db8:1::2"));
+        SuccessOrQuit(linkLocalA.FromString("fe80::1"));
+        SuccessOrQuit(linkLocalB.FromString("fe80::2"));
+        globalPkt    = BuildRawIp6Packet(globalA, globalB, kCustomProto, payload, sizeof(payload));
+        linkLocalPkt = BuildRawIp6Packet(linkLocalA, linkLocalB, kCustomProto, payload, sizeof(payload));
+
+        cfg.mChannel        = kTestChannel;
+        cfg.mInfraIfEnabled = true;
+        SuccessOrQuit(nexus.RegisterExternalNode(cfg, recA.MakeCallbacks(), extA));
+        SuccessOrQuit(nexus.RegisterExternalNode(cfg, recB.MakeCallbacks(), extB));
+
+        params.mEnabled         = true;
+        params.mLatencyUs       = kLatencyUs;
+        params.mBitrateBps      = kBitrateBps;
+        params.mMaxQueuePackets = 2;
+        nexus.SetInfraIfLinkParams(params);
+
+        t0 = nexus.GetNowMicro64();
+        for (uint8_t i = 0; i < 4; i++)
+        {
+            globalPkt.back() = i;
+            SuccessOrQuit(
+                nexus.SubmitExternalInfraIfPacket(extA, globalPkt.data(), static_cast<uint16_t>(globalPkt.size())));
+        }
+
+        nexus.AdvanceTime(0);
+        VerifyOrQuit(nexus.GetInfraIfLinkModel().GetStats().mSubmittedPackets == 4);
+        VerifyOrQuit(nexus.GetInfraIfLinkModel().GetStats().mDroppedQueueFull == 2);
+        VerifyOrQuit(nexus.GetInfraIfLinkModel().GetStats().mCurrentQueuePackets == 2);
+        VerifyOrQuit(nexus.GetInfraIfLinkModel().GetStats().mCurrentQueueBytes == 200);
+        VerifyOrQuit(recB.mInfraRxs.empty());
+
+        nexus.AdvanceTime(50);
+        VerifyOrQuit(recB.mInfraRxs.size() == 2);
+        VerifyOrQuit(recB.mInfraRxs[0].mPacket.back() == 0);
+        VerifyOrQuit(recB.mInfraRxs[0].mDeliveredUs == (t0 + kExpectedTxUs + kLatencyUs));
+        VerifyOrQuit(recB.mInfraRxs[1].mPacket.back() == 1);
+        VerifyOrQuit(recB.mInfraRxs[1].mDeliveredUs == (t0 + (2 * kExpectedTxUs) + kLatencyUs));
+        VerifyOrQuit(nexus.GetInfraIfLinkModel().GetStats().mDeliveredPackets == 2);
+        VerifyOrQuit(nexus.GetInfraIfLinkModel().GetStats().mCurrentQueuePackets == 0);
+
+        recB.mInfraRxs.clear();
+        nexus.GetInfraIfLinkModel().ResetStats();
+        params.mLossRate = 1.0;
+        nexus.SetInfraIfLinkParams(params);
+
+        SuccessOrQuit(
+            nexus.SubmitExternalInfraIfPacket(extA, globalPkt.data(), static_cast<uint16_t>(globalPkt.size())));
+        nexus.AdvanceTime(50);
+        VerifyOrQuit(recB.mInfraRxs.empty());
+        VerifyOrQuit(nexus.GetInfraIfLinkModel().GetStats().mSubmittedPackets == 1);
+        VerifyOrQuit(nexus.GetInfraIfLinkModel().GetStats().mDroppedLoss == 1);
+        VerifyOrQuit(nexus.GetInfraIfLinkModel().GetStats().mDeliveredPackets == 0);
+
+        nexus.GetInfraIfLinkModel().ResetStats();
+        params.mLossRate        = 0.0;
+        params.mBitrateBps      = 0;
+        params.mMaxQueuePackets = 0;
+        params.mBypassLinkLocal = true;
+        nexus.SetInfraIfLinkParams(params);
+
+        t0 = nexus.GetNowMicro64();
+        SuccessOrQuit(
+            nexus.SubmitExternalInfraIfPacket(extA, linkLocalPkt.data(), static_cast<uint16_t>(linkLocalPkt.size())));
+        nexus.AdvanceTime(0);
+        VerifyOrQuit(recB.mInfraRxs.size() == 1);
+        VerifyOrQuit(recB.mInfraRxs[0].mDeliveredUs == t0);
+        VerifyOrQuit(nexus.GetInfraIfLinkModel().GetStats().mSubmittedPackets == 0);
+
+        recB.mInfraRxs.clear();
+        nexus.SetInfraIfImpairmentHook(
+            [](const InfraIfPacketInfo &aInfo, std::vector<uint8_t> &aPacket, PacketAction &aAction, void *aContext) {
+                OT_UNUSED_VARIABLE(aInfo);
+                OT_UNUSED_VARIABLE(aPacket);
+                OT_UNUSED_VARIABLE(aContext);
+                aAction.mDelayUs = 5000;
+            });
+
+        t0 = nexus.GetNowMicro64();
+        SuccessOrQuit(
+            nexus.SubmitExternalInfraIfPacket(extA, globalPkt.data(), static_cast<uint16_t>(globalPkt.size())));
+        nexus.AdvanceTime(30);
+        VerifyOrQuit(recB.mInfraRxs.size() == 1);
+        VerifyOrQuit(recB.mInfraRxs[0].mDeliveredUs == (t0 + 5000 + kLatencyUs));
+        VerifyOrQuit(nexus.GetInfraIfLinkModel().GetStats().mSubmittedPackets == 1);
+        VerifyOrQuit(nexus.GetInfraIfLinkModel().GetStats().mDeliveredPackets == 1);
+        nexus.SetInfraIfImpairmentHook(nullptr);
+
+        recB.mInfraRxs.clear();
+        nexus.GetInfraIfLinkModel().ResetStats();
+        params.mBitrateBps      = kBitrateBps;
+        params.mMaxQueuePackets = 8;
+        params.mBypassLinkLocal = false;
+        nexus.SetInfraIfLinkParams(params);
+
+        SuccessOrQuit(
+            nexus.SubmitExternalInfraIfPacket(extA, globalPkt.data(), static_cast<uint16_t>(globalPkt.size())));
+        SuccessOrQuit(
+            nexus.SubmitExternalInfraIfPacket(extA, globalPkt.data(), static_cast<uint16_t>(globalPkt.size())));
+        nexus.AdvanceTime(0);
+        VerifyOrQuit(nexus.GetInfraIfLinkModel().GetStats().mCurrentQueuePackets == 2);
+        SuccessOrQuit(nexus.SetExternalNodeInfraIfEnabled(extA, false));
+        VerifyOrQuit(nexus.GetInfraIfLinkModel().GetStats().mCurrentQueuePackets == 0);
+        VerifyOrQuit(nexus.GetInfraIfLinkModel().GetStats().mCurrentQueueBytes == 0);
+        SuccessOrQuit(nexus.SetExternalNodeInfraIfEnabled(extB, false));
+        SuccessOrQuit(nexus.SetExternalNodeInfraIfEnabled(extB, true));
+        nexus.AdvanceTime(50);
+        VerifyOrQuit(recB.mInfraRxs.empty());
+        VerifyOrQuit(nexus.GetInfraIfLinkModel().GetStats().mDeliveredPackets == 0);
+
+        SuccessOrQuit(nexus.SetExternalNodeInfraIfEnabled(extA, true));
+        SuccessOrQuit(
+            nexus.SubmitExternalInfraIfPacket(extA, globalPkt.data(), static_cast<uint16_t>(globalPkt.size())));
+        SuccessOrQuit(
+            nexus.SubmitExternalInfraIfPacket(extA, globalPkt.data(), static_cast<uint16_t>(globalPkt.size())));
+        nexus.AdvanceTime(0);
+        VerifyOrQuit(nexus.GetInfraIfLinkModel().GetStats().mCurrentQueuePackets == 2);
+        SuccessOrQuit(nexus.SetExternalNodePowered(extA, false));
+        VerifyOrQuit(nexus.GetInfraIfLinkModel().GetStats().mCurrentQueuePackets == 0);
+        VerifyOrQuit(nexus.GetInfraIfLinkModel().GetStats().mCurrentQueueBytes == 0);
+        SuccessOrQuit(nexus.SetExternalNodePowered(extB, false));
+        SuccessOrQuit(nexus.SetExternalNodePowered(extB, true));
+        nexus.AdvanceTime(50);
+        VerifyOrQuit(recB.mInfraRxs.empty());
+        VerifyOrQuit(nexus.GetInfraIfLinkModel().GetStats().mDeliveredPackets == 0);
+
+        SuccessOrQuit(nexus.SetExternalNodePowered(extA, true));
+        SuccessOrQuit(
+            nexus.SubmitExternalInfraIfPacket(extA, globalPkt.data(), static_cast<uint16_t>(globalPkt.size())));
+        SuccessOrQuit(
+            nexus.SubmitExternalInfraIfPacket(extA, globalPkt.data(), static_cast<uint16_t>(globalPkt.size())));
+        nexus.AdvanceTime(0);
+        VerifyOrQuit(nexus.GetInfraIfLinkModel().GetStats().mCurrentQueuePackets == 2);
+        SuccessOrQuit(nexus.UnregisterExternalNode(extA));
+        VerifyOrQuit(nexus.GetInfraIfLinkModel().GetStats().mCurrentQueuePackets == 0);
+        VerifyOrQuit(nexus.GetInfraIfLinkModel().GetStats().mCurrentQueueBytes == 0);
+
+        SuccessOrQuit(nexus.UnregisterExternalNode(extB));
+        SuccessOrQuit(nexus.RegisterExternalNodeWithId(extB, cfg, recB.MakeCallbacks()));
+        nexus.AdvanceTime(50);
+        VerifyOrQuit(recB.mInfraRxs.empty());
+        VerifyOrQuit(nexus.GetInfraIfLinkModel().GetStats().mDeliveredPackets == 0);
+    }
+}
+
+static void TestExternalInfraIfReentrancy(void)
+{
+    enum Action : uint8_t
+    {
+        kActionNone,
+        kActionUnregisterSelf,
+        kActionReplaceSelf,
+        kActionPowerOffSelf,
+        kActionPowerCycleSelf,
+        kActionDisableSelf,
+        kActionDisableCycleSelf,
+        kActionUnregisterOther,
+        kActionPowerCycleOther,
+        kActionDisableCycleOther,
+        kActionDisableSender,
+        kActionChainReply,
+        kActionResetCore,
+    };
+
+    struct ReentrantInfraCtx
+    {
+        Core                *mCore     = nullptr;
+        Action               mAction   = kActionNone;
+        uint32_t             mTargetId = kInvalidNodeId;
+        uint32_t             mRxCount  = 0;
+        ExternalNodeConfig   mReplaceConfig;
+        ExternalRecorder    *mReplacementRec = nullptr;
+        std::vector<uint8_t> mReplyPacket;
+    };
+
+    auto makeCallbacks = [](ReentrantInfraCtx &aCtx) {
+        ExternalNodeCallbacks cb;
+
+        cb.mContext     = &aCtx;
+        cb.mOnInfraIfRx = [](uint32_t aNodeId, const uint8_t *aBytes, uint16_t aLength, void *aContext) {
+            OT_UNUSED_VARIABLE(aBytes);
+            OT_UNUSED_VARIABLE(aLength);
+
+            auto  *ctx    = static_cast<ReentrantInfraCtx *>(aContext);
+            Action action = ctx->mAction;
+
+            ctx->mRxCount++;
+            ctx->mAction = kActionNone;
+
+            switch (action)
+            {
+            case kActionNone:
+                break;
+
+            case kActionUnregisterSelf:
+                SuccessOrQuit(ctx->mCore->UnregisterExternalNode(aNodeId));
+                break;
+
+            case kActionReplaceSelf:
+                SuccessOrQuit(ctx->mCore->UnregisterExternalNode(aNodeId));
+                SuccessOrQuit(ctx->mCore->RegisterExternalNodeWithId(aNodeId, ctx->mReplaceConfig,
+                                                                     ctx->mReplacementRec->MakeCallbacks()));
+                break;
+
+            case kActionPowerOffSelf:
+                SuccessOrQuit(ctx->mCore->SetExternalNodePowered(aNodeId, false));
+                break;
+
+            case kActionPowerCycleSelf:
+                SuccessOrQuit(ctx->mCore->SetExternalNodePowered(aNodeId, false));
+                SuccessOrQuit(ctx->mCore->SetExternalNodePowered(aNodeId, true));
+                break;
+
+            case kActionDisableSelf:
+                SuccessOrQuit(ctx->mCore->SetExternalNodeInfraIfEnabled(aNodeId, false));
+                break;
+
+            case kActionDisableCycleSelf:
+                SuccessOrQuit(ctx->mCore->SetExternalNodeInfraIfEnabled(aNodeId, false));
+                SuccessOrQuit(ctx->mCore->SetExternalNodeInfraIfEnabled(aNodeId, true));
+                break;
+
+            case kActionUnregisterOther:
+                SuccessOrQuit(ctx->mCore->UnregisterExternalNode(ctx->mTargetId));
+                break;
+
+            case kActionPowerCycleOther:
+                SuccessOrQuit(ctx->mCore->SetExternalNodePowered(ctx->mTargetId, false));
+                SuccessOrQuit(ctx->mCore->SetExternalNodePowered(ctx->mTargetId, true));
+                break;
+
+            case kActionDisableCycleOther:
+                SuccessOrQuit(ctx->mCore->SetExternalNodeInfraIfEnabled(ctx->mTargetId, false));
+                SuccessOrQuit(ctx->mCore->SetExternalNodeInfraIfEnabled(ctx->mTargetId, true));
+                break;
+
+            case kActionDisableSender:
+                SuccessOrQuit(ctx->mCore->SetExternalNodeInfraIfEnabled(ctx->mTargetId, false));
+                break;
+
+            case kActionChainReply:
+                SuccessOrQuit(ctx->mCore->SubmitExternalInfraIfPacket(aNodeId, ctx->mReplyPacket.data(),
+                                                                      static_cast<uint16_t>(ctx->mReplyPacket.size())));
+                break;
+
+            case kActionResetCore:
+                ctx->mCore->Reset();
+                break;
+            }
+        };
+
+        return cb;
+    };
+
+    Ip6::Address         addrA;
+    Ip6::Address         addrB;
+    uint8_t              payload[4] = {0xde, 0xad, 0xbe, 0xef};
+    std::vector<uint8_t> rawPkt;
+    ExternalNodeConfig   cfg;
+
+    Log("---------------------------------------------------------------------------------------");
+    Log("TestExternalInfraIfReentrancy");
+
+    SuccessOrQuit(addrA.FromString("fe80::100"));
+    SuccessOrQuit(addrB.FromString("fe80::200"));
+    rawPkt = BuildRawIp6Packet(addrA, addrB, kCustomProto, payload, sizeof(payload));
+
+    cfg.mChannel        = kTestChannel;
+    cfg.mInfraIfEnabled = true;
+
+    {
+        const Action kSelfActions[] = {
+            kActionUnregisterSelf, kActionReplaceSelf, kActionPowerOffSelf,
+            kActionPowerCycleSelf, kActionDisableSelf, kActionDisableCycleSelf,
+        };
+
+        for (Action action : kSelfActions)
+        {
+            Core              nexus;
+            ExternalRecorder  txRec{&nexus};
+            ExternalRecorder  replacementRec{&nexus};
+            ReentrantInfraCtx rxCtx;
+            uint32_t          extTx = kInvalidNodeId;
+            uint32_t          extRx = kInvalidNodeId;
+
+            rxCtx.mCore           = &nexus;
+            rxCtx.mAction         = action;
+            rxCtx.mReplaceConfig  = cfg;
+            rxCtx.mReplacementRec = &replacementRec;
+
+            nexus.SetInfraIfImpairmentHook([](const InfraIfPacketInfo &aInfo, std::vector<uint8_t> &aPacket,
+                                              PacketAction &aAction, void *aContext) {
+                OT_UNUSED_VARIABLE(aInfo);
+                OT_UNUSED_VARIABLE(aPacket);
+                OT_UNUSED_VARIABLE(aContext);
+
+                aAction.mDelayUs          = 0;
+                aAction.mDuplicate        = true;
+                aAction.mDuplicateDelayUs = 0;
+            });
+
+            SuccessOrQuit(nexus.RegisterExternalNode(cfg, txRec.MakeCallbacks(), extTx));
+            SuccessOrQuit(nexus.RegisterExternalNode(cfg, makeCallbacks(rxCtx), extRx));
+
+            SuccessOrQuit(
+                nexus.SubmitExternalInfraIfPacket(extTx, rawPkt.data(), static_cast<uint16_t>(rawPkt.size())));
+            nexus.AdvanceTime(5);
+
+            VerifyOrQuit(rxCtx.mRxCount == 1);
+            VerifyOrQuit(replacementRec.mInfraRxs.empty());
+
+            if (action == kActionUnregisterSelf)
+            {
+                VerifyOrQuit(!nexus.HasExternalNode(extRx));
+            }
+            else
+            {
+                VerifyOrQuit(nexus.HasExternalNode(extRx));
+            }
+        }
+    }
+
+    {
+        const Action kSiblingActions[] = {
+            kActionUnregisterOther,
+            kActionPowerCycleOther,
+            kActionDisableCycleOther,
+        };
+
+        for (Action action : kSiblingActions)
+        {
+            Core              nexus;
+            ExternalRecorder  txRec{&nexus};
+            ExternalRecorder  siblingRec{&nexus};
+            ReentrantInfraCtx firstRxCtx;
+            uint32_t          extTx      = kInvalidNodeId;
+            uint32_t          extFirst   = kInvalidNodeId;
+            uint32_t          extSibling = kInvalidNodeId;
+
+            SuccessOrQuit(nexus.RegisterExternalNode(cfg, txRec.MakeCallbacks(), extTx));
+            SuccessOrQuit(nexus.RegisterExternalNode(cfg, makeCallbacks(firstRxCtx), extFirst));
+            SuccessOrQuit(nexus.RegisterExternalNode(cfg, siblingRec.MakeCallbacks(), extSibling));
+
+            firstRxCtx.mCore     = &nexus;
+            firstRxCtx.mAction   = action;
+            firstRxCtx.mTargetId = extSibling;
+
+            SuccessOrQuit(
+                nexus.SubmitExternalInfraIfPacket(extTx, rawPkt.data(), static_cast<uint16_t>(rawPkt.size())));
+            nexus.AdvanceTime(1);
+
+            VerifyOrQuit(firstRxCtx.mRxCount == 1);
+            VerifyOrQuit(siblingRec.mInfraRxs.empty());
+        }
+    }
+
+    {
+        Core              nexus;
+        ExternalRecorder  txRec{&nexus};
+        ReentrantInfraCtx rxCtx;
+        uint32_t          extTx = kInvalidNodeId;
+        uint32_t          extRx = kInvalidNodeId;
+
+        SuccessOrQuit(nexus.RegisterExternalNode(cfg, txRec.MakeCallbacks(), extTx));
+        SuccessOrQuit(nexus.RegisterExternalNode(cfg, makeCallbacks(rxCtx), extRx));
+
+        rxCtx.mCore     = &nexus;
+        rxCtx.mAction   = kActionDisableSender;
+        rxCtx.mTargetId = extTx;
+
+        SuccessOrQuit(nexus.SubmitExternalInfraIfPacket(extTx, rawPkt.data(), static_cast<uint16_t>(rawPkt.size())));
+        SuccessOrQuit(nexus.SubmitExternalInfraIfPacket(extTx, rawPkt.data(), static_cast<uint16_t>(rawPkt.size())));
+        nexus.AdvanceTime(1);
+
+        VerifyOrQuit(rxCtx.mRxCount == 1);
+    }
+
+    {
+        Core                 nexus;
+        ExternalRecorder     txRec{&nexus};
+        ReentrantInfraCtx    rxCtx;
+        uint32_t             extTx           = kInvalidNodeId;
+        uint32_t             extRx           = kInvalidNodeId;
+        uint8_t              replyPayload[2] = {0x42, 0x99};
+        std::vector<uint8_t> replyPkt =
+            BuildRawIp6Packet(addrB, addrA, kCustomProto, replyPayload, sizeof(replyPayload));
+
+        rxCtx.mCore        = &nexus;
+        rxCtx.mAction      = kActionChainReply;
+        rxCtx.mReplyPacket = replyPkt;
+
+        SuccessOrQuit(nexus.RegisterExternalNode(cfg, txRec.MakeCallbacks(), extTx));
+        SuccessOrQuit(nexus.RegisterExternalNode(cfg, makeCallbacks(rxCtx), extRx));
+
+        SuccessOrQuit(nexus.SubmitExternalInfraIfPacket(extTx, rawPkt.data(), static_cast<uint16_t>(rawPkt.size())));
+        nexus.AdvanceTime(0);
+
+        VerifyOrQuit(rxCtx.mRxCount == 1);
+        VerifyOrQuit(txRec.mInfraRxs.size() == 1);
+        VerifyOrQuit(txRec.mInfraRxs[0].mPacket == replyPkt);
+    }
+
+    for (uint8_t mode = 0; mode < 3; mode++)
+    {
+        Core              nexus;
+        Node             &inProc = nexus.CreateNode();
+        ExternalRecorder  siblingRec{&nexus};
+        ReentrantInfraCtx resetCtx;
+        uint32_t          extReset   = kInvalidNodeId;
+        uint32_t          extSibling = kInvalidNodeId;
+        uint32_t          postReset  = kInvalidNodeId;
+
+        nexus.AdvanceTime(50);
+
+        resetCtx.mCore   = &nexus;
+        resetCtx.mAction = kActionResetCore;
+
+        SuccessOrQuit(nexus.RegisterExternalNode(cfg, makeCallbacks(resetCtx), extReset));
+        SuccessOrQuit(nexus.RegisterExternalNode(cfg, siblingRec.MakeCallbacks(), extSibling));
+
+        if (mode == 0)
+        {
+            nexus.SetInfraIfImpairmentHook([](const InfraIfPacketInfo &aInfo, std::vector<uint8_t> &aPacket,
+                                              PacketAction &aAction, void *aContext) {
+                OT_UNUSED_VARIABLE(aInfo);
+                OT_UNUSED_VARIABLE(aPacket);
+                OT_UNUSED_VARIABLE(aContext);
+                aAction.mDuplicate        = true;
+                aAction.mDuplicateDelayUs = 0;
+            });
+        }
+        else if (mode == 1)
+        {
+            InfraIfLinkParams params;
+
+            params.mEnabled   = true;
+            params.mLatencyUs = 10000;
+            nexus.SetInfraIfLinkParams(params);
+        }
+        else
+        {
+            nexus.SetInfraIfImpairmentHook([](const InfraIfPacketInfo &aInfo, std::vector<uint8_t> &aPacket,
+                                              PacketAction &aAction, void *aContext) {
+                OT_UNUSED_VARIABLE(aInfo);
+                OT_UNUSED_VARIABLE(aPacket);
+                OT_UNUSED_VARIABLE(aContext);
+                aAction.mDelayUs = 10000;
+            });
+        }
+
+        SuccessOrQuit(inProc.mInfraIf.SendRawIp6(rawPkt.data(), static_cast<uint16_t>(rawPkt.size())));
+        SuccessOrQuit(inProc.mInfraIf.SendRawIp6(rawPkt.data(), static_cast<uint16_t>(rawPkt.size())));
+        nexus.AdvanceTime(25);
+
+        VerifyOrQuit(resetCtx.mRxCount == 1);
+        VerifyOrQuit(siblingRec.mInfraRxs.empty());
+        VerifyOrQuit(!nexus.HasExternalNode(extReset));
+        VerifyOrQuit(!nexus.HasExternalNode(extSibling));
+        VerifyOrQuit(nexus.GetNowMicro64() == 0);
+        VerifyOrQuit(nexus.GetInfraIfLinkModel().GetStats().mDeliveredPackets == 0);
+
+        SuccessOrQuit(nexus.RegisterExternalNode(cfg, siblingRec.MakeCallbacks(), postReset));
+        VerifyOrQuit(postReset == 0);
+    }
+}
+
 } // namespace Nexus
 } // namespace ot
 
@@ -1947,6 +3154,10 @@ int main(void)
     ot::Nexus::TestRssiAndEnergyScan();
     ot::Nexus::TestRadioImpairmentHookWithExternalNodes();
     ot::Nexus::TestLifecycleAndReentrancy();
+    ot::Nexus::TestExternalInfraIfConfigAndErrors();
+    ot::Nexus::TestExternalInfraIfBridgingAndPcap();
+    ot::Nexus::TestExternalInfraIfImpairmentAndLinkModel();
+    ot::Nexus::TestExternalInfraIfReentrancy();
     printf("All tests passed\n");
     return 0;
 }

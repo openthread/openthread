@@ -76,6 +76,7 @@ exit:
 
 Core::Core(void)
     : mCurNodeId(0)
+    , mResetCount(0)
     , mNextExternalInstanceToken(1)
     , mNextExternalTxToken(1)
     , mNextKeyRefIndex(0)
@@ -501,6 +502,7 @@ Core::~Core(void)
     mPendingInfraIfDeliveries.clear();
     mInfraIfLinkModel.Reset();
     mPendingActionNodes.clear();
+    mPendingExternalInfraIfNodes.clear();
     mExternalNodes.clear();
     mNodesById.clear();
 #if OPENTHREAD_CONFIG_RADIO_LINK_IEEE_802_15_4_ENABLE
@@ -1262,11 +1264,13 @@ bool Core::IsUiConnected(void) const
 
 void Core::Reset(void)
 {
+    mResetCount++;
     mImpairment.Reset(mScheduler);
     mScheduler.Clear();
     mPendingInfraIfDeliveries.clear();
     mNextInfraIfDeliveryId = 1;
     mPendingActionNodes.clear();
+    mPendingExternalInfraIfNodes.clear();
     mExternalNodes.clear();
     mNodesById.clear();
 #if OPENTHREAD_CONFIG_RADIO_LINK_IEEE_802_15_4_ENABLE
@@ -1325,12 +1329,14 @@ void Core::AdvanceTime(uint32_t aDuration) { AdvanceTimeUs(static_cast<uint64_t>
 
 void Core::AdvanceTimeUs(uint64_t aDurationUs)
 {
+    uint64_t resetCount = mResetCount;
     uint64_t targetTime = AddSafely(mNow, aDurationUs);
     uint64_t nextEventTime;
 
     mRadioModel.AdvanceTime(mNow);
     mInfraIfLinkModel.AdvanceTime(mNow);
     ProcessPendingActions();
+    VerifyOrExit(mResetCount == resetCount);
 
     while (mScheduler.GetNextEventTimeUs(nextEventTime) && (nextEventTime <= targetTime))
     {
@@ -1339,28 +1345,54 @@ void Core::AdvanceTimeUs(uint64_t aDurationUs)
         mRadioModel.AdvanceTime(eventTime);
         mInfraIfLinkModel.AdvanceTime(eventTime);
         VerifyOrQuit(mScheduler.DispatchNext(targetTime, mNow));
+        VerifyOrExit(mResetCount == resetCount);
         ProcessPendingActions();
+        VerifyOrExit(mResetCount == resetCount);
     }
 
     mNow = targetTime;
     mRadioModel.AdvanceTime(mNow);
     mInfraIfLinkModel.AdvanceTime(mNow);
+
+exit:
+    return;
 }
 
 void Core::ProcessPendingActions(void)
 {
-    while (!mPendingActionNodes.empty())
-    {
-        Node *node = mPendingActionNodes.front();
+    uint64_t resetCount = mResetCount;
 
-        mPendingActionNodes.pop_front();
-        node->mHasPendingAction = false;
-        ProcessPendingActions(*node);
+    while (!mPendingActionNodes.empty() || !mPendingExternalInfraIfNodes.empty())
+    {
+        while (!mPendingActionNodes.empty())
+        {
+            Node *node = mPendingActionNodes.front();
+
+            mPendingActionNodes.pop_front();
+            node->mHasPendingAction = false;
+            ProcessPendingActions(*node);
+            VerifyOrExit(mResetCount == resetCount);
+        }
+
+        if (!mPendingExternalInfraIfNodes.empty())
+        {
+            uint32_t extNodeId = mPendingExternalInfraIfNodes.front();
+
+            mPendingExternalInfraIfNodes.pop_front();
+            ProcessExternalInfraIf(extNodeId);
+            VerifyOrExit(mResetCount == resetCount);
+        }
     }
+
+exit:
+    return;
 }
 
 void Core::ProcessPendingActions(Node &aNode)
 {
+    uint64_t resetCount = mResetCount;
+    uint32_t nodeId     = aNode.GetId();
+
     VerifyOrExit(aNode.IsPowered());
 
     if (aNode.mPendingReset)
@@ -1376,14 +1408,15 @@ void Core::ProcessPendingActions(Node &aNode)
     }
 
     // A tasklet may have requested a reset (e.g. factory reset), which is done on the next pending action.
-    VerifyOrExit(aNode.IsPowered() && !aNode.mPendingReset);
+    VerifyOrExit((mResetCount == resetCount) && (FindNodeById(nodeId) == &aNode) && aNode.IsPowered() &&
+                 !aNode.mPendingReset);
 
     if ((aNode.mRadio.mState == Radio::kStateTransmit) && !aNode.mRadio.IsTimedTxActive())
     {
         ProcessRadioTx(aNode, aNode.mRadio.mTxFrame, Radio::kRegularTx);
     }
 
-    if (aNode.IsPowered())
+    if ((mResetCount == resetCount) && (FindNodeById(nodeId) == &aNode) && aNode.IsPowered() && !aNode.mPendingReset)
     {
         ProcessInfraIf(aNode);
     }
@@ -2806,19 +2839,144 @@ exit:
     return delivered;
 }
 
+void Core::DispatchInfraIfPacket(uint32_t           aSrcNodeId,
+                                 const Ip6::Header &aHeader,
+                                 const uint8_t     *aBytes,
+                                 uint16_t           aLength,
+                                 bool               aLinkSecurityEnabled)
+{
+    uint64_t resetCount = mResetCount;
+    Node    *targetNode = nullptr;
+
+    if (mPcap.IsOpen() && (aLength <= (Pcapng::Encoder::kSnapLength - Pcapng::Encoder::kEthernetHeaderSize)))
+    {
+        InfraIf::LinkLayerAddress srcMac;
+        InfraIf::LinkLayerAddress dstMac;
+
+        InfraIf::GetLinkLayerAddress(aSrcNodeId, srcMac);
+
+        if (aHeader.GetDestination().IsMulticast())
+        {
+            dstMac.mLength     = 6;
+            dstMac.mAddress[0] = 0x33;
+            dstMac.mAddress[1] = 0x33;
+            dstMac.mAddress[2] = aHeader.GetDestination().mFields.m8[12];
+            dstMac.mAddress[3] = aHeader.GetDestination().mFields.m8[13];
+            dstMac.mAddress[4] = aHeader.GetDestination().mFields.m8[14];
+            dstMac.mAddress[5] = aHeader.GetDestination().mFields.m8[15];
+        }
+        else
+        {
+            Node *dstNode = FindNodeByInfraIfAddress(aHeader.GetDestination());
+
+            if (dstNode != nullptr)
+            {
+                dstNode->mInfraIf.GetLinkLayerAddress(dstMac);
+            }
+            else
+            {
+                dstMac.mLength = 6;
+                memset(dstMac.mAddress, 0xff, 6);
+            }
+        }
+
+        mPcap.WritePacket(srcMac, dstMac, aBytes, aLength, mNow);
+    }
+
+    if (!aHeader.GetDestination().IsMulticast())
+    {
+        if (!IsThreadAddress(aHeader.GetDestination()))
+        {
+            targetNode = FindNodeByAddress(aHeader.GetDestination());
+        }
+    }
+
+    if (!mImpairment.HasInfraIfHook())
+    {
+        uint32_t targetNodeId = (targetNode != nullptr) ? targetNode->GetId() : kInvalidNodeId;
+
+        if (!ShouldBypassInfraIfLinkModel(aBytes, aLength))
+        {
+            SubmitInfraIfLinkDelivery(aSrcNodeId, targetNodeId, aLinkSecurityEnabled, aBytes, aLength);
+        }
+        else
+        {
+            DeliverInfraIfPacketDirect(aSrcNodeId, targetNodeId, aLinkSecurityEnabled, aBytes, aLength);
+        }
+
+        ExitNow();
+    }
+
+    {
+        InfraIfPacketInfo    info;
+        PacketAction         action;
+        std::vector<uint8_t> packet(aBytes, aBytes + aLength);
+
+        info.mSrcNodeId = aSrcNodeId;
+        info.mDstNodeId = (targetNode != nullptr) ? targetNode->GetId() : kBroadcastNodeId;
+
+        mImpairment.InvokeInfraIfHook(info, packet, action);
+
+        VerifyOrExit(mResetCount == resetCount);
+        VerifyOrExit(!action.mDrop && !packet.empty() && (packet.size() <= NumericLimits<uint16_t>::kMax));
+
+        if (action.mDelayUs == 0)
+        {
+            PacketImpairment::InfraIfDelivery delivery;
+
+            delivery.mSrcNodeId           = info.mSrcNodeId;
+            delivery.mDstNodeId           = info.mDstNodeId;
+            delivery.mLinkSecurityEnabled = aLinkSecurityEnabled;
+
+            if (action.mDuplicate && (action.mDuplicateDelayUs > 0))
+            {
+                mImpairment.ScheduleInfraIfDelivery(mScheduler,
+                                                    PacketImpairment::AddDelayUs(mNow, action.mDuplicateDelayUs),
+                                                    info.mSrcNodeId, info.mDstNodeId, aLinkSecurityEnabled, packet);
+            }
+
+            delivery.mPacket = std::move(packet);
+            DeliverInfraIfPacket(delivery, (action.mDuplicate && (action.mDuplicateDelayUs == 0)) ? 2 : 1);
+        }
+        else
+        {
+            uint64_t primaryTimeUs = PacketImpairment::AddDelayUs(mNow, action.mDelayUs);
+
+            if (action.mDuplicate)
+            {
+                uint64_t dupTimeUs = PacketImpairment::AddDelayUs(primaryTimeUs, action.mDuplicateDelayUs);
+
+                mImpairment.ScheduleInfraIfDelivery(mScheduler, primaryTimeUs, info.mSrcNodeId, info.mDstNodeId,
+                                                    aLinkSecurityEnabled, packet);
+                mImpairment.ScheduleInfraIfDelivery(mScheduler, dupTimeUs, info.mSrcNodeId, info.mDstNodeId,
+                                                    aLinkSecurityEnabled, std::move(packet));
+            }
+            else
+            {
+                mImpairment.ScheduleInfraIfDelivery(mScheduler, primaryTimeUs, info.mSrcNodeId, info.mDstNodeId,
+                                                    aLinkSecurityEnabled, std::move(packet));
+            }
+        }
+    }
+
+exit:
+    return;
+}
+
 void Core::ProcessInfraIf(Node &aNode)
 {
-    // Deliver pending packets on the infrastructure interface.
-
-    uint32_t srcNodeId = aNode.GetId();
+    uint32_t srcNodeId      = aNode.GetId();
+    uint64_t resetCount     = mResetCount;
+    uint64_t nodeResetCount = aNode.GetResetCount();
     Message *message;
 
-    while ((FindNodeById(srcNodeId) != nullptr) && aNode.IsPowered() &&
+    while ((mResetCount == resetCount) && (FindNodeById(srcNodeId) == &aNode) && aNode.IsPowered() &&
+           (aNode.GetResetCount() == nodeResetCount) &&
            ((message = aNode.mInfraIf.mPendingTxQueue.GetHead()) != nullptr))
     {
         Ip6::Header header;
-        Node       *targetNode = nullptr;
         Heap::Data  msgData;
+        bool        linkSecurityEnabled;
 
         aNode.mInfraIf.mPendingTxQueue.Dequeue(*message);
 
@@ -2827,158 +2985,159 @@ void Core::ProcessInfraIf(Node &aNode)
         VerifyOrQuit(message->GetLength() >= sizeof(Ip6::Header) && header.IsVersion6());
 
         SuccessOrQuit(msgData.SetFrom(*message, 0, message->GetLength()));
-
-        {
-            InfraIf::LinkLayerAddress srcMac;
-            InfraIf::LinkLayerAddress dstMac;
-
-            aNode.mInfraIf.GetLinkLayerAddress(srcMac);
-
-            if (header.GetDestination().IsMulticast())
-            {
-                dstMac.mLength     = 6;
-                dstMac.mAddress[0] = 0x33;
-                dstMac.mAddress[1] = 0x33;
-                dstMac.mAddress[2] = header.GetDestination().mFields.m8[12];
-                dstMac.mAddress[3] = header.GetDestination().mFields.m8[13];
-                dstMac.mAddress[4] = header.GetDestination().mFields.m8[14];
-                dstMac.mAddress[5] = header.GetDestination().mFields.m8[15];
-            }
-            else
-            {
-                Node *dstNode = FindNodeByInfraIfAddress(header.GetDestination());
-
-                if (dstNode != nullptr)
-                {
-                    dstNode->mInfraIf.GetLinkLayerAddress(dstMac);
-                }
-                else
-                {
-                    dstMac.mLength = 6;
-                    memset(dstMac.mAddress, 0xff, 6);
-                }
-            }
-
-            mPcap.WritePacket(srcMac, dstMac, msgData.GetBytes(), msgData.GetLength(), mNow);
-        }
-
-        if (!header.GetDestination().IsMulticast())
-        {
-            if (!IsThreadAddress(header.GetDestination()))
-            {
-                targetNode = FindNodeByAddress(header.GetDestination());
-            }
-        }
-
-        bool linkSecurityEnabled = message->IsLinkSecurityEnabled();
-
+        linkSecurityEnabled = message->IsLinkSecurityEnabled();
         message->Free();
 
-        if (!mImpairment.HasInfraIfHook())
+        DispatchInfraIfPacket(srcNodeId, header, msgData.GetBytes(), msgData.GetLength(), linkSecurityEnabled);
+    }
+}
+
+bool Core::DeliverInfraIfPacketDirect(uint32_t                     aSrcNodeId,
+                                      uint32_t                     aTargetNodeId,
+                                      bool                         aLinkSecurityEnabled,
+                                      const uint8_t               *aBytes,
+                                      uint16_t                     aLength,
+                                      const std::vector<uint32_t> *aExcludedDstNodeIds,
+                                      uint8_t                      aCopyCount)
+{
+    struct NodeTarget
+    {
+        uint32_t mNodeId;
+        uint64_t mResetCount;
+    };
+
+    struct ExternalTarget
+    {
+        uint32_t mNodeId;
+        uint64_t mInstanceToken;
+        uint64_t mPowerOffCount;
+        uint64_t mInfraIfDisableCount;
+    };
+
+    bool                        delivered  = false;
+    uint64_t                    resetCount = mResetCount;
+    std::vector<NodeTarget>     rxNodes;
+    std::vector<ExternalTarget> extRxNodes;
+
+    VerifyOrExit(aCopyCount > 0);
+
+    if (aTargetNodeId != kInvalidNodeId)
+    {
+        Node    *rxNode;
+        uint64_t nodeResetCount;
+
+        VerifyOrExit(aTargetNodeId != aSrcNodeId);
+        VerifyOrExit((aExcludedDstNodeIds == nullptr) ||
+                     (std::find(aExcludedDstNodeIds->begin(), aExcludedDstNodeIds->end(), aTargetNodeId) ==
+                      aExcludedDstNodeIds->end()));
+
+        rxNode = FindNodeById(aTargetNodeId);
+        VerifyOrExit((rxNode != nullptr) && rxNode->IsPowered());
+        nodeResetCount = rxNode->GetResetCount();
+
+        for (uint8_t copy = 0; copy < aCopyCount; copy++)
         {
-            if (!ShouldBypassInfraIfLinkModel(msgData.GetBytes(), msgData.GetLength()))
-            {
-                SubmitInfraIfLinkDelivery(srcNodeId, (targetNode != nullptr) ? targetNode->GetId() : kInvalidNodeId,
-                                          linkSecurityEnabled, msgData.GetBytes(), msgData.GetLength());
-                continue;
-            }
+            VerifyOrExit(mResetCount == resetCount);
 
-            if (targetNode != nullptr)
-            {
-                if ((targetNode != &aNode) && targetNode->IsPowered())
-                {
-                    DeliverInfraIfPacketToNode(*targetNode, msgData.GetBytes(), msgData.GetLength(),
-                                               linkSecurityEnabled);
-                }
-            }
-            else
-            {
-                std::vector<uint32_t> rxNodeIds;
+            rxNode = FindNodeById(aTargetNodeId);
+            VerifyOrExit((rxNode != nullptr) && rxNode->IsPowered() && (rxNode->GetResetCount() == nodeResetCount));
 
-                for (Node &rxNode : mNodes)
-                {
-                    if ((&rxNode == &aNode) || !rxNode.IsPowered())
-                    {
-                        continue;
-                    }
+            DeliverInfraIfPacketToNode(*rxNode, aBytes, aLength, aLinkSecurityEnabled);
+            delivered = true;
+        }
 
-                    rxNodeIds.push_back(rxNode.GetId());
-                }
+        ExitNow();
+    }
 
-                for (uint32_t rxNodeId : rxNodeIds)
-                {
-                    Node *rxNode = FindNodeById(rxNodeId);
+    for (Node &rxNode : mNodes)
+    {
+        uint32_t rxNodeId = rxNode.GetId();
 
-                    if ((rxNode != nullptr) && rxNode->IsPowered())
-                    {
-                        DeliverInfraIfPacketToNode(*rxNode, msgData.GetBytes(), msgData.GetLength(),
-                                                   linkSecurityEnabled);
-                    }
-                }
-            }
-
+        if ((rxNodeId == aSrcNodeId) || !rxNode.IsPowered())
+        {
             continue;
         }
 
+        if ((aExcludedDstNodeIds != nullptr) && (std::find(aExcludedDstNodeIds->begin(), aExcludedDstNodeIds->end(),
+                                                           rxNodeId) != aExcludedDstNodeIds->end()))
         {
-            InfraIfPacketInfo    info;
-            PacketAction         action;
-            std::vector<uint8_t> packet(msgData.GetBytes(), msgData.GetBytes() + msgData.GetLength());
+            continue;
+        }
 
-            info.mSrcNodeId = srcNodeId;
-            info.mDstNodeId = (targetNode != nullptr) ? targetNode->GetId() : kBroadcastNodeId;
+        rxNodes.push_back(NodeTarget{rxNodeId, rxNode.GetResetCount()});
+    }
 
-            mImpairment.InvokeInfraIfHook(info, packet, action);
+    if (!mExternalNodes.empty())
+    {
+        extRxNodes.reserve(mExternalNodes.size());
 
-            if (action.mDrop || packet.empty() || (packet.size() > NumericLimits<uint16_t>::kMax))
+        for (const auto &entry : mExternalNodes)
+        {
+            const ExternalNode &extRx = *entry.second;
+
+            if ((extRx.mId == aSrcNodeId) || !extRx.mPowered || !extRx.mInfraIfEnabled ||
+                (extRx.mCallbacks.mOnInfraIfRx == nullptr))
             {
                 continue;
             }
 
-            if (action.mDelayUs == 0)
+            if ((aExcludedDstNodeIds != nullptr) && (std::find(aExcludedDstNodeIds->begin(), aExcludedDstNodeIds->end(),
+                                                               extRx.mId) != aExcludedDstNodeIds->end()))
             {
-                PacketImpairment::InfraIfDelivery delivery;
-
-                delivery.mSrcNodeId           = info.mSrcNodeId;
-                delivery.mDstNodeId           = info.mDstNodeId;
-                delivery.mLinkSecurityEnabled = linkSecurityEnabled;
-
-                if (action.mDuplicate && (action.mDuplicateDelayUs > 0))
-                {
-                    mImpairment.ScheduleInfraIfDelivery(mScheduler,
-                                                        PacketImpairment::AddDelayUs(mNow, action.mDuplicateDelayUs),
-                                                        info.mSrcNodeId, info.mDstNodeId, linkSecurityEnabled, packet);
-                }
-
-                delivery.mPacket = std::move(packet);
-                DeliverInfraIfPacket(delivery);
-
-                if (action.mDuplicate && (action.mDuplicateDelayUs == 0))
-                {
-                    DeliverInfraIfPacket(delivery);
-                }
+                continue;
             }
-            else
+
+            extRxNodes.push_back(
+                ExternalTarget{extRx.mId, extRx.mInstanceToken, extRx.mPowerOffCount, extRx.mInfraIfDisableCount});
+        }
+
+        std::sort(extRxNodes.begin(), extRxNodes.end(),
+                  [](const ExternalTarget &aFirst, const ExternalTarget &aSecond) {
+                      return aFirst.mNodeId < aSecond.mNodeId;
+                  });
+    }
+
+    for (uint8_t copy = 0; copy < aCopyCount; copy++)
+    {
+        for (const NodeTarget &target : rxNodes)
+        {
+            Node *rxNode;
+
+            VerifyOrExit(mResetCount == resetCount);
+
+            rxNode = FindNodeById(target.mNodeId);
+
+            if ((rxNode != nullptr) && rxNode->IsPowered() && (rxNode->GetResetCount() == target.mResetCount))
             {
-                uint64_t primaryTimeUs = PacketImpairment::AddDelayUs(mNow, action.mDelayUs);
+                DeliverInfraIfPacketToNode(*rxNode, aBytes, aLength, aLinkSecurityEnabled);
+                delivered = true;
+            }
+        }
 
-                if (action.mDuplicate)
-                {
-                    uint64_t dupTimeUs = PacketImpairment::AddDelayUs(primaryTimeUs, action.mDuplicateDelayUs);
+        for (const ExternalTarget &target : extRxNodes)
+        {
+            ExternalNode *extRx;
 
-                    mImpairment.ScheduleInfraIfDelivery(mScheduler, primaryTimeUs, info.mSrcNodeId, info.mDstNodeId,
-                                                        linkSecurityEnabled, packet);
-                    mImpairment.ScheduleInfraIfDelivery(mScheduler, dupTimeUs, info.mSrcNodeId, info.mDstNodeId,
-                                                        linkSecurityEnabled, std::move(packet));
-                }
-                else
-                {
-                    mImpairment.ScheduleInfraIfDelivery(mScheduler, primaryTimeUs, info.mSrcNodeId, info.mDstNodeId,
-                                                        linkSecurityEnabled, std::move(packet));
-                }
+            VerifyOrExit(mResetCount == resetCount);
+
+            extRx = FindExternalNodeById(target.mNodeId);
+
+            if ((extRx != nullptr) && (extRx->mInstanceToken == target.mInstanceToken) &&
+                (extRx->mPowerOffCount == target.mPowerOffCount) &&
+                (extRx->mInfraIfDisableCount == target.mInfraIfDisableCount) && extRx->mPowered &&
+                extRx->mInfraIfEnabled && (extRx->mCallbacks.mOnInfraIfRx != nullptr))
+            {
+                ExternalNodeCallbacks::InfraIfRxCallback callback = extRx->mCallbacks.mOnInfraIfRx;
+                void                                    *context  = extRx->mCallbacks.mContext;
+
+                callback(target.mNodeId, aBytes, aLength, context);
+                delivered = true;
             }
         }
     }
+
+exit:
+    return delivered;
 }
 
 bool Core::ShouldBypassInfraIfLinkModel(const uint8_t *aBytes, uint16_t aLength) const
@@ -3040,61 +3199,29 @@ exit:
     return;
 }
 
-void Core::DeliverInfraIfPacket(const PacketImpairment::InfraIfDelivery &aDelivery)
+void Core::DeliverInfraIfPacket(const PacketImpairment::InfraIfDelivery &aDelivery, uint8_t aCopyCount)
 {
     uint16_t length;
+    uint32_t targetNodeId;
 
-    VerifyOrExit(!aDelivery.mPacket.empty() && (aDelivery.mPacket.size() <= NumericLimits<uint16_t>::kMax));
-    length = static_cast<uint16_t>(aDelivery.mPacket.size());
+    VerifyOrExit((aCopyCount > 0) && !aDelivery.mPacket.empty() &&
+                 (aDelivery.mPacket.size() <= NumericLimits<uint16_t>::kMax));
+    length       = static_cast<uint16_t>(aDelivery.mPacket.size());
+    targetNodeId = (aDelivery.mDstNodeId != kBroadcastNodeId) ? aDelivery.mDstNodeId : kInvalidNodeId;
 
     if (!ShouldBypassInfraIfLinkModel(aDelivery.mPacket.data(), length))
     {
-        uint32_t targetNodeId = (aDelivery.mDstNodeId != kBroadcastNodeId) ? aDelivery.mDstNodeId : kInvalidNodeId;
+        for (uint8_t copy = 0; copy < aCopyCount; copy++)
+        {
+            SubmitInfraIfLinkDelivery(aDelivery.mSrcNodeId, targetNodeId, aDelivery.mLinkSecurityEnabled,
+                                      aDelivery.mPacket.data(), length, &aDelivery.mExcludedDstNodeIds);
+        }
 
-        SubmitInfraIfLinkDelivery(aDelivery.mSrcNodeId, targetNodeId, aDelivery.mLinkSecurityEnabled,
-                                  aDelivery.mPacket.data(), length, &aDelivery.mExcludedDstNodeIds);
         ExitNow();
     }
 
-    if (aDelivery.mDstNodeId != kBroadcastNodeId)
-    {
-        Node *rxNode = FindNodeById(aDelivery.mDstNodeId);
-
-        VerifyOrExit((rxNode != nullptr) && (rxNode->GetId() != aDelivery.mSrcNodeId) && rxNode->IsPowered());
-        DeliverInfraIfPacketToNode(*rxNode, aDelivery.mPacket.data(), length, aDelivery.mLinkSecurityEnabled);
-    }
-    else
-    {
-        std::vector<uint32_t> rxNodeIds;
-
-        for (Node &rxNode : mNodes)
-        {
-            uint32_t rxNodeId = rxNode.GetId();
-
-            if ((rxNodeId == aDelivery.mSrcNodeId) || !rxNode.IsPowered())
-            {
-                continue;
-            }
-
-            if (std::find(aDelivery.mExcludedDstNodeIds.begin(), aDelivery.mExcludedDstNodeIds.end(), rxNodeId) !=
-                aDelivery.mExcludedDstNodeIds.end())
-            {
-                continue;
-            }
-
-            rxNodeIds.push_back(rxNodeId);
-        }
-
-        for (uint32_t rxNodeId : rxNodeIds)
-        {
-            Node *rxNode = FindNodeById(rxNodeId);
-
-            if ((rxNode != nullptr) && rxNode->IsPowered())
-            {
-                DeliverInfraIfPacketToNode(*rxNode, aDelivery.mPacket.data(), length, aDelivery.mLinkSecurityEnabled);
-            }
-        }
-    }
+    DeliverInfraIfPacketDirect(aDelivery.mSrcNodeId, targetNodeId, aDelivery.mLinkSecurityEnabled,
+                               aDelivery.mPacket.data(), length, &aDelivery.mExcludedDstNodeIds, aCopyCount);
 
 exit:
     return;
@@ -3158,60 +3285,19 @@ void Core::HandleInfraIfDelivery(void *aContext)
 
 void Core::HandleInfraIfDelivery(ScheduledInfraIfDelivery &aDelivery)
 {
-    ScheduledInfraIfDelivery delivery  = std::move(aDelivery);
-    bool                     delivered = false;
+    ScheduledInfraIfDelivery delivery   = std::move(aDelivery);
+    uint64_t                 resetCount = mResetCount;
+    bool                     delivered;
 
     mPendingInfraIfDeliveries.erase(delivery.mDeliveryId);
 
     VerifyOrExit(!delivery.mData.empty() && (delivery.mData.size() <= NumericLimits<uint16_t>::kMax));
 
-    if (delivery.mTargetNodeId != kInvalidNodeId)
-    {
-        Node *rxNode = FindNodeById(delivery.mTargetNodeId);
+    delivered = DeliverInfraIfPacketDirect(delivery.mSrcNodeId, delivery.mTargetNodeId, delivery.mLinkSecurityEnabled,
+                                           delivery.mData.data(), static_cast<uint16_t>(delivery.mData.size()),
+                                           &delivery.mExcludedDstNodeIds);
 
-        if ((rxNode != nullptr) && (rxNode->GetId() != delivery.mSrcNodeId) && rxNode->IsPowered())
-        {
-            DeliverInfraIfPacketToNode(*rxNode, delivery.mData.data(), static_cast<uint16_t>(delivery.mData.size()),
-                                       delivery.mLinkSecurityEnabled);
-            delivered = true;
-        }
-    }
-    else
-    {
-        std::vector<uint32_t> rxNodeIds;
-
-        for (Node &rxNode : mNodes)
-        {
-            uint32_t rxNodeId = rxNode.GetId();
-
-            if ((rxNodeId == delivery.mSrcNodeId) || !rxNode.IsPowered())
-            {
-                continue;
-            }
-
-            if (std::find(delivery.mExcludedDstNodeIds.begin(), delivery.mExcludedDstNodeIds.end(), rxNodeId) !=
-                delivery.mExcludedDstNodeIds.end())
-            {
-                continue;
-            }
-
-            rxNodeIds.push_back(rxNodeId);
-        }
-
-        for (uint32_t rxNodeId : rxNodeIds)
-        {
-            Node *rxNode = FindNodeById(rxNodeId);
-
-            if ((rxNode != nullptr) && rxNode->IsPowered())
-            {
-                DeliverInfraIfPacketToNode(*rxNode, delivery.mData.data(), static_cast<uint16_t>(delivery.mData.size()),
-                                           delivery.mLinkSecurityEnabled);
-                delivered = true;
-            }
-        }
-    }
-
-    if (delivered)
+    if (delivered && (mResetCount == resetCount))
     {
         mInfraIfLinkModel.RecordDelivered();
     }
