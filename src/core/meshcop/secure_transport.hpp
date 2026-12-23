@@ -849,7 +849,7 @@ private:
                                  size_t                      aMasterSecretLen,
                                  const unsigned char         aClientRandom[kSecureTransportRandomBufferSize],
                                  const unsigned char         aServerRandom[kSecureTransportRandomBufferSize],
-                                 mbedtls_tls_prf_types       aTlsPrfType);
+                                 mbedtls_tls_prf_types       aTlsPrfType) const;
 
 #else
 
@@ -858,7 +858,7 @@ private:
                                 const unsigned char *aKeyBlock,
                                 size_t               aMacLength,
                                 size_t               aKeyLength,
-                                size_t               aIvLength);
+                                size_t               aIvLength) const;
 
 #endif // OPENTHREAD_CONFIG_MBEDTLS_PROVIDES_SSL_KEY_EXPORT
 

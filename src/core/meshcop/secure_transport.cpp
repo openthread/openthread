@@ -993,7 +993,7 @@ void SecureTransport::HandleMbedtlsExportKeys(SecureSession              &aSessi
                                               size_t                      aMasterSecretLen,
                                               const unsigned char   aClientRandom[kSecureTransportRandomBufferSize],
                                               const unsigned char   aServerRandom[kSecureTransportRandomBufferSize],
-                                              mbedtls_tls_prf_types aTlsPrfType)
+                                              mbedtls_tls_prf_types aTlsPrfType) const
 {
     unsigned char keyBlock[kSecureTransportKeyBlockSize];
     unsigned char randBytes[2 * kSecureTransportRandomBufferSize];
@@ -1018,7 +1018,6 @@ void SecureTransport::HandleMbedtlsExportKeys(SecureSession              &aSessi
 exit:
     mbedtls_platform_zeroize(keyBlock, sizeof(keyBlock));
     mbedtls_platform_zeroize(randBytes, sizeof(randBytes));
-    return;
 }
 
 #else
@@ -1041,7 +1040,7 @@ int SecureTransport::HandleMbedtlsExportKeys(SecureSession       &aSession,
                                              const unsigned char *aKeyBlock,
                                              size_t               aMacLength,
                                              size_t               aKeyLength,
-                                             size_t               aIvLength)
+                                             size_t               aIvLength) const
 {
     OT_UNUSED_VARIABLE(aMasterSecret);
 
