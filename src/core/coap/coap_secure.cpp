@@ -153,20 +153,17 @@ void SecureSession::HandleTransmitTask(Tasklet &aTasklet)
 
 void SecureSession::HandleTransmitTask(void)
 {
-    ot::Message          *head = mTransmitQueue.GetHead();
-    OwnedPtr<ot::Message> message;
+    ot::Message *message = mTransmitQueue.GetHead();
 
-    VerifyOrExit(head != nullptr);
-    mTransmitQueue.Dequeue(*head);
-    message.Reset(head);
+    VerifyOrExit(message != nullptr);
+    mTransmitQueue.Dequeue(*message);
 
     if (mTransmitQueue.GetHead() != nullptr)
     {
         mTransmitTask.Post();
     }
 
-    SuccessOrExit(Dtls::Session::Send(*message));
-    message.Release();
+    IgnoreError(Dtls::Session::Send(OwnedPtr<ot::Message>(message)));
 
 exit:
     return;

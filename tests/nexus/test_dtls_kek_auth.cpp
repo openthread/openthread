@@ -396,26 +396,30 @@ struct RelayCtx
     bool             mDropAfterExport = false;
 };
 
-static Error RelayClientToServer(void *aContext, Message &aMessage, const Ip6::MessageInfo &aMessageInfo)
+static Error RelayClientToServer(void *aContext, OwnedPtr<Message> &&aMessage, const Ip6::MessageInfo &aMessageInfo)
 {
     OT_UNUSED_VARIABLE(aMessageInfo);
-    RelayCtx *ctx = static_cast<RelayCtx *>(aContext);
-    ctx->mToServer.Enqueue(aMessage);
+
+    RelayCtx         *ctx = static_cast<RelayCtx *>(aContext);
+    OwnedPtr<Message> message(aMessage.PassOwnership());
+
+    VerifyOrQuit(message != nullptr);
+    ctx->mToServer.Enqueue(*message.Release());
     return kErrorNone;
 }
 
-static Error RelayServerToClient(void *aContext, Message &aMessage, const Ip6::MessageInfo &aMessageInfo)
+static Error RelayServerToClient(void *aContext, OwnedPtr<Message> &&aMessage, const Ip6::MessageInfo &aMessageInfo)
 {
     OT_UNUSED_VARIABLE(aMessageInfo);
-    RelayCtx *ctx = static_cast<RelayCtx *>(aContext);
 
-    if (ctx->mDropAfterExport)
+    RelayCtx         *ctx = static_cast<RelayCtx *>(aContext);
+    OwnedPtr<Message> message(aMessage.PassOwnership());
+
+    VerifyOrQuit(message != nullptr);
+
+    if (!ctx->mDropAfterExport)
     {
-        aMessage.Free();
-    }
-    else
-    {
-        ctx->mToClient.Enqueue(aMessage);
+        ctx->mToClient.Enqueue(*message.Release());
     }
 
     return kErrorNone;
@@ -783,30 +787,37 @@ void TestMultiSessionIsolation(void)
         mux.mCliA   = &cliA;
         mux.mCliB   = &cliB;
 
-        auto srvTx = [](void *aCtx, Message &aMsg, const Ip6::MessageInfo &aInfo) -> Error {
-            MuxRelay *m = static_cast<MuxRelay *>(aCtx);
+        auto srvTx = [](void *aCtx, OwnedPtr<Message> &&aMsg, const Ip6::MessageInfo &aInfo) -> Error {
+            MuxRelay         *m = static_cast<MuxRelay *>(aCtx);
+            OwnedPtr<Message> message(aMsg.PassOwnership());
+
+            VerifyOrQuit(message != nullptr);
+
             if (aInfo.GetPeerAddr() == m->mPeerA.GetPeerAddr())
             {
-                m->mToCliA.Enqueue(aMsg);
+                m->mToCliA.Enqueue(*message.Release());
             }
             else if (aInfo.GetPeerAddr() == m->mPeerB.GetPeerAddr())
             {
-                m->mToCliB.Enqueue(aMsg);
+                m->mToCliB.Enqueue(*message.Release());
             }
-            else
-            {
-                aMsg.Free();
-            }
+
             return kErrorNone;
         };
-        auto cliATx = [](void *aCtx, Message &aMsg, const Ip6::MessageInfo &) -> Error {
-            MuxRelay *m = static_cast<MuxRelay *>(aCtx);
-            m->mToSrvA.Enqueue(aMsg);
+        auto cliATx = [](void *aCtx, OwnedPtr<Message> &&aMsg, const Ip6::MessageInfo &) -> Error {
+            MuxRelay         *m = static_cast<MuxRelay *>(aCtx);
+            OwnedPtr<Message> message(aMsg.PassOwnership());
+
+            VerifyOrQuit(message != nullptr);
+            m->mToSrvA.Enqueue(*message.Release());
             return kErrorNone;
         };
-        auto cliBTx = [](void *aCtx, Message &aMsg, const Ip6::MessageInfo &) -> Error {
-            MuxRelay *m = static_cast<MuxRelay *>(aCtx);
-            m->mToSrvB.Enqueue(aMsg);
+        auto cliBTx = [](void *aCtx, OwnedPtr<Message> &&aMsg, const Ip6::MessageInfo &) -> Error {
+            MuxRelay         *m = static_cast<MuxRelay *>(aCtx);
+            OwnedPtr<Message> message(aMsg.PassOwnership());
+
+            VerifyOrQuit(message != nullptr);
+            m->mToSrvB.Enqueue(*message.Release());
             return kErrorNone;
         };
 
