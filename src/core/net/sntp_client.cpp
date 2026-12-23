@@ -119,10 +119,10 @@ exit:
 
 Message *Client::CopyAndEnqueueMessage(const Message &aMessage, const QueryMetadata &aMetadata)
 {
-    OwnedPtr<Message> messageCopy(aMessage.Clone<kNoReservedHeader>());
+    OwnedPtr<Message> messageCopy;
     Message          *result = nullptr;
 
-    VerifyOrExit(messageCopy != nullptr);
+    SuccessOrExit(aMessage.Clone<kNoReservedHeader>(messageCopy));
     SuccessOrExit(aMetadata.AppendTo(*messageCopy));
 
     result = messageCopy.Release();

@@ -1118,6 +1118,22 @@ public:
     [[nodiscard]] Message *Clone(uint16_t aLength, uint16_t aReserveHeader) const;
 
     /**
+     * Creates a copy of the message using a given configuration.
+     *
+     * The `Type`, `SubType`, `LinkSecurity`, `Offset`, `Priority`, `LoopbackToHostAllowed`, `Origin`, `Timestamp`,
+     * `MeshDest`, `PanId`, `Channel`, `RssAverager`, `LqiAverager`, and `TimeSync` fields on the cloned message are
+     * also copied from the original one.
+     *
+     * @param[in]  aLength         Number of message bytes to copy.
+     * @param[in]  aReserveHeader  Number of header bytes to reserve in the new cloned message.
+     * @param[out] aClone          An `OwnedPtr` to return the cloned message.
+     *
+     * @retval kErrorNone          Successfully cloned the message.
+     * @retval kErrorNoBufs        Insufficient available buffers to clone the message.
+     */
+    Error Clone(uint16_t aLength, uint16_t aReserveHeader, OwnedPtr<Message> &aClone) const;
+
+    /**
      * Creates a copy of the message.
      *
      * @tparam kMode Specifies the clone mode (whether to keep the same reserved header size or have none).
@@ -1135,11 +1151,40 @@ public:
      *
      * See the non-templated `Clone()` method for details on which message fields are also copied.
      *
+     * @param[out] aClone  An `OwnedPtr` to return the cloned message.
+     *
+     * @retval kErrorNone    Successfully cloned the message.
+     * @retval kErrorNoBufs  Insufficient available buffers to clone the message.
+     */
+    template <CloneMode kMode> Error Clone(OwnedPtr<Message> &aClone) const;
+
+    /**
+     * Creates a copy of the message.
+     *
+     * @tparam kMode Specifies the clone mode (whether to keep the same reserved header size or have none).
+     *
+     * See the non-templated `Clone()` method for details on which message fields are also copied.
+     *
      * @param[in] aLength  Number of message bytes to copy.
      *
      * @returns A pointer to the message or `nullptr` if insufficient message buffers are available.
      */
     template <CloneMode kMode> [[nodiscard]] Message *Clone(uint16_t aLength) const;
+
+    /**
+     * Creates a copy of the message.
+     *
+     * @tparam kMode Specifies the clone mode (whether to keep the same reserved header size or have none).
+     *
+     * See the non-templated `Clone()` method for details on which message fields are also copied.
+     *
+     * @param[in]  aLength  Number of message bytes to copy.
+     * @param[out] aClone   An `OwnedPtr` to return the cloned message.
+     *
+     * @retval kErrorNone    Successfully cloned the message.
+     * @retval kErrorNoBufs  Insufficient available buffers to clone the message.
+     */
+    template <CloneMode kMode> Error Clone(uint16_t aLength, OwnedPtr<Message> &aClone) const;
 
     /**
      * Returns the datagram tag used for 6LoWPAN fragmentation or the identification used for IPv6
@@ -2145,6 +2190,10 @@ template <> [[nodiscard]] Message *Message::Clone<kNoReservedHeader>(void) const
 template <> [[nodiscard]] Message *Message::Clone<kSameReservedHeader>(void) const;
 template <> [[nodiscard]] Message *Message::Clone<kNoReservedHeader>(uint16_t aLength) const;
 template <> [[nodiscard]] Message *Message::Clone<kSameReservedHeader>(uint16_t aLength) const;
+template <> Error                  Message::Clone<kNoReservedHeader>(OwnedPtr<Message> &aClone) const;
+template <> Error                  Message::Clone<kSameReservedHeader>(OwnedPtr<Message> &aClone) const;
+template <> Error                  Message::Clone<kNoReservedHeader>(uint16_t aLength, OwnedPtr<Message> &aClone) const;
+template <> Error Message::Clone<kSameReservedHeader>(uint16_t aLength, OwnedPtr<Message> &aClone) const;
 
 /**
  * @}

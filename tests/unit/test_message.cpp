@@ -353,6 +353,9 @@ public:
         Message     *message;
         Message     *clone;
         uint8_t      buffer[kLength];
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+        uint16_t initialFreeBuffers;
+#endif
 
         printf("TestCloning()\n");
 
@@ -360,6 +363,9 @@ public:
         VerifyOrQuit(instance != nullptr);
 
         messagePool = &instance->Get<MessagePool>();
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+        initialFreeBuffers = messagePool->GetFreeBufferCount();
+#endif
 
         // Create a message with specific properties
         message = messagePool->Allocate(Message::kTypeIp6, /* aReserveHeader */ 60);
@@ -444,7 +450,134 @@ public:
 
         clone->Free();
 
-        message->Free();
+        // OwnedPtr<Message> Clone overloads
+        {
+            OwnedPtr<Message> ownedMessage(message);
+            OwnedPtr<Message> ownedClone;
+
+            message = nullptr;
+
+            SuccessOrQuit(ownedMessage->Clone<kSameReservedHeader>(ownedClone));
+            VerifyOrQuit(ownedClone != nullptr);
+            VerifyOrQuit(ownedClone->GetLength() == ownedMessage->GetLength());
+            VerifyOrQuit(ownedClone->GetPriority() == ownedMessage->GetPriority());
+            VerifyOrQuit(ownedClone->GetReserved() == ownedMessage->GetReserved());
+            VerifyOrQuit(ownedClone->GetOffset() == ownedMessage->GetOffset());
+            VerifyOrQuit(ownedClone->GetType() == ownedMessage->GetType());
+            VerifyOrQuit(ownedClone->GetSubType() == ownedMessage->GetSubType());
+            VerifyOrQuit(ownedClone->IsLinkSecurityEnabled() == ownedMessage->IsLinkSecurityEnabled());
+            VerifyOrQuit(ownedClone->IsLoopbackToHostAllowed() == ownedMessage->IsLoopbackToHostAllowed());
+            VerifyOrQuit(ownedClone->GetOrigin() == ownedMessage->GetOrigin());
+            VerifyOrQuit(ownedClone->Compare(0, buffer));
+
+            SuccessOrQuit(ownedMessage->Clone<kNoReservedHeader>(ownedClone));
+            VerifyOrQuit(ownedClone != nullptr);
+            VerifyOrQuit(ownedClone->GetLength() == ownedMessage->GetLength());
+            VerifyOrQuit(ownedClone->GetPriority() == ownedMessage->GetPriority());
+            VerifyOrQuit(ownedClone->GetReserved() == 0);
+            VerifyOrQuit(ownedClone->GetOffset() == ownedMessage->GetOffset());
+            VerifyOrQuit(ownedClone->Compare(0, buffer));
+
+            SuccessOrQuit(ownedMessage->Clone<kSameReservedHeader>(kLength / 2, ownedClone));
+            VerifyOrQuit(ownedClone != nullptr);
+            VerifyOrQuit(ownedClone->GetLength() == kLength / 2);
+            VerifyOrQuit(ownedClone->GetPriority() == ownedMessage->GetPriority());
+            VerifyOrQuit(ownedClone->GetReserved() == ownedMessage->GetReserved());
+            VerifyOrQuit(ownedClone->GetOffset() == kLength / 2);
+            VerifyOrQuit(ownedClone->CompareBytes(0, buffer, kLength / 2));
+
+            SuccessOrQuit(ownedMessage->Clone<kNoReservedHeader>(kLength / 2, ownedClone));
+            VerifyOrQuit(ownedClone != nullptr);
+            VerifyOrQuit(ownedClone->GetLength() == kLength / 2);
+            VerifyOrQuit(ownedClone->GetPriority() == ownedMessage->GetPriority());
+            VerifyOrQuit(ownedClone->GetReserved() == 0);
+            VerifyOrQuit(ownedClone->GetOffset() == kLength / 2);
+            VerifyOrQuit(ownedClone->CompareBytes(0, buffer, kLength / 2));
+
+            SuccessOrQuit(ownedMessage->Clone(kLength / 4, 40, ownedClone));
+            VerifyOrQuit(ownedClone != nullptr);
+            VerifyOrQuit(ownedClone->GetLength() == kLength / 4);
+            VerifyOrQuit(ownedClone->GetReserved() == 40);
+            VerifyOrQuit(ownedClone->GetOffset() == kLength / 4);
+            VerifyOrQuit(ownedClone->CompareBytes(0, buffer, kLength / 4));
+
+            // Self-cloning
+            SuccessOrQuit(ownedMessage->Clone<kSameReservedHeader>(ownedMessage));
+            VerifyOrQuit(ownedMessage != nullptr);
+            VerifyOrQuit(ownedMessage->GetLength() == kLength);
+            VerifyOrQuit(ownedMessage->GetReserved() == 60);
+            VerifyOrQuit(ownedMessage->GetPriority() == Message::kPriorityHigh);
+            VerifyOrQuit(ownedMessage->GetOffset() == 80);
+            VerifyOrQuit(ownedMessage->Compare(0, buffer));
+
+            SuccessOrQuit(ownedMessage->Clone<kNoReservedHeader>(kLength / 4, ownedMessage));
+            VerifyOrQuit(ownedMessage != nullptr);
+            VerifyOrQuit(ownedMessage->GetLength() == kLength / 4);
+            VerifyOrQuit(ownedMessage->GetReserved() == 0);
+            VerifyOrQuit(ownedMessage->GetOffset() == kLength / 4);
+            VerifyOrQuit(ownedMessage->CompareBytes(0, buffer, kLength / 4));
+
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+            {
+                OwnedPtr<Message> largeMessage;
+                MessageQueue      poolExhaustionQueue;
+
+                SuccessOrQuit(messagePool->Allocate(Message::kTypeIp6, largeMessage));
+                SuccessOrQuit(largeMessage->SetLength(Buffer::kSize * 2));
+                VerifyOrQuit(largeMessage->GetBufferCount() > 1);
+
+                SuccessOrQuit(ownedMessage->Clone<kNoReservedHeader>(ownedClone));
+                VerifyOrQuit(ownedMessage->GetBufferCount() == 1);
+                VerifyOrQuit(ownedClone->GetBufferCount() == 1);
+
+                ExhaustMessagePool(*instance, poolExhaustionQueue);
+
+                // Non-aliased cloning frees held buffers before allocating.
+                SuccessOrQuit(ownedMessage->Clone<kNoReservedHeader>(ownedClone));
+                VerifyOrQuit(ownedClone != nullptr);
+                VerifyOrQuit(ownedClone->GetLength() == kLength / 4);
+                VerifyOrQuit(ownedClone->CompareBytes(0, buffer, kLength / 4));
+
+                // Non-aliased OOM clears previously non-null target and releases partial buffers.
+                VerifyOrQuit(largeMessage->Clone<kNoReservedHeader>(ownedClone) == kErrorNoBufs);
+                VerifyOrQuit(ownedClone == nullptr);
+                VerifyOrQuit(messagePool->GetFreeBufferCount() == 1);
+
+                ExhaustMessagePool(*instance, poolExhaustionQueue);
+
+                VerifyOrQuit(ownedMessage->Clone<kSameReservedHeader>(ownedClone) == kErrorNoBufs);
+                VerifyOrQuit(ownedClone == nullptr);
+
+                VerifyOrQuit(ownedMessage->Clone<kNoReservedHeader>(ownedClone) == kErrorNoBufs);
+                VerifyOrQuit(ownedClone == nullptr);
+
+                VerifyOrQuit(ownedMessage->Clone<kSameReservedHeader>(kLength / 4, ownedClone) == kErrorNoBufs);
+                VerifyOrQuit(ownedClone == nullptr);
+
+                VerifyOrQuit(ownedMessage->Clone<kNoReservedHeader>(kLength / 4, ownedClone) == kErrorNoBufs);
+                VerifyOrQuit(ownedClone == nullptr);
+
+                VerifyOrQuit(ownedMessage->Clone(kLength / 4, 40, ownedClone) == kErrorNoBufs);
+                VerifyOrQuit(ownedClone == nullptr);
+
+                // Self-aliased cloning on OOM frees the existing message and sets the pointer to null.
+                VerifyOrQuit(ownedMessage->Clone<kSameReservedHeader>(ownedMessage) == kErrorNoBufs);
+                VerifyOrQuit(ownedMessage == nullptr);
+                VerifyOrQuit(messagePool->GetFreeBufferCount() == 1);
+
+                // Self-aliased cloning failing mid-copy (1 free buffer, needs >1) frees both without leaking.
+                VerifyOrQuit(largeMessage->Clone<kNoReservedHeader>(largeMessage) == kErrorNoBufs);
+                VerifyOrQuit(largeMessage == nullptr);
+
+                poolExhaustionQueue.DequeueAndFreeAll();
+            }
+#endif // !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+        }
+
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+        VerifyOrQuit(messagePool->GetFreeBufferCount() == initialFreeBuffers);
+#endif
+
         testFreeInstance(instance);
     }
 
