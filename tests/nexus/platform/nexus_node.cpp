@@ -61,6 +61,9 @@ Node::Node(void)
 Node::~Node(void)
 {
     PrepareCliForTeardown();
+#if OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE
+    mTcp.Reset();
+#endif
 #if OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE
     // Keys live in the process-wide PSA key store, so they are removed together with the node.
     Get<KeyManager>().DestroyTemporaryKeys();
@@ -106,6 +109,9 @@ void Node::Reset(void)
     mAlarmMicro.Reset();
     mMdns.Reset();
     mUpstreamDns.Reset();
+#if OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE
+    mTcp.Reset();
+#endif
     mPendingTasklet = false;
     mPendingReset   = false;
     mLastParentId   = 0xffff;
@@ -158,6 +164,9 @@ void Node::SetPowered(bool aPowered)
         mResetCount++;
         mRadio.mDisableCount++;
         mInfraIf.Reset();
+#if OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE
+        mTcp.Reset();
+#endif
         mAlarmMilli.Reset();
         mAlarmMicro.Reset();
         mRadio.CancelScheduledTx();
