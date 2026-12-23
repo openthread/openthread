@@ -36,6 +36,7 @@
 #include "net/tcp6.hpp"
 #include "platform/nexus_core.hpp"
 #include "platform/nexus_node.hpp"
+#include "platform/nexus_tcp_utils.hpp"
 
 namespace ot {
 namespace Nexus {
@@ -44,10 +45,6 @@ static constexpr uint32_t kFormTime          = 13 * 1000;
 static constexpr uint32_t kAttachAsChildTime = 5 * 1000;
 static constexpr uint32_t kBrActionTime      = 20 * 1000;
 static constexpr uint32_t kInfraIfIndex      = 1;
-
-static constexpr uint8_t kTcpFlagSyn = 0x02;
-static constexpr uint8_t kTcpFlagPsh = 0x08;
-static constexpr uint8_t kTcpFlagAck = 0x10;
 
 static constexpr uint8_t kCustomTestProto = 253;
 
@@ -58,161 +55,6 @@ static void EnableTrelMdnsIfNeeded(Node &aNode)
 #else
     OT_UNUSED_VARIABLE(aNode);
 #endif
-}
-
-static uint16_t ComputeIp6Checksum(const Ip6::Address &aSource,
-                                   const Ip6::Address &aDestination,
-                                   uint8_t             aNextHeader,
-                                   const uint8_t      *aPayload,
-                                   uint16_t            aPayloadLen)
-{
-    uint32_t sum = 0;
-
-    auto addBytes = [&sum](const uint8_t *aData, uint16_t aLen) {
-        uint16_t i = 0;
-
-        for (; (i + 1) < aLen; i += 2)
-        {
-            sum += (static_cast<uint32_t>(aData[i]) << 8) | aData[i + 1];
-        }
-
-        if (i < aLen)
-        {
-            sum += static_cast<uint32_t>(aData[i]) << 8;
-        }
-    };
-
-    addBytes(aSource.GetBytes(), sizeof(Ip6::Address));
-    addBytes(aDestination.GetBytes(), sizeof(Ip6::Address));
-    sum += aPayloadLen;
-    sum += aNextHeader;
-    addBytes(aPayload, aPayloadLen);
-
-    while ((sum >> 16) != 0)
-    {
-        sum = (sum & 0xffffu) + (sum >> 16);
-    }
-
-    return static_cast<uint16_t>(~sum);
-}
-
-static std::vector<uint8_t> BuildRawIp6Packet(const Ip6::Address &aSource,
-                                              const Ip6::Address &aDestination,
-                                              uint8_t             aNextHeader,
-                                              const uint8_t      *aPayload,
-                                              uint16_t            aPayloadLen,
-                                              uint8_t             aHopLimit = 64)
-{
-    Ip6::Header          ip6Header;
-    std::vector<uint8_t> packet(sizeof(Ip6::Header) + aPayloadLen);
-
-    ip6Header.Clear();
-    ip6Header.InitVersionTrafficClassFlow();
-    ip6Header.SetPayloadLength(aPayloadLen);
-    ip6Header.SetNextHeader(aNextHeader);
-    ip6Header.SetHopLimit(aHopLimit);
-    ip6Header.SetSource(aSource);
-    ip6Header.SetDestination(aDestination);
-
-    memcpy(packet.data(), &ip6Header, sizeof(ip6Header));
-
-    if (aPayloadLen > 0)
-    {
-        memcpy(packet.data() + sizeof(ip6Header), aPayload, aPayloadLen);
-    }
-
-    return packet;
-}
-
-static std::vector<uint8_t> BuildIp6TcpPacket(const Ip6::Address &aSource,
-                                              const Ip6::Address &aDestination,
-                                              uint16_t            aSrcPort,
-                                              uint16_t            aDstPort,
-                                              uint32_t            aSeq,
-                                              uint32_t            aAck,
-                                              uint8_t             aFlags,
-                                              uint16_t            aWindow,
-                                              const uint8_t      *aPayload,
-                                              uint16_t            aPayloadLen,
-                                              bool                aCorruptChecksum = false)
-{
-    uint16_t             tcpLen = static_cast<uint16_t>(sizeof(Ip6::TcpHeader) + aPayloadLen);
-    std::vector<uint8_t> tcpSegment(tcpLen, 0);
-    uint16_t             checksum;
-
-    BigEndian::WriteUint16(aSrcPort, &tcpSegment[0]);
-    BigEndian::WriteUint16(aDstPort, &tcpSegment[2]);
-    BigEndian::WriteUint32(aSeq, &tcpSegment[4]);
-    BigEndian::WriteUint32(aAck, &tcpSegment[8]);
-    tcpSegment[12] = 0x50; // Data offset = 5 (20 bytes)
-    tcpSegment[13] = aFlags;
-    BigEndian::WriteUint16(aWindow, &tcpSegment[14]);
-    BigEndian::WriteUint16(0, &tcpSegment[16]); // Checksum placeholder
-    BigEndian::WriteUint16(0, &tcpSegment[18]); // Urgent pointer
-
-    if (aPayloadLen > 0)
-    {
-        memcpy(&tcpSegment[sizeof(Ip6::TcpHeader)], aPayload, aPayloadLen);
-    }
-
-    checksum = ComputeIp6Checksum(aSource, aDestination, Ip6::kProtoTcp, tcpSegment.data(), tcpLen);
-
-    if (aCorruptChecksum)
-    {
-        checksum ^= 0xffffu;
-    }
-
-    BigEndian::WriteUint16(checksum, &tcpSegment[16]);
-
-    return BuildRawIp6Packet(aSource, aDestination, Ip6::kProtoTcp, tcpSegment.data(), tcpLen);
-}
-
-struct ParsedTcpPacket
-{
-    Ip6::Header          mIp6Header;
-    uint16_t             mSrcPort;
-    uint16_t             mDstPort;
-    uint32_t             mSeq;
-    uint32_t             mAck;
-    uint8_t              mHeaderLen;
-    uint8_t              mFlags;
-    uint16_t             mWindow;
-    std::vector<uint8_t> mPayload;
-};
-
-static bool ParseTcpFromMessage(const Message &aMessage, ParsedTcpPacket &aParsed)
-{
-    bool                 ok = false;
-    std::vector<uint8_t> raw;
-    uint16_t             tcpOffset = sizeof(Ip6::Header);
-    uint16_t             payloadOffset;
-
-    VerifyOrExit(aMessage.GetLength() >= sizeof(Ip6::Header) + sizeof(Ip6::TcpHeader));
-
-    raw.resize(aMessage.GetLength());
-    VerifyOrExit(aMessage.ReadBytes(0, raw.data(), static_cast<uint16_t>(raw.size())) == raw.size());
-
-    memcpy(&aParsed.mIp6Header, raw.data(), sizeof(Ip6::Header));
-    VerifyOrExit(aParsed.mIp6Header.IsVersion6());
-    VerifyOrExit(aParsed.mIp6Header.GetNextHeader() == Ip6::kProtoTcp);
-
-    aParsed.mSrcPort   = BigEndian::ReadUint16(&raw[tcpOffset + 0]);
-    aParsed.mDstPort   = BigEndian::ReadUint16(&raw[tcpOffset + 2]);
-    aParsed.mSeq       = BigEndian::ReadUint32(&raw[tcpOffset + 4]);
-    aParsed.mAck       = BigEndian::ReadUint32(&raw[tcpOffset + 8]);
-    aParsed.mHeaderLen = static_cast<uint8_t>((raw[tcpOffset + 12] >> 4) * 4);
-    aParsed.mFlags     = raw[tcpOffset + 13];
-    aParsed.mWindow    = BigEndian::ReadUint16(&raw[tcpOffset + 14]);
-
-    VerifyOrExit(aParsed.mHeaderLen >= sizeof(Ip6::TcpHeader));
-    payloadOffset = static_cast<uint16_t>(tcpOffset + aParsed.mHeaderLen);
-    VerifyOrExit(payloadOffset <= raw.size());
-
-    aParsed.mPayload.assign(raw.begin() + payloadOffset, raw.end());
-    ok = true;
-
-exit:
-    return ok;
 }
 
 struct EndpointContext
@@ -2139,11 +1981,309 @@ static void TestScheduledTxReentrantDisableEnable(RadioModel::Preset aPreset)
 
 #endif // OPENTHREAD_CONFIG_RADIO_LINK_IEEE_802_15_4_ENABLE
 
+//----------------------------------------------------------------------------------------------------------------------
+// Test 6: Shared IPv6+TCP Wire-Packet Utilities (`nexus_tcp_utils`)
+
+static void TestTcpWirePacketUtils(void)
+{
+    static const char kPayload[] = "wire-tcp-helper-payload";
+
+    Ip6::Address    srcAddr;
+    Ip6::Address    dstAddr;
+    TcpPacketParams params;
+    ParsedTcpPacket parsed;
+
+    Log("---------------------------------------------------------------------------------------");
+    Log("TestTcpWirePacketUtils");
+
+    SuccessOrQuit(srcAddr.FromString("fd00::1"));
+    SuccessOrQuit(dstAddr.FromString("fd00::2"));
+
+    // 1. IPv6 Traffic Class (DSCP + all 4 ECN values) and in-place mutation helpers
+    {
+        static const Ip6::Ecn kEcnValues[] = {
+            Ip6::kEcnNotCapable,
+            Ip6::kEcnCapable0,
+            Ip6::kEcnCapable1,
+            Ip6::kEcnMarked,
+        };
+
+        for (Ip6::Ecn ecn : kEcnValues)
+        {
+            uint8_t              tc   = 0;
+            uint8_t              dscp = 0;
+            Ip6::Ecn             gotEcn;
+            std::vector<uint8_t> pkt;
+
+            params              = TcpPacketParams{};
+            params.mSource      = srcAddr;
+            params.mDestination = dstAddr;
+            params.mHopLimit    = 42;
+            params.mDscp        = 0x2e;
+            params.mEcn         = ecn;
+            params.mSrcPort     = 12345;
+            params.mDstPort     = 54321;
+            params.mSeq         = 0x11223344u;
+            params.mAck         = 0x55667788u;
+            params.mFlags       = kTcpFlagAck | kTcpFlagEce | kTcpFlagCwr;
+            params.mWindow      = 8192;
+            params.mPayload     = reinterpret_cast<const uint8_t *>(kPayload);
+            params.mPayloadLen  = sizeof(kPayload) - 1;
+
+            pkt = BuildIp6TcpPacket(params);
+            VerifyOrQuit(ParseTcpPacket(pkt, parsed));
+            VerifyOrQuit(parsed.mChecksumValid);
+            VerifyOrQuit(parsed.mOptionsValid);
+            VerifyOrQuit(parsed.mIp6Header.GetHopLimit() == 42);
+            VerifyOrQuit(parsed.mDscp == 0x2e);
+            VerifyOrQuit(parsed.mEcn == ecn);
+            VerifyOrQuit(parsed.mTrafficClass == static_cast<uint8_t>((0x2eu << 2) | static_cast<uint8_t>(ecn)));
+            VerifyOrQuit(parsed.mSrcPort == 12345);
+            VerifyOrQuit(parsed.mDstPort == 54321);
+            VerifyOrQuit(parsed.mSeq == 0x11223344u);
+            VerifyOrQuit(parsed.mAck == 0x55667788u);
+            VerifyOrQuit(parsed.mFlags == (kTcpFlagAck | kTcpFlagEce | kTcpFlagCwr));
+            VerifyOrQuit(parsed.mWindow == 8192);
+            VerifyOrQuit(parsed.mPayload.size() == sizeof(kPayload) - 1);
+            VerifyOrQuit(memcmp(parsed.mPayload.data(), kPayload, sizeof(kPayload) - 1) == 0);
+
+            VerifyOrQuit(GetIp6TrafficClass(pkt, tc));
+            VerifyOrQuit(tc == parsed.mTrafficClass);
+            VerifyOrQuit(GetIp6Dscp(pkt, dscp));
+            VerifyOrQuit(dscp == 0x2e);
+            VerifyOrQuit(GetIp6Ecn(pkt, gotEcn));
+            VerifyOrQuit(gotEcn == ecn);
+
+            VerifyOrQuit(SetIp6Ecn(pkt, Ip6::kEcnMarked));
+            VerifyOrQuit(GetIp6Dscp(pkt, dscp));
+            VerifyOrQuit(GetIp6Ecn(pkt, gotEcn));
+            VerifyOrQuit(dscp == 0x2e);
+            VerifyOrQuit(gotEcn == Ip6::kEcnMarked);
+            VerifyOrQuit(VerifyIp6TcpChecksum(pkt));
+
+            VerifyOrQuit(SetIp6Dscp(pkt, 0x12));
+            VerifyOrQuit(GetIp6Dscp(pkt, dscp));
+            VerifyOrQuit(GetIp6Ecn(pkt, gotEcn));
+            VerifyOrQuit(dscp == 0x12);
+            VerifyOrQuit(gotEcn == Ip6::kEcnMarked);
+            VerifyOrQuit(VerifyIp6TcpChecksum(pkt));
+
+            VerifyOrQuit(SetIp6TrafficClass(pkt, 0xa5));
+            VerifyOrQuit(GetIp6TrafficClass(pkt, tc));
+            VerifyOrQuit(tc == 0xa5);
+            VerifyOrQuit(VerifyIp6TcpChecksum(pkt));
+        }
+    }
+
+    // 2. TCP options: SYN with MSS, WScale, SACK-Permitted, Timestamps, TFO empty request, NOP, EOL
+    {
+        std::vector<uint8_t> pkt;
+
+        params                            = TcpPacketParams{};
+        params.mSource                    = srcAddr;
+        params.mDestination               = dstAddr;
+        params.mSrcPort                   = 40000;
+        params.mDstPort                   = 443;
+        params.mSeq                       = 0x01020304u;
+        params.mFlags                     = kTcpFlagSyn | kTcpFlagEce | kTcpFlagCwr;
+        params.mWindow                    = 4096;
+        params.mUrgentPointer             = 0x0007;
+        params.mOptions.mNopCount         = 2;
+        params.mOptions.mHasMss           = true;
+        params.mOptions.mMss              = 1220;
+        params.mOptions.mHasWScale        = true;
+        params.mOptions.mWScale           = 5;
+        params.mOptions.mHasSackPermitted = true;
+        params.mOptions.mHasTimestamp     = true;
+        params.mOptions.mTsVal            = 0x10203040u;
+        params.mOptions.mTsEcr            = 0x50607080u;
+        params.mOptions.mHasFastOpen      = true;
+        params.mOptions.mHasEol           = true;
+
+        pkt = BuildIp6TcpPacket(params);
+        VerifyOrQuit(ParseTcpPacket(pkt, parsed));
+        VerifyOrQuit(parsed.mChecksumValid);
+        VerifyOrQuit(parsed.mOptionsValid);
+        VerifyOrQuit(parsed.mUrgentPointer == 0x0007);
+        VerifyOrQuit(parsed.mOptions.mNopCount == 2);
+        VerifyOrQuit(parsed.mOptions.mHasMss && (parsed.mOptions.mMss == 1220));
+        VerifyOrQuit(parsed.mOptions.mHasWScale && (parsed.mOptions.mWScale == 5));
+        VerifyOrQuit(parsed.mOptions.mHasSackPermitted);
+        VerifyOrQuit(parsed.mOptions.mHasTimestamp);
+        VerifyOrQuit(parsed.mOptions.mTsVal == 0x10203040u);
+        VerifyOrQuit(parsed.mOptions.mTsEcr == 0x50607080u);
+        VerifyOrQuit(parsed.mOptions.mHasFastOpen && parsed.mOptions.mFastOpenCookie.empty());
+        VerifyOrQuit(parsed.mOptions.mHasEol);
+        VerifyOrQuit((parsed.mHeaderLen % 4) == 0);
+        VerifyOrQuit(parsed.mRawOptions.size() == static_cast<size_t>(parsed.mHeaderLen - sizeof(Ip6::TcpHeader)));
+    }
+
+    // 3. TFO with 8-byte cookie + SACK blocks + unknown option skip before known option
+    {
+        static const uint8_t kUnknownThenMss[] = {253, 4, 0x12, 0x34, kTcpOptionMss, 4, 0x04, 0xc4};
+
+        std::vector<uint8_t> pkt;
+        TcpOptions           parsedOpts;
+
+        params                          = TcpPacketParams{};
+        params.mSource                  = srcAddr;
+        params.mDestination             = dstAddr;
+        params.mSrcPort                 = 40001;
+        params.mDstPort                 = 80;
+        params.mSeq                     = 1000;
+        params.mAck                     = 2000;
+        params.mFlags                   = kTcpFlagAck;
+        params.mWindow                  = 6000;
+        params.mOptions.mSackBlocks     = {{2100, 2200}, {2400, 2600}};
+        params.mOptions.mHasFastOpen    = true;
+        params.mOptions.mFastOpenCookie = {0xde, 0xad, 0xbe, 0xef, 0xca, 0xfe, 0xba, 0xbe};
+        params.mExtraRawOptions.assign(kUnknownThenMss, kUnknownThenMss + sizeof(kUnknownThenMss));
+
+        pkt = BuildIp6TcpPacket(params);
+        VerifyOrQuit(ParseTcpPacket(pkt, parsed));
+        VerifyOrQuit(parsed.mChecksumValid);
+        VerifyOrQuit(parsed.mOptionsValid);
+        VerifyOrQuit(parsed.mOptions.mSackBlocks.size() == 2);
+        VerifyOrQuit((parsed.mOptions.mSackBlocks[0].mLeftEdge == 2100) &&
+                     (parsed.mOptions.mSackBlocks[0].mRightEdge == 2200));
+        VerifyOrQuit((parsed.mOptions.mSackBlocks[1].mLeftEdge == 2400) &&
+                     (parsed.mOptions.mSackBlocks[1].mRightEdge == 2600));
+        VerifyOrQuit(parsed.mOptions.mHasFastOpen);
+        VerifyOrQuit(parsed.mOptions.mFastOpenCookie == params.mOptions.mFastOpenCookie);
+        VerifyOrQuit(parsed.mOptions.mHasMss && (parsed.mOptions.mMss == 1220));
+
+        VerifyOrQuit(ParseTcpOptions(kUnknownThenMss, sizeof(kUnknownThenMss), parsedOpts));
+        VerifyOrQuit(parsedOpts.mHasMss && (parsedOpts.mMss == 1220));
+    }
+
+    // 4. Checksum corruption, RecomputeIp6TcpChecksum() after resize, and malformed packet rejection
+    {
+        std::vector<uint8_t> pkt = BuildIp6TcpPacket(srcAddr, dstAddr, 1111, 2222, 10, 20, kTcpFlagAck | kTcpFlagPsh,
+                                                     4096, reinterpret_cast<const uint8_t *>(kPayload),
+                                                     sizeof(kPayload) - 1, /* aCorruptChecksum */ true);
+        std::vector<uint8_t> badPkt;
+
+        VerifyOrQuit(ParseTcpPacket(pkt, parsed));
+        VerifyOrQuit(!parsed.mChecksumValid);
+        VerifyOrQuit(!VerifyIp6TcpChecksum(pkt));
+
+        pkt[sizeof(Ip6::Header) + 13] |= kTcpFlagFin;
+        pkt.push_back('!');
+        VerifyOrQuit(RecomputeIp6TcpChecksum(pkt));
+        VerifyOrQuit(VerifyIp6TcpChecksum(pkt));
+        VerifyOrQuit(ParseTcpPacket(pkt, parsed));
+        VerifyOrQuit(parsed.mChecksumValid);
+        VerifyOrQuit((parsed.mFlags & kTcpFlagFin) != 0);
+        VerifyOrQuit(parsed.mPayload.size() == sizeof(kPayload));
+        VerifyOrQuit(parsed.mPayload.back() == '!');
+
+        VerifyOrQuit(RecomputeIp6TcpChecksum(pkt, /* aCorruptChecksum */ true));
+        VerifyOrQuit(!VerifyIp6TcpChecksum(pkt));
+
+        // Malformed headers rejected cleanly with parsed output cleared
+        badPkt = std::vector<uint8_t>(10, 0);
+        VerifyOrQuit(!ParseTcpPacket(badPkt, parsed));
+        VerifyOrQuit(parsed.mSrcPort == 0);
+        VerifyOrQuit(!VerifyIp6TcpChecksum(badPkt));
+        VerifyOrQuit(!RecomputeIp6TcpChecksum(badPkt));
+
+        badPkt    = pkt;
+        badPkt[0] = 0x45;
+        VerifyOrQuit(!ParseTcpPacket(badPkt, parsed));
+        VerifyOrQuit(!VerifyIp6TcpChecksum(badPkt));
+        VerifyOrQuit(!RecomputeIp6TcpChecksum(badPkt));
+
+        badPkt                                      = pkt;
+        badPkt[Ip6::Header::kNextHeaderFieldOffset] = Ip6::kProtoUdp;
+        VerifyOrQuit(!ParseTcpPacket(badPkt, parsed));
+        VerifyOrQuit(!VerifyIp6TcpChecksum(badPkt));
+        VerifyOrQuit(!RecomputeIp6TcpChecksum(badPkt));
+
+        badPkt = pkt;
+        BigEndian::WriteUint16(1, &badPkt[Ip6::Header::kPayloadLengthFieldOffset]);
+        VerifyOrQuit(!ParseTcpPacket(badPkt, parsed));
+        VerifyOrQuit(!VerifyIp6TcpChecksum(badPkt));
+
+        badPkt                           = pkt;
+        badPkt[sizeof(Ip6::Header) + 12] = 0x40;
+        VerifyOrQuit(!ParseTcpPacket(badPkt, parsed));
+        VerifyOrQuit(parsed.mSrcPort == 0);
+        VerifyOrQuit(!RecomputeIp6TcpChecksum(badPkt));
+
+        badPkt                           = pkt;
+        badPkt[sizeof(Ip6::Header) + 12] = 0xf0;
+        VerifyOrQuit(!ParseTcpPacket(badPkt, parsed));
+        VerifyOrQuit(!RecomputeIp6TcpChecksum(badPkt));
+    }
+
+    // 5. Option encoder overflow & malformed option parser rejection
+    {
+        static const uint8_t kTruncOpt[]         = {kTcpOptionMss};
+        static const uint8_t kZeroLenOpt[]       = {kTcpOptionMss, 0, 0, 0};
+        static const uint8_t kOneLenOpt[]        = {kTcpOptionMss, 1, 0, 0};
+        static const uint8_t kOverrunOpt[]       = {kTcpOptionMss, 4, 0x05};
+        static const uint8_t kBadMssLen[]        = {kTcpOptionMss, 3, 0x05};
+        static const uint8_t kBadWsLen[]         = {kTcpOptionWScale, 4, 1, 0};
+        static const uint8_t kBadSackPerm[]      = {kTcpOptionSackPermitted, 3, 0};
+        static const uint8_t kEmptySack[]        = {kTcpOptionSack, 2};
+        static const uint8_t kBadSackLen[]       = {kTcpOptionSack, 6, 0, 0, 0, 1};
+        static const uint8_t kBadTsLen[]         = {kTcpOptionTimestamp, 6, 0, 0, 0, 1};
+        static const uint8_t kEolThenMalformed[] = {kTcpOptionEol, kTcpOptionMss};
+
+        TcpOptions           opts;
+        std::vector<uint8_t> encoded;
+        std::vector<uint8_t> badOptPkt;
+
+        opts.mSackBlocks = {{1, 2}, {3, 4}, {5, 6}, {7, 8}, {9, 10}};
+        VerifyOrQuit(!EncodeTcpOptions(opts, encoded));
+        VerifyOrQuit(encoded.empty());
+
+        opts                 = TcpOptions{};
+        opts.mHasFastOpen    = true;
+        opts.mFastOpenCookie = std::vector<uint8_t>(kMaxTcpOptionsSize, 0xaa);
+        VerifyOrQuit(!EncodeTcpOptions(opts, encoded));
+
+        opts               = TcpOptions{};
+        opts.mSackBlocks   = {{1, 2}, {3, 4}, {5, 6}, {7, 8}};
+        opts.mHasTimestamp = true;
+        VerifyOrQuit(!EncodeTcpOptions(opts, encoded));
+        VerifyOrQuit(encoded.empty());
+
+        VerifyOrQuit(!ParseTcpOptions(kTruncOpt, sizeof(kTruncOpt), opts));
+        VerifyOrQuit(!ParseTcpOptions(kZeroLenOpt, sizeof(kZeroLenOpt), opts));
+        VerifyOrQuit(!ParseTcpOptions(kOneLenOpt, sizeof(kOneLenOpt), opts));
+        VerifyOrQuit(!ParseTcpOptions(kOverrunOpt, sizeof(kOverrunOpt), opts));
+        VerifyOrQuit(!ParseTcpOptions(kBadMssLen, sizeof(kBadMssLen), opts));
+        VerifyOrQuit(!ParseTcpOptions(kBadWsLen, sizeof(kBadWsLen), opts));
+        VerifyOrQuit(!ParseTcpOptions(kBadSackPerm, sizeof(kBadSackPerm), opts));
+        VerifyOrQuit(!ParseTcpOptions(kEmptySack, sizeof(kEmptySack), opts));
+        VerifyOrQuit(!ParseTcpOptions(kBadSackLen, sizeof(kBadSackLen), opts));
+        VerifyOrQuit(!ParseTcpOptions(kBadTsLen, sizeof(kBadTsLen), opts));
+        VerifyOrQuit(!opts.mHasMss);
+
+        VerifyOrQuit(ParseTcpOptions(kEolThenMalformed, sizeof(kEolThenMalformed), opts));
+        VerifyOrQuit(opts.mHasEol && !opts.mHasMss);
+
+        params                  = TcpPacketParams{};
+        params.mSource          = srcAddr;
+        params.mDestination     = dstAddr;
+        params.mSrcPort         = 1234;
+        params.mDstPort         = 5678;
+        params.mFlags           = kTcpFlagSyn;
+        params.mExtraRawOptions = {kTcpOptionMss, 3, 0x05, kTcpOptionNop};
+        badOptPkt               = BuildIp6TcpPacket(params);
+        VerifyOrQuit(ParseTcpPacket(badOptPkt, parsed));
+        VerifyOrQuit(parsed.mChecksumValid);
+        VerifyOrQuit(!parsed.mOptionsValid);
+    }
+}
+
 } // namespace Nexus
 } // namespace ot
 
 int main(void)
 {
+    ot::Nexus::TestTcpWirePacketUtils();
     ot::Nexus::TestInfraIfImpairment();
     ot::Nexus::TestRawIp6TapAndInject();
     ot::Nexus::TestTcpOverInfraIfDropAndReorder();

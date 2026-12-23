@@ -116,6 +116,7 @@ set(NEXUS_PLATFORM_SOURCES
     platform/nexus_settings.cpp
     platform/nexus_sim.cpp
     platform/nexus_spatial_index.cpp
+    platform/nexus_tcp_utils.cpp
     platform/nexus_trel.cpp
     platform/nexus_udp.cpp
     ../../examples/platforms/utils/mac_frame.cpp
