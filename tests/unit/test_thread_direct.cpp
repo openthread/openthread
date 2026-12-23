@@ -1873,7 +1873,7 @@ otRadioCaps otPlatRadioGetCaps(otInstance *aInstance)
 {
     OT_UNUSED_VARIABLE(aInstance);
 
-    return OT_RADIO_CAPS_NONE;
+    return OT_RADIO_CAPS_SCHEDULED_TX;
 }
 
 uint8_t otPlatRadioGetCslAccuracy(otInstance *aInstance)
@@ -3080,7 +3080,7 @@ void TestInitiatorConfigAndApi(void)
     VerifyOrQuit(config.GetRendezvousTime() == OT_THREAD_DIRECT_INITIATOR_RENDEZVOUS_TIME);
     VerifyOrQuit(config.GetRetryInterval() == OT_THREAD_DIRECT_INITIATOR_RETRY_INTERVAL);
     VerifyOrQuit(config.GetRetryCount() == OT_THREAD_DIRECT_INITIATOR_RETRY_COUNT);
-    VerifyOrQuit(config.DetermineStartTime(now) == now);
+    VerifyOrQuit(config.DetermineStartTime(now) > now);
 
     // `mKey == nullptr` is invalid.
     VerifyOrQuit(!config.IsValid(now));

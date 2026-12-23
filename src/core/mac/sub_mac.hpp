@@ -64,6 +64,8 @@ class UnitTester;
  */
 
 namespace ThreadDirect {
+class Initiator;
+class InitiatorManager;
 class Listener;
 } // namespace ThreadDirect
 
@@ -136,6 +138,8 @@ class SubMac : public InstanceLocator, private NonCopyable
 {
     friend class Radio::Callbacks;
     friend class LinkRaw;
+    friend class ThreadDirect::Initiator;
+    friend class ThreadDirect::InitiatorManager;
     friend class ThreadDirect::Listener;
     friend class ot::UnitTester;
 
@@ -804,13 +808,14 @@ private:
 
         explicit ScheduledTransmitter(Instance &aInstance);
 
-        void          Reset(void);
-        bool          IsActive(void) const { return (mState == kScheduled) || (mState == kCancelingAndPending); }
-        Radio::Time64 GetTxTime(void) const { return mRequest.mTxTime; }
-        void          Schedule(const Request &aRequest);
-        void          Cancel(void);
-        bool          CancelRequestBy(void *aContext);
-        void          HandleTxDone(RxFrame *aAckFrame, Error aError);
+        void           Reset(void);
+        bool           IsActive(void) const { return (mState == kScheduled) || (mState == kCancelingAndPending); }
+        const Request *GetScheduledRequest(void) const { return (mState == kScheduled) ? &mRequest : nullptr; }
+        Radio::Time64  GetTxTime(void) const { return mRequest.mTxTime; }
+        void           Schedule(const Request &aRequest);
+        void           Cancel(void);
+        bool           CancelRequestBy(void *aContext);
+        void           HandleTxDone(RxFrame *aAckFrame, Error aError);
 
     private:
         enum State : uint8_t
@@ -832,21 +837,26 @@ private:
     class TxScheduler : public InstanceLocator
     {
     public:
-        class SchedInfo
+        using Request = ScheduledTransmitter::Request;
+
+        class SchedInfo : public InstanceLocator
         {
         public:
+            static constexpr uint8_t kTdInitiatorPriority = 128;
+
             explicit SchedInfo(Instance &aInstance);
 
             Radio::Time64 GetNow(void) const { return mNow; }
 
-            const ScheduledTransmitter::Request &GetRequest(void) const { return mRequest; }
+            const Request &GetRequest(void) const { return mRequest; }
 
-            void Update(const ScheduledTransmitter::Request &aRequest, uint8_t aPriority);
+            void Update(const Request &aRequest, uint8_t aPriority);
+            bool KeepScheduledRequestBy(const void *aContext, uint8_t aPriority);
 
         private:
-            Radio::Time64                 mNow;
-            ScheduledTransmitter::Request mRequest;
-            uint8_t                       mPriority;
+            Radio::Time64 mNow;
+            Request       mRequest;
+            uint8_t       mPriority;
         };
 
         explicit TxScheduler(Instance &aInstance);

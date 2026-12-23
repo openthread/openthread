@@ -82,7 +82,7 @@ Radio::Time64 Initiator::Config::DetermineStartTime(Radio::Time64 aNow) const
 
     if (mStartTime == 0)
     {
-        start = aNow;
+        start = aNow + kDefaultStartDelay;
     }
     else if (mStartTime >= aNow)
     {
@@ -102,7 +102,7 @@ Radio::Time64 Initiator::Config::DetermineStartTime(Radio::Time64 aNow) const
 //---------------------------------------------------------------------------------------------------------------------
 // Initiator
 
-void Initiator::Init(Instance &aInstance, const Config &aConfig)
+void Initiator::Init(Instance &aInstance, const Config &aConfig, Radio::Time64 aNow)
 {
     InstanceLocatorInit::Init(aInstance);
 
@@ -113,6 +113,8 @@ void Initiator::Init(Instance &aInstance, const Config &aConfig)
     mDstExtAddress  = AsCoreType(&aConfig.mDstExtAddress);
     mWakeInterval   = aConfig.GetWakeInterval();
     mWakeDuration   = aConfig.GetWakeDuration();
+    mWakeStartTime  = aConfig.DetermineStartTime(aNow);
+    mNextWakeTxTime = mWakeStartTime;
     mWakeChannel    = aConfig.GetWakeChannel();
     mLinkChannel    = aConfig.mLinkChannel;
     mRendezvousTime = aConfig.GetRendezvousTime();
@@ -130,6 +132,135 @@ Error Initiator::GetRequestInfo(RequestInfo &aRequestInfo) const
     OT_UNUSED_VARIABLE(aRequestInfo);
 
     return kErrorNotFound;
+}
+
+void Initiator::DetermineNextTx(SchedInfo &aSchedInfo)
+{
+    TxRequest request;
+
+    if (aSchedInfo.KeepScheduledRequestBy(this, SchedInfo::kTdInitiatorPriority))
+    {
+        ExitNow();
+    }
+
+    VerifyOrExit(mKey->GetFrameCounter() != NumericLimits<uint32_t>::kMax);
+
+    if (mNextWakeTxTime <= aSchedInfo.GetNow())
+    {
+        uint64_t remainder = (aSchedInfo.GetNow() - mNextWakeTxTime) % mWakeInterval;
+
+        mNextWakeTxTime = aSchedInfo.GetNow() + (mWakeInterval - remainder);
+    }
+
+    VerifyOrExit(mNextWakeTxTime - mWakeStartTime < mWakeDuration);
+
+    request.mTxTime          = mNextWakeTxTime;
+    request.mPrepareCallback = &Initiator::PrepareWakeFrame;
+    request.mTxDoneCallback  = &Initiator::HandleWakeTxDone;
+    request.mContext         = this;
+
+    aSchedInfo.Update(request, SchedInfo::kTdInitiatorPriority);
+
+exit:
+    return;
+}
+
+Error Initiator::PrepareWakeFrame(Radio::Time64 aTxTime, Mac::TxFrame &aFrame, void *aContext)
+{
+    return static_cast<Initiator *>(aContext)->PrepareWakeFrame(aTxTime, aFrame);
+}
+
+void Initiator::HandleWakeTxDone(Mac::TxFrame &aTxFrame, Mac::RxFrame *aAckFrame, Error aError, void *aContext)
+{
+    static_cast<Initiator *>(aContext)->HandleWakeTxDone(aTxFrame, aAckFrame, aError);
+}
+
+Error Initiator::PrepareWakeFrame(Radio::Time64 aTxTime, Mac::TxFrame &aFrame)
+{
+    Error                        error = kErrorNone;
+    uint32_t                     frameCounter;
+    Mac::TxFrame::BuildInfo      buildInfo;
+    Mac::TxFrame::PayloadBuilder payloadBuilder;
+    WakeCommand::Info            cmdInfo;
+    Mac::TxFrame::ParseInfo      frameInfo;
+
+    OT_UNUSED_VARIABLE(aTxTime);
+
+    frameCounter = mKey->GetFrameCounter();
+    VerifyOrExit(frameCounter != NumericLimits<uint32_t>::kMax, error = kErrorFailed);
+
+    buildInfo.mType             = Mac::Frame::kTypeMacCmd;
+    buildInfo.mVersion          = Mac::Frame::kVersion2015;
+    buildInfo.mSecurityLevel    = Mac::Frame::kSecurityEncMic32;
+    buildInfo.mKeyIdMode        = Mac::Frame::kKeyIdMode2;
+    buildInfo.mSuppressSequence = true;
+    buildInfo.mAddrs.mSource.SetExtended(Get<Mac::SubMac>().GetExtAddress());
+
+    if (mIsUnicast)
+    {
+        buildInfo.mAddrs.mDestination.SetExtended(mDstExtAddress);
+    }
+    else if (mIncludePanId)
+    {
+        buildInfo.mAddrs.mDestination.SetShort(Mac::kShortAddrBroadcast);
+    }
+
+    if (mIncludePanId)
+    {
+        buildInfo.mPanIds.SetBothSourceDestination(Get<Mac::SubMac>().GetPanId());
+    }
+
+    aFrame.PrepareHeaders(buildInfo, payloadBuilder);
+    aFrame.SetAckRequest(false);
+
+    cmdInfo.Clear();
+
+    if (mRendezvousTime != WakeCommand::kDefaultRendezvousTime)
+    {
+        cmdInfo.mHasRendezvousTime = true;
+        cmdInfo.mRendezvousTime    = mRendezvousTime;
+    }
+
+    if (mHasConnParams)
+    {
+        cmdInfo.mHasConnParams = true;
+        cmdInfo.mRetryInterval = mRetryInterval;
+        cmdInfo.mRetryCount    = mRetryCount;
+    }
+
+    if (mLinkChannel != 0)
+    {
+        cmdInfo.mHasChannel = true;
+        cmdInfo.mChannel    = mLinkChannel;
+    }
+
+    SuccessOrExit(error = cmdInfo.PrepareIn(payloadBuilder));
+    aFrame.FinishPayload(payloadBuilder);
+
+    aFrame.SetChannel(mWakeChannel);
+    aFrame.SetCsmaCaEnabled(false);
+
+    SuccessOrExit(error = frameInfo.ParseFrom(aFrame, Mac::Frame::kParseFully));
+
+    mKey->GetId().WriteTo(frameInfo);
+    frameInfo.WriteFrameCounter(frameCounter);
+    mKey->IncrementFrameCounter();
+
+    frameInfo.SetAesKey(mKey->GetKeyMaterial());
+    frameInfo.ProcessTransmitAesCcm(Get<Mac::SubMac>().GetExtAddress());
+    frameInfo.ClearAesKey();
+
+exit:
+    return error;
+}
+
+void Initiator::HandleWakeTxDone(Mac::TxFrame &aTxFrame, Mac::RxFrame *aAckFrame, Error aError)
+{
+    OT_UNUSED_VARIABLE(aTxFrame);
+    OT_UNUSED_VARIABLE(aAckFrame);
+    OT_UNUSED_VARIABLE(aError);
+
+    mNextWakeTxTime += mWakeInterval;
 }
 
 //---------------------------------------------------------------------------------------------------------------------
@@ -194,6 +325,8 @@ Initiator *InitiatorManager::AllocateInitiator(void)
 
 void InitiatorManager::FreeInitiator(Initiator &aInitiator)
 {
+    Get<Mac::SubMac>().mTxScheduler.CancelRequestBy(&aInitiator);
+
 #if OPENTHREAD_CONFIG_TD_WAKE_INITIATOR_USE_HEAP_ENABLE
     aInitiator.Free();
 #else
@@ -206,6 +339,8 @@ Initiator *InitiatorManager::Start(const Initiator::Config &aConfig)
     Initiator    *initiator = nullptr;
     Radio::Time64 now;
 
+    VerifyOrExit(Get<Mac::SubMac>().RadioSupports(Radio::kCapScheduledTx));
+
     now = Get<Radio::Radio>().GetNow();
 
     VerifyOrExit(aConfig.IsValid(now));
@@ -214,8 +349,9 @@ Initiator *InitiatorManager::Start(const Initiator::Config &aConfig)
     initiator = AllocateInitiator();
     VerifyOrExit(initiator != nullptr);
 
-    initiator->Init(GetInstance(), aConfig);
+    initiator->Init(GetInstance(), aConfig, now);
     mInitiators.Push(*initiator);
+    Get<Mac::SubMac>().mTxScheduler.Update();
 
 exit:
     return initiator;
@@ -238,6 +374,14 @@ void InitiatorManager::HandleKeyUnregistered(Key &aKey)
     {
         initiator->mDoneCallback.InvokeIfSet(initiator, kErrorAbort);
         FreeInitiator(*initiator);
+    }
+}
+
+void InitiatorManager::DetermineNextTx(SchedInfo &aSchedInfo)
+{
+    for (Initiator &initiator : mInitiators)
+    {
+        initiator.DetermineNextTx(aSchedInfo);
     }
 }
 
