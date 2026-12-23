@@ -389,8 +389,8 @@ private:
     Error ResolveUpperLayerProtocol(const Message &aMessage, uint8_t &aNextHeader, OffsetRange &aOffsetRange) const;
     bool  HasIp6InIpTunnel(const Message &aMessage, uint8_t aNextHeader) const;
     Error ApplyUpperLayerFilters(const Message &aMessage, uint8_t aNextHeader) const;
-    Error HandleFragment(Message &aMessage, bool &aReceive, bool &aForwardHost);
 #if OPENTHREAD_CONFIG_IP6_FRAGMENTATION_ENABLE
+    Error HandleFragment(Message &aMessage, const FragmentHeader &aFragmentHeader);
     Error FragmentDatagram(Message &aMessage, uint8_t aIpProto);
     void  CleanupFragmentationBuffer(void);
     void  HandleTimeTick(void);

@@ -870,7 +870,7 @@ void TestMulticastFragmentation(void)
         atomicFrag = BuildIp6FragmentMessage(leader, srcAddr, realmMcast, Ip6::kProtoUdp, *udpMessage,
                                              /* aOffsetBytes */ 0, sizeof(udpHeader) + kAtomicPayloadSize,
                                              /* aMoreFragments */ false, 0x53000003, /* aMulticastLoop */ true);
-        // Both nodes receive UDP locally, but only the MED filters the bound port from host delivery.
+        // Enable the receive filter on MED to verify the bound port is filtered from host delivery.
         otIp6SetReceiveFilterEnabled(&med, true);
         SuccessOrQuit(otIp6Send(&leader, atomicFrag));
         udpMessage->Free();
