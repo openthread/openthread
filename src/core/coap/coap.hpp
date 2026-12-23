@@ -479,66 +479,11 @@ public:
     [[nodiscard]] OwnedPtr<Message> AllocateAndInitResponseFor(const Message &aRequest);
 
     /**
-     * Sends a CoAP message with custom transmission parameters.
+     * Sends a CoAP message with default transmission parameters.
      *
      * If a response for a request is expected, respective function and context information should be provided.
      * If no response is expected, these arguments should be `nullptr` pointers.
      * If Message ID was not set in the header (equal to 0), this method will assign unique Message ID to the message.
-     *
-     * @param[in]  aMessage      A reference to the message to send.
-     * @param[in]  aMessageInfo  A reference to the message info associated with @p aMessage.
-     * @param[in]  aTxParameters A pointer to `TxParameters`. If `nullptr`, default `TxParameters` will be used.
-     * @param[in]  aHandler      A function pointer that shall be called on response reception or time-out.
-     * @param[in]  aContext      A pointer to arbitrary context information.
-     *
-     * @retval kErrorNone    Successfully sent CoAP message.
-     * @retval kErrorNoBufs  Insufficient buffers available to send the CoAP message.
-     */
-    Error SendMessage(Message                &aMessage,
-                      const Ip6::MessageInfo &aMessageInfo,
-                      const TxParameters     *aTxParameters,
-                      ResponseHandler         aHandler,
-                      void                   *aContext);
-
-    /**
-     * Sends a CoAP message with custom transmission parameters.
-     *
-     * If Message ID was not set in the header (equal to 0), this method will assign unique Message ID to the message.
-     *
-     * @param[in]  aMessage      A reference to the message to send.
-     * @param[in]  aMessageInfo  A reference to the message info associated with @p aMessage.
-     * @param[in]  aTxParameters A reference to transmission parameters for this message.
-     *
-     * @retval kErrorNone    Successfully sent CoAP message.
-     * @retval kErrorNoBufs  Insufficient buffers available to send the CoAP message.
-     */
-    Error SendMessage(Message &aMessage, const Ip6::MessageInfo &aMessageInfo, const TxParameters &aTxParameters);
-
-    /**
-     * Sends a CoAP message with default transmission parameters.
-     *
-     * If Message ID was not set in the header (equal to 0), this method will assign unique Message ID to the message.
-     *
-     * @param[in]  aMessage      A reference to the message to send.
-     * @param[in]  aMessageInfo  A reference to the message info associated with @p aMessage.
-     * @param[in]  aHandler      A function pointer that shall be called on response reception or time-out.
-     * @param[in]  aContext      A pointer to arbitrary context information.
-     *
-     * @retval kErrorNone    Successfully sent CoAP message.
-     * @retval kErrorNoBufs  Insufficient buffers available to send the CoAP response.
-     */
-    Error SendMessage(Message                &aMessage,
-                      const Ip6::MessageInfo &aMessageInfo,
-                      ResponseHandler         aHandler,
-                      void                   *aContext);
-
-    /**
-     * Sends a CoAP message with default transmission parameters.
-     *
-     * If Message ID was not set in the header (equal to 0), this method will assign unique Message ID to the message.
-     *
-     * This flavor of `SendMessage()` accepts an `OwnedPtr<Message>` rvalue reference and always takes ownership of
-     * the passed-in message (freeing it on error).
      *
      * @param[in]  aMessage      An `OwnedPtr` rvalue reference to the message to send (always takes ownership).
      * @param[in]  aMessageInfo  A reference to the message info associated with @p aMessage.
@@ -546,7 +491,7 @@ public:
      * @param[in]  aContext      A pointer to arbitrary context information.
      *
      * @retval kErrorNone    Successfully sent CoAP message.
-     * @retval kErrorNoBufs  Insufficient buffers available to send the CoAP response.
+     * @retval kErrorNoBufs  Insufficient buffers available to send the CoAP message.
      */
     Error SendMessage(OwnedPtr<Message>     &&aMessage,
                       const Ip6::MessageInfo &aMessageInfo,
@@ -558,27 +503,11 @@ public:
      *
      * If Message ID was not set in the header (equal to 0), this method will assign unique Message ID to the message.
      *
-     * @param[in]  aMessage      A reference to the message to send.
-     * @param[in]  aMessageInfo  A reference to the message info associated with @p aMessage.
-     *
-     * @retval kErrorNone    Successfully sent CoAP message.
-     * @retval kErrorNoBufs  Insufficient buffers available to send the CoAP response.
-     */
-    Error SendMessage(Message &aMessage, const Ip6::MessageInfo &aMessageInfo);
-
-    /**
-     * Sends a CoAP message with default transmission parameters.
-     *
-     * If Message ID was not set in the header (equal to 0), this method will assign unique Message ID to the message.
-     *
-     * This flavor of `SendMessage()` accepts an `OwnedPtr<Message>` rvalue reference and always takes ownership of
-     * the passed-in message (freeing it on error).
-     *
      * @param[in]  aMessage      An `OwnedPtr` rvalue reference to the message to send (always takes ownership).
      * @param[in]  aMessageInfo  A reference to the message info associated with @p aMessage.
      *
      * @retval kErrorNone    Successfully sent CoAP message.
-     * @retval kErrorNoBufs  Insufficient buffers available to send the CoAP response.
+     * @retval kErrorNoBufs  Insufficient buffers available to send the CoAP message.
      */
     Error SendMessage(OwnedPtr<Message> &&aMessage, const Ip6::MessageInfo &aMessageInfo);
 

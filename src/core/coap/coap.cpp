@@ -310,44 +310,6 @@ exit:
     return error;
 }
 
-Error CoapBase::SendMessage(Message                &aMessage,
-                            const Ip6::MessageInfo &aMessageInfo,
-                            const TxParameters     *aTxParameters,
-                            ResponseHandler         aHandler,
-                            void                   *aContext)
-{
-    SendCallbacks callbacks;
-
-    callbacks.Clear();
-    callbacks.mResponseHandler = aHandler;
-    callbacks.mContext         = aContext;
-
-    return SendMessage(aMessage, aMessageInfo, aTxParameters, callbacks);
-}
-
-Error CoapBase::SendMessage(Message &aMessage, const Ip6::MessageInfo &aMessageInfo, const TxParameters &aTxParameters)
-{
-    SendCallbacks callbacks;
-
-    callbacks.Clear();
-
-    return SendMessage(aMessage, aMessageInfo, &aTxParameters, callbacks);
-}
-
-Error CoapBase::SendMessage(Message                &aMessage,
-                            const Ip6::MessageInfo &aMessageInfo,
-                            const ResponseHandler   aHandler,
-                            void                   *aContext)
-{
-    SendCallbacks callbacks;
-
-    callbacks.Clear();
-    callbacks.mContext         = aContext;
-    callbacks.mResponseHandler = aHandler;
-
-    return SendMessage(aMessage, aMessageInfo, /* aTxParameters */ nullptr, callbacks);
-}
-
 Error CoapBase::SendMessage(OwnedPtr<Message>     &&aMessage,
                             const Ip6::MessageInfo &aMessageInfo,
                             ResponseHandler         aHandler,
@@ -355,19 +317,19 @@ Error CoapBase::SendMessage(OwnedPtr<Message>     &&aMessage,
 {
     Error             error;
     OwnedPtr<Message> message(aMessage.PassOwnership());
+    SendCallbacks     callbacks;
 
     OT_ASSERT(message != nullptr);
 
-    SuccessOrExit(error = SendMessage(*message, aMessageInfo, aHandler, aContext));
+    callbacks.Clear();
+    callbacks.mContext         = aContext;
+    callbacks.mResponseHandler = aHandler;
+
+    SuccessOrExit(error = SendMessage(*message, aMessageInfo, /* aTxParameters */ nullptr, callbacks));
     message.Release();
 
 exit:
     return error;
-}
-
-Error CoapBase::SendMessage(Message &aMessage, const Ip6::MessageInfo &aMessageInfo)
-{
-    return SendMessage(aMessage, aMessageInfo, nullptr, nullptr);
 }
 
 Error CoapBase::SendMessage(OwnedPtr<Message> &&aMessage, const Ip6::MessageInfo &aMessageInfo)

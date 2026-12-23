@@ -245,21 +245,12 @@ Error Agent::Send(OwnedPtr<Message> &&aMessage,
                   ResponseHandler     aHandler,
                   void               *aContext)
 {
-    Error             error;
-    OwnedPtr<Message> message(aMessage.PassOwnership());
-
-    OT_ASSERT(message != nullptr);
-
     aMessageInfo.SetPeerPort(kUdpPort);
     aMessageInfo.SetSockAddr(aMessageInfo.GetPeerAddr().IsLinkLocalUnicastOrMulticast()
                                  ? Get<ThreadNetif>().GetLinkLocalAddress()
                                  : Get<Mle::Mle>().GetMeshLocalRloc());
 
-    SuccessOrExit(error = SendMessage(*message, aMessageInfo, aHandler, aContext));
-    message.Release();
-
-exit:
-    return error;
+    return SendMessage(aMessage.PassOwnership(), aMessageInfo, aHandler, aContext);
 }
 
 Error Agent::SendToLocator(OwnedPtr<Message> &&aMessage, uint16_t aLocator16, ResponseHandler aHandler, void *aContext)

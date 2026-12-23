@@ -123,6 +123,42 @@ void TestCoapSecureSendOwnedPtrFailure(void)
     testFreeInstance(instance);
 }
 
+#if OPENTHREAD_CONFIG_COAP_SECURE_API_ENABLE
+void TestCoapSecureSendResponseApiFailure(void)
+{
+    Instance               *instance;
+    TestContext             context;
+    OwnedPtr<Coap::Message> message;
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+    uint16_t initialFreeBuffers;
+#endif
+
+    printf("TestCoapSecureSendResponseApiFailure()\n");
+
+    instance = static_cast<Instance *>(testInitInstance());
+    VerifyOrQuit(instance != nullptr);
+
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+    initialFreeBuffers = instance->Get<MessagePool>().GetFreeBufferCount();
+#endif
+
+    ClearAllBytes(context);
+
+    message = AllocateTestMessage(instance->Get<Coap::ApplicationCoapSecure>(), Coap::kTypeNonConfirmable, context);
+    VerifyOrQuit(otCoapSecureSendResponse(instance, message.Get(), nullptr) == OT_ERROR_INVALID_STATE);
+    VerifyOrQuit(context.mFreedCount == 0);
+
+    message.Free();
+    VerifyOrQuit(context.mFreedCount == 1);
+
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+    VerifyOrQuit(instance->Get<MessagePool>().GetFreeBufferCount() == initialFreeBuffers);
+#endif
+
+    testFreeInstance(instance);
+}
+#endif // OPENTHREAD_CONFIG_COAP_SECURE_API_ENABLE
+
 #if defined(MBEDTLS_SSL_CLI_C) && defined(MBEDTLS_SSL_SRV_C)
 
 static constexpr uint16_t kServerPort   = 5684;
@@ -360,6 +396,9 @@ int main(void)
 {
 #if OPENTHREAD_CONFIG_SECURE_TRANSPORT_ENABLE
     ot::TestCoapSecureSendOwnedPtrFailure();
+#if OPENTHREAD_CONFIG_COAP_SECURE_API_ENABLE
+    ot::TestCoapSecureSendResponseApiFailure();
+#endif
 #if defined(MBEDTLS_SSL_CLI_C) && defined(MBEDTLS_SSL_SRV_C)
     ot::TestCoapSecureSendOwnedPtrConnected();
 #endif
