@@ -104,6 +104,8 @@ namespace ot {
 
 namespace MeshCoP {
 
+static constexpr size_t kSecureTransportRandomBufferSize = 32;
+
 class SecureTransport;
 class Dtls;
 #if OPENTHREAD_CONFIG_BLE_TCAT_ENABLE
@@ -280,6 +282,9 @@ private:
     void  Process(void);
     int   ReadRxMessage(OwnedPtr<Message> &aMessage);
     void  FreeMbedtls(void);
+    void  ClearPendingKek(void);
+    void  StagePendingKek(const uint8_t *aKeyBlock, uint16_t aKeyBlockLength);
+    void  CommitPendingKek(void);
 
     static int  HandleMbedtlsGetTimer(void *aContext);
     int         HandleMbedtlsGetTimer(void);
@@ -292,12 +297,30 @@ private:
 
     static bool IsMbedtlsHandshakeOver(mbedtls_ssl_context *aSslContext);
 
+#if OPENTHREAD_CONFIG_MBEDTLS_PROVIDES_SSL_KEY_EXPORT
+    static void HandleMbedtlsExportKeys(void                       *aContext,
+                                        mbedtls_ssl_key_export_type aType,
+                                        const unsigned char        *aMasterSecret,
+                                        size_t                      aMasterSecretLen,
+                                        const unsigned char         aClientRandom[kSecureTransportRandomBufferSize],
+                                        const unsigned char         aServerRandom[kSecureTransportRandomBufferSize],
+                                        mbedtls_tls_prf_types       aTlsPrfType);
+#else
+    static int HandleMbedtlsExportKeys(void                *aContext,
+                                       const unsigned char *aMasterSecret,
+                                       const unsigned char *aKeyBlock,
+                                       size_t               aMacLength,
+                                       size_t               aKeyLength,
+                                       size_t               aIvLength);
+#endif
+
 #if OT_SHOULD_LOG_AT(OT_LOG_LEVEL_INFO)
     static const char *StateToString(State aState);
 #endif
 
     bool                     mTimerSet : 1;
     bool                     mIsServer : 1;
+    bool                     mHasPendingKek : 1;
     State                    mState;
     Message::SubType         mMessageSubType;
     ConnectEvent             mConnectEvent;
@@ -309,6 +332,7 @@ private:
     Ip6::MessageInfo         mMessageInfo;
     Callback<ConnectHandler> mConnectedCallback;
     Callback<ReceiveHandler> mReceiveCallback;
+    Kek                      mPendingKek;
     mbedtls_ssl_config       mConf;
     mbedtls_ssl_context      mSsl;
 #if defined(MBEDTLS_SSL_SRV_C) && defined(MBEDTLS_SSL_COOKIE_C)
@@ -325,7 +349,7 @@ class SecureTransport : private NonCopyable
 
 public:
     static constexpr size_t  kSecureTransportKeyBlockSize     = 40;
-    static constexpr size_t  kSecureTransportRandomBufferSize = 32;
+    static constexpr size_t  kSecureTransportRandomBufferSize = MeshCoP::kSecureTransportRandomBufferSize;
     static constexpr uint8_t kPskMaxLength                    = 32; ///< Maximum PSK length.
 
     /**
@@ -783,6 +807,11 @@ protected:
     SecureTransport(Instance &aInstance, LinkSecurityMode aLayerTwoSecurity, bool aDatagramTransport);
     ~SecureTransport(void) { Close(); }
 
+    /**
+     * Enables updating the `KeyManager` KEK when an EC-JPAKE handshake authenticates on this transport.
+     */
+    void EnableKekUpdate(void) { mAllowKekUpdate = true; }
+
 #if OPENTHREAD_CONFIG_TLS_API_ENABLE
     void SetExtension(Extension &aExtension) { mExtension = &aExtension; }
 #endif
@@ -814,34 +843,22 @@ private:
     void        HandleMbedtlsDebug(int aLevel, const char *aFile, int aLine, const char *aStr);
 
 #if OPENTHREAD_CONFIG_MBEDTLS_PROVIDES_SSL_KEY_EXPORT
-    static void HandleMbedtlsExportKeys(void                       *aContext,
-                                        mbedtls_ssl_key_export_type aType,
-                                        const unsigned char        *aMasterSecret,
-                                        size_t                      aMasterSecretLen,
-                                        const unsigned char         aClientRandom[kSecureTransportRandomBufferSize],
-                                        const unsigned char         aServerRandom[kSecureTransportRandomBufferSize],
-                                        mbedtls_tls_prf_types       aTlsPrfType);
-
-    void HandleMbedtlsExportKeys(mbedtls_ssl_key_export_type aType,
+    void HandleMbedtlsExportKeys(SecureSession              &aSession,
+                                 mbedtls_ssl_key_export_type aType,
                                  const unsigned char        *aMasterSecret,
                                  size_t                      aMasterSecretLen,
                                  const unsigned char         aClientRandom[kSecureTransportRandomBufferSize],
                                  const unsigned char         aServerRandom[kSecureTransportRandomBufferSize],
-                                 mbedtls_tls_prf_types       aTlsPrfType);
+                                 mbedtls_tls_prf_types       aTlsPrfType) const;
 
 #else
 
-    static int HandleMbedtlsExportKeys(void                *aContext,
-                                       const unsigned char *aMasterSecret,
-                                       const unsigned char *aKeyBlock,
-                                       size_t               aMacLength,
-                                       size_t               aKeyLength,
-                                       size_t               aIvLength);
-    int        HandleMbedtlsExportKeys(const unsigned char *aMasterSecret,
-                                       const unsigned char *aKeyBlock,
-                                       size_t               aMacLength,
-                                       size_t               aKeyLength,
-                                       size_t               aIvLength);
+    int HandleMbedtlsExportKeys(SecureSession       &aSession,
+                                const unsigned char *aMasterSecret,
+                                const unsigned char *aKeyBlock,
+                                size_t               aMacLength,
+                                size_t               aKeyLength,
+                                size_t               aIvLength) const;
 
 #endif // OPENTHREAD_CONFIG_MBEDTLS_PROVIDES_SSL_KEY_EXPORT
 
@@ -882,6 +899,7 @@ private:
     bool                            mIsOpen : 1;
     bool                            mIsClosing : 1;
     bool                            mVerifyPeerCertificate : 1;
+    bool                            mAllowKekUpdate : 1;
     CipherSuite                     mCipherSuite;
     uint8_t                         mPskLength;
     uint16_t                        mMaxConnectionAttempts;

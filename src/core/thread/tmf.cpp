@@ -349,6 +349,7 @@ SecureAgent::SecureAgent(Instance &aInstance)
     : Coap::Dtls::Transport(aInstance, kNoLinkSecurity)
     , Coap::SecureSession(aInstance, static_cast<Coap::Dtls::Transport &>(*this))
 {
+    EnableKekUpdate();
     SetAcceptCallback(&HandleDtlsAccept, this);
 
 #if (OPENTHREAD_FTD && OPENTHREAD_CONFIG_COMMISSIONER_ENABLE) || OPENTHREAD_PLATFORM_NEXUS
