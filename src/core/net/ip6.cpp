@@ -866,7 +866,8 @@ Error Ip6::HandleExtensionHeaders(OwnedPtr<Message> &aMessagePtr,
 {
     Error           error = kErrorNone;
     ExtensionHeader extHeader;
-    bool            first = true;
+    bool            first        = true;
+    bool            seenFragment = false;
 
     while (aReceive || aNextHeader == kProtoHopOpts)
     {
@@ -884,10 +885,24 @@ Error Ip6::HandleExtensionHeaders(OwnedPtr<Message> &aMessagePtr,
             break;
 
         case kProtoFragment:
-            IgnoreError(PassToHost(aMessagePtr, aHeader, aNextHeader, aReceive, kCopyMessageToUse));
+        {
+            FragmentHeader fragmentHeader;
+
+            VerifyOrExit(!seenFragment, error = kErrorDrop);
+            seenFragment = true;
+
+            SuccessOrExit(error = aMessagePtr->Read(aMessagePtr->GetOffset(), fragmentHeader));
+
+            // Atomic fragments follow the normal host delivery path in `HandleDatagram()`.
+            if ((fragmentHeader.GetOffset() != 0) || fragmentHeader.IsMoreFlagSet())
+            {
+                IgnoreError(PassToHost(aMessagePtr, aHeader, aNextHeader, aReceive, kCopyMessageToUse));
+            }
+
             SuccessOrExit(error = HandleFragment(*aMessagePtr, aReceive, aForwardHost));
             VerifyOrExit(aReceive);
             break;
+        }
 
         case kProtoIp6:
             ExitNow();

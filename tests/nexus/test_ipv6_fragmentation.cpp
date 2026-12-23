@@ -870,6 +870,8 @@ void TestMulticastFragmentation(void)
         atomicFrag = BuildIp6FragmentMessage(leader, srcAddr, realmMcast, Ip6::kProtoUdp, *udpMessage,
                                              /* aOffsetBytes */ 0, sizeof(udpHeader) + kAtomicPayloadSize,
                                              /* aMoreFragments */ false, 0x53000003, /* aMulticastLoop */ true);
+        // Both nodes receive UDP locally, but only the MED filters the bound port from host delivery.
+        otIp6SetReceiveFilterEnabled(&med, true);
         SuccessOrQuit(otIp6Send(&leader, atomicFrag));
         udpMessage->Free();
 
@@ -880,6 +882,8 @@ void TestMulticastFragmentation(void)
         VerifyOrQuit(medRx.mUdpRxCount == 1);
         VerifyOrQuit(sedRx.mUdpRxCount == 1);
         VerifyOrQuit(sedLeaderRx.mUdpRxCount == 1);
+        VerifyOrQuit(sedRx.mHostRxCount == 1);
+        VerifyOrQuit(medRx.mHostRxCount == 0);
     }
 
     for (uint16_t i = 0; i < numReceivers; i++)
