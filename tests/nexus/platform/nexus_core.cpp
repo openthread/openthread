@@ -179,6 +179,18 @@ void Core::SetInfraIfLinkParams(const InfraIfLinkParams &aParams)
     mInfraIfLinkModel.SetParams(aParams);
 }
 
+void Core::SetNodeInfraIfLinkParams(uint32_t aNodeId, const InfraIfLinkParams &aParams)
+{
+    mInfraIfLinkModel.AdvanceTime(mNow);
+    mInfraIfLinkModel.SetNodeParams(aNodeId, aParams);
+}
+
+void Core::ClearNodeInfraIfLinkParams(uint32_t aNodeId)
+{
+    mInfraIfLinkModel.AdvanceTime(mNow);
+    mInfraIfLinkModel.ClearNodeParams(aNodeId);
+}
+
 void Core::SaveTestInfo(const char *aFilename, Node *aLeaderNode)
 {
     FILE       *file = fopen(aFilename, "w");
@@ -2895,7 +2907,7 @@ void Core::DispatchInfraIfPacket(uint32_t           aSrcNodeId,
     {
         uint32_t targetNodeId = (targetNode != nullptr) ? targetNode->GetId() : kInvalidNodeId;
 
-        if (!ShouldBypassInfraIfLinkModel(aBytes, aLength))
+        if (!ShouldBypassInfraIfLinkModel(aSrcNodeId, aBytes, aLength))
         {
             SubmitInfraIfLinkDelivery(aSrcNodeId, targetNodeId, aLinkSecurityEnabled, aBytes, aLength);
         }
@@ -3140,24 +3152,30 @@ exit:
     return delivered;
 }
 
-bool Core::ShouldBypassInfraIfLinkModel(const uint8_t *aBytes, uint16_t aLength) const
+bool Core::ShouldBypassInfraIfLinkModel(uint32_t aSrcNodeId, const uint8_t *aBytes, uint16_t aLength) const
 {
     bool bypass = true;
 
     VerifyOrExit(mInfraIfLinkModel.IsEnabled());
 
-    bypass = false;
-
-    if (mInfraIfLinkModel.GetParams().mBypassLinkLocal && (aLength >= sizeof(Ip6::Header)))
     {
-        Ip6::Header header;
+        const InfraIfLinkParams &params = mInfraIfLinkModel.GetEffectiveParams(aSrcNodeId);
 
-        memcpy(&header, aBytes, sizeof(header));
+        VerifyOrExit(params.mEnabled);
 
-        if (header.IsVersion6() && (header.GetSource().IsLinkLocalUnicastOrMulticast() ||
-                                    header.GetDestination().IsLinkLocalUnicastOrMulticast()))
+        bypass = false;
+
+        if (params.mBypassLinkLocal && (aLength >= sizeof(Ip6::Header)))
         {
-            bypass = true;
+            Ip6::Header header;
+
+            memcpy(&header, aBytes, sizeof(header));
+
+            if (header.IsVersion6() && (header.GetSource().IsLinkLocalUnicastOrMulticast() ||
+                                        header.GetDestination().IsLinkLocalUnicastOrMulticast()))
+            {
+                bypass = true;
+            }
         }
     }
 
@@ -3187,6 +3205,30 @@ void Core::SubmitInfraIfLinkDelivery(uint32_t                     aSrcNodeId,
         entry.mLinkSecurityEnabled = aLinkSecurityEnabled;
         entry.mData.assign(aBytes, aBytes + aLength);
 
+        if (submitResult.mMarkEcnCe && (entry.mData.size() >= sizeof(Ip6::Header)))
+        {
+            Ip6::Header header;
+
+            memcpy(&header, entry.mData.data(), sizeof(header));
+
+            if (header.IsVersion6() && ((sizeof(Ip6::Header) + header.GetPayloadLength()) == entry.mData.size()))
+            {
+                switch (header.GetEcn())
+                {
+                case Ip6::kEcnCapable0:
+                case Ip6::kEcnCapable1:
+                    header.SetEcn(Ip6::kEcnMarked);
+                    memcpy(entry.mData.data(), &header, sizeof(header));
+                    mInfraIfLinkModel.RecordEcnMarked();
+                    break;
+
+                case Ip6::kEcnNotCapable:
+                case Ip6::kEcnMarked:
+                    break;
+                }
+            }
+        }
+
         if (aExcludedDstNodeIds != nullptr)
         {
             entry.mExcludedDstNodeIds = *aExcludedDstNodeIds;
@@ -3209,7 +3251,7 @@ void Core::DeliverInfraIfPacket(const PacketImpairment::InfraIfDelivery &aDelive
     length       = static_cast<uint16_t>(aDelivery.mPacket.size());
     targetNodeId = (aDelivery.mDstNodeId != kBroadcastNodeId) ? aDelivery.mDstNodeId : kInvalidNodeId;
 
-    if (!ShouldBypassInfraIfLinkModel(aDelivery.mPacket.data(), length))
+    if (!ShouldBypassInfraIfLinkModel(aDelivery.mSrcNodeId, aDelivery.mPacket.data(), length))
     {
         for (uint8_t copy = 0; copy < aCopyCount; copy++)
         {

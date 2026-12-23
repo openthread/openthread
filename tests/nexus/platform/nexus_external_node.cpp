@@ -198,6 +198,7 @@ Error Core::UnregisterExternalNode(uint32_t aNodeId)
     removed->mPowerOffCount++;
     CancelExternalNodeActivity(*removed);
     mSpatialIndex.Remove(aNodeId);
+    mInfraIfLinkModel.RemoveNode(aNodeId);
 
     removed.reset();
 
@@ -291,7 +292,7 @@ Error Core::SetExternalNodeInfraIfEnabled(uint32_t aNodeId, bool aEnabled)
         ClearExternalPendingInfraIf(*extNode);
         mImpairment.CancelInfraIfForNode(mScheduler, aNodeId);
         CancelPendingInfraIfDeliveriesForTarget(aNodeId);
-        mInfraIfLinkModel.RemoveNode(aNodeId);
+        mInfraIfLinkModel.ClearNodeQueue(aNodeId);
     }
 
 exit:
@@ -400,7 +401,7 @@ void Core::CancelExternalNodeActivity(ExternalNode &aExtNode)
     ClearExternalPendingInfraIf(aExtNode);
     mImpairment.CancelForNode(mScheduler, aExtNode.mId);
     CancelPendingInfraIfDeliveriesForTarget(aExtNode.mId);
-    mInfraIfLinkModel.RemoveNode(aExtNode.mId);
+    mInfraIfLinkModel.ClearNodeQueue(aExtNode.mId);
 }
 
 void Core::CancelExternalTx(ExternalNode &aExtNode)

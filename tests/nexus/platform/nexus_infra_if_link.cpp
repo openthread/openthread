@@ -38,39 +38,143 @@ namespace ot {
 namespace Nexus {
 
 InfraIfLinkModel::InfraIfLinkModel(uint64_t aSeed)
-    : mRng(aSeed)
+    : mEnabledNodeOverrideCount(0)
+    , mRng(aSeed)
     , mSeed(aSeed)
     , mTotalQueuedPackets(0)
     , mTotalQueuedBytes(0)
 {
 }
 
+InfraIfLinkParams InfraIfLinkModel::SanitizeParams(const InfraIfLinkParams &aParams)
+{
+    InfraIfLinkParams params = aParams;
+
+    if (!std::isfinite(params.mLossRate) || (params.mLossRate <= 0.0))
+    {
+        params.mLossRate = 0.0;
+    }
+    else if (params.mLossRate >= 1.0)
+    {
+        params.mLossRate = 1.0;
+    }
+
+    return params;
+}
+
+void InfraIfLinkModel::ResetIdleDeliveryState(uint32_t aNodeId)
+{
+    auto it = mSenderQueues.find(aNodeId);
+
+    VerifyOrExit(it != mSenderQueues.end());
+
+    if (it->second.mQueue.empty())
+    {
+        it->second.mHasDelivered    = false;
+        it->second.mLastDeliverAtUs = 0;
+    }
+
+exit:
+    return;
+}
+
 void InfraIfLinkModel::SetParams(const InfraIfLinkParams &aParams)
 {
     bool wasEnabled = mParams.mEnabled;
 
-    mParams = aParams;
-
-    if (!std::isfinite(mParams.mLossRate) || (mParams.mLossRate <= 0.0))
-    {
-        mParams.mLossRate = 0.0;
-    }
-    else if (mParams.mLossRate >= 1.0)
-    {
-        mParams.mLossRate = 1.0;
-    }
+    mParams = SanitizeParams(aParams);
 
     if (!wasEnabled && mParams.mEnabled)
     {
         for (auto &entry : mSenderQueues)
         {
-            if (entry.second.mQueue.empty())
+            if (!HasNodeParams(entry.first) && entry.second.mQueue.empty())
             {
                 entry.second.mHasDelivered    = false;
                 entry.second.mLastDeliverAtUs = 0;
             }
         }
     }
+}
+
+void InfraIfLinkModel::SetNodeParams(uint32_t aNodeId, const InfraIfLinkParams &aParams)
+{
+    bool              wasEnabled = IsEnabledFor(aNodeId);
+    InfraIfLinkParams sanitized  = SanitizeParams(aParams);
+    auto              it         = mNodeParams.find(aNodeId);
+
+    if (it != mNodeParams.end())
+    {
+        if (it->second.mEnabled)
+        {
+            mEnabledNodeOverrideCount--;
+        }
+
+        it->second = sanitized;
+    }
+    else
+    {
+        mNodeParams.emplace(aNodeId, sanitized);
+    }
+
+    if (sanitized.mEnabled)
+    {
+        mEnabledNodeOverrideCount++;
+    }
+
+    if (!wasEnabled && sanitized.mEnabled)
+    {
+        ResetIdleDeliveryState(aNodeId);
+    }
+}
+
+void InfraIfLinkModel::ClearNodeParams(uint32_t aNodeId)
+{
+    auto it = mNodeParams.find(aNodeId);
+    bool wasEnabled;
+
+    VerifyOrExit(it != mNodeParams.end());
+
+    wasEnabled = it->second.mEnabled;
+
+    if (wasEnabled)
+    {
+        mEnabledNodeOverrideCount--;
+    }
+
+    mNodeParams.erase(it);
+
+    if (!wasEnabled && mParams.mEnabled)
+    {
+        ResetIdleDeliveryState(aNodeId);
+    }
+
+exit:
+    return;
+}
+
+void InfraIfLinkModel::ClearAllNodeParams(void)
+{
+    if (mParams.mEnabled)
+    {
+        for (const auto &entry : mNodeParams)
+        {
+            if (!entry.second.mEnabled)
+            {
+                ResetIdleDeliveryState(entry.first);
+            }
+        }
+    }
+
+    mNodeParams.clear();
+    mEnabledNodeOverrideCount = 0;
+}
+
+const InfraIfLinkParams &InfraIfLinkModel::GetEffectiveParams(uint32_t aNodeId) const
+{
+    auto it = mNodeParams.find(aNodeId);
+
+    return (it != mNodeParams.end()) ? it->second : mParams;
 }
 
 void InfraIfLinkModel::ResetStats(void)
@@ -88,9 +192,11 @@ void InfraIfLinkModel::Seed(uint64_t aSeed)
 void InfraIfLinkModel::Reset(void)
 {
     mSenderQueues.clear();
-    mTotalQueuedPackets = 0;
-    mTotalQueuedBytes   = 0;
-    mStats              = InfraIfLinkStats{};
+    mNodeParams.clear();
+    mEnabledNodeOverrideCount = 0;
+    mTotalQueuedPackets       = 0;
+    mTotalQueuedBytes         = 0;
+    mStats                    = InfraIfLinkStats{};
     mRng.Seed(mSeed);
 }
 
@@ -103,19 +209,25 @@ exit:
     return;
 }
 
-void InfraIfLinkModel::RemoveNode(uint32_t aNodeId)
+void InfraIfLinkModel::ClearNodeQueue(uint32_t aNodeId)
 {
-    auto it = mSenderQueues.find(aNodeId);
+    auto queueIt = mSenderQueues.find(aNodeId);
 
-    VerifyOrExit(it != mSenderQueues.end());
+    VerifyOrExit(queueIt != mSenderQueues.end());
 
-    mTotalQueuedPackets -= it->second.mQueuedPackets;
-    mTotalQueuedBytes -= it->second.mQueuedBytes;
-    mSenderQueues.erase(it);
+    mTotalQueuedPackets -= queueIt->second.mQueuedPackets;
+    mTotalQueuedBytes -= queueIt->second.mQueuedBytes;
+    mSenderQueues.erase(queueIt);
     UpdateQueueStats();
 
 exit:
     return;
+}
+
+void InfraIfLinkModel::RemoveNode(uint32_t aNodeId)
+{
+    ClearNodeQueue(aNodeId);
+    ClearNodeParams(aNodeId);
 }
 
 uint64_t InfraIfLinkModel::CalcTxDurationUs(uint32_t aPacketBytes, uint64_t aBitrateBps)
@@ -166,26 +278,26 @@ exit:
     return result;
 }
 
-uint64_t InfraIfLinkModel::SamplePropagationDelayUs(void)
+uint64_t InfraIfLinkModel::SamplePropagationDelayUs(const InfraIfLinkParams &aParams)
 {
-    uint64_t delayUs = mParams.mLatencyUs;
+    uint64_t delayUs = aParams.mLatencyUs;
     uint64_t jitter;
     uint64_t sample;
 
-    VerifyOrExit(mParams.mJitterUs > 0);
+    VerifyOrExit(aParams.mJitterUs > 0);
 
-    jitter = Min(mParams.mJitterUs, NumericLimits<uint64_t>::kMax / 2);
+    jitter = Min(aParams.mJitterUs, NumericLimits<uint64_t>::kMax / 2);
     sample = SampleUniformInclusive(jitter * 2);
 
     if (sample >= jitter)
     {
-        delayUs = AddSafely(mParams.mLatencyUs, sample - jitter);
+        delayUs = AddSafely(aParams.mLatencyUs, sample - jitter);
     }
     else
     {
         uint64_t negOffset = jitter - sample;
 
-        delayUs = (mParams.mLatencyUs > negOffset) ? (mParams.mLatencyUs - negOffset) : 0;
+        delayUs = (aParams.mLatencyUs > negOffset) ? (aParams.mLatencyUs - negOffset) : 0;
     }
 
 exit:
@@ -233,12 +345,14 @@ void InfraIfLinkModel::UpdateQueueStats(void)
 
 InfraIfLinkModel::SubmitResult InfraIfLinkModel::Submit(uint32_t aSrcNodeId, uint32_t aPacketBytes, uint64_t aNowUs)
 {
-    SubmitResult result;
+    SubmitResult             result;
+    const InfraIfLinkParams &params = GetEffectiveParams(aSrcNodeId);
 
-    if (!mParams.mEnabled)
+    if (!params.mEnabled)
     {
         result.mAccepted    = true;
         result.mDropReason  = kDropNone;
+        result.mMarkEcnCe   = false;
         result.mTxEndUs     = aNowUs;
         result.mDeliverAtUs = aNowUs;
         ExitNow();
@@ -256,16 +370,16 @@ InfraIfLinkModel::SubmitResult InfraIfLinkModel::Submit(uint32_t aSrcNodeId, uin
         uint64_t queuedPackets = (it != mSenderQueues.end()) ? it->second.mQueuedPackets : 0;
         uint64_t queuedBytes   = (it != mSenderQueues.end()) ? it->second.mQueuedBytes : 0;
 
-        if (((mParams.mMaxQueuePackets > 0) && (queuedPackets >= mParams.mMaxQueuePackets)) ||
-            ((mParams.mMaxQueueBytes > 0) &&
-             ((queuedBytes > mParams.mMaxQueueBytes) || (aPacketBytes > (mParams.mMaxQueueBytes - queuedBytes)))))
+        if (((params.mMaxQueuePackets > 0) && (queuedPackets >= params.mMaxQueuePackets)) ||
+            ((params.mMaxQueueBytes > 0) &&
+             ((queuedBytes > params.mMaxQueueBytes) || (aPacketBytes > (params.mMaxQueueBytes - queuedBytes)))))
         {
             mStats.mDroppedQueueFull++;
             result.mDropReason = kDropQueueFull;
             ExitNow();
         }
 
-        if ((mParams.mLossRate >= 1.0) || ((mParams.mLossRate > 0.0) && (mRng.NextUnitDouble() < mParams.mLossRate)))
+        if ((params.mLossRate >= 1.0) || ((params.mLossRate > 0.0) && (mRng.NextUnitDouble() < params.mLossRate)))
         {
             mStats.mDroppedLoss++;
             result.mDropReason = kDropLoss;
@@ -273,12 +387,14 @@ InfraIfLinkModel::SubmitResult InfraIfLinkModel::Submit(uint32_t aSrcNodeId, uin
         }
 
         {
-            SenderQueueState &queue       = (it != mSenderQueues.end()) ? it->second : mSenderQueues[aSrcNodeId];
-            uint64_t          txStartUs   = Max(aNowUs, queue.mNextTxFreeUs);
-            uint64_t          txDurUs     = CalcTxDurationUs(aPacketBytes, mParams.mBitrateBps);
-            uint64_t          txEndUs     = AddSafely(txStartUs, txDurUs);
-            uint64_t          propDelayUs = SamplePropagationDelayUs();
-            uint64_t          deliverAtUs = AddSafely(txEndUs, propDelayUs);
+            SenderQueueState &queue          = (it != mSenderQueues.end()) ? it->second : mSenderQueues[aSrcNodeId];
+            uint64_t          txStartUs      = Max(aNowUs, queue.mNextTxFreeUs);
+            uint64_t          txDurUs        = CalcTxDurationUs(aPacketBytes, params.mBitrateBps);
+            uint64_t          txEndUs        = AddSafely(txStartUs, txDurUs);
+            uint64_t          queuingDelayUs = txStartUs - aNowUs;
+            uint64_t          propDelayUs    = SamplePropagationDelayUs(params);
+            uint64_t          deliverAtUs    = AddSafely(txEndUs, propDelayUs);
+            bool              markEcnCe      = false;
 
             queue.mNextTxFreeUs = txEndUs;
 
@@ -292,11 +408,18 @@ InfraIfLinkModel::SubmitResult InfraIfLinkModel::Submit(uint32_t aSrcNodeId, uin
                 UpdateQueueStats();
             }
 
+            if (((params.mEcnThresholdPackets > 0) && (queue.mQueuedPackets >= params.mEcnThresholdPackets)) ||
+                ((params.mEcnThresholdBytes > 0) && (queue.mQueuedBytes >= params.mEcnThresholdBytes)) ||
+                ((params.mEcnThresholdDelayUs > 0) && (queuingDelayUs >= params.mEcnThresholdDelayUs)))
+            {
+                markEcnCe = true;
+            }
+
             if (queue.mHasDelivered)
             {
                 if (deliverAtUs < queue.mLastDeliverAtUs)
                 {
-                    if (!mParams.mAllowReorder)
+                    if (!params.mAllowReorder)
                     {
                         deliverAtUs = queue.mLastDeliverAtUs;
                     }
@@ -316,6 +439,7 @@ InfraIfLinkModel::SubmitResult InfraIfLinkModel::Submit(uint32_t aSrcNodeId, uin
 
             result.mAccepted    = true;
             result.mDropReason  = kDropNone;
+            result.mMarkEcnCe   = markEcnCe;
             result.mTxEndUs     = txEndUs;
             result.mDeliverAtUs = deliverAtUs;
         }
