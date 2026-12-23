@@ -1439,19 +1439,15 @@ static Error SetLeaderNetworkData(Instance      &aInstance,
                                   const uint8_t *aData,
                                   uint8_t        aLength)
 {
-    Error       error;
-    Message    *message = aInstance.Get<MessagePool>().Allocate(Message::kTypeIp6);
-    OffsetRange offsetRange;
+    OwnedPtr<Message> message;
+    OffsetRange       offsetRange;
 
-    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(aInstance.Get<MessagePool>().Allocate(Message::kTypeIp6, message));
 
     SuccessOrQuit(message->AppendBytes(aData, aLength));
     offsetRange.Init(0, aLength);
 
-    error = aInstance.Get<Leader>().SetNetworkData(aVersion, aStableVersion, kFullSet, *message, offsetRange);
-    message->Free();
-
-    return error;
+    return aInstance.Get<Leader>().SetNetworkData(aVersion, aStableVersion, kFullSet, *message, offsetRange);
 }
 
 void TestNetworkDataContextIdValidation(void)

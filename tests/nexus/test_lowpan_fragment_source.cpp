@@ -64,14 +64,14 @@ static OwnedPtr<Coap::Message> BuildDiagnosticGetPayload(Node &aNode)
     return message;
 }
 
-static Message *BuildIpMessage(Node               &aOwner,
-                               const Ip6::Address &aSource,
-                               const Ip6::Address &aDestination,
-                               const Message      &aPayload)
+static OwnedPtr<Message> BuildIpMessage(Node               &aOwner,
+                                        const Ip6::Address &aSource,
+                                        const Ip6::Address &aDestination,
+                                        const Message      &aPayload)
 {
-    Message *message = aOwner.Get<MessagePool>().Allocate(Message::kTypeIp6);
+    OwnedPtr<Message> message;
 
-    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(aOwner.Get<MessagePool>().Allocate(Message::kTypeIp6, message));
 
     uint16_t payloadLength = aPayload.GetLength();
 

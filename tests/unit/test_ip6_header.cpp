@@ -157,19 +157,18 @@ void TestIp6Header(void)
     VerifyVersionTcFlow(header, 0x2f, kEcnNotCapable, 1);
 }
 
-static Message *BuildIp6Message(MessagePool   &aMessagePool,
-                                const Address &aSource,
-                                const Address &aDestination,
-                                uint8_t        aNextHeader,
-                                uint16_t       aTotalLength)
+static OwnedPtr<Message> BuildIp6Message(MessagePool   &aMessagePool,
+                                         const Address &aSource,
+                                         const Address &aDestination,
+                                         uint8_t        aNextHeader,
+                                         uint16_t       aTotalLength)
 {
-    Message *message;
-    Header   header;
+    OwnedPtr<Message> message;
+    Header            header;
 
     VerifyOrQuit(aTotalLength >= sizeof(Header));
 
-    message = aMessagePool.Allocate(Message::kTypeIp6);
-    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(aMessagePool.Allocate(Message::kTypeIp6, message));
 
     header.Clear();
     header.InitVersionTrafficClassFlow();
@@ -193,9 +192,9 @@ static void VerifyLengthOutcome(MessagePool   &aMessagePool,
                                 bool           aExpectedIsValid,
                                 Error          aExpectedParseError)
 {
-    Message *message;
-    Header   parsedHeader;
-    Headers  parsedHeaders;
+    OwnedPtr<Message> message;
+    Header            parsedHeader;
+    Headers           parsedHeaders;
 
     message = BuildIp6Message(aMessagePool, aSource, aDestination, aNextHeader, aTotalLength);
 
@@ -207,21 +206,19 @@ static void VerifyLengthOutcome(MessagePool   &aMessagePool,
     }
 
     VerifyOrQuit(parsedHeaders.ParseFrom(*message) == aExpectedParseError);
-
-    message->Free();
 }
 
 void TestIp6HeaderMaxLength(void)
 {
     static constexpr uint16_t kMaxMplEncapSize = sizeof(Header) + ExtensionHeader::kLengthUnitSize;
 
-    Instance    *instance;
-    MessagePool *messagePool;
-    Message     *message;
-    Header       parsedHeader;
-    Headers      parsedHeaders;
-    Address      srcAddr;
-    Address      dstAddr;
+    Instance         *instance;
+    MessagePool      *messagePool;
+    OwnedPtr<Message> message;
+    Header            parsedHeader;
+    Headers           parsedHeaders;
+    Address           srcAddr;
+    Address           dstAddr;
 
     printf("TestIp6HeaderMaxLength()\n");
 
@@ -233,19 +230,16 @@ void TestIp6HeaderMaxLength(void)
     SuccessOrQuit(dstAddr.FromString("ff03::1234"));
 
     // Truncated message (< sizeof(Header)) must fail.
-    message = messagePool->Allocate(Message::kTypeIp6);
-    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(messagePool->Allocate(Message::kTypeIp6, message));
     SuccessOrQuit(message->SetLength(sizeof(Header) - 1));
     VerifyOrQuit(parsedHeader.ParseFrom(*message) == kErrorParse);
     VerifyOrQuit(parsedHeaders.ParseFrom(*message) == kErrorParse);
-    message->Free();
 
     // Non-IPv6 version must fail.
     message = BuildIp6Message(*messagePool, srcAddr, dstAddr, kProtoUdp, sizeof(Header) + sizeof(UdpHeader));
     message->Write<uint8_t>(0, 0x40);
     VerifyOrQuit(parsedHeader.ParseFrom(*message) == kErrorParse);
     VerifyOrQuit(parsedHeaders.ParseFrom(*message) == kErrorParse);
-    message->Free();
 
     // PayloadLength mismatch (larger or smaller than actual bytes) must fail.
     message = BuildIp6Message(*messagePool, srcAddr, dstAddr, kProtoUdp, 100);
@@ -255,7 +249,7 @@ void TestIp6HeaderMaxLength(void)
     message->Write<uint16_t>(Header::kPayloadLengthFieldOffset, BigEndian::HostSwap16(59));
     VerifyOrQuit(parsedHeader.ParseFrom(*message) == kErrorParse);
     VerifyOrQuit(parsedHeaders.ParseFrom(*message) == kErrorParse);
-    message->Free();
+    message.Free();
 
     // Empty IPv6 packet (40 bytes, kProtoNone) is valid.
     VerifyLengthOutcome(*messagePool, srcAddr, dstAddr, kProtoNone, sizeof(Header), /* aExpectedIsValid */ true,

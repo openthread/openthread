@@ -43,22 +43,21 @@ void TestFrameBuilder(void)
 
     static constexpr uint16_t kMaxBufferSize = sizeof(kData1) * 2 + sizeof(kData2);
 
-    Instance    *instance;
-    Message     *message;
-    uint16_t     offset;
-    uint8_t      buffer[kMaxBufferSize];
-    uint8_t      zeroBuffer[kMaxBufferSize];
-    FrameBuilder frameBuilder;
-    uint16_t     u16;
-    uint32_t     u32;
+    Instance         *instance;
+    OwnedPtr<Message> message;
+    uint16_t          offset;
+    uint8_t           buffer[kMaxBufferSize];
+    uint8_t           zeroBuffer[kMaxBufferSize];
+    FrameBuilder      frameBuilder;
+    uint16_t          u16;
+    uint32_t          u32;
 
     printf("TestFrameBuilder\n");
 
     instance = static_cast<Instance *>(testInitInstance());
     VerifyOrQuit(instance != nullptr);
 
-    message = instance->Get<MessagePool>().Allocate(Message::kTypeIp6);
-    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(instance->Get<MessagePool>().Allocate(Message::kTypeIp6, message));
 
     SuccessOrQuit(message->Append(kData1));
     SuccessOrQuit(message->Append(kData2));
@@ -215,7 +214,7 @@ void TestFrameBuilder(void)
     frameBuilder.RemoveBytes(offset, sizeof(kData1));
     VerifyOrQuit(frameBuilder.GetLength() == 0);
 
-    message->Free();
+    message.Free();
     testFreeInstance(instance);
 }
 

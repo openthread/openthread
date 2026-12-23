@@ -893,8 +893,7 @@ void TestDuplicateBrowseResult(void)
     // into `node1`. Native mDNS updates the PTR cache entry and invokes
     // `PeerDiscoverer::HandleBrowseResult()` with `mTtl == kNewPtrTtl` without
     // triggering SRV/TXT/AAAA callbacks.
-    message.Reset(node1.Get<MessagePool>().Allocate(Message::kTypeOther));
-    VerifyOrQuit(!message.IsNull());
+    SuccessOrQuit(node1.Get<MessagePool>().Allocate(Message::kTypeOther, message));
 
     header.SetType(Dns::Header::kTypeResponse);
     header.SetAuthoritativeAnswerFlag();

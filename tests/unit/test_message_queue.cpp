@@ -115,8 +115,10 @@ void TestMessageQueue(void)
 
     for (Message *&msg : messages)
     {
-        msg = sMessagePool->Allocate(Message::kTypeIp6);
-        VerifyOrQuit(msg != nullptr, "Message::Allocate() failed");
+        OwnedPtr<Message> msgPtr;
+
+        SuccessOrQuit(sMessagePool->Allocate(Message::kTypeIp6, msgPtr), "MessagePool::Allocate() failed");
+        msg = msgPtr.Release();
     }
 
     VerifyMessageQueueContent(messageQueue, 0);
@@ -301,8 +303,10 @@ void TestMessageQueueEnqueueAllFrom(void)
 
     for (Message *&msg : messages)
     {
-        msg = sMessagePool->Allocate(Message::kTypeIp6);
-        VerifyOrQuit(msg != nullptr, "Message::Allocate() failed");
+        OwnedPtr<Message> msgPtr;
+
+        SuccessOrQuit(sMessagePool->Allocate(Message::kTypeIp6, msgPtr), "MessagePool::Allocate() failed");
+        msg = msgPtr.Release();
     }
 
     // Case 1: Both queues are empty

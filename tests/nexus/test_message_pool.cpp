@@ -91,10 +91,10 @@ static void TestBufferInfoAndExhaustion(void)
 
         for (uint16_t i = 0; i < probeCount; i++)
         {
-            Message *message = node.Get<MessagePool>().Allocate(Message::kTypeOther);
+            OwnedPtr<Message> message;
 
-            VerifyOrQuit(message != nullptr);
-            queue.Enqueue(*message);
+            SuccessOrQuit(node.Get<MessagePool>().Allocate(Message::kTypeOther, message));
+            queue.Enqueue(*message.Release());
         }
 
         node.GetBufferInfo(bufferInfo);
@@ -124,14 +124,14 @@ static void TestBufferInfoAndExhaustion(void)
 
         while (true)
         {
-            Message *message = node.Get<MessagePool>().Allocate(Message::kTypeOther);
+            OwnedPtr<Message> message;
 
-            if (message == nullptr)
+            if (node.Get<MessagePool>().Allocate(Message::kTypeOther, message) != kErrorNone)
             {
                 break;
             }
 
-            queue.Enqueue(*message);
+            queue.Enqueue(*message.Release());
             drainedCount++;
             VerifyOrQuit(drainedCount <= OPENTHREAD_CONFIG_NUM_MESSAGE_BUFFERS);
         }
@@ -143,7 +143,6 @@ static void TestBufferInfoAndExhaustion(void)
         VerifyOrQuit(bufferInfo.mFreeBuffers == 0);
         VerifyOrQuit(bufferInfo.mMaxUsedBuffers == OPENTHREAD_CONFIG_NUM_MESSAGE_BUFFERS);
 
-        VerifyOrQuit(node.Get<MessagePool>().Allocate(Message::kTypeIp6) == nullptr);
         VerifyOrQuit(node.Get<MessagePool>().Allocate(Message::kTypeIp6, ownedMsg) == kErrorNoBufs);
         VerifyOrQuit(ownedMsg == nullptr);
 
@@ -183,10 +182,10 @@ static void TestBufferInfoAndExhaustion(void)
 
         for (uint16_t i = 0; i < kProbeCount; i++)
         {
-            Message *message = node.Get<MessagePool>().Allocate(Message::kTypeOther);
+            OwnedPtr<Message> message;
 
-            VerifyOrQuit(message != nullptr);
-            queue.Enqueue(*message);
+            SuccessOrQuit(node.Get<MessagePool>().Allocate(Message::kTypeOther, message));
+            queue.Enqueue(*message.Release());
         }
 
         node.GetBufferInfo(bufferInfo);
@@ -625,10 +624,10 @@ static uint16_t DrainMessagePool(Node &aNode, MessageQueue &aQueue, uint16_t aKe
 
     while (aNode.Get<MessagePool>().GetFreeBufferCount() > aKeepFreeBuffers)
     {
-        Message *message = aNode.Get<MessagePool>().Allocate(Message::kTypeOther);
+        OwnedPtr<Message> message;
 
-        VerifyOrQuit(message != nullptr);
-        aQueue.Enqueue(*message);
+        SuccessOrQuit(aNode.Get<MessagePool>().Allocate(Message::kTypeOther, message));
+        aQueue.Enqueue(*message.Release());
         drainedCount++;
         VerifyOrQuit(drainedCount <= OPENTHREAD_CONFIG_NUM_MESSAGE_BUFFERS);
     }

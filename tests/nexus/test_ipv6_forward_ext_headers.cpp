@@ -156,12 +156,12 @@ static void AppendIp6Header(Message            &aMessage,
 
 static Message &NewForwardedMessage(const Ip6::Address &aDestination, uint8_t aNextHeader, uint16_t aPayloadLength)
 {
-    Message *message = sNode->Get<MessagePool>().Allocate(Message::kTypeIp6);
+    OwnedPtr<Message> message;
 
-    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(sNode->Get<MessagePool>().Allocate(Message::kTypeIp6, message));
     AppendIp6Header(*message, sSource, aDestination, aNextHeader, aPayloadLength);
 
-    return *message;
+    return *message.Release();
 }
 
 static Message &NewForwardedMessage(uint8_t aNextHeader, uint16_t aPayloadLength)
@@ -257,10 +257,10 @@ static Message &NewIcmp6Message(const Ip6::Address &aSource,
     // `aIcmpType` with a valid checksum, optionally preceded by a
     // Hop-by-Hop header with a Router Alert option (as used by MLD).
 
-    uint16_t extSize = aWithRouterAlert ? kHopByHopRouterAlertSize : 0;
-    Message *message = sNode->Get<MessagePool>().Allocate(Message::kTypeIp6);
+    uint16_t          extSize = aWithRouterAlert ? kHopByHopRouterAlertSize : 0;
+    OwnedPtr<Message> message;
 
-    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(sNode->Get<MessagePool>().Allocate(Message::kTypeIp6, message));
     AppendIp6Header(*message, aSource, aDestination, aWithRouterAlert ? Ip6::kProtoHopOpts : Ip6::kProtoIcmp6,
                     extSize + sizeof(Ip6::Icmp6Header));
 
@@ -280,7 +280,7 @@ static Message &NewIcmp6Message(const Ip6::Address &aSource,
     Checksum::UpdateMessageChecksum(*message, aSource, aDestination, Ip6::kProtoIcmp6);
     message->SetOffset(0);
 
-    return *message;
+    return *message.Release();
 }
 
 static Error HandleFromThreadNetif(Message &aMessage)
@@ -306,11 +306,11 @@ static Message &NewThreadNetifUdpMessage(const Ip6::Address &aSource,
                                          uint16_t            aSourcePort,
                                          uint16_t            aDestPort)
 {
-    uint16_t    extOptSize = aWithDstOpts ? (sizeof(Ip6::ExtensionHeader) + 6) : 0;
-    Message    *message    = sNode->Get<MessagePool>().Allocate(Message::kTypeIp6);
-    Ip6::Header header;
+    uint16_t          extOptSize = aWithDstOpts ? (sizeof(Ip6::ExtensionHeader) + 6) : 0;
+    OwnedPtr<Message> message;
+    Ip6::Header       header;
 
-    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(sNode->Get<MessagePool>().Allocate(Message::kTypeIp6, message));
 
     header.Clear();
     header.InitVersionTrafficClassFlow();
@@ -334,7 +334,7 @@ static Message &NewThreadNetifUdpMessage(const Ip6::Address &aSource,
     message->SetOffset(0);
     message->SetOrigin(Message::kOriginThreadNetif);
 
-    return *message;
+    return *message.Release();
 }
 
 static Message &NewIpInIpUdpMessage(const Ip6::Address &aSource,
@@ -697,11 +697,11 @@ void TestIp6ForwardExtHeaders(void)
 
     Log("--- Case 21: Thread Netif UDP with truncated header (< sizeof(UdpHeader)) -> dropped");
     {
-        Message             *message = sNode->Get<MessagePool>().Allocate(Message::kTypeIp6);
+        OwnedPtr<Message>    message;
         Ip6::Header          header;
         static const uint8_t kTruncatedUdp[4] = {0x12, 0x34, 0x14, 0xe9}; // 4 bytes only
 
-        VerifyOrQuit(message != nullptr);
+        SuccessOrQuit(sNode->Get<MessagePool>().Allocate(Message::kTypeIp6, message));
         sNumHostRx = 0;
 
         header.Clear();
@@ -716,7 +716,7 @@ void TestIp6ForwardExtHeaders(void)
         SuccessOrQuit(message->AppendBytes(kTruncatedUdp, sizeof(kTruncatedUdp)));
         message->SetOrigin(Message::kOriginThreadNetif);
 
-        error = sNode->Get<Ip6::Ip6>().HandleDatagram(OwnedPtr<Message>(message));
+        error = sNode->Get<Ip6::Ip6>().HandleDatagram(message.PassOwnership());
         VerifyOrQuit(error != kErrorNone);
         VerifyOrQuit(sNumHostRx == 0);
     }

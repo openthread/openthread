@@ -32,11 +32,20 @@
 
 namespace ot {
 
+static OwnedPtr<Coap::Message> AllocateCoapMessage(Instance &aInstance)
+{
+    OwnedPtr<Message> message;
+
+    SuccessOrQuit(aInstance.Get<MessagePool>().Allocate(Message::kTypeOther, message));
+
+    return OwnedPtr<Coap::Message>(AsCoapMessagePtr(message.Release()));
+}
+
 void TestCoapOverflow(void)
 {
-    Instance      *instance;
-    Coap::Message *message;
-    uint8_t        payload[] = {0x0e, 0xff, 0x18}; // Delta 0, Length 14 (extended 2 bytes), 0xff18
+    Instance               *instance;
+    OwnedPtr<Coap::Message> message;
+    uint8_t                 payload[] = {0x0e, 0xff, 0x18}; // Delta 0, Length 14 (extended 2 bytes), 0xff18
     // value16 = 0xff18 = 65304.
     // aValue = 65304 + 269 = 65573.
     // Truncated to uint16_t: 37.
@@ -46,8 +55,7 @@ void TestCoapOverflow(void)
     instance = static_cast<Instance *>(testInitInstance());
     VerifyOrQuit(instance != nullptr);
 
-    message = AsCoapMessagePtr(instance->Get<MessagePool>().Allocate(Message::kTypeOther));
-    VerifyOrQuit(message != nullptr);
+    message = AllocateCoapMessage(*instance);
 
     SuccessOrQuit(message->Init(Coap::kTypeNonConfirmable, Coap::kCodePut));
 
@@ -63,14 +71,14 @@ void TestCoapOverflow(void)
     // After fix, this should return kErrorParse.
     VerifyOrQuit(error == kErrorParse, "Fix failed: iterator.Init() did not return kErrorParse for truncated length!");
 
-    message->Free();
+    message.Free();
     testFreeInstance(instance);
 }
 
 void TestCoapOptionNumberOverflow(void)
 {
-    Instance      *instance;
-    Coap::Message *message;
+    Instance               *instance;
+    OwnedPtr<Coap::Message> message;
 
     // Two options with deltas 65535 then 12. Each delta is individually
     // valid, but their cumulative sum (65547) exceeds the 16-bit option
@@ -88,8 +96,7 @@ void TestCoapOptionNumberOverflow(void)
     instance = static_cast<Instance *>(testInitInstance());
     VerifyOrQuit(instance != nullptr);
 
-    message = AsCoapMessagePtr(instance->Get<MessagePool>().Allocate(Message::kTypeOther));
-    VerifyOrQuit(message != nullptr);
+    message = AllocateCoapMessage(*instance);
 
     SuccessOrQuit(message->Init(Coap::kTypeNonConfirmable, Coap::kCodePut));
     SuccessOrQuit(message->AppendBytes(kOptions, sizeof(kOptions)));
@@ -105,14 +112,14 @@ void TestCoapOptionNumberOverflow(void)
     VerifyOrQuit(iterator.IsDone());
     VerifyOrQuit(iterator.GetOption() == nullptr);
 
-    message->Free();
+    message.Free();
     testFreeInstance(instance);
 }
 
 void TestCoapOptionNumberMaxRepeated(void)
 {
-    Instance      *instance;
-    Coap::Message *message;
+    Instance               *instance;
+    OwnedPtr<Coap::Message> message;
 
     // Option 1: delta 65535 (0xe0, 0xfe, 0xf2), length 0.
     // Option 2: delta 0 (0x00), length 0.
@@ -125,8 +132,7 @@ void TestCoapOptionNumberMaxRepeated(void)
     instance = static_cast<Instance *>(testInitInstance());
     VerifyOrQuit(instance != nullptr);
 
-    message = AsCoapMessagePtr(instance->Get<MessagePool>().Allocate(Message::kTypeOther));
-    VerifyOrQuit(message != nullptr);
+    message = AllocateCoapMessage(*instance);
 
     SuccessOrQuit(message->Init(Coap::kTypeNonConfirmable, Coap::kCodePut));
     SuccessOrQuit(message->AppendBytes(kOptions, sizeof(kOptions)));
@@ -145,15 +151,15 @@ void TestCoapOptionNumberMaxRepeated(void)
     VerifyOrQuit(iterator.IsDone());
     VerifyOrQuit(iterator.GetOption() == nullptr);
 
-    message->Free();
+    message.Free();
     testFreeInstance(instance);
 }
 
 #if OPENTHREAD_CONFIG_COAP_BLOCKWISE_TRANSFER_ENABLE
 void TestReadBlockOptionValuesInvalidLength(void)
 {
-    Instance      *instance;
-    Coap::Message *message;
+    Instance               *instance;
+    OwnedPtr<Coap::Message> message;
 
     // Header for Block2 (23) with an invalid length of 6.
     // A well-formed Block Option's value is at most 3 bytes long.
@@ -175,8 +181,7 @@ void TestReadBlockOptionValuesInvalidLength(void)
     instance = static_cast<Instance *>(testInitInstance());
     VerifyOrQuit(instance != nullptr);
 
-    message = AsCoapMessagePtr(instance->Get<MessagePool>().Allocate(Message::kTypeOther));
-    VerifyOrQuit(message != nullptr);
+    message = AllocateCoapMessage(*instance);
 
     SuccessOrQuit(message->Init(Coap::kTypeNonConfirmable, Coap::kCodePut));
     SuccessOrQuit(message->AppendBytes(payload, sizeof(payload)));
@@ -189,16 +194,13 @@ void TestReadBlockOptionValuesInvalidLength(void)
     VerifyOrQuit(error == kErrorParse,
                  "Fix failed: ReadBlockOptionValues did not return kErrorParse for oversized option!");
 
-    message->Free();
-
-    message = AsCoapMessagePtr(instance->Get<MessagePool>().Allocate(Message::kTypeOther));
-    VerifyOrQuit(message != nullptr);
+    message = AllocateCoapMessage(*instance);
     SuccessOrQuit(message->Init(Coap::kTypeNonConfirmable, Coap::kCodePut));
 
     error = message->ReadBlockOptionValues(Coap::kOptionBlock2, blockInfo);
     VerifyOrQuit(error == kErrorNotFound, "ReadBlockOptionValues did not return kErrorNotFound for missing option!");
 
-    message->Free();
+    message.Free();
     testFreeInstance(instance);
 }
 #endif

@@ -781,15 +781,14 @@ void Dhcp6TxMsg::AddIaPrefix(const PrefixInfo &aInfo)
 
 void Dhcp6TxMsg::Send(uint32_t aInfraIfIndex)
 {
-    Message *message;
+    OwnedPtr<Message> message;
 
-    message = sInstance->Get<MessagePool>().Allocate(Message::kTypeOther);
-    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(sInstance->Get<MessagePool>().Allocate(Message::kTypeOther, message));
     PrepareMessage(*message);
 
     LogMsg("Sending");
 
-    otPlatInfraIfDhcp6PdClientHandleReceived(sInstance, message, aInfraIfIndex);
+    otPlatInfraIfDhcp6PdClientHandleReceived(sInstance, message.Release(), aInfraIfIndex);
 }
 
 //----------------------------------------------------------------------------------------------------------------------

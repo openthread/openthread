@@ -215,11 +215,11 @@ static Message *BuildRawUdpMulticastDatagram(Node               &aNode,
 {
     static constexpr uint16_t kMaxPayloadBuf = 2100;
 
-    uint8_t        payload[kMaxPayloadBuf];
-    Message       *udpMsg;
-    Message       *ip6Msg;
-    Ip6::Header    ip6Header;
-    Ip6::UdpHeader udpHeader;
+    uint8_t           payload[kMaxPayloadBuf];
+    OwnedPtr<Message> udpMsg;
+    OwnedPtr<Message> ip6Msg;
+    Ip6::Header       ip6Header;
+    Ip6::UdpHeader    udpHeader;
 
     VerifyOrQuit(aUdpPayloadLen <= sizeof(payload));
     FillPayloadPattern(payload, aUdpPayloadLen, aTag);
@@ -229,8 +229,7 @@ static Message *BuildRawUdpMulticastDatagram(Node               &aNode,
     udpHeader.SetDestinationPort(kTestUdpPort);
     udpHeader.SetLength(sizeof(udpHeader) + aUdpPayloadLen);
 
-    udpMsg = aNode.Get<MessagePool>().Allocate(Message::kTypeOther);
-    VerifyOrQuit(udpMsg != nullptr);
+    SuccessOrQuit(aNode.Get<MessagePool>().Allocate(Message::kTypeOther, udpMsg));
     SuccessOrQuit(udpMsg->Append(udpHeader));
     SuccessOrQuit(udpMsg->AppendBytes(payload, aUdpPayloadLen));
     Checksum::UpdateMessageChecksum(*udpMsg, aSource, aDestination, Ip6::kProtoUdp);
@@ -243,8 +242,7 @@ static Message *BuildRawUdpMulticastDatagram(Node               &aNode,
     ip6Header.SetSource(aSource);
     ip6Header.SetDestination(aDestination);
 
-    ip6Msg = aNode.Get<MessagePool>().Allocate(Message::kTypeIp6);
-    VerifyOrQuit(ip6Msg != nullptr);
+    SuccessOrQuit(aNode.Get<MessagePool>().Allocate(Message::kTypeIp6, ip6Msg));
     SuccessOrQuit(ip6Msg->Append(ip6Header));
 
     if (aExtHeadersLen > 0)
@@ -253,9 +251,8 @@ static Message *BuildRawUdpMulticastDatagram(Node               &aNode,
     }
 
     SuccessOrQuit(ip6Msg->AppendBytesFromMessage(*udpMsg, 0, udpMsg->GetLength()));
-    udpMsg->Free();
 
-    return ip6Msg;
+    return ip6Msg.Release();
 }
 
 static void SendUdpSocketMulticast(Node               &aSender,
@@ -704,12 +701,12 @@ void TestMplMaxMtu(void)
         // 4) `HandleDatagram` accepts 1328B (`kMaxDatagramLength + kMaxMplEncapSize`) and rejects 1329B
         // (`kErrorParse`).
         {
-            Message    *innerMsg = BuildRawUdpMulticastDatagram(med, externalSrc, siteMcast, nullptr, 0, Ip6::kProtoUdp,
-                                                                kMaxUnencapsulatedUdpPayload, 0x44);
-            Message    *outerMsg = med.Get<MessagePool>().Allocate(Message::kTypeIp6);
-            Ip6::Header outerHdr;
+            Message *innerMsg = BuildRawUdpMulticastDatagram(med, externalSrc, siteMcast, nullptr, 0, Ip6::kProtoUdp,
+                                                             kMaxUnencapsulatedUdpPayload, 0x44);
+            OwnedPtr<Message> outerMsg;
+            Ip6::Header       outerHdr;
 
-            VerifyOrQuit(outerMsg != nullptr);
+            SuccessOrQuit(med.Get<MessagePool>().Allocate(Message::kTypeIp6, outerMsg));
             outerHdr.Clear();
             outerHdr.InitVersionTrafficClassFlow();
             outerHdr.SetPayloadLength(sizeof(kMplS0Ip6Hbh) + innerMsg->GetLength());
@@ -727,7 +724,7 @@ void TestMplMaxMtu(void)
             outerMsg->SetOrigin(Message::kOriginThreadNetif);
 
             ResetAllReceivers(receivers, numReceivers, 0x44, kMaxUnencapsulatedUdpPayload);
-            SuccessOrQuit(med.Get<Ip6::Ip6>().HandleDatagram(OwnedPtr<Message>(outerMsg)));
+            SuccessOrQuit(med.Get<Ip6::Ip6>().HandleDatagram(outerMsg.PassOwnership()));
             VerifyOrQuit(receivers[3].mUdpRxCount == 1);
             VerifyOrQuit(receivers[3].mHostRxCount == 1);
             VerifyOrQuit(receivers[3].mLastHostLen == Ip6::kMaxDatagramLength);
@@ -744,12 +741,12 @@ void TestMplMaxMtu(void)
 
         // 1329B `ff03::fc` IP-in-IP MPL packet wrapping a 1281B inner datagram -> rejected with `kErrorParse`.
         {
-            Message    *innerMsg = BuildRawUdpMulticastDatagram(router2, externalSrc, siteMcast, nullptr, 0,
-                                                                Ip6::kProtoUdp, kMaxUnencapsulatedUdpPayload + 1, 0x45);
-            Message    *outerMsg = router2.Get<MessagePool>().Allocate(Message::kTypeIp6);
-            Ip6::Header outerHdr;
+            Message          *innerMsg = BuildRawUdpMulticastDatagram(router2, externalSrc, siteMcast, nullptr, 0,
+                                                                      Ip6::kProtoUdp, kMaxUnencapsulatedUdpPayload + 1, 0x45);
+            OwnedPtr<Message> outerMsg;
+            Ip6::Header       outerHdr;
 
-            VerifyOrQuit(outerMsg != nullptr);
+            SuccessOrQuit(router2.Get<MessagePool>().Allocate(Message::kTypeIp6, outerMsg));
             outerHdr.Clear();
             outerHdr.InitVersionTrafficClassFlow();
             outerHdr.SetPayloadLength(sizeof(kMplS0Ip6Hbh) + innerMsg->GetLength());
@@ -765,7 +762,7 @@ void TestMplMaxMtu(void)
 
             VerifyOrQuit(outerMsg->GetLength() == Ip6::kMaxDatagramLength + kMaxMplEncapSize + 1);
             outerMsg->SetOrigin(Message::kOriginThreadNetif);
-            VerifyOrQuit(router2.Get<Ip6::Ip6>().HandleDatagram(OwnedPtr<Message>(outerMsg)) == kErrorParse);
+            VerifyOrQuit(router2.Get<Ip6::Ip6>().HandleDatagram(outerMsg.PassOwnership()) == kErrorParse);
         }
 
         // 5) 1328B `ff03::fc` IP-in-IP packet (40B outer header with `NextHeader = kProtoIp6`, no HBH) wrapping a
@@ -775,11 +772,11 @@ void TestMplMaxMtu(void)
             Message *innerMsg = BuildRawUdpMulticastDatagram(
                 router2, externalSrc, siteMcast, nullptr, 0, Ip6::kProtoUdp,
                 kMaxUnencapsulatedUdpPayload + Ip6::ExtensionHeader::kLengthUnitSize, 0x45);
-            Message    *outerMsg = router2.Get<MessagePool>().Allocate(Message::kTypeIp6);
-            Ip6::Header outerHdr;
+            OwnedPtr<Message> outerMsg;
+            Ip6::Header       outerHdr;
 
             VerifyOrQuit(innerMsg->GetLength() == Ip6::kMaxDatagramLength + Ip6::ExtensionHeader::kLengthUnitSize);
-            VerifyOrQuit(outerMsg != nullptr);
+            SuccessOrQuit(router2.Get<MessagePool>().Allocate(Message::kTypeIp6, outerMsg));
 
             outerHdr.Clear();
             outerHdr.InitVersionTrafficClassFlow();
@@ -795,7 +792,7 @@ void TestMplMaxMtu(void)
 
             VerifyOrQuit(outerMsg->GetLength() == Ip6::kMaxDatagramLength + kMaxMplEncapSize);
             outerMsg->SetOrigin(Message::kOriginThreadNetif);
-            VerifyOrQuit(router2.Get<Ip6::Ip6>().HandleDatagram(OwnedPtr<Message>(outerMsg)) == kErrorParse);
+            VerifyOrQuit(router2.Get<Ip6::Ip6>().HandleDatagram(outerMsg.PassOwnership()) == kErrorParse);
         }
 
         // Also check direct `aRecursionDepth == 1` with 1281B -> `kErrorParse`.

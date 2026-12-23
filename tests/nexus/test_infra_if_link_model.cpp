@@ -125,15 +125,14 @@ static void SendSeqUdp(Node               &aSender,
                        uint32_t            aSeq,
                        uint16_t            aTotalIp6Bytes)
 {
-    uint16_t payloadLen;
-    Message *message;
-    uint32_t seqBe = BigEndian::HostSwap32(aSeq);
+    uint16_t          payloadLen;
+    OwnedPtr<Message> message;
+    uint32_t          seqBe = BigEndian::HostSwap32(aSeq);
 
     VerifyOrQuit(aTotalIp6Bytes >= (kIp6UdpHeaderSize + sizeof(uint32_t)));
     payloadLen = aTotalIp6Bytes - kIp6UdpHeaderSize;
 
-    message = aSender.Get<MessagePool>().Allocate(Message::kTypeIp6);
-    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(aSender.Get<MessagePool>().Allocate(Message::kTypeIp6, message));
     SuccessOrQuit(message->Append(seqBe));
 
     if (payloadLen > sizeof(uint32_t))
@@ -141,7 +140,7 @@ static void SendSeqUdp(Node               &aSender,
         SuccessOrQuit(message->IncreaseLength(payloadLen - sizeof(uint32_t)));
     }
 
-    aSender.mInfraIf.SendUdp(aSrcAddr, aDstAddr, kTestUdpPort, kTestUdpPort, *message);
+    aSender.mInfraIf.SendUdp(aSrcAddr, aDstAddr, kTestUdpPort, kTestUdpPort, *message.Release());
 }
 
 struct Ip6CaptureEntry
@@ -214,8 +213,7 @@ static std::vector<uint8_t> BuildRawSeqUdpPacket(Node               &aHelperNode
     VerifyOrQuit(aTotalIp6Bytes >= (kIp6UdpHeaderSize + sizeof(uint32_t)));
     payloadLen = aTotalIp6Bytes - kIp6UdpHeaderSize;
 
-    message.Reset(aHelperNode.Get<MessagePool>().Allocate(Message::kTypeIp6));
-    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(aHelperNode.Get<MessagePool>().Allocate(Message::kTypeIp6, message));
     SuccessOrQuit(message->Append(seqBe));
 
     if (payloadLen > sizeof(uint32_t))

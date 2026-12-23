@@ -382,7 +382,7 @@ void TestPlatTcpSendRecv(void)
 
     Log(" Send data");
 
-    message.Reset(instance->Get<MessagePool>().Allocate(Message::kTypeOther));
+    SuccessOrQuit(instance->Get<MessagePool>().Allocate(Message::kTypeOther, message));
     SuccessOrQuit(message->AppendBytes(kData, sizeof(kData)));
 
     sEventHandlerCalled = false;
@@ -401,7 +401,7 @@ void TestPlatTcpSendRecv(void)
 
     Log(" Send more data");
 
-    message.Reset(instance->Get<MessagePool>().Allocate(Message::kTypeOther));
+    SuccessOrQuit(instance->Get<MessagePool>().Allocate(Message::kTypeOther, message));
     SuccessOrQuit(message->AppendBytes(kData2, sizeof(kData2)));
 
     sEventHandlerCalled = false;
@@ -506,9 +506,9 @@ void TestPlatTcpFlowControl(void)
 
     Log(" Partial send (buffer full)");
 
-    message1.Reset(instance->Get<MessagePool>().Allocate(Message::kTypeIp6));
+    SuccessOrQuit(instance->Get<MessagePool>().Allocate(Message::kTypeIp6, message1));
     SuccessOrQuit(message1->AppendBytes(data, 600));
-    message2.Reset(instance->Get<MessagePool>().Allocate(Message::kTypeIp6));
+    SuccessOrQuit(instance->Get<MessagePool>().Allocate(Message::kTypeIp6, message2));
     SuccessOrQuit(message2->AppendBytes(data, 600));
 
     SuccessOrQuit(connection.Send(message1.PassOwnership()));
