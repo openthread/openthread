@@ -124,6 +124,16 @@ public:
      */
     static const TxParameters &GetDefault(void);
 
+    /**
+     * Calculates the maximum transmit wait time (MAX_TRANSMIT_WAIT).
+     *
+     * This is the maximum time from the first transmission of a Confirmable message to the time when the sender
+     * gives up on receiving an acknowledgement or reset.
+     *
+     * @returns The maximum transmit wait time in milliseconds.
+     */
+    uint32_t CalculateMaxTransmitWait(void) const;
+
 private:
     static constexpr uint32_t kDefaultAckTimeout                 = 2000; // in msec
     static constexpr uint8_t  kDefaultAckRandomFactorNumerator   = 3;
@@ -136,7 +146,6 @@ private:
     Error    ValidateFor(const Msg &aMsg) const;
     uint32_t CalculateInitialRetransmissionTimeout(void) const;
     uint32_t CalculateExchangeLifetime(void) const;
-    uint32_t CalculateMaxTransmitWait(void) const;
     uint32_t CalculateSpan(uint8_t aMaxRetx) const;
 
     static constexpr otCoapTxParameters kDefaultTxParameters = {
@@ -326,6 +335,30 @@ public:
     void ClearRequests(const Ip6::Address &aAddress) { mPendingRequests.AbortRequestsMatching(aAddress); }
 
     /**
+     * Represents a filter function used to select pending requests based on their destination address.
+     *
+     * @param[in] aContext      An arbitrary context (provided when the filter is used).
+     * @param[in] aDestination  The destination IPv6 address of a pending request.
+     *
+     * @retval TRUE   The request to @p aDestination is selected.
+     * @retval FALSE  The request to @p aDestination is not selected.
+     */
+    typedef bool (*DestinationFilter)(void *aContext, const Ip6::Address &aDestination);
+
+    /**
+     * Aborts pending requests whose destination address is selected by a given filter.
+     *
+     * The response handler (if any) of each aborted request is invoked with `kErrorAbort`.
+     *
+     * @param[in] aFilter   The filter function used to select requests to abort.
+     * @param[in] aContext  An arbitrary context passed to @p aFilter.
+     */
+    void AbortRequestsTo(DestinationFilter aFilter, void *aContext)
+    {
+        mPendingRequests.AbortRequestsMatching(aFilter, aContext);
+    }
+
+    /**
      * Adds a resource to the CoAP server.
      *
      * @param[in]  aResource  A reference to the resource.
@@ -495,6 +528,29 @@ public:
      */
     Error SendMessage(OwnedPtr<Message>     &&aMessage,
                       const Ip6::MessageInfo &aMessageInfo,
+                      ResponseHandler         aHandler,
+                      void                   *aContext);
+
+    /**
+     * Sends a CoAP message with custom transmission parameters.
+     *
+     * If a response for a request is expected, respective function and context information should be provided.
+     * If no response is expected, these arguments should be `nullptr` pointers.
+     * If Message ID was not set in the header (equal to 0), this method will assign unique Message ID to the message.
+     *
+     * @param[in]  aMessage      An `OwnedPtr` rvalue reference to the message to send (always takes ownership).
+     * @param[in]  aMessageInfo  A reference to the message info associated with @p aMessage.
+     * @param[in]  aTxParameters A pointer to `TxParameters`. If `nullptr`, default `TxParameters` will be used.
+     * @param[in]  aHandler      A function pointer that shall be called on response reception or time-out.
+     * @param[in]  aContext      A pointer to arbitrary context information.
+     *
+     * @retval kErrorNone         Successfully sent CoAP message.
+     * @retval kErrorNoBufs       Insufficient buffers available to send the CoAP message.
+     * @retval kErrorInvalidArgs  The @p aTxParameters are not valid.
+     */
+    Error SendMessage(OwnedPtr<Message>     &&aMessage,
+                      const Ip6::MessageInfo &aMessageInfo,
+                      const TxParameters     *aTxParameters,
                       ResponseHandler         aHandler,
                       void                   *aContext);
 
@@ -850,6 +906,7 @@ private:
         void  FinalizeRequest(Request &aRequest, Error aResult, Msg *aResponse);
         void  AbortAllRequests(void);
         void  AbortRequestsMatching(const Ip6::Address &aAddress);
+        void  AbortRequestsMatching(DestinationFilter aFilter, void *aContext);
         Error AbortRequestsMatching(ResponseHandler aHandler, void *aContext);
         void  DispatchResponse(Request &aRequest, Error aResult, Msg *aResponse);
         void  DispatchResponse(Request &aRequest, Error aResult);
@@ -865,6 +922,10 @@ private:
             Matcher(void) { mMode = kAny; }
             explicit Matcher(const Ip6::Address &aSourceAddress) { mMode = kAddress, mAddress = &aSourceAddress; }
             Matcher(Handler aHandler, void *aContext) { mMode = kHandler, mHandler = aHandler, mContext = aContext; }
+            Matcher(DestinationFilter aFilter, void *aContext)
+            {
+                mMode = kDestinationFilter, mDestFilter = aFilter, mContext = aContext;
+            }
 
             bool Matches(const Request &aRequest) const;
 
@@ -874,11 +935,13 @@ private:
                 kAny,
                 kAddress,
                 kHandler,
+                kDestinationFilter,
             };
 
             MatchMode           mMode;
             const Ip6::Address *mAddress;
             Handler             mHandler;
+            DestinationFilter   mDestFilter;
             void               *mContext;
         };
 

@@ -3316,6 +3316,8 @@ void Mle::RemoveRouterLink(Router &aRouter)
 
 void Mle::RemoveNeighbor(Neighbor &aNeighbor)
 {
+    bool removedChild = false;
+
     VerifyOrExit(!aNeighbor.IsStateInvalid());
 
     if (&aNeighbor == &mParent)
@@ -3332,6 +3334,8 @@ void Mle::RemoveNeighbor(Neighbor &aNeighbor)
     else if (IsChildRloc16(aNeighbor.GetRloc16()))
     {
         Child &child = static_cast<Child &>(aNeighbor);
+
+        removedChild = true;
 
         OT_ASSERT(mChildTable.Contains(aNeighbor));
 
@@ -3368,6 +3372,15 @@ void Mle::RemoveNeighbor(Neighbor &aNeighbor)
 
     aNeighbor.GetLinkInfo().Clear();
     aNeighbor.SetState(Neighbor::kStateInvalid);
+
+    if (removedChild)
+    {
+        // Done after the state change, so a request re-sent from a
+        // response handler (called with `kErrorAbort`) is not treated
+        // as a request to a sleepy child again.
+        Child &child = static_cast<Child &>(aNeighbor);
+        Get<Tmf::Agent>().AbortRequestsToSleepyChild(child);
+    }
 
 exit:
     return;
