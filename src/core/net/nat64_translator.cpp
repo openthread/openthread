@@ -131,6 +131,14 @@ Error Translator::TranslateIp6ToIp4(Message &aMessage)
         ExitNow(error = kErrorAbort);
     }
 
+    // RFC 6146 Section 3.5: drop packets whose source matches the NAT64 prefix.
+    if (ip6Headers.GetSourceAddress().MatchesPrefix(mNat64Prefix))
+    {
+        LogWarn("Outgoing datagram source address matches NAT64 prefix, drop");
+        dropReason = kReasonIllegalPacket;
+        ExitNow(error = kErrorDrop);
+    }
+
     mapping = mActiveMappings.FindMatching(ip6Headers);
 
     if (mapping == nullptr)
