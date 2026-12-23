@@ -32,7 +32,7 @@ display_usage()
     echo ""
     echo "Nexus Build script"
     echo ""
-    echo "Usage: $(basename "$0") [config]"
+    echo "Usage: $(basename "$0") [config] [-- <cmake-args>...]"
     echo "    <config> can be:"
     echo "        (no arg)        : Build OpenThread Nexus platform with default config"
     echo "        trel            : Build OpenThread Nexus platform with TREL radio (no 15.4)"
@@ -41,7 +41,11 @@ display_usage()
     echo "        time_sync       : Build OpenThread Nexus platform with TIME_SYNC feature enabled"
     echo "        fixed_pool      : Build OpenThread Nexus platform with fixed MessagePool (override size via OT_NEXUS_NUM_MESSAGE_BUFFERS)"
     echo "        psa             : Build OpenThread Nexus platform with PSA Crypto"
+    echo "        asan            : Build OpenThread Nexus platform with AddressSanitizer and UndefinedBehaviorSanitizer"
     echo "        no_tests        : Build OpenThread Nexus platform without test executables"
+    echo ""
+    echo '    Extra CMake arguments after "--" are forwarded directly to cmake'
+    echo "    (after preset options so they can compose with or override defaults)."
     echo ""
 }
 
@@ -62,19 +66,38 @@ else
     top_builddir=.
 fi
 
-if [ "$#" -gt 1 ]; then
-    display_usage
-    exit 1
+config=""
+EXTRA_CMAKE_ARGS=()
+
+if [ "$#" -gt 0 ]; then
+    if [ "$1" = "--" ]; then
+        shift
+        EXTRA_CMAKE_ARGS=("$@")
+    else
+        config="$1"
+        shift
+        if [ "$#" -gt 0 ]; then
+            if [ "$1" = "--" ]; then
+                shift
+                EXTRA_CMAKE_ARGS=("$@")
+            else
+                echo "Error: Unexpected argument \"$1\" (pass extra CMake arguments after \"--\")"
+                display_usage
+                exit 1
+            fi
+        fi
+    fi
 fi
 
 long_routes=OFF
 time_sync=OFF
 build_tests=ON
+asan=OFF
 message_use_heap=""
 num_message_buffers=""
 crypto_lib=""
 
-case $1 in
+case "${config}" in
     trel)
         fifteenfour=OFF
         wasm=OFF
@@ -104,6 +127,11 @@ case $1 in
         wasm=OFF
         crypto_lib=PSA
         ;;
+    asan)
+        fifteenfour=ON
+        wasm=OFF
+        asan=ON
+        ;;
     no_tests)
         fifteenfour=ON
         wasm=OFF
@@ -118,7 +146,7 @@ case $1 in
         exit 0
         ;;
     *)
-        echo "Error: Unknown configuration \"$1\""
+        echo "Error: Unknown configuration \"${config}\""
         display_usage
         exit 1
         ;;
@@ -147,12 +175,33 @@ CMAKE_ARGS=(
     -DOT_PROJECT_CONFIG="${top_srcdir}/tests/nexus/openthread-core-nexus-config.h"
 )
 
-if [ "${wasm}" = "ON" ]; then
-    emcmake cmake "${CMAKE_ARGS[@]}" "${top_srcdir}" || die
-else
-    cmake "${CMAKE_ARGS[@]}" -DOT_NEXUS_GRPC="${OT_NEXUS_GRPC:-OFF}" "${top_srcdir}" || die
+if [ "${asan}" = "ON" ]; then
+    sanitizer_flags="-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer"
+    CMAKE_ARGS+=(
+        -DCMAKE_C_FLAGS="${CFLAGS:+${CFLAGS} }${sanitizer_flags}"
+        -DCMAKE_CXX_FLAGS="${CXXFLAGS:+${CXXFLAGS} }${sanitizer_flags}"
+        -DCMAKE_C_FLAGS_DEBUG="-g1"
+        -DCMAKE_CXX_FLAGS_DEBUG="-g1"
+        -DCMAKE_EXE_LINKER_FLAGS="${LDFLAGS:+${LDFLAGS} }-fsanitize=address,undefined"
+        -DCMAKE_SHARED_LINKER_FLAGS="${LDFLAGS:+${LDFLAGS} }-fsanitize=address,undefined"
+    )
+elif [ "${wasm}" = "OFF" ]; then
+    CMAKE_ARGS+=(
+        -UCMAKE_C_FLAGS
+        -UCMAKE_CXX_FLAGS
+        -UCMAKE_C_FLAGS_DEBUG
+        -UCMAKE_CXX_FLAGS_DEBUG
+        -UCMAKE_EXE_LINKER_FLAGS
+        -UCMAKE_SHARED_LINKER_FLAGS
+    )
 fi
 
-ninja || die
+if [ "${wasm}" = "ON" ]; then
+    emcmake cmake "${CMAKE_ARGS[@]}" "${EXTRA_CMAKE_ARGS[@]}" "${top_srcdir}" || die
+else
+    cmake "${CMAKE_ARGS[@]}" -DOT_NEXUS_GRPC="${OT_NEXUS_GRPC:-OFF}" "${EXTRA_CMAKE_ARGS[@]}" "${top_srcdir}" || die
+fi
+
+cmake --build . || die
 
 exit 0

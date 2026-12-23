@@ -235,6 +235,76 @@ jobs:
       run: |
         cd build/nexus && ctest -L trel --output-on-failure
 
+  nexus-fixed-pool-tests:
+    name: nexus-fixed-pool-tests
+    runs-on: ubuntu-24.04
+    steps:
+    - name: Harden Runner
+      uses: step-security/harden-runner@bf7454d06d71f1098171f2acdf0cd4708d7b5920 # v2.20.0
+      with:
+        egress-policy: audit
+
+    - name: Free Disk Space (Ubuntu)
+      uses: jlumbroso/free-disk-space@54081f138730dfa15788a46383842cd2f914a1be # main
+
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        submodules: recursive
+        persist-credentials: false
+
+    - name: Bootstrap
+      timeout-minutes: 10
+      shell: bash ./script/retry {0}
+      run: |
+        sudo apt-get update
+        sudo apt-get --no-install-recommends install -y ninja-build
+
+    - name: Build Nexus
+      run: |
+        mkdir -p build/nexus
+        OT_NEXUS_NUM_MESSAGE_BUFFERS=65 top_builddir=build/nexus ./tests/nexus/build.sh fixed_pool
+
+    - name: Run Fixed Pool Core Tests
+      run: |
+        # Exclude synthetic high-concurrency/burst tests that intentionally allocate >65 concurrent buffers.
+        cd build/nexus && ctest -L core -E '^(nexus_border_agent|nexus_indirect_tx_direct_fairness|nexus_infra_if_link_model)$' --output-on-failure -j"$(nproc)"
+
+  nexus-asan-tests:
+    name: nexus-asan-tests
+    runs-on: ubuntu-24.04
+    steps:
+    - name: Harden Runner
+      uses: step-security/harden-runner@bf7454d06d71f1098171f2acdf0cd4708d7b5920 # v2.20.0
+      with:
+        egress-policy: audit
+
+    - name: Free Disk Space (Ubuntu)
+      uses: jlumbroso/free-disk-space@54081f138730dfa15788a46383842cd2f914a1be # main
+
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        submodules: recursive
+        persist-credentials: false
+
+    - name: Bootstrap
+      timeout-minutes: 10
+      shell: bash ./script/retry {0}
+      run: |
+        sudo apt-get update
+        sudo apt-get --no-install-recommends install -y ninja-build
+
+    - name: Build Nexus
+      run: |
+        mkdir -p build/nexus
+        top_builddir=build/nexus ./tests/nexus/build.sh asan
+
+    - name: Run Core Tests
+      env:
+        ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+        UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+      run: |
+        cd build/nexus && ctest -L core --output-on-failure -j"$(nproc)"
+
   nexus-grpc-tests:
     name: nexus-grpc-tests
     runs-on: ubuntu-24.04

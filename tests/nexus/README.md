@@ -41,6 +41,19 @@ To build with the PSA Crypto backend (`OT_CRYPTO_LIB=PSA`), use the `psa` argume
 top_builddir=nexus_test ./tests/nexus/build.sh psa
 ```
 
+To build with AddressSanitizer and UndefinedBehaviorSanitizer enabled, use the `asan` argument:
+
+```bash
+top_builddir=nexus_test ./tests/nexus/build.sh asan
+```
+
+Extra CMake arguments can be passed after `--` to compose with or override preset options:
+
+```bash
+top_builddir=nexus_test ./tests/nexus/build.sh -- -DOT_DNS_CLIENT_OVER_TCP=OFF
+top_builddir=nexus_test ./tests/nexus/build.sh fixed_pool -- -DOT_CRYPTO_LIB=PSA
+```
+
 #### Automated testing and packet verification
 
 The `tests/nexus/run_nexus_tests.sh` script automates the process of running tests and performing packet verification using corresponding Python scripts.
