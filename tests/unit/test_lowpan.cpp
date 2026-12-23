@@ -122,8 +122,9 @@ static void Init(void)
         0x02, 0x40                                                              // Context ID = 2, C = FALSE
     };
 
-    Message *message = sInstance->Get<MessagePool>().Allocate(Message::kTypeIp6);
-    VerifyOrQuit(message != nullptr, "Ip6::NewMessage failed");
+    OwnedPtr<Message> message;
+
+    SuccessOrQuit(sInstance->Get<MessagePool>().Allocate(Message::kTypeIp6, message), "MessagePool::Allocate failed");
 
     SuccessOrQuit(message->AppendBytes(mockNetworkData, sizeof(mockNetworkData)));
 
@@ -146,14 +147,14 @@ static void Init(void)
  */
 static void Test(TestIphcVector &aVector, bool aCompress, bool aDecompress)
 {
-    Message  *message = nullptr;
-    uint8_t   result[512];
-    uint8_t   iphc[512];
-    uint8_t   ip6[512];
-    uint16_t  iphcLength;
-    uint16_t  ip6Length;
-    FrameData frameData;
-    Error     error;
+    OwnedPtr<Message> message;
+    uint8_t           result[512];
+    uint8_t           iphc[512];
+    uint8_t           ip6[512];
+    uint16_t          iphcLength;
+    uint16_t          ip6Length;
+    FrameData         frameData;
+    Error             error;
 
     aVector.GetCompressedStream(iphc, iphcLength);
     aVector.GetUncompressedStream(ip6, ip6Length);
@@ -172,13 +173,13 @@ static void Test(TestIphcVector &aVector, bool aCompress, bool aDecompress)
 
     if (aCompress)
     {
-        FrameBuilder frameBuilder;
-        Message     *compressedMsg;
-        Ip6::Ecn     ecn;
+        FrameBuilder      frameBuilder;
+        OwnedPtr<Message> compressedMsg;
+        Ip6::Ecn          ecn;
 
         frameBuilder.Init(result, 127);
 
-        VerifyOrQuit((message = sInstance->Get<MessagePool>().Allocate(Message::kTypeIp6)) != nullptr);
+        SuccessOrQuit(sInstance->Get<MessagePool>().Allocate(Message::kTypeIp6, message));
 
         aVector.GetUncompressedStream(*message);
 
@@ -201,7 +202,7 @@ static void Test(TestIphcVector &aVector, bool aCompress, bool aDecompress)
 
             // Validate `DecompressEcn()` and `MarkCompressedEcn()`
 
-            VerifyOrQuit((compressedMsg = sInstance->Get<MessagePool>().Allocate(Message::kTypeIp6)) != nullptr);
+            SuccessOrQuit(sInstance->Get<MessagePool>().Allocate(Message::kTypeIp6, compressedMsg));
             SuccessOrQuit(compressedMsg->AppendBytes(result, compressBytes));
 
             ecn = Lowpan::Lowpan::DecompressEcn(*compressedMsg, /* aOffset */ 0);
@@ -215,17 +216,14 @@ static void Test(TestIphcVector &aVector, bool aCompress, bool aDecompress)
                 VerifyOrQuit(ecn == Ip6::kEcnMarked);
                 printf("ECN is updated to %d\n", ecn);
             }
-
-            compressedMsg->Free();
         }
 
-        message->Free();
-        message = nullptr;
+        message.Free();
     }
 
     if (aDecompress)
     {
-        VerifyOrQuit((message = sInstance->Get<MessagePool>().Allocate(Message::kTypeIp6)) != nullptr);
+        SuccessOrQuit(sInstance->Get<MessagePool>().Allocate(Message::kTypeIp6, message));
 
         frameData.Init(iphc, iphcLength);
 
@@ -252,8 +250,7 @@ static void Test(TestIphcVector &aVector, bool aCompress, bool aDecompress)
             VerifyOrQuit(error == kErrorParse, "Lowpan::Decompress failed");
         }
 
-        message->Free();
-        message = nullptr;
+        message.Free();
     }
 
     printf("PASS\n\n");
@@ -2111,8 +2108,9 @@ void TestLowpanDecompressRecursion(void)
         payload[length++] = 0x33;
         payload[length++] = 0x11;
 
-        Message *message = messagePool.Allocate(Message::kTypeIp6);
-        VerifyOrQuit(message != nullptr, "Message::Allocate failed");
+        OwnedPtr<Message> message;
+
+        SuccessOrQuit(messagePool.Allocate(Message::kTypeIp6, message), "Message::Allocate failed");
 
         FrameData frameData;
         frameData.Init(payload, length);
@@ -2121,8 +2119,6 @@ void TestLowpanDecompressRecursion(void)
         Error error = lowpan.Decompress(*message, macAddrs, frameData, 0);
         printf("Decompression returned error: %s\n", ErrorToString(error));
         VerifyOrQuit(error == kErrorParse, "Case 1 failed: should have returned kErrorParse");
-
-        message->Free();
     }
 
     // Case 2: Legitimate recursion (2 levels) -> Should succeed
@@ -2143,8 +2139,9 @@ void TestLowpanDecompressRecursion(void)
         payload[length++] = 0x33;
         payload[length++] = 0x11;
 
-        Message *message = messagePool.Allocate(Message::kTypeIp6);
-        VerifyOrQuit(message != nullptr, "Message::Allocate failed");
+        OwnedPtr<Message> message;
+
+        SuccessOrQuit(messagePool.Allocate(Message::kTypeIp6, message), "Message::Allocate failed");
 
         FrameData frameData;
         frameData.Init(payload, length);
@@ -2153,8 +2150,6 @@ void TestLowpanDecompressRecursion(void)
         Error error = lowpan.Decompress(*message, macAddrs, frameData, 0);
         printf("Decompression returned error: %s\n", ErrorToString(error));
         VerifyOrQuit(error == kErrorNone, "Case 2 failed: should have returned kErrorNone");
-
-        message->Free();
     }
 
     testFreeInstance(instance);
@@ -2164,12 +2159,12 @@ void TestLowpanDecompressRecursion(void)
 #if OPENTHREAD_FTD
 void TestPrepareMeshFrame(void)
 {
-    Instance      *instance = testInitInstance();
-    Message       *message;
-    Mac::Addresses macAddrs;
-    Mac::TxFrame   txFrame{};
-    uint8_t        psdu[OT_RADIO_FRAME_MAX_SIZE];
-    uint16_t       maxPayload;
+    Instance         *instance = testInitInstance();
+    OwnedPtr<Message> message;
+    Mac::Addresses    macAddrs;
+    Mac::TxFrame      txFrame{};
+    uint8_t           psdu[OT_RADIO_FRAME_MAX_SIZE];
+    uint16_t          maxPayload;
 
     printf("\n=== Test name: Prepare Mesh Frame ===\n\n");
 
@@ -2183,8 +2178,7 @@ void TestPrepareMeshFrame(void)
     macAddrs.mSource.SetShort(0x1000);
     macAddrs.mDestination.SetShort(0x2000);
 
-    message = instance->Get<MessagePool>().Allocate(Message::kType6lowpan);
-    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(instance->Get<MessagePool>().Allocate(Message::kType6lowpan, message));
 
     SuccessOrQuit(instance->Get<MessageFramer>().PrepareMeshFrame(txFrame, *message, macAddrs));
     maxPayload = txFrame.GetMtu() - txFrame.GetLength();
@@ -2200,7 +2194,7 @@ void TestPrepareMeshFrame(void)
     SuccessOrQuit(instance->Get<MessageFramer>().PrepareMeshFrame(txFrame, *message, macAddrs));
     VerifyOrQuit(txFrame.GetLength() == txFrame.GetMtu() - 1);
 
-    message->Free();
+    message.Free();
     testFreeInstance(instance);
     printf("PASS\n\n");
 }

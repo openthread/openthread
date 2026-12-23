@@ -70,8 +70,9 @@ static bool HandleEth2Udp(Instance &aInstance, Message &aMessage, const Ip6::Mes
 
         if (header.GetType() == Dns::Header::kTypeQuery)
         {
-            Message *reply = eth2.Get<MessagePool>().Allocate(Message::kTypeIp6);
-            VerifyOrQuit(reply != nullptr);
+            OwnedPtr<Message> reply;
+
+            SuccessOrQuit(eth2.Get<MessagePool>().Allocate(Message::kTypeIp6, reply));
 
             Dns::Header replyHeader;
             replyHeader.SetMessageId(header.GetMessageId());
@@ -101,7 +102,7 @@ static bool HandleEth2Udp(Instance &aInstance, Message &aMessage, const Ip6::Mes
             SuccessOrQuit(reply->Append(addr));
 
             eth2.mInfraIf.SendUdp(eth2.mInfraIf.GetLinkLocalAddress(), aMessageInfo.GetPeerAddr(), kDnsPort,
-                                  aMessageInfo.GetPeerPort(), *reply);
+                                  aMessageInfo.GetPeerPort(), *reply.Release());
             handled = true;
         }
     }
@@ -129,8 +130,8 @@ static void HandleIp4Receive(otMessage *aMessage, void *aContext)
             uint16_t payloadLen = message->GetLength() - sizeof(Ip4::Header) - sizeof(Ip4::Icmp4Header);
 
             OwnedPtr<Message> replyMessage;
-            replyMessage.Reset(br1->Get<MessagePool>().Allocate(Message::kTypeIp4));
-            VerifyOrQuit(replyMessage != nullptr);
+
+            SuccessOrQuit(br1->Get<MessagePool>().Allocate(Message::kTypeIp4, replyMessage));
 
             Ip4::Header ip4Header;
             ip4Header.Clear();

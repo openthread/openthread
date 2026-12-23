@@ -130,12 +130,12 @@ void TestMacCommandFrame(void)
         0xAC, 0xDE, 0x48, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x05, 0x06,
     };
 
-    Instance      *instance = testInitInstance();
-    Message       *message;
-    Crypto::AesCcm aesCcm;
-    uint8_t        plaintext[kPayloadLength] = {0xCE};
-    uint8_t        ciphertext[kPayloadLength];
-    uint8_t        tag[kTagLength];
+    Instance         *instance = testInitInstance();
+    OwnedPtr<Message> message;
+    Crypto::AesCcm    aesCcm;
+    uint8_t           plaintext[kPayloadLength] = {0xCE};
+    uint8_t           ciphertext[kPayloadLength];
+    uint8_t           tag[kTagLength];
 
     printf("TestMacBeaconCommand\n");
 
@@ -164,8 +164,7 @@ void TestMacCommandFrame(void)
 
     // Verify encryption/decryption in place within a message.
 
-    message = instance->Get<MessagePool>().Allocate(Message::kTypeIp6);
-    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(instance->Get<MessagePool>().Allocate(Message::kTypeIp6, message));
 
     SuccessOrQuit(message->AppendBytes(test, kHeaderLength + kPayloadLength));
 
@@ -185,7 +184,7 @@ void TestMacCommandFrame(void)
     VerifyOrQuit(message->GetLength() == sizeof(decrypted) - kTagLength);
     VerifyOrQuit(message->CompareBytes(0, decrypted, sizeof(decrypted) - kTagLength));
 
-    message->Free();
+    message.Free();
 
     // Verify static `Perform()` with separate buffers
     // Encrypt
@@ -225,19 +224,18 @@ void TestAesCcmMessageProcessing(void)
 
     static uint16_t kMessageLengths[] = {30, 400, 800};
 
-    Instance      *instance = testInitInstance();
-    uint16_t       payloadOffset;
-    Message       *message;
-    Message       *messageClone;
-    uint8_t        buffer[kMaxBufferSize];
-    Crypto::AesCcm aesCcm;
+    Instance         *instance = testInitInstance();
+    uint16_t          payloadOffset;
+    OwnedPtr<Message> message;
+    Message          *messageClone;
+    uint8_t           buffer[kMaxBufferSize];
+    Crypto::AesCcm    aesCcm;
 
     printf("\nTestAesCcmMessageProcessing");
 
     VerifyOrQuit(instance != nullptr);
 
-    message = instance->Get<MessagePool>().Allocate(Message::kTypeIp6);
-    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(instance->Get<MessagePool>().Allocate(Message::kTypeIp6, message));
 
     TestCryptoKey cryptoKey(OT_CRYPTO_KEY_TYPE_AES, OT_CRYPTO_KEY_ALG_AES_ECB, OT_CRYPTO_KEY_USAGE_ENCRYPT, kKey,
                             sizeof(kKey));
@@ -339,7 +337,7 @@ void TestAesCcmMessageProcessing(void)
         messageClone->Free();
     }
 
-    message->Free();
+    message.Free();
     testFreeInstance(instance);
 
     printf("\nTestAesCcmMessageProcessing PASSED\n\n");

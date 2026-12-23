@@ -46,11 +46,11 @@ static constexpr uint16_t kNonTmfPort = 12345;
 static constexpr uint8_t  kMaxMplRetxAttempts = 10;
 static constexpr uint16_t kMaxSendWaitTime    = 1000;
 
-static Message *NewAddressErrorDatagram(Node               &aNode,
-                                        const Ip6::Address &aSource,
-                                        const Ip6::Address &aDestination,
-                                        const Ip6::Address &aTarget,
-                                        uint16_t            aDestPort = Tmf::kUdpPort)
+static OwnedPtr<Message> NewAddressErrorDatagram(Node               &aNode,
+                                                 const Ip6::Address &aSource,
+                                                 const Ip6::Address &aDestination,
+                                                 const Ip6::Address &aTarget,
+                                                 uint16_t            aDestPort = Tmf::kUdpPort)
 {
     // Returns a new message holding a UDP datagram (its UDP header and
     // payload, with its checksum) of an Address Error Notification for
@@ -64,7 +64,7 @@ static Message *NewAddressErrorDatagram(Node               &aNode,
 
     OwnedPtr<Tmf::Message> tmfMessage =
         aNode.Get<Tmf::Agent>().AllocateAndInitPostMessageTo(kUriAddressError, aDestination);
-    Message                 *message;
+    OwnedPtr<Message>        message;
     Ip6::UdpHeader           udpHeader;
     Ip6::InterfaceIdentifier meshLocalIid;
 
@@ -80,8 +80,7 @@ static Message *NewAddressErrorDatagram(Node               &aNode,
     udpHeader.SetDestinationPort(aDestPort);
     udpHeader.SetLength(sizeof(udpHeader) + tmfMessage->GetLength());
 
-    message = aNode.Get<MessagePool>().Allocate(Message::kTypeOther);
-    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(aNode.Get<MessagePool>().Allocate(Message::kTypeOther, message));
 
     SuccessOrQuit(message->Append(udpHeader));
     SuccessOrQuit(message->AppendBytesFromMessage(*tmfMessage, 0, tmfMessage->GetLength()));
@@ -102,9 +101,9 @@ static Error SendUntrustedAddressError(Node               &aNode,
     // host-untrusted origin, using `SendRaw()`, and returns the error
     // it returned.
 
-    Message    *datagram;
-    Message    *message;
-    Ip6::Header ip6Header;
+    OwnedPtr<Message> datagram;
+    OwnedPtr<Message> message;
+    Ip6::Header       ip6Header;
 
     datagram = NewAddressErrorDatagram(aNode, aSource, aDestination, aTarget, aDestPort);
 
@@ -116,16 +115,14 @@ static Error SendUntrustedAddressError(Node               &aNode,
     ip6Header.SetHopLimit(Ip6::kDefaultHopLimit);
     ip6Header.SetPayloadLength(datagram->GetLength());
 
-    message = aNode.Get<MessagePool>().Allocate(Message::kTypeIp6);
-    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(aNode.Get<MessagePool>().Allocate(Message::kTypeIp6, message));
 
     SuccessOrQuit(message->Append(ip6Header));
     SuccessOrQuit(message->AppendBytesFromMessage(*datagram, 0, datagram->GetLength()));
-    datagram->Free();
 
     message->SetOrigin(Message::kOriginHostUntrusted);
 
-    return aNode.Get<Ip6::Ip6>().SendRaw(OwnedPtr<Message>(message));
+    return aNode.Get<Ip6::Ip6>().SendRaw(message.PassOwnership());
 }
 
 static uint16_t GetMplBufferedMessageCount(Node &aNode)
@@ -284,7 +281,7 @@ static Error SendRawFragment(Node               &aNode,
 
     static constexpr uint32_t kIdentification = 0x12345678;
 
-    Message            *message;
+    OwnedPtr<Message>   message;
     Ip6::Header         ip6Header;
     Ip6::FragmentHeader fragmentHeader;
 
@@ -306,8 +303,7 @@ static Error SendRawFragment(Node               &aNode,
         fragmentHeader.SetMoreFlag();
     }
 
-    message = aNode.Get<MessagePool>().Allocate(Message::kTypeIp6);
-    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(aNode.Get<MessagePool>().Allocate(Message::kTypeIp6, message));
 
     SuccessOrQuit(message->Append(ip6Header));
     SuccessOrQuit(message->Append(fragmentHeader));
@@ -316,7 +312,7 @@ static Error SendRawFragment(Node               &aNode,
     message->SetOrigin(aOrigin);
     message->SetLinkSecurityEnabled(aLinkSecurity);
 
-    return aNode.Get<Ip6::Ip6>().SendRaw(OwnedPtr<Message>(message));
+    return aNode.Get<Ip6::Ip6>().SendRaw(message.PassOwnership());
 }
 
 static void SendRawFragment(Node               &aNode,
@@ -353,8 +349,9 @@ void TestTmfOrigin(void)
 
     // Allocate and construct the message:
     // Outer IPv6 Header + Inner IPv6 Header + Inner UDP Header
-    Message *message = node.Get<MessagePool>().Allocate(Message::kTypeIp6);
-    VerifyOrQuit(message != nullptr);
+    OwnedPtr<Message> message;
+
+    SuccessOrQuit(node.Get<MessagePool>().Allocate(Message::kTypeIp6, message));
 
     // 1. Inner UDP Header
     Ip6::UdpHeader udpHeader;
@@ -390,7 +387,7 @@ void TestTmfOrigin(void)
     message->SetOrigin(Message::kOriginHostUntrusted);
 
     // Call SendRaw, which will trigger HandleDatagram
-    Error error = node.Get<Ip6::Ip6>().SendRaw(OwnedPtr<Message>(message));
+    Error error = node.Get<Ip6::Ip6>().SendRaw(message.PassOwnership());
 
     Log("SendRaw returned error: %s", ErrorToString(error));
 
@@ -414,8 +411,9 @@ void TestTmfOriginBypassed(void)
 
     // Allocate and construct the message:
     // Outer IPv6 Header + Destination Options Header + Inner IPv6 Header + Inner UDP Header
-    Message *message = node.Get<MessagePool>().Allocate(Message::kTypeIp6);
-    VerifyOrQuit(message != nullptr);
+    OwnedPtr<Message> message;
+
+    SuccessOrQuit(node.Get<MessagePool>().Allocate(Message::kTypeIp6, message));
 
     // 1. Inner UDP Header
     Ip6::UdpHeader udpHeader;
@@ -461,7 +459,7 @@ void TestTmfOriginBypassed(void)
     message->SetOrigin(Message::kOriginHostUntrusted);
 
     // Call SendRaw, which will trigger HandleDatagram
-    Error error = node.Get<Ip6::Ip6>().SendRaw(OwnedPtr<Message>(message));
+    Error error = node.Get<Ip6::Ip6>().SendRaw(message.PassOwnership());
 
     Log("SendRaw bypassed returned error: %s", ErrorToString(error));
 
@@ -739,7 +737,7 @@ void TestTmfOriginReassemblyMatch(void)
     Core                 nexus;
     Node                &node = nexus.CreateNode();
     ReceivedDatagramInfo info;
-    Message             *datagram;
+    OwnedPtr<Message>    datagram;
     Ip6::UdpHeader       udpHeader;
     uint8_t              payload[kPayloadLength];
     uint16_t             lastFragmentLength;
@@ -763,8 +761,7 @@ void TestTmfOriginReassemblyMatch(void)
     udpHeader.SetDestinationPort(kNonTmfPort);
     udpHeader.SetLength(sizeof(udpHeader) + sizeof(payload));
 
-    datagram = node.Get<MessagePool>().Allocate(Message::kTypeOther);
-    VerifyOrQuit(datagram != nullptr);
+    SuccessOrQuit(node.Get<MessagePool>().Allocate(Message::kTypeOther, datagram));
     SuccessOrQuit(datagram->Append(udpHeader));
     SuccessOrQuit(datagram->AppendBytes(payload, sizeof(payload)));
     Checksum::UpdateMessageChecksum(*datagram, mlEid, mlEid, Ip6::kProtoUdp);
@@ -814,7 +811,6 @@ void TestTmfOriginReassemblyMatch(void)
     VerifyOrQuit(!info.mIsOriginHostUntrusted);
     VerifyOrQuit(!info.mIsLinkSecurityEnabled);
 
-    datagram->Free();
     SuccessOrQuit(socket.Close());
 
     Log("Verified that fragments with another origin or link security setting are not reassembled together.");
@@ -899,9 +895,9 @@ void TestTmfOriginRawFragments(void)
     Core                       nexus;
     Node                      &node = nexus.CreateNode();
     Ip6::Netif::UnicastAddress eid;
-    Message                   *datagram;
-    Message                   *dstOptsDatagram;
-    Message                   *udpDatagram;
+    OwnedPtr<Message>          datagram;
+    OwnedPtr<Message>          dstOptsDatagram;
+    OwnedPtr<Message>          udpDatagram;
     Ip6::ExtensionHeader       dstOptsHeader;
     Ip6::PadOption             padOption;
     uint16_t                   dstOptsFirstFragmentLength;
@@ -931,13 +927,12 @@ void TestTmfOriginRawFragments(void)
     padOption.InitForPadSize(6);
     dstOptsFirstFragmentLength = dstOptsHeader.GetSize() + kFirstFragmentLength;
 
-    dstOptsDatagram = node.Get<MessagePool>().Allocate(Message::kTypeOther);
-    VerifyOrQuit(dstOptsDatagram != nullptr);
+    SuccessOrQuit(node.Get<MessagePool>().Allocate(Message::kTypeOther, dstOptsDatagram));
     SuccessOrQuit(dstOptsDatagram->Append(dstOptsHeader));
     SuccessOrQuit(dstOptsDatagram->AppendBytes(&padOption, padOption.GetSize()));
     VerifyOrQuit(dstOptsDatagram->GetLength() == dstOptsHeader.GetSize());
     SuccessOrQuit(dstOptsDatagram->AppendBytesFromMessage(*udpDatagram, 0, udpDatagram->GetLength()));
-    udpDatagram->Free();
+    udpDatagram.Free();
 
     // A host-untrusted first fragment carrying the UDP header of a TMF
     // message is dropped, so the last fragment cannot complete a
@@ -1005,9 +1000,6 @@ void TestTmfOriginRawFragments(void)
 
     nexus.AdvanceTime(kPropagationTime);
     VerifyOrQuit(!node.Get<ThreadNetif>().HasUnicastAddress(eid.GetAddress()));
-
-    dstOptsDatagram->Free();
-    datagram->Free();
 
     Log("Verified that untrusted raw TMF fragments were dropped successfully.");
 }

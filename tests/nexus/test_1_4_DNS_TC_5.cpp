@@ -56,14 +56,14 @@ static Node *sEth1Node = nullptr;
 
 bool HandleUdpHook(Instance &aInstance, Message &aMessage, const Ip6::MessageInfo &aMessageInfo)
 {
-    Node       &node = AsNode(&aInstance);
-    Dns::Header dnsHeader;
-    char        name[Dns::Name::kMaxNameSize];
-    uint16_t    readPos;
-    uint16_t    qType;
-    uint16_t    qClass;
-    Message    *response;
-    bool        handled = false;
+    Node             &node = AsNode(&aInstance);
+    Dns::Header       dnsHeader;
+    char              name[Dns::Name::kMaxNameSize];
+    uint16_t          readPos;
+    uint16_t          qType;
+    uint16_t          qClass;
+    OwnedPtr<Message> response;
+    bool              handled = false;
 
     VerifyOrExit(&node == sEth1Node);
     VerifyOrExit(aMessageInfo.GetSockPort() == UpstreamDns::kDnsPort);
@@ -83,8 +83,7 @@ bool HandleUdpHook(Instance &aInstance, Message &aMessage, const Ip6::MessageInf
 
     Log("Eth_1 received DNS query for '%s' (type %u)", name, qType);
 
-    response = node.Get<MessagePool>().Allocate(Message::kTypeIp6);
-    VerifyOrExit(response != nullptr);
+    SuccessOrExit(node.Get<MessagePool>().Allocate(Message::kTypeIp6, response));
 
     dnsHeader.SetType(Dns::Header::kTypeResponse);
     dnsHeader.SetAnswerCount(0);
@@ -183,7 +182,7 @@ bool HandleUdpHook(Instance &aInstance, Message &aMessage, const Ip6::MessageInf
     }
 
     node.mInfraIf.SendUdp(aMessageInfo.GetSockAddr(), aMessageInfo.GetPeerAddr(), UpstreamDns::kDnsPort,
-                          aMessageInfo.GetPeerPort(), *response);
+                          aMessageInfo.GetPeerPort(), *response.Release());
     handled = true;
 
 exit:

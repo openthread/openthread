@@ -225,13 +225,13 @@ template <uint16_t kLength> void VerifyData(const Heap::Data &aData, const uint8
 
 void TestHeapData(void)
 {
-    Instance      *instance;
-    MessagePool   *messagePool;
-    Message       *message;
-    Heap::Data     data;
-    Heap::Data     data2;
-    uint16_t       offset;
-    const uint8_t *oldBuffer;
+    Instance         *instance;
+    MessagePool      *messagePool;
+    OwnedPtr<Message> message;
+    Heap::Data        data;
+    Heap::Data        data2;
+    uint16_t          offset;
+    const uint8_t    *oldBuffer;
 
     static const uint8_t kData1[] = {10, 20, 3, 15, 100, 0, 60, 16};
     static const uint8_t kData2[] = "OpenThread HeapData";
@@ -242,7 +242,7 @@ void TestHeapData(void)
     VerifyOrQuit(instance != nullptr, "Null OpenThread instance");
 
     messagePool = &instance->Get<MessagePool>();
-    VerifyOrQuit((message = messagePool->Allocate(Message::kTypeIp6)) != nullptr);
+    SuccessOrQuit(messagePool->Allocate(Message::kTypeIp6, message));
 
     message->SetOffset(0);
 

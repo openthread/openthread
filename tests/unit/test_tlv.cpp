@@ -43,23 +43,22 @@ void TestTlv(void)
 {
     static constexpr uint16_t kMaxBufferSize = 300;
 
-    Instance     *instance = testInitInstance();
-    Message      *message;
-    Tlv           tlv;
-    Tlv::Info     tlvInfo;
-    ExtendedTlv   extTlv;
-    Tlv::Bookmark bookmark;
-    uint16_t      offset;
-    OffsetRange   offsetRange;
-    uint16_t      length;
-    uint16_t      prevLength;
-    uint16_t      index;
-    uint8_t       buffer[kMaxBufferSize];
+    Instance         *instance = testInitInstance();
+    OwnedPtr<Message> message;
+    Tlv               tlv;
+    Tlv::Info         tlvInfo;
+    ExtendedTlv       extTlv;
+    Tlv::Bookmark     bookmark;
+    uint16_t          offset;
+    OffsetRange       offsetRange;
+    uint16_t          length;
+    uint16_t          prevLength;
+    uint16_t          index;
+    uint8_t           buffer[kMaxBufferSize];
 
     VerifyOrQuit(instance != nullptr);
 
-    VerifyOrQuit((message = instance->Get<MessagePool>().Allocate(Message::kTypeIp6)) != nullptr);
-    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(instance->Get<MessagePool>().Allocate(Message::kTypeIp6, message));
 
     VerifyOrQuit(message->GetOffset() == 0);
     VerifyOrQuit(message->GetLength() == 0);
@@ -309,25 +308,24 @@ void TestTlv(void)
     offset = offsetRange.GetEndOffset();
     VerifyOrQuit(offset == message->GetLength());
 
-    message->Free();
+    message.Free();
 
     testFreeInstance(instance);
 }
 
 void TestTlvInfo(void)
 {
-    Instance   *instance;
-    Message    *message;
-    uint16_t    offset;
-    uint16_t    len;
-    Tlv         tlv;
-    ExtendedTlv extTlv;
-    Tlv::Info   info;
+    Instance         *instance;
+    OwnedPtr<Message> message;
+    uint16_t          offset;
+    uint16_t          len;
+    Tlv               tlv;
+    ExtendedTlv       extTlv;
+    Tlv::Info         info;
 
     instance = testInitInstance();
     VerifyOrQuit(instance != nullptr);
-    message = instance->Get<MessagePool>().Allocate(Message::kTypeOther);
-    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(instance->Get<MessagePool>().Allocate(Message::kTypeOther, message));
 
     // Append TLV 1: Standard TLV with 1-byte value.
     tlv.SetType(1);
@@ -483,7 +481,7 @@ void TestTlvInfo(void)
     }
 
     // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
-    message->Free();
+    message.Free();
     testFreeInstance(instance);
 }
 

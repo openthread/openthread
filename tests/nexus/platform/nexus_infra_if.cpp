@@ -167,10 +167,10 @@ exit:
 
 void InfraIf::SendIcmp6Nd(const Ip6::Address &aDestAddress, const uint8_t *aBuffer, uint16_t aBufferLength)
 {
-    Message    *message = Get<MessagePool>().Allocate(Message::kTypeIp6);
-    Ip6::Header ip6Header;
+    OwnedPtr<Message> message;
+    Ip6::Header       ip6Header;
 
-    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(Get<MessagePool>().Allocate(Message::kTypeIp6, message));
 
     ip6Header.InitVersionTrafficClassFlow();
     ip6Header.SetPayloadLength(aBufferLength);
@@ -186,7 +186,7 @@ void InfraIf::SendIcmp6Nd(const Ip6::Address &aDestAddress, const uint8_t *aBuff
     message->SetOffset(sizeof(Ip6::Header));
     Checksum::UpdateMessageChecksum(*message, ip6Header.GetSource(), ip6Header.GetDestination(), Ip6::kProtoIcmp6);
 
-    EnqueueTxPacket(*message);
+    EnqueueTxPacket(*message.Release());
 }
 
 void InfraIf::EnqueueTxPacket(Message &aMessage)
@@ -647,11 +647,11 @@ exit:
 
 void InfraIf::HandleEchoRequest(const Ip6::Header &aHeader, Message &aMessage)
 {
-    Message         *replyMessage;
-    Ip6::Header      replyHeader;
-    Ip6::Icmp6Header replyIcmp;
-    Ip6::MessageInfo messageInfo;
-    uint16_t         payloadLen = aMessage.GetLength() - sizeof(Ip6::Header);
+    OwnedPtr<Message> replyMessage;
+    Ip6::Header       replyHeader;
+    Ip6::Icmp6Header  replyIcmp;
+    Ip6::MessageInfo  messageInfo;
+    uint16_t          payloadLen = aMessage.GetLength() - sizeof(Ip6::Header);
 
     messageInfo.Clear();
     messageInfo.SetPeerAddr(aHeader.GetSource());
@@ -660,8 +660,7 @@ void InfraIf::HandleEchoRequest(const Ip6::Header &aHeader, Message &aMessage)
     aMessage.SetOffset(sizeof(Ip6::Header));
     SuccessOrExit(Checksum::VerifyMessageChecksum(aMessage, messageInfo, Ip6::kProtoIcmp6));
 
-    replyMessage = Get<MessagePool>().Allocate(Message::kTypeIp6);
-    VerifyOrQuit(replyMessage != nullptr);
+    SuccessOrQuit(Get<MessagePool>().Allocate(Message::kTypeIp6, replyMessage));
 
     SuccessOrQuit(replyMessage->SetLength(payloadLen));
     replyMessage->WriteBytesFromMessage(0, aMessage, sizeof(Ip6::Header), payloadLen);
@@ -685,7 +684,7 @@ void InfraIf::HandleEchoRequest(const Ip6::Header &aHeader, Message &aMessage)
 
     SuccessOrQuit(replyMessage->Prepend(replyHeader));
 
-    EnqueueTxPacket(*replyMessage);
+    EnqueueTxPacket(*replyMessage.Release());
 
 exit:
     return;

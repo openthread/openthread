@@ -107,7 +107,6 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     FuzzDataProvider fdp(data, size);
 
     unsigned int          seed;
-    Message              *message;
     bool                  isUnicast;
     otPlatMdnsAddressInfo addressInfo;
     uint16_t              messageLength;
@@ -153,6 +152,8 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 
     for (uint16_t i = 0; i < kMaxIterations; i++)
     {
+        OwnedPtr<Message> message;
+
         if (fdp.RemainingBytes() <
             sizeof(isUnicast) + sizeof(addressInfo) + sizeof(advanceTime) + sizeof(messageLength))
         {
@@ -165,12 +166,11 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         messageLength = fdp.ConsumeIntegralInRange<uint16_t>(
             0, Min<size_t>(fdp.RemainingBytes() - sizeof(messageLength), kMaxMessageSize));
 
-        message = node.GetInstance().Get<MessagePool>().Allocate(Message::kTypeOther);
-        VerifyOrQuit(message != nullptr);
+        SuccessOrQuit(node.GetInstance().Get<MessagePool>().Allocate(Message::kTypeOther, message));
 
         SuccessOrQuit(fdp.ConsumeBytes(*message, messageLength));
 
-        otPlatMdnsHandleReceive(&node.GetInstance(), message, isUnicast, &addressInfo);
+        otPlatMdnsHandleReceive(&node.GetInstance(), message.Release(), isUnicast, &addressInfo);
 
         nexus.AdvanceTime(advanceTime);
     }

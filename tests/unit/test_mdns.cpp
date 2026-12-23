@@ -1221,12 +1221,11 @@ static void SendQuery(const char *aName,
                       bool        aTruncated          = false,
                       bool        aLegacyUnicastQuery = false)
 {
-    Message          *message;
+    OwnedPtr<Message> message;
     Header            header;
     Core::AddressInfo senderAddrInfo;
 
-    message = sInstance->Get<MessagePool>().Allocate(Message::kTypeOther);
-    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(sInstance->Get<MessagePool>().Allocate(Message::kTypeOther, message));
 
     header.Clear();
     header.SetType(Header::kTypeQuery);
@@ -1252,7 +1251,7 @@ static void SendQuery(const char *aName,
 
     Log("Sending query for %s %s", aName, RecordTypeToString(aRecordType));
 
-    otPlatMdnsHandleReceive(sInstance, message, /* aIsUnicast */ false, &senderAddrInfo);
+    otPlatMdnsHandleReceive(sInstance, message.Release(), /* aIsUnicast */ false, &senderAddrInfo);
 }
 
 static void SendQueryForTwo(const char *aName1,
@@ -1263,12 +1262,11 @@ static void SendQueryForTwo(const char *aName1,
 {
     // Send query with two questions.
 
-    Message          *message;
+    OwnedPtr<Message> message;
     Header            header;
     Core::AddressInfo senderAddrInfo;
 
-    message = sInstance->Get<MessagePool>().Allocate(Message::kTypeOther);
-    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(sInstance->Get<MessagePool>().Allocate(Message::kTypeOther, message));
 
     header.Clear();
     header.SetType(Header::kTypeQuery);
@@ -1287,18 +1285,17 @@ static void SendQueryForTwo(const char *aName1,
     Log("Sending query for %s %s and %s %s", aName1, RecordTypeToString(aRecordType1), aName2,
         RecordTypeToString(aRecordType2));
 
-    otPlatMdnsHandleReceive(sInstance, message, /* aIsUnicast */ false, &senderAddrInfo);
+    otPlatMdnsHandleReceive(sInstance, message.Release(), /* aIsUnicast */ false, &senderAddrInfo);
 }
 
 static void SendPtrResponse(const char *aName, const char *aPtrName, uint32_t aTtl, Section aSection)
 {
-    Message          *message;
+    OwnedPtr<Message> message;
     Header            header;
     PtrRecord         ptr;
     Core::AddressInfo senderAddrInfo;
 
-    message = sInstance->Get<MessagePool>().Allocate(Message::kTypeOther);
-    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(sInstance->Get<MessagePool>().Allocate(Message::kTypeOther, message));
 
     header.Clear();
     header.SetType(Header::kTypeResponse);
@@ -1328,7 +1325,7 @@ static void SendPtrResponse(const char *aName, const char *aPtrName, uint32_t aT
 
     Log("Sending PTR response for %s with %s, ttl:%lu", aName, aPtrName, ToUlong(aTtl));
 
-    otPlatMdnsHandleReceive(sInstance, message, /* aIsUnicast */ false, &senderAddrInfo);
+    otPlatMdnsHandleReceive(sInstance, message.Release(), /* aIsUnicast */ false, &senderAddrInfo);
 }
 
 static void SendPtrResponseWithEmptyInstanceLabel(const char *aName, uint32_t aTtl)
@@ -1339,15 +1336,14 @@ static void SendPtrResponseWithEmptyInstanceLabel(const char *aName, uint32_t aT
 
     static const uint8_t kEmptyLabel[] = {1, 0};
 
-    Message          *message;
+    OwnedPtr<Message> message;
     Header            header;
     PtrRecord         ptr;
     Core::AddressInfo senderAddrInfo;
     uint16_t          ptrOffset;
     uint16_t          rdataOffset;
 
-    message = sInstance->Get<MessagePool>().Allocate(Message::kTypeOther);
-    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(sInstance->Get<MessagePool>().Allocate(Message::kTypeOther, message));
 
     header.Clear();
     header.SetType(Header::kTypeResponse);
@@ -1375,7 +1371,7 @@ static void SendPtrResponseWithEmptyInstanceLabel(const char *aName, uint32_t aT
 
     Log("Sending PTR response for %s with empty instance label, ttl:%lu", aName, ToUlong(aTtl));
 
-    otPlatMdnsHandleReceive(sInstance, message, /* aIsUnicast */ false, &senderAddrInfo);
+    otPlatMdnsHandleReceive(sInstance, message.Release(), /* aIsUnicast */ false, &senderAddrInfo);
 }
 
 static void SendSrvResponse(const char *aServiceName,
@@ -1386,13 +1382,12 @@ static void SendSrvResponse(const char *aServiceName,
                             uint32_t    aTtl,
                             Section     aSection)
 {
-    Message          *message;
+    OwnedPtr<Message> message;
     Header            header;
     SrvRecord         srv;
     Core::AddressInfo senderAddrInfo;
 
-    message = sInstance->Get<MessagePool>().Allocate(Message::kTypeOther);
-    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(sInstance->Get<MessagePool>().Allocate(Message::kTypeOther, message));
 
     header.Clear();
     header.SetType(Header::kTypeResponse);
@@ -1425,7 +1420,7 @@ static void SendSrvResponse(const char *aServiceName,
 
     Log("Sending SRV response for %s, host:%s, port:%u, ttl:%lu", aServiceName, aHostName, aPort, ToUlong(aTtl));
 
-    otPlatMdnsHandleReceive(sInstance, message, /* aIsUnicast */ false, &senderAddrInfo);
+    otPlatMdnsHandleReceive(sInstance, message.Release(), /* aIsUnicast */ false, &senderAddrInfo);
 }
 
 static void SendTxtResponse(const char    *aServiceName,
@@ -1434,13 +1429,12 @@ static void SendTxtResponse(const char    *aServiceName,
                             uint32_t       aTtl,
                             Section        aSection)
 {
-    Message          *message;
+    OwnedPtr<Message> message;
     Header            header;
     TxtRecord         txt;
     Core::AddressInfo senderAddrInfo;
 
-    message = sInstance->Get<MessagePool>().Allocate(Message::kTypeOther);
-    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(sInstance->Get<MessagePool>().Allocate(Message::kTypeOther, message));
 
     header.Clear();
     header.SetType(Header::kTypeResponse);
@@ -1470,7 +1464,7 @@ static void SendTxtResponse(const char    *aServiceName,
 
     Log("Sending TXT response for %s, len:%u, ttl:%lu", aServiceName, aTxtDataLength, ToUlong(aTtl));
 
-    otPlatMdnsHandleReceive(sInstance, message, /* aIsUnicast */ false, &senderAddrInfo);
+    otPlatMdnsHandleReceive(sInstance, message.Release(), /* aIsUnicast */ false, &senderAddrInfo);
 }
 
 static void SendHostAddrResponse(const char *aHostName,
@@ -1479,13 +1473,12 @@ static void SendHostAddrResponse(const char *aHostName,
                                  bool        aCacheFlush,
                                  Section     aSection)
 {
-    Message          *message;
+    OwnedPtr<Message> message;
     Header            header;
     AaaaRecord        record;
     Core::AddressInfo senderAddrInfo;
 
-    message = sInstance->Get<MessagePool>().Allocate(Message::kTypeOther);
-    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(sInstance->Get<MessagePool>().Allocate(Message::kTypeOther, message));
 
     header.Clear();
     header.SetType(Header::kTypeResponse);
@@ -1526,7 +1519,7 @@ static void SendHostAddrResponse(const char *aHostName,
     senderAddrInfo.mPort         = kMdnsPort;
     senderAddrInfo.mInfraIfIndex = 0;
 
-    otPlatMdnsHandleReceive(sInstance, message, /* aIsUnicast */ false, &senderAddrInfo);
+    otPlatMdnsHandleReceive(sInstance, message.Release(), /* aIsUnicast */ false, &senderAddrInfo);
 }
 
 struct RecordData
@@ -1540,13 +1533,12 @@ struct RecordData
 
 static void SendRecordResponse(const char *aName, uint16_t aNumRecords, const RecordData *aRecords)
 {
-    Message          *message;
+    OwnedPtr<Message> message;
     Header            header;
     ResourceRecord    rr;
     Core::AddressInfo senderAddrInfo;
 
-    message = sInstance->Get<MessagePool>().Allocate(Message::kTypeOther);
-    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(sInstance->Get<MessagePool>().Allocate(Message::kTypeOther, message));
 
     header.Clear();
     header.SetType(Header::kTypeResponse);
@@ -1581,18 +1573,17 @@ static void SendRecordResponse(const char *aName, uint16_t aNumRecords, const Re
     senderAddrInfo.mPort         = kMdnsPort;
     senderAddrInfo.mInfraIfIndex = 0;
 
-    otPlatMdnsHandleReceive(sInstance, message, /* aIsUnicast */ false, &senderAddrInfo);
+    otPlatMdnsHandleReceive(sInstance, message.Release(), /* aIsUnicast */ false, &senderAddrInfo);
 }
 
 static void SendResponseWithEmptyKey(const char *aName, Section aSection)
 {
-    Message          *message;
+    OwnedPtr<Message> message;
     Header            header;
     ResourceRecord    record;
     Core::AddressInfo senderAddrInfo;
 
-    message = sInstance->Get<MessagePool>().Allocate(Message::kTypeOther);
-    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(sInstance->Get<MessagePool>().Allocate(Message::kTypeOther, message));
 
     header.Clear();
     header.SetType(Header::kTypeResponse);
@@ -1621,7 +1612,7 @@ static void SendResponseWithEmptyKey(const char *aName, Section aSection)
 
     Log("Sending response with empty key for %s", aName);
 
-    otPlatMdnsHandleReceive(sInstance, message, /* aIsUnicast */ false, &senderAddrInfo);
+    otPlatMdnsHandleReceive(sInstance, message.Release(), /* aIsUnicast */ false, &senderAddrInfo);
 }
 
 struct KnownAnswer
@@ -1632,13 +1623,12 @@ struct KnownAnswer
 
 static void SendPtrQueryWithKnownAnswers(const char *aName, const KnownAnswer *aKnownAnswers, uint16_t aNumAnswers)
 {
-    Message          *message;
+    OwnedPtr<Message> message;
     Header            header;
     Core::AddressInfo senderAddrInfo;
     uint16_t          nameOffset;
 
-    message = sInstance->Get<MessagePool>().Allocate(Message::kTypeOther);
-    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(sInstance->Get<MessagePool>().Allocate(Message::kTypeOther, message));
 
     header.Clear();
     header.SetType(Header::kTypeQuery);
@@ -1669,18 +1659,17 @@ static void SendPtrQueryWithKnownAnswers(const char *aName, const KnownAnswer *a
 
     Log("Sending query for %s PTR with %u known-answers", aName, aNumAnswers);
 
-    otPlatMdnsHandleReceive(sInstance, message, /* aIsUnicast */ false, &senderAddrInfo);
+    otPlatMdnsHandleReceive(sInstance, message.Release(), /* aIsUnicast */ false, &senderAddrInfo);
 }
 
 static void SendEmtryPtrQueryWithKnownAnswers(const char *aName, const KnownAnswer *aKnownAnswers, uint16_t aNumAnswers)
 {
-    Message          *message;
+    OwnedPtr<Message> message;
     Header            header;
     Core::AddressInfo senderAddrInfo;
     uint16_t          nameOffset = 0;
 
-    message = sInstance->Get<MessagePool>().Allocate(Message::kTypeOther);
-    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(sInstance->Get<MessagePool>().Allocate(Message::kTypeOther, message));
 
     header.Clear();
     header.SetType(Header::kTypeQuery);
@@ -1716,7 +1705,7 @@ static void SendEmtryPtrQueryWithKnownAnswers(const char *aName, const KnownAnsw
 
     Log("Sending empty query with %u known-answers for %s", aNumAnswers, aName);
 
-    otPlatMdnsHandleReceive(sInstance, message, /* aIsUnicast */ false, &senderAddrInfo);
+    otPlatMdnsHandleReceive(sInstance, message.Release(), /* aIsUnicast */ false, &senderAddrInfo);
 }
 
 //----------------------------------------------------------------------------------------------------------------------
@@ -6006,14 +5995,13 @@ static void SendProbe(const char *aHostName, const RecordData *aRecords, uint16_
     // Sends a probe for `aHostName` from another host, proposing
     // `aRecords` in the Authority section.
 
-    Message          *message;
+    OwnedPtr<Message> message;
     Header            header;
     ResourceRecord    rr;
     DnsNameString     fullName;
     Core::AddressInfo senderAddrInfo;
 
-    message = sInstance->Get<MessagePool>().Allocate(Message::kTypeOther);
-    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(sInstance->Get<MessagePool>().Allocate(Message::kTypeOther, message));
 
     fullName.Append("%s.local.", aHostName);
 
@@ -6042,7 +6030,7 @@ static void SendProbe(const char *aHostName, const RecordData *aRecords, uint16_
 
     Log("Sending probe for %s with %u records", fullName.AsCString(), aNumRecords);
 
-    otPlatMdnsHandleReceive(sInstance, message, /* aIsUnicast */ false, &senderAddrInfo);
+    otPlatMdnsHandleReceive(sInstance, message.Release(), /* aIsUnicast */ false, &senderAddrInfo);
 }
 
 static void SendAddrResponse(const char *aHostName, const char *aAddress)
