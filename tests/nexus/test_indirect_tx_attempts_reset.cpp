@@ -53,13 +53,13 @@ enum TxTrigger : uint8_t
 
 struct TestContext
 {
-    uint32_t mLeaderId;
-    uint32_t mSsedId;
-    bool     mDropAcks;
-    bool     mIsLastFrameValid;
-    uint8_t  mLastSequenceNum;
-    uint32_t mLastFrameCounter;
-    uint16_t mEchoYCount;
+    uint32_t mLeaderId         = 0;
+    uint32_t mSsedId           = 0;
+    bool     mDropAcks         = false;
+    bool     mIsLastFrameValid = false;
+    uint8_t  mLastSequenceNum  = 0;
+    uint32_t mLastFrameCounter = 0;
+    uint16_t mEchoYCount       = 0;
 };
 
 static void HandleRadioFrame(const RadioPacketInfo &aInfo,
@@ -98,16 +98,10 @@ exit:
     return;
 }
 
-static void HandleIcmp(void                *aContext,
-                       otMessage           *aMessage,
-                       const otMessageInfo *aMessageInfo,
-                       const otIcmp6Header *aIcmpHeader)
+static void HandleIcmp(void *aContext, otMessage *, const otMessageInfo *, const otIcmp6Header *aIcmpHeader)
 {
     TestContext            &context = *static_cast<TestContext *>(aContext);
     const Ip6::Icmp6Header *header  = AsCoreTypePtr(aIcmpHeader);
-
-    OT_UNUSED_VARIABLE(aMessage);
-    OT_UNUSED_VARIABLE(aMessageInfo);
 
     if ((header->GetType() == Ip6::Icmp6Header::kTypeEchoRequest) && (header->GetId() == kIdentifierY))
     {
@@ -165,7 +159,6 @@ void TestIndirectTxAttemptsReset(TxTrigger aTxTrigger)
     VerifyOrQuit(child->IsCslSynchronized());
     VerifyOrQuit(child->GetIndirectMessageCount() == 0);
 
-    ClearAllBytes(context);
     context.mLeaderId = leader.GetId();
     context.mSsedId   = ssed.GetId();
 
