@@ -353,6 +353,51 @@ public:
 
 #endif
 
+#if OPENTHREAD_CONFIG_IP6_TESTING_API_ENABLE
+
+    /**
+     * Callback invoked on an inbound Thread-netif IPv6 datagram at the entry of `HandleDatagram()`.
+     *
+     * The callback is invoked only for top-level, non-reassembled Thread-netif datagrams (it is not re-invoked on
+     * IPv6 reassembly or decapsulated inner IP-in-IP tunnels), with @p aMessage offset set to zero. It may inspect or
+     * mutate @p aMessage in place. Returning `kErrorDrop` (or any error other than `kErrorNone`) stops processing and
+     * causes `HandleDatagram()` to drop the datagram.
+     *
+     * @param[in,out] aMessage  A reference to the received IPv6 datagram message.
+     * @param[in]     aContext  A pointer to arbitrary context information.
+     *
+     * @retval kErrorNone  Continue normal processing of @p aMessage in `HandleDatagram()`.
+     * @retval kErrorDrop  Drop @p aMessage without further processing.
+     */
+    typedef Error (*ThreadNetifRxHook)(Message &aMessage, void *aContext);
+
+    /**
+     * Sets or clears the testing hook for inbound Thread-netif IPv6 datagrams.
+     *
+     * This is intended for testing only and using it will make a device non-compliant with the Thread Specification.
+     *
+     * @param[in] aHook     The hook callback function, or `nullptr` to disable.
+     * @param[in] aContext  A pointer to arbitrary context information passed to @p aHook.
+     */
+    void SetThreadNetifRxHook(ThreadNetifRxHook aHook, void *aContext) { mThreadNetifRxHook.Set(aHook, aContext); }
+
+    /**
+     * Processes a received IPv6 datagram without invoking `ThreadNetifRxHook`.
+     *
+     * This is intended for testing only (for example, re-injecting a previously intercepted datagram).
+     *
+     * @param[in] aMessagePtr  An owned pointer to a message.
+     *
+     * @retval kErrorNone     Successfully processed the message.
+     * @retval kErrorDrop     Message was well-formed but not fully processed due to packet processing rules.
+     * @retval kErrorNoBufs   Could not allocate necessary message buffers when processing the datagram.
+     * @retval kErrorNoRoute  No route to host.
+     * @retval kErrorParse    Encountered a malformed header when processing the message.
+     */
+    Error HandleDatagramWithoutRxHook(OwnedPtr<Message> aMessagePtr);
+
+#endif // OPENTHREAD_CONFIG_IP6_TESTING_API_ENABLE
+
 private:
     static constexpr uint8_t kMaxRecursionDepth = 4;
     static constexpr uint8_t kReassemblyTimeout = OPENTHREAD_CONFIG_IP6_REASSEMBLY_TIMEOUT;
@@ -410,6 +455,12 @@ private:
 #if OPENTHREAD_CONFIG_IP6_BR_COUNTERS_ENABLE
     void UpdateBorderRoutingCounters(const Header &aHeader, uint16_t aMessageLength, bool aIsInbound);
 #endif
+#if OPENTHREAD_CONFIG_IP6_TESTING_API_ENABLE
+    Error HandleDatagram(OwnedPtr<Message> aMessagePtr,
+                         bool              aIsReassembled,
+                         uint8_t           aRecursionDepth,
+                         bool              aAllowRxHook);
+#endif
 
     static constexpr uint8_t kAllowedIcmpTypes[] = {
         Icmp6Header::kTypeDstUnreach,       Icmp6Header::kTypePacketToBig, Icmp6Header::kTypeTimeExceeded,
@@ -439,6 +490,9 @@ private:
 #endif
 #if OPENTHREAD_CONFIG_IP6_BR_COUNTERS_ENABLE
     BrCounters mBrCounters;
+#endif
+#if OPENTHREAD_CONFIG_IP6_TESTING_API_ENABLE
+    Callback<ThreadNetifRxHook> mThreadNetifRxHook;
 #endif
 };
 

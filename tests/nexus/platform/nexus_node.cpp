@@ -53,6 +53,7 @@ Node::Node(void)
     , mLastParentId(0xffff)
     , mKeyRefIndex(0)
     , mResetCount(0)
+    , mInstanceToken(0)
 {
     mCliInterpreter.SetPromptConfig(false);
     mSuppressCliOutput = false;
@@ -143,6 +144,7 @@ void Node::Reset(void)
     mSuppressCliOutput = false;
 
     instance->Get<Ip6::Ip6>().SetReceiveCallback(Node::HandleIp6Receive, this);
+    Core::Get().SyncThreadIp6RxHook(*this);
 
     instance->Get<NeighborTable>().RegisterCallback(&Core::HandleNeighborTableChanged);
     SuccessOrQuit(instance->Get<Notifier>().RegisterCallback(&Core::HandleStateChanged, this));
@@ -284,7 +286,11 @@ Error Node::InjectIp6(const uint8_t *aBytes, uint16_t aLength)
     messagePtr->SetOrigin(Message::kOriginThreadNetif);
     SuccessOrExit(error = messagePtr->AppendBytes(aBytes, aLength));
 
+#if OPENTHREAD_CONFIG_IP6_TESTING_API_ENABLE
+    error = Get<Ip6::Ip6>().HandleDatagramWithoutRxHook(messagePtr.PassOwnership());
+#else
     error = Get<Ip6::Ip6>().HandleDatagram(messagePtr.PassOwnership());
+#endif
 
     if ((Core::Get().FindNodeById(nodeId) != nullptr) && IsPowered())
     {

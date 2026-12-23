@@ -77,6 +77,7 @@ exit:
 Core::Core(void)
     : mCurNodeId(0)
     , mResetCount(0)
+    , mNextNodeInstanceToken(1)
     , mNextExternalInstanceToken(1)
     , mNextExternalTxToken(1)
     , mNextKeyRefIndex(0)
@@ -518,6 +519,7 @@ Core::~Core(void)
     mInfraIfLinkModel.Reset();
     mPendingActionNodes.clear();
     mPendingExternalInfraIfNodes.clear();
+    mPendingThreadIp6Rx.clear();
     mExternalNodes.clear();
     mNodesById.clear();
 #if OPENTHREAD_CONFIG_RADIO_LINK_IEEE_802_15_4_ENABLE
@@ -800,7 +802,8 @@ Node &Core::CreateNodeInternal(uint32_t aNodeId)
     VerifyOrQuit(node != nullptr);
 
     node->GetInstance().SetId(aNodeId);
-    node->mKeyRefIndex = mNextKeyRefIndex++;
+    node->mInstanceToken = mNextNodeInstanceToken++;
+    node->mKeyRefIndex   = mNextKeyRefIndex++;
     node->SetKeyRefOffset();
 
     if (mSaveNodeLogs)
@@ -822,6 +825,7 @@ Node &Core::CreateNodeInternal(uint32_t aNodeId)
     node->GetInstance().AfterInit();
 
     node->Get<Ip6::Ip6>().SetReceiveCallback(Node::HandleIp6Receive, node);
+    SyncThreadIp6RxHook(*node);
 
     node->Get<NeighborTable>().RegisterCallback(&Core::HandleNeighborTableChanged);
     SuccessOrQuit(node->Get<Notifier>().RegisterCallback(&Core::HandleStateChanged, node));
@@ -914,7 +918,7 @@ Error Core::RemoveNode(uint32_t aNodeId)
     node->mRadio.CancelPendingAcks();
     node->mPendingTasklet = false;
     ClearPendingAction(*node);
-    mImpairment.CancelForNode(mScheduler, aNodeId);
+    CancelImpairmentEventsForNode(aNodeId);
 
     VerifyOrQuit(mNodes.RemoveAndFree(*node));
     UpdateActiveInstance(nullptr);
@@ -1250,7 +1254,40 @@ void Core::SetRadioImpairmentHook(RadioImpairmentHook aHook, void *aContext)
     mImpairment.SetRadioHook(aHook, aContext);
 }
 
-void Core::CancelImpairmentEventsForNode(uint32_t aNodeId) { mImpairment.CancelForNode(mScheduler, aNodeId); }
+void Core::SetThreadIp6ImpairmentHook(ThreadIp6ImpairmentHook aHook, void *aContext)
+{
+    mImpairment.SetThreadIp6Hook(aHook, aContext);
+
+    for (Node &node : mNodes)
+    {
+        SyncThreadIp6RxHook(node);
+    }
+}
+
+void Core::SyncThreadIp6RxHook(Node &aNode)
+{
+#if OPENTHREAD_CONFIG_IP6_TESTING_API_ENABLE
+    if (mImpairment.HasThreadIp6Hook())
+    {
+        aNode.Get<Ip6::Ip6>().SetThreadNetifRxHook(&Core::HandleThreadIp6Rx, &aNode);
+    }
+    else
+    {
+        aNode.Get<Ip6::Ip6>().SetThreadNetifRxHook(nullptr, nullptr);
+    }
+#else
+    OT_UNUSED_VARIABLE(aNode);
+#endif
+}
+
+void Core::CancelImpairmentEventsForNode(uint32_t aNodeId)
+{
+    mImpairment.CancelForNode(mScheduler, aNodeId);
+    mPendingThreadIp6Rx.erase(
+        std::remove_if(mPendingThreadIp6Rx.begin(), mPendingThreadIp6Rx.end(),
+                       [aNodeId](const PendingThreadIp6Rx &aItem) { return aItem.mDelivery.mRxNodeId == aNodeId; }),
+        mPendingThreadIp6Rx.end());
+}
 
 void Core::ClearPendingAction(Node &aNode)
 {
@@ -1289,6 +1326,7 @@ void Core::Reset(void)
     mNextInfraIfDeliveryId = 1;
     mPendingActionNodes.clear();
     mPendingExternalInfraIfNodes.clear();
+    mPendingThreadIp6Rx.clear();
     mExternalNodes.clear();
     mNodesById.clear();
 #if OPENTHREAD_CONFIG_RADIO_LINK_IEEE_802_15_4_ENABLE
@@ -1380,9 +1418,16 @@ void Core::ProcessPendingActions(void)
 {
     uint64_t resetCount = mResetCount;
 
-    while (!mPendingActionNodes.empty() || !mPendingExternalInfraIfNodes.empty())
+    while (!mPendingThreadIp6Rx.empty() || !mPendingActionNodes.empty() || !mPendingExternalInfraIfNodes.empty())
     {
-        while (!mPendingActionNodes.empty())
+        if (!mPendingThreadIp6Rx.empty())
+        {
+            ProcessPendingThreadIp6Rx();
+            VerifyOrExit(mResetCount == resetCount);
+            continue;
+        }
+
+        if (!mPendingActionNodes.empty())
         {
             Node *node = mPendingActionNodes.front();
 
@@ -1390,6 +1435,7 @@ void Core::ProcessPendingActions(void)
             node->mHasPendingAction = false;
             ProcessPendingActions(*node);
             VerifyOrExit(mResetCount == resetCount);
+            continue;
         }
 
         if (!mPendingExternalInfraIfNodes.empty())
@@ -1401,6 +1447,166 @@ void Core::ProcessPendingActions(void)
             VerifyOrExit(mResetCount == resetCount);
         }
     }
+
+exit:
+    return;
+}
+
+Error Core::HandleThreadIp6Rx(Message &aMessage, void *aContext)
+{
+    return Core::Get().HandleThreadIp6Rx(*static_cast<Node *>(aContext), aMessage);
+}
+
+Error Core::HandleThreadIp6Rx(Node &aRxNode, Message &aMessage)
+{
+    Error              error = kErrorNone;
+    PendingThreadIp6Rx pending;
+    uint16_t           length;
+
+    VerifyOrExit(mImpairment.HasThreadIp6Hook());
+
+    length = aMessage.GetLength();
+
+    pending.mRxInstanceToken               = aRxNode.GetInstanceToken();
+    pending.mRxResetCount                  = aRxNode.GetResetCount();
+    pending.mDelivery.mRxNodeId            = aRxNode.GetId();
+    pending.mDelivery.mLinkSecurityEnabled = aMessage.IsLinkSecurityEnabled();
+    pending.mDelivery.mMulticastLoop       = aMessage.GetMulticastLoop();
+    pending.mDelivery.mPriority            = aMessage.GetPriority();
+    pending.mDelivery.mHasLinkInfo         = (aMessage.GetLinkInfo(pending.mDelivery.mLinkInfo) == kErrorNone);
+#if OPENTHREAD_CONFIG_MULTI_RADIO
+    pending.mDelivery.mIsRadioTypeSet = aMessage.IsRadioTypeSet();
+#endif
+    pending.mDelivery.mPacket.resize(length);
+
+    if (length > 0)
+    {
+        VerifyOrQuit(aMessage.ReadBytes(0, pending.mDelivery.mPacket.data(), length) == length);
+    }
+
+    mPendingThreadIp6Rx.push_back(std::move(pending));
+    error = kErrorDrop;
+
+exit:
+    return error;
+}
+
+void Core::ProcessPendingThreadIp6Rx(void)
+{
+    PendingThreadIp6Rx  pending    = std::move(mPendingThreadIp6Rx.front());
+    uint64_t            resetCount = mResetCount;
+    Node               *rxNode;
+    ThreadIp6PacketInfo info;
+    PacketAction        action;
+
+    mPendingThreadIp6Rx.pop_front();
+
+    rxNode = FindNodeById(pending.mDelivery.mRxNodeId);
+    VerifyOrExit((rxNode != nullptr) && rxNode->IsPowered() &&
+                 (rxNode->GetInstanceToken() == pending.mRxInstanceToken) &&
+                 (rxNode->GetResetCount() == pending.mRxResetCount));
+
+    info.mRxNodeId = pending.mDelivery.mRxNodeId;
+
+    mImpairment.InvokeThreadIp6Hook(info, pending.mDelivery.mPacket, action);
+
+    VerifyOrExit(mResetCount == resetCount);
+
+    rxNode = FindNodeById(pending.mDelivery.mRxNodeId);
+    VerifyOrExit((rxNode != nullptr) && rxNode->IsPowered() &&
+                 (rxNode->GetInstanceToken() == pending.mRxInstanceToken) &&
+                 (rxNode->GetResetCount() == pending.mRxResetCount));
+
+    if (action.mDrop || pending.mDelivery.mPacket.empty() ||
+        (pending.mDelivery.mPacket.size() > NumericLimits<uint16_t>::kMax))
+    {
+        ExitNow();
+    }
+
+    if (action.mDelayUs == 0)
+    {
+        if (action.mDuplicate && (action.mDuplicateDelayUs > 0))
+        {
+            mImpairment.ScheduleThreadIp6Delivery(
+                mScheduler, PacketImpairment::AddDelayUs(mNow, action.mDuplicateDelayUs), pending.mDelivery);
+        }
+
+        DeliverThreadIp6Packet(pending.mDelivery);
+
+        if (action.mDuplicate && (action.mDuplicateDelayUs == 0))
+        {
+            VerifyOrExit(mResetCount == resetCount);
+
+            rxNode = FindNodeById(pending.mDelivery.mRxNodeId);
+            VerifyOrExit((rxNode != nullptr) && rxNode->IsPowered() &&
+                         (rxNode->GetInstanceToken() == pending.mRxInstanceToken) &&
+                         (rxNode->GetResetCount() == pending.mRxResetCount));
+
+            DeliverThreadIp6Packet(pending.mDelivery);
+        }
+    }
+    else
+    {
+        uint64_t primaryTimeUs = PacketImpairment::AddDelayUs(mNow, action.mDelayUs);
+
+        if (action.mDuplicate)
+        {
+            uint64_t dupTimeUs = PacketImpairment::AddDelayUs(primaryTimeUs, action.mDuplicateDelayUs);
+
+            mImpairment.ScheduleThreadIp6Delivery(mScheduler, primaryTimeUs, pending.mDelivery);
+            mImpairment.ScheduleThreadIp6Delivery(mScheduler, dupTimeUs, std::move(pending.mDelivery));
+        }
+        else
+        {
+            mImpairment.ScheduleThreadIp6Delivery(mScheduler, primaryTimeUs, std::move(pending.mDelivery));
+        }
+    }
+
+exit:
+    return;
+}
+
+void Core::DeliverThreadIp6Packet(const PacketImpairment::ThreadIp6Delivery &aDelivery)
+{
+    Node             *rxNode = FindNodeById(aDelivery.mRxNodeId);
+    uint16_t          length;
+    OwnedPtr<Message> messagePtr;
+
+    VerifyOrExit((rxNode != nullptr) && rxNode->IsPowered());
+    VerifyOrExit(!aDelivery.mPacket.empty() && (aDelivery.mPacket.size() <= NumericLimits<uint16_t>::kMax));
+    length = static_cast<uint16_t>(aDelivery.mPacket.size());
+
+    UpdateActiveInstance(&rxNode->GetInstance());
+
+    {
+        Message::Settings settings(aDelivery.mLinkSecurityEnabled ? kWithLinkSecurity : kNoLinkSecurity,
+                                   aDelivery.mPriority);
+
+        SuccessOrExit(
+            rxNode->Get<MessagePool>().Allocate(Message::kTypeIp6, /* aReserveHeader */ 0, settings, messagePtr));
+    }
+
+    messagePtr->SetOrigin(Message::kOriginThreadNetif);
+    messagePtr->SetMulticastLoop(aDelivery.mMulticastLoop);
+
+    if (aDelivery.mHasLinkInfo)
+    {
+        messagePtr->UpdateLinkInfoFrom(aDelivery.mLinkInfo);
+#if OPENTHREAD_CONFIG_MULTI_RADIO
+        if (!aDelivery.mIsRadioTypeSet)
+        {
+            messagePtr->ClearRadioType();
+        }
+#endif
+    }
+
+    SuccessOrExit(messagePtr->AppendBytes(aDelivery.mPacket.data(), length));
+
+#if OPENTHREAD_CONFIG_IP6_TESTING_API_ENABLE
+    IgnoreError(rxNode->Get<Ip6::Ip6>().HandleDatagramWithoutRxHook(messagePtr.PassOwnership()));
+#else
+    IgnoreError(rxNode->Get<Ip6::Ip6>().HandleDatagram(messagePtr.PassOwnership()));
+#endif
 
 exit:
     return;
