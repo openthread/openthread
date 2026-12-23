@@ -30,6 +30,8 @@
 #include <openthread/tasklet.h>
 #include <openthread/thread_direct.h>
 #include <openthread/thread_direct_initiator.h>
+#include <openthread/platform/alarm-micro.h>
+#include <openthread/platform/alarm-milli.h>
 #include <openthread/platform/radio.h>
 
 #include "test_platform.h"
@@ -53,12 +55,50 @@ static uint32_t      sCancelScheduledTxCount = 0;
 static otRadioTime64 sLastScheduledTxTime    = 0;
 static otError       sScheduleTxReturnError  = OT_ERROR_NONE;
 static otError       sCancelReturnError      = OT_ERROR_NONE;
+static uint32_t      sReceiveAtCount         = 0;
+static uint8_t       sLastReceiveAtChannel   = 0;
+static uint32_t      sLastReceiveAtStart     = 0;
+static uint32_t      sLastReceiveAtDuration  = 0;
+static bool          sMicroAlarmRunning      = false;
+static uint32_t      sMicroAlarmTime         = 0;
+static bool          sMilliAlarmRunning      = false;
+static uint32_t      sMilliAlarmTime         = 0;
 
 extern "C" {
 
 otRadioCaps otPlatRadioGetCaps(otInstance *) { return sRadioCaps; }
 
 uint64_t otPlatRadioGetNow(otInstance *) { return sRadioNow; }
+
+otError otPlatRadioReceiveAt(otInstance *, uint8_t aChannel, uint32_t aStart, uint32_t aDuration)
+{
+    sReceiveAtCount++;
+    sLastReceiveAtChannel  = aChannel;
+    sLastReceiveAtStart    = aStart;
+    sLastReceiveAtDuration = aDuration;
+
+    return OT_ERROR_NONE;
+}
+
+void otPlatAlarmMicroStartAt(otInstance *, uint32_t aT0, uint32_t aDt)
+{
+    sMicroAlarmRunning = true;
+    sMicroAlarmTime    = aT0 + aDt;
+}
+
+void otPlatAlarmMicroStop(otInstance *) { sMicroAlarmRunning = false; }
+
+uint32_t otPlatAlarmMicroGetNow(void) { return static_cast<uint32_t>(sRadioNow); }
+
+void otPlatAlarmMilliStartAt(otInstance *, uint32_t aT0, uint32_t aDt)
+{
+    sMilliAlarmRunning = true;
+    sMilliAlarmTime    = aT0 + aDt;
+}
+
+void otPlatAlarmMilliStop(otInstance *) { sMilliAlarmRunning = false; }
+
+uint32_t otPlatAlarmMilliGetNow(void) { return static_cast<uint32_t>(sRadioNow / Time::kOneMsecInUsec); }
 
 otRadioFrame *otPlatRadioGetScheduledTxFrame(otInstance *)
 {
@@ -91,9 +131,11 @@ public:
     static constexpr ConnWindowSearchMode kNextConnWindowAtOrAfter  = Initiator::kNextConnWindowAtOrAfter;
     static constexpr ConnWindowSearchMode kPrevConnWindowAtOrBefore = Initiator::kPrevConnWindowAtOrBefore;
 
-    static constexpr uint32_t kRendezvousTimeUnit = Initiator::kRendezvousTimeUnit;
-    static constexpr uint32_t kRetryIntervalUnit  = Initiator::kRetryIntervalUnit;
-    static constexpr uint32_t kConnWindowDuration = Initiator::kConnWindowDuration;
+    static constexpr uint32_t kRendezvousTimeUnit    = Initiator::kRendezvousTimeUnit;
+    static constexpr uint32_t kRetryIntervalUnit     = Initiator::kRetryIntervalUnit;
+    static constexpr uint32_t kConnWindowDuration    = Initiator::kConnWindowDuration;
+    static constexpr uint32_t kCompletionGracePeriod = Initiator::kCompletionGracePeriod;
+    static constexpr uint32_t kTimedRxTimeAhead      = OPENTHREAD_CONFIG_MAC_TIMED_RX_TIME_AHEAD;
 
     static void SetKeyFrameCounter(Key &aKey, uint32_t aFrameCounter) { aKey.SetFrameCounters(aFrameCounter); }
 
@@ -103,6 +145,11 @@ public:
                                      TimedRx             &aTimedRx)
     {
         return aInitiator.DetermineConnWindow(aMode, aTime, aTimedRx);
+    }
+
+    static bool IsExpireTimerRunning(Instance &aInstance)
+    {
+        return aInstance.Get<InitiatorManager>().mTimer.IsRunning();
     }
 };
 
@@ -128,6 +175,14 @@ static void ResetPlatformState(otRadioTime64 aNow = 1000000ULL, otRadioCaps aCap
     sLastScheduledTxTime    = 0;
     sScheduleTxReturnError  = OT_ERROR_NONE;
     sCancelReturnError      = OT_ERROR_NONE;
+    sReceiveAtCount         = 0;
+    sLastReceiveAtChannel   = 0;
+    sLastReceiveAtStart     = 0;
+    sLastReceiveAtDuration  = 0;
+    sMicroAlarmRunning      = false;
+    sMicroAlarmTime         = 0;
+    sMilliAlarmRunning      = false;
+    sMilliAlarmTime         = 0;
 }
 
 static void DrainTasklets(Instance *aInstance)
@@ -1068,6 +1123,233 @@ void TestDetermineConnWindow(void)
     testFreeInstance(instance);
 }
 
+void TestConnWindowListenSchedulingAndCompletion(void)
+{
+    Instance                     *instance;
+    otThreadDirectKey            *key1;
+    otThreadDirectKey            *key2;
+    otThreadDirectInitiatorConfig config1;
+    otThreadDirectInitiatorConfig config2;
+    otThreadDirectInitiator      *init1;
+    otThreadDirectInitiator      *init2;
+    DoneTracker                   tracker1;
+    DoneTracker                   tracker2;
+    Radio::Time64                 startTime = 1000000ULL;
+
+    printf("TestConnWindowListenSchedulingAndCompletion()\n");
+    ResetPlatformState(startTime, OT_RADIO_CAPS_SCHEDULED_TX | OT_RADIO_CAPS_RECEIVE_TIMING);
+
+    instance = InitTestInstance();
+    key1     = RegisterTestKey(instance, 0x90);
+    key2     = RegisterTestKey(instance, 0x91);
+
+    // 1. Single initiator: verify all 4 Connection Windows are scheduled in order and completion fires `mDoneCallback`.
+    // Wakes at 1000000 and 1015000, R = 16 * 625 = 10000, RI = 4 * 2500 = 10000, RC = 1.
+    // Expected Connection Windows: 1010000, 1020000, 1025000, 1035000 (each duration 3000).
+    {
+        static const Radio::Time64 kExpectedStarts[] = {1010000ULL, 1020000ULL, 1025000ULL, 1035000ULL};
+
+        tracker1.Reset();
+        ClearAllBytes(config1);
+        config1.mKey                 = key1;
+        config1.mDoneCallback        = DoneTracker::HandleDone;
+        config1.mDoneCallbackContext = &tracker1;
+        config1.mHasConnParams       = true;
+        config1.mWakeChannel         = 15;
+        config1.mLinkChannel         = 22;
+        config1.mStartTime           = startTime;
+        config1.mWakeInterval        = 15000;
+        config1.mWakeDuration        = 20000;
+        config1.mRendezvousTime      = 16;
+        config1.mRetryInterval       = 4;
+        config1.mRetryCount          = 1;
+
+        init1 = otThreadDirectInitiatorStart(instance, &config1);
+        VerifyOrQuit(init1 != nullptr);
+
+        for (Radio::Time64 expectedStart : kExpectedStarts)
+        {
+            Radio::Time64 expectedEnd = expectedStart + UnitTester::kConnWindowDuration;
+
+            VerifyOrQuit(sLastReceiveAtChannel == 22);
+            VerifyOrQuit(sLastReceiveAtStart == static_cast<uint32_t>(expectedStart - UnitTester::kTimedRxTimeAhead));
+            VerifyOrQuit(sLastReceiveAtDuration == UnitTester::kConnWindowDuration + UnitTester::kTimedRxTimeAhead);
+            VerifyOrQuit(sMicroAlarmRunning);
+            VerifyOrQuit(sMicroAlarmTime == static_cast<uint32_t>(expectedEnd));
+            VerifyOrQuit(tracker1.mCount == 0);
+
+            sRadioNow = expectedEnd;
+            otPlatAlarmMicroFired(instance);
+        }
+
+        // All Connection Windows have elapsed: listen timer stopped, initiator remains alive during grace period.
+        VerifyOrQuit(!sMicroAlarmRunning);
+        VerifyOrQuit(sMilliAlarmRunning);
+        VerifyOrQuit(sMilliAlarmTime ==
+                     static_cast<uint32_t>((1038000ULL + UnitTester::kCompletionGracePeriod) / Time::kOneMsecInUsec));
+        VerifyOrQuit(tracker1.mCount == 0);
+        VerifyOrQuit(!instance->Get<InitiatorManager>().GetInitiatorList().IsEmpty());
+
+        // Firing the milli timer slightly early (before grace period ends) keeps the initiator alive and re-arms timer.
+        sRadioNow = 1038000ULL + UnitTester::kCompletionGracePeriod - 500;
+        otPlatAlarmMilliFired(instance);
+        VerifyOrQuit(tracker1.mCount == 0);
+        VerifyOrQuit(sMilliAlarmRunning);
+        VerifyOrQuit(sMilliAlarmTime ==
+                     static_cast<uint32_t>((1038000ULL + UnitTester::kCompletionGracePeriod) / Time::kOneMsecInUsec));
+        VerifyOrQuit(!instance->Get<InitiatorManager>().GetInitiatorList().IsEmpty());
+
+        // Once the grace period elapses, `mDoneCallback` fires with `OT_ERROR_NONE` and the initiator is freed.
+        sRadioNow = 1038000ULL + UnitTester::kCompletionGracePeriod;
+        otPlatAlarmMilliFired(instance);
+        VerifyOrQuit(tracker1.mCount == 1);
+        VerifyOrQuit(tracker1.mLastInitiator == init1);
+        VerifyOrQuit(tracker1.mLastError == OT_ERROR_NONE);
+        VerifyOrQuit(instance->Get<InitiatorManager>().GetInitiatorList().IsEmpty());
+        VerifyOrQuit(!UnitTester::IsExpireTimerRunning(*instance));
+    }
+
+    // 2. Concurrent initiators: earlier Connection Window preempts, `Stop()` switches back without `mDoneCallback`.
+    {
+        sRadioNow = 2000000ULL;
+        tracker1.Reset();
+        tracker2.Reset();
+
+        ClearAllBytes(config1);
+        config1.mKey                 = key1;
+        config1.mDoneCallback        = DoneTracker::HandleDone;
+        config1.mDoneCallbackContext = &tracker1;
+        config1.mHasConnParams       = true;
+        config1.mLinkChannel         = 20;
+        config1.mStartTime           = 2000000ULL;
+        config1.mWakeInterval        = 15000;
+        config1.mWakeDuration        = 1;
+        config1.mRendezvousTime      = 32; // 20000 us -> CW at 2020000..2023000
+        config1.mRetryInterval       = 1;
+        config1.mRetryCount          = 0;
+
+        init1 = otThreadDirectInitiatorStart(instance, &config1);
+        VerifyOrQuit(init1 != nullptr);
+        VerifyOrQuit(sLastReceiveAtChannel == 20);
+        VerifyOrQuit(sLastReceiveAtStart == static_cast<uint32_t>(2020000ULL - UnitTester::kTimedRxTimeAhead));
+        VerifyOrQuit(sMilliAlarmRunning);
+        VerifyOrQuit(sMilliAlarmTime ==
+                     static_cast<uint32_t>((2023000ULL + UnitTester::kCompletionGracePeriod) / Time::kOneMsecInUsec));
+
+        ClearAllBytes(config2);
+        config2.mKey                 = key2;
+        config2.mDoneCallback        = DoneTracker::HandleDone;
+        config2.mDoneCallbackContext = &tracker2;
+        config2.mHasConnParams       = true;
+        config2.mLinkChannel         = 24;
+        config2.mStartTime           = 2000000ULL;
+        config2.mWakeInterval        = 15000;
+        config2.mWakeDuration        = 1;
+        config2.mRendezvousTime      = 16; // 10000 us -> CW at 2010000..2013000 (earlier than init1)
+        config2.mRetryInterval       = 1;
+        config2.mRetryCount          = 0;
+
+        init2 = otThreadDirectInitiatorStart(instance, &config2);
+        VerifyOrQuit(init2 != nullptr);
+        VerifyOrQuit(sLastReceiveAtChannel == 24);
+        VerifyOrQuit(sLastReceiveAtStart == static_cast<uint32_t>(2010000ULL - UnitTester::kTimedRxTimeAhead));
+        VerifyOrQuit(sMilliAlarmTime ==
+                     static_cast<uint32_t>((2013000ULL + UnitTester::kCompletionGracePeriod) / Time::kOneMsecInUsec));
+
+        // Stopping `init2` must immediately restore `init1`'s Connection Window and timer, without `init2`'s callback.
+        otThreadDirectInitiatorStop(init2);
+        VerifyOrQuit(sLastReceiveAtChannel == 20);
+        VerifyOrQuit(sLastReceiveAtStart == static_cast<uint32_t>(2020000ULL - UnitTester::kTimedRxTimeAhead));
+        VerifyOrQuit(tracker2.mCount == 0);
+        VerifyOrQuit(sMilliAlarmRunning);
+        VerifyOrQuit(sMilliAlarmTime ==
+                     static_cast<uint32_t>((2023000ULL + UnitTester::kCompletionGracePeriod) / Time::kOneMsecInUsec));
+
+        // Let `init1`'s Connection Window and grace period complete normally.
+        sRadioNow = 2023000ULL;
+        otPlatAlarmMicroFired(instance);
+        VerifyOrQuit(!sMicroAlarmRunning);
+        VerifyOrQuit(tracker1.mCount == 0);
+
+        sRadioNow = 2023000ULL + UnitTester::kCompletionGracePeriod;
+        otPlatAlarmMilliFired(instance);
+        VerifyOrQuit(tracker1.mCount == 1);
+        VerifyOrQuit(tracker1.mLastInitiator == init1);
+        VerifyOrQuit(tracker1.mLastError == OT_ERROR_NONE);
+        VerifyOrQuit(instance->Get<InitiatorManager>().GetInitiatorList().IsEmpty());
+        VerifyOrQuit(!UnitTester::IsExpireTimerRunning(*instance));
+    }
+
+    // 3. Concurrent initiators expiring naturally at different times (plus harmless `Stop()` inside `mDoneCallback`).
+    {
+        auto handleDoneWithStop = [](otThreadDirectInitiator *aInitiator, otError aError, void *aContext) {
+            DoneTracker::HandleDone(aInitiator, aError, aContext);
+            otThreadDirectInitiatorStop(aInitiator);
+        };
+
+        sRadioNow = 3000000ULL;
+        tracker1.Reset();
+        tracker2.Reset();
+
+        ClearAllBytes(config1);
+        config1.mKey                 = key1;
+        config1.mDoneCallback        = DoneTracker::HandleDone;
+        config1.mDoneCallbackContext = &tracker1;
+        config1.mHasConnParams       = true;
+        config1.mLinkChannel         = 20;
+        config1.mStartTime           = 3000000ULL;
+        config1.mWakeInterval        = 15000;
+        config1.mWakeDuration        = 1;
+        config1.mRendezvousTime      = 32; // 20000 us -> CW at 3020000..3023000
+        config1.mRetryInterval       = 1;
+        config1.mRetryCount          = 0;
+
+        init1 = otThreadDirectInitiatorStart(instance, &config1);
+        VerifyOrQuit(init1 != nullptr);
+
+        ClearAllBytes(config2);
+        config2.mKey                 = key2;
+        config2.mDoneCallback        = handleDoneWithStop;
+        config2.mDoneCallbackContext = &tracker2;
+        config2.mHasConnParams       = true;
+        config2.mLinkChannel         = 24;
+        config2.mStartTime           = 3000000ULL;
+        config2.mWakeInterval        = 15000;
+        config2.mWakeDuration        = 1;
+        config2.mRendezvousTime      = 16; // 10000 us -> CW at 3010000..3013000
+        config2.mRetryInterval       = 1;
+        config2.mRetryCount          = 0;
+
+        init2 = otThreadDirectInitiatorStart(instance, &config2);
+        VerifyOrQuit(init2 != nullptr);
+        VerifyOrQuit(sMilliAlarmRunning);
+        VerifyOrQuit(sMilliAlarmTime ==
+                     static_cast<uint32_t>((3013000ULL + UnitTester::kCompletionGracePeriod) / Time::kOneMsecInUsec));
+
+        // First `init2` expires: callback runs (including harmless `Stop()`), timer re-arms for `init1`.
+        sRadioNow = 3013000ULL + UnitTester::kCompletionGracePeriod;
+        otPlatAlarmMilliFired(instance);
+        VerifyOrQuit(tracker2.mCount == 1);
+        VerifyOrQuit(tracker2.mLastInitiator == init2);
+        VerifyOrQuit(tracker2.mLastError == OT_ERROR_NONE);
+        VerifyOrQuit(tracker1.mCount == 0);
+        VerifyOrQuit(sMilliAlarmRunning);
+        VerifyOrQuit(sMilliAlarmTime ==
+                     static_cast<uint32_t>((3023000ULL + UnitTester::kCompletionGracePeriod) / Time::kOneMsecInUsec));
+
+        // Then `init1` expires and stops the timer.
+        sRadioNow = 3023000ULL + UnitTester::kCompletionGracePeriod;
+        otPlatAlarmMilliFired(instance);
+        VerifyOrQuit(tracker1.mCount == 1);
+        VerifyOrQuit(tracker1.mLastInitiator == init1);
+        VerifyOrQuit(tracker1.mLastError == OT_ERROR_NONE);
+        VerifyOrQuit(instance->Get<InitiatorManager>().GetInitiatorList().IsEmpty());
+        VerifyOrQuit(!UnitTester::IsExpireTimerRunning(*instance));
+    }
+
+    testFreeInstance(instance);
+}
+
 #endif // OPENTHREAD_CONFIG_TD_WAKE_INITIATOR_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE
 
 } // namespace ThreadDirect
@@ -1082,6 +1364,7 @@ int main(void)
     ot::ThreadDirect::TestStopAndKeyUnregisterCancellation();
     ot::ThreadDirect::TestFrameCounterExhaustion();
     ot::ThreadDirect::TestDetermineConnWindow();
+    ot::ThreadDirect::TestConnWindowListenSchedulingAndCompletion();
 
     printf("All tests passed!\n");
 #else

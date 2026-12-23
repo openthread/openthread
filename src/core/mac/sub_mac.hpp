@@ -734,25 +734,6 @@ private:
     class ListenScheduler : public InstanceLocator
     {
     public:
-        explicit ListenScheduler(Instance &aInstance);
-
-        void Start(void) { Schedule(); }
-        void Stop(void);
-        void HandleTimer(void) { Schedule(); }
-
-#if OPENTHREAD_CONFIG_MAC_CSL_RECEIVER_ENABLE
-        void UpdateOnCslChange(void) { Schedule(); }
-#endif
-#if (OPENTHREAD_FTD || OPENTHREAD_MTD) && OPENTHREAD_CONFIG_TD_WAKE_LISTENER_ENABLE
-        void UpdateOnTdListenerChange(void) { Schedule(); }
-#endif
-
-    private:
-        static constexpr uint32_t kCslTransitionToNextAheadTime = OPENTHREAD_CONFIG_CSL_RECEIVE_TIME_AHEAD;
-
-        static constexpr uint8_t kTdListenerPriority = 0;
-        static constexpr uint8_t kCslPriority        = 127;
-
         class SchedInfo
         {
         public:
@@ -772,6 +753,29 @@ private:
             TimedRx           mTimedRx;
             uint8_t           mPriority;
         };
+
+        explicit ListenScheduler(Instance &aInstance);
+
+        void Start(void) { Schedule(); }
+        void Stop(void);
+        void HandleTimer(void) { Schedule(); }
+
+#if OPENTHREAD_CONFIG_MAC_CSL_RECEIVER_ENABLE
+        void UpdateOnCslChange(void) { Schedule(); }
+#endif
+#if (OPENTHREAD_FTD || OPENTHREAD_MTD) && OPENTHREAD_CONFIG_TD_WAKE_LISTENER_ENABLE
+        void UpdateOnTdListenerChange(void) { Schedule(); }
+#endif
+#if (OPENTHREAD_FTD || OPENTHREAD_MTD) && OPENTHREAD_CONFIG_TD_WAKE_INITIATOR_ENABLE
+        void UpdateOnTdInitiatorChange(void) { Schedule(); }
+#endif
+
+    private:
+        static constexpr uint32_t kCslTransitionToNextAheadTime = OPENTHREAD_CONFIG_CSL_RECEIVE_TIME_AHEAD;
+
+        static constexpr uint8_t kTdListenerPriority  = 0;
+        static constexpr uint8_t kTdInitiatorPriority = 64;
+        static constexpr uint8_t kCslPriority         = 127;
 
         void Schedule(void);
 #if OPENTHREAD_CONFIG_MAC_CSL_RECEIVER_ENABLE
