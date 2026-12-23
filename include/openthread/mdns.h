@@ -174,6 +174,7 @@ typedef struct otMdnsLocalHostAddress
  *
  * @retval OT_ERROR_NONE     Enabled or disabled the mDNS module successfully.
  * @retval OT_ERROR_FAILED   Failed to enable/disable mDNS.
+ * @retval OT_ERROR_BUSY     Cannot enable while `otMdnsDisableGracefully()` is in progress.
  */
 otError otMdnsSetEnabled(otInstance *aInstance, bool aEnable, uint32_t aInfraIfIndex);
 
@@ -186,6 +187,37 @@ otError otMdnsSetEnabled(otInstance *aInstance, bool aEnable, uint32_t aInfraIfI
  * @retval FALSE   The mDNS module is disabled.
  */
 bool otMdnsIsEnabled(otInstance *aInstance);
+
+/**
+ * Informs the caller that `otMdnsDisableGracefully()` has finished and the mDNS module is disabled.
+ *
+ * @param[in] aContext  A pointer to application-specific context.
+ */
+typedef void (*otMdnsDisableCallback)(void *aContext);
+
+/**
+ * Sends "goodbye" announcements for all registered entries, then disables the mDNS module.
+ *
+ * Unlike disabling with `otMdnsSetEnabled()`, which stops at once, this first announces the removal of the records of
+ * all registered host, service, and key entries and of the local host addresses with a zero TTL (RFC 6762 section
+ * 10.1), as unregistering an entry does, so that peers do not keep them cached. All active browsers and resolvers are
+ * stopped, and meanwhile no entry can be registered and no browser or resolver started. The `_services._dns-sd._udp`
+ * PTR records are not retracted, as when a service is unregistered: other responders of the same service type share
+ * them.
+ *
+ * Once the announcements are sent, the module is disabled as by `otMdnsSetEnabled()`, and @p aCallback is called. It
+ * remains enabled until then. Disabling it with `otMdnsSetEnabled()` meanwhile disables it at once, and @p aCallback
+ * is called then. If the module is disabled already, @p aCallback is called asynchronously. Like disabling with
+ * `otMdnsSetEnabled()`, this disables the auto-enable mode.
+ *
+ * @param[in] aInstance  The OpenThread instance.
+ * @param[in] aCallback  The function to call once the module is disabled, or NULL.
+ * @param[in] aContext   A pointer to application-specific context, passed to @p aCallback.
+ *
+ * @retval OT_ERROR_NONE  Started disabling the mDNS module.
+ * @retval OT_ERROR_BUSY  A graceful disable is in progress already.
+ */
+otError otMdnsDisableGracefully(otInstance *aInstance, otMdnsDisableCallback aCallback, void *aContext);
 
 /**
  * Enables or disables the mDNS auto-enable mode.

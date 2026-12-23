@@ -83,6 +83,7 @@ Core::Core(Instance &aInstance)
     : InstanceLocator(aInstance)
     , mIsEnabled(false)
     , mAutoEnable(kDefaultAutoEnable)
+    , mIsDisablingGracefully(false)
     , mIsQuestionUnicastAllowed(kDefaultQuAllowed)
     , mMaxMessageSize(kMaxMessageSize)
     , mInfraIfIndex(0)
@@ -93,6 +94,7 @@ Core::Core(Instance &aInstance)
     , mEntryTask(aInstance)
     , mTxMessageHistory(aInstance)
     , mConflictCallback(nullptr)
+    , mDisableTimer(aInstance)
     , mNextQueryTxTime(TimerMilli::GetNow() - 1)
     , mCacheTimer(aInstance)
     , mCacheTask(aInstance)
@@ -124,6 +126,7 @@ Error Core::SetEnabled(bool aEnable, uint32_t aInfraIfIndex, Requester aRequeste
         mAutoEnable = false;
     }
 
+    VerifyOrExit(!aEnable || !mIsDisablingGracefully, error = kErrorBusy);
     VerifyOrExit(aEnable != mIsEnabled);
 
     mIsEnabled    = aEnable;
@@ -163,8 +166,82 @@ Error Core::SetEnabled(bool aEnable, uint32_t aInfraIfIndex, Requester aRequeste
 
     Get<Dnssd>().HandleMdnsCoreStateChange();
 
+    if (!mIsEnabled)
+    {
+        FinishGracefulDisable();
+    }
+
 exit:
     return error;
+}
+
+Error Core::DisableGracefully(DisableCallback aCallback, void *aContext)
+{
+    Error error = kErrorNone;
+
+    VerifyOrExit(!mIsDisablingGracefully, error = kErrorBusy);
+
+    mAutoEnable            = false;
+    mIsDisablingGracefully = true;
+    mDisableCallback.Set(aCallback, aContext);
+
+    if (!mIsEnabled)
+    {
+        // Finishes after returning, as when there is something to send.
+        mDisableTimer.Start(0);
+        ExitNow();
+    }
+
+    LogInfo("Disabling gracefully");
+
+    mBrowseCacheList.Clear();
+    mSrvCacheList.Clear();
+    mTxtCacheList.Clear();
+    mIp6AddrCacheList.Clear();
+    mIp4AddrCacheList.Clear();
+    mRecordCacheList.Clear();
+    mCacheTimer.Stop();
+
+    for (HostEntry &entry : mHostEntries)
+    {
+        entry.StartGoodbye();
+    }
+
+    for (ServiceEntry &entry : mServiceEntries)
+    {
+        entry.StartGoodbye();
+    }
+
+    // Removes the entries that were not announced yet; once none is
+    // left, mDNS is disabled (see `RemoveEmptyEntries()`).
+    mEntryTask.Post();
+
+    Get<Dnssd>().HandleMdnsCoreStateChange();
+
+exit:
+    return error;
+}
+
+void Core::HandleDisableTimer(void)
+{
+    // Disabling finishes it, unless mDNS was disabled already or the
+    // platform failed to disable. The callback may start another one.
+    if (!mIsEnabled || (SetEnabled(false, mInfraIfIndex, kRequesterUser) != kErrorNone))
+    {
+        FinishGracefulDisable();
+    }
+}
+
+void Core::FinishGracefulDisable(void)
+{
+    VerifyOrExit(mIsDisablingGracefully);
+
+    mIsDisablingGracefully = false;
+    mDisableTimer.Stop();
+    mDisableCallback.InvokeAndClearIfSet();
+
+exit:
+    return;
 }
 
 #if OPENTHREAD_CONFIG_BORDER_ROUTING_ENABLE
@@ -259,7 +336,7 @@ Error Core::Register(const ItemInfo &aItemInfo, RequestId aRequestId, RegisterCa
     Error      error = kErrorNone;
     EntryType *entry;
 
-    VerifyOrExit(mIsEnabled, error = kErrorInvalidState);
+    VerifyOrExit(AcceptsRequests(), error = kErrorInvalidState);
 
     entry = GetEntryList<EntryType>().FindMatching(aItemInfo);
 
@@ -545,6 +622,15 @@ void Core::RemoveEmptyEntries(void)
 {
     mHostEntries.RemoveAndFreeAllMatching(Entry::kRemoving);
     mServiceEntries.RemoveAndFreeAllMatching(Entry::kRemoving);
+
+    // Once the goodbyes of all entries are sent, the platform gets a
+    // moment to send them before a graceful disable stops mDNS.
+    VerifyOrExit(mIsDisablingGracefully && mIsEnabled && !mDisableTimer.IsRunning());
+    VerifyOrExit(mHostEntries.IsEmpty() && mServiceEntries.IsEmpty());
+    mDisableTimer.Start(kGracefulDisableTxWait);
+
+exit:
+    return;
 }
 
 void Core::HandleEntryTask(void)
@@ -856,6 +942,18 @@ void Core::RecordInfo::StartAnnouncing(void)
         mAnnounceCounter = 0;
         mAnnounceTime    = TimerMilli::GetNow();
     }
+}
+
+void Core::RecordInfo::StartGoodbye(void)
+{
+    // A present record is announced with zero TTL, as when it is
+    // unregistered, and then removed.
+
+    VerifyOrExit(mIsPresent);
+    UpdateTtl(0);
+
+exit:
+    return;
 }
 
 bool Core::RecordInfo::CanAnswer(void) const { return (mIsPresent && (mTtl > 0)); }
@@ -1443,6 +1541,31 @@ void Core::Entry::SetStateToConflict(void)
     }
 }
 
+void Core::Entry::StartGoodbye(void)
+{
+    // Owes its callers and queries nothing anymore. An entry that is not
+    // registered goes at once; a registered one retracts its records,
+    // the KEY record here.
+
+    mCallback.Clear();
+    mKeyCallback.Clear();
+    mBypassCallbackStateCheck = false;
+    mMulticastNsecPending     = false;
+    mUnicastNsecPending       = false;
+
+    if (GetState() != kRegistered)
+    {
+        SetStateToRemoving();
+        ExitNow();
+    }
+
+    mKeyRecord.StartGoodbye();
+    ClearFireTime();
+
+exit:
+    return;
+}
+
 void Core::Entry::SetStateToRemoving(void)
 {
     VerifyOrExit(GetState() != kRemoving);
@@ -1869,7 +1992,7 @@ void Core::LocalHost::HandleAddressEvent(const Ip6::Address &aAddress, bool aAdd
 {
     AddrEvent *addrEvent;
 
-    VerifyOrExit(Get<Core>().mIsEnabled);
+    VerifyOrExit(Get<Core>().AcceptsRequests());
     VerifyOrExit(aInfraIfIndex == Get<Core>().mInfraIfIndex);
 
     LogDebg("Host address %s event: %s", aAddress.ToString().AsCString(), aAdded ? "add" : "remove");
@@ -1901,7 +2024,7 @@ exit:
 
 void Core::LocalHost::HandleAddressRemoveAll(uint32_t aInfraIfIndex)
 {
-    VerifyOrExit(Get<Core>().mIsEnabled);
+    VerifyOrExit(Get<Core>().AcceptsRequests());
     VerifyOrExit(aInfraIfIndex == Get<Core>().mInfraIfIndex);
 
     mAddrEvents.Clear();
@@ -1930,7 +2053,7 @@ void Core::LocalHost::HandleEventTimer(void)
 
     static const AddrType kAddrTypes[] = {kIp4AddrType, kIp6AddrType};
 
-    VerifyOrExit(Get<Core>().mIsEnabled);
+    VerifyOrExit(Get<Core>().AcceptsRequests());
 
     for (AddrType addrType : kAddrTypes)
     {
@@ -2383,6 +2506,32 @@ void Core::HostEntry::Unregister(const Key &aKey)
     ScheduleToRemoveIfEmpty();
 }
 
+void Core::HostEntry::StartGoodbye(void)
+{
+    // Removes the entry for a graceful disable: its records go with a
+    // goodbye once announced, the local host addresses included.
+
+#if OPENTHREAD_CONFIG_MULTICAST_DNS_LOCAL_HOST_AUTO_RENAME_ENABLE
+    mIsHostRegistered = false;
+#endif
+
+    Entry::StartGoodbye();
+    VerifyOrExit(GetState() == kRegistered);
+
+    mIp6AddrRecord.StartGoodbye();
+
+    if (mIp4AddrRecord != nullptr)
+    {
+        mIp4AddrRecord->StartGoodbye();
+    }
+
+    DetermineNextFireTime();
+    ScheduleTimer();
+
+exit:
+    return;
+}
+
 void Core::HostEntry::ClearHost(void)
 {
     mIp6AddrRecord.Clear();
@@ -2405,6 +2554,15 @@ void Core::HostEntry::ScheduleToRemoveIfEmpty(void)
 void Core::HostEntry::HandleConflict(void)
 {
     State oldState = GetState();
+
+    if (Get<Core>().IsDisablingGracefully())
+    {
+        // Another host claims the name: its records flush ours, so
+        // the entry goes without the rest of its goodbyes.
+        SetStateToRemoving();
+        Get<Core>().mEntryTask.Post();
+        ExitNow();
+    }
 
     SetStateToConflict();
     VerifyOrExit(oldState == kRegistered);
@@ -3269,6 +3427,35 @@ void Core::ServiceEntry::Unregister(const Key &aKey)
     ScheduleToRemoveIfEmpty();
 }
 
+void Core::ServiceEntry::StartGoodbye(void)
+{
+    // Removes the entry for a graceful disable: its records go with a
+    // goodbye once announced. The service type is removed without
+    // one, as when the service is unregistered.
+
+#if OPENTHREAD_CONFIG_MULTICAST_DNS_LOCAL_HOST_AUTO_RENAME_ENABLE
+    mFollowsLocalHost = false;
+#endif
+
+    Entry::StartGoodbye();
+    VerifyOrExit(GetState() == kRegistered);
+
+    for (SubType &subType : mSubTypes)
+    {
+        subType.mPtrRecord.StartGoodbye();
+    }
+
+    mPtrRecord.StartGoodbye();
+    mSrvRecord.StartGoodbye();
+    mTxtRecord.StartGoodbye();
+
+    DetermineNextFireTime();
+    ScheduleTimer();
+
+exit:
+    UpdateServiceTypes();
+}
+
 void Core::ServiceEntry::ClearService(void)
 {
     mPtrRecord.Clear();
@@ -3323,6 +3510,16 @@ exit:
 void Core::ServiceEntry::HandleConflict(void)
 {
     State oldState = GetState();
+
+    if (Get<Core>().IsDisablingGracefully())
+    {
+        // Another host claims the name: its records flush ours, so
+        // the entry goes without the rest of its goodbyes.
+        SetStateToRemoving();
+        UpdateServiceTypes();
+        Get<Core>().mEntryTask.Post();
+        ExitNow();
+    }
 
     SetStateToConflict();
     UpdateServiceTypes();
@@ -5453,7 +5650,9 @@ void Core::RxMessage::ProcessRecordForConflict(const Name &aName, const Resource
     if (hostEntry != nullptr)
     {
 #if OPENTHREAD_CONFIG_MULTICAST_DNS_LOCAL_HOST_AUTO_RENAME_ENABLE
-        if (hostEntry->IsLocalHost())
+        // While mDNS is disabled gracefully, the local host goes like
+        // any entry whose name another host claims.
+        if (hostEntry->IsLocalHost() && !Get<Core>().IsDisablingGracefully())
         {
             hostEntry->HandleLocalHostConflict(*mMessagePtr, aRecord, aRecordOffset);
         }
@@ -5774,7 +5973,7 @@ Error Core::Start(const BrowserResolverType &aBrowserOrResolver)
     Error      error = kErrorNone;
     CacheType *cacheEntry;
 
-    VerifyOrExit(mIsEnabled, error = kErrorInvalidState);
+    VerifyOrExit(AcceptsRequests(), error = kErrorInvalidState);
     VerifyOrExit(aBrowserOrResolver.mCallback != nullptr, error = kErrorInvalidArgs);
     SuccessOrExit(error = ValidateNamesIn(aBrowserOrResolver));
 
