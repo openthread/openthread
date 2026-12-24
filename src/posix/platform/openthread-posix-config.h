@@ -99,6 +99,25 @@
 #endif
 
 /**
+ * @def OPENTHREAD_POSIX_CONFIG_SPINEL_SHIM_INTERFACE_ENABLE
+ *
+ * Define as 1 to enable the network RCP interface over UDP with the retry shim (`spinel+shim://`).
+ */
+#ifndef OPENTHREAD_POSIX_CONFIG_SPINEL_SHIM_INTERFACE_ENABLE
+#define OPENTHREAD_POSIX_CONFIG_SPINEL_SHIM_INTERFACE_ENABLE 0
+#endif
+
+/**
+ * @def OPENTHREAD_POSIX_CONFIG_SPINEL_QUIC_INTERFACE_ENABLE
+ *
+ * Define as 1 to enable the network RCP interface over QUIC (`spinel+quic://`). Requires ngtcp2 and OpenSSL 3.5 or
+ * later.
+ */
+#ifndef OPENTHREAD_POSIX_CONFIG_SPINEL_QUIC_INTERFACE_ENABLE
+#define OPENTHREAD_POSIX_CONFIG_SPINEL_QUIC_INTERFACE_ENABLE 0
+#endif
+
+/**
  * @def OPENTHREAD_POSIX_CONFIG_SPINEL_VENDOR_INTERFACE_URL_PROTOCOL_NAME
  *
  * Define the URL protocol name of the vendor Spinel interface.
