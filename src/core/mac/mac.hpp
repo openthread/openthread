@@ -483,6 +483,14 @@ public:
     bool IsEnabled(void) const { return mEnabled; }
 
     /**
+     * Indicates whether or not the MAC layer is idle (no ongoing or pending operations).
+     *
+     * @retval true   MAC layer is idle.
+     * @retval false  MAC layer has an ongoing or pending operation.
+     */
+    bool IsIdle(void) const { return (mOperation == kOperationIdle) && (mPendingOperations == 0); }
+
+    /**
      * Clears the Mode2Key stored in PSA ITS.
      */
     void ClearMode2Key(void) { mMode2KeyMaterial.Clear(); }

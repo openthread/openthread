@@ -337,8 +337,12 @@ otError otLinkSetEnabled(otInstance *aInstance, bool aEnable)
     Error     error    = kErrorNone;
     Instance &instance = AsCoreType(aInstance);
 
-    // cannot disable the link layer if the Thread interface is enabled
+    // cannot enable or disable the link layer if the Thread interface is enabled
     VerifyOrExit(!instance.Get<ThreadNetif>().IsUp(), error = kErrorInvalidState);
+
+#if OPENTHREAD_CONFIG_LINK_RAW_ENABLE
+    VerifyOrExit(!instance.Get<Mac::LinkRaw>().IsEnabled(), error = kErrorInvalidState);
+#endif
 
     instance.Get<Mac::Mac>().SetEnabled(aEnable);
 

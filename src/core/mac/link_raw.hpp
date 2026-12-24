@@ -84,6 +84,7 @@ public:
      *                        raw link-layer.
      *
      *
+     * @retval kErrorBusy            A MAC or sub-MAC operation is in progress or pending.
      * @retval kErrorInvalidState    Thread stack is enabled.
      * @retval kErrorFailed          The radio could not be enabled/disabled.
      * @retval kErrorNone            Successfully enabled/disabled raw link.
@@ -282,7 +283,10 @@ private:
     void RecordFrameTransmitStatus(const TxFrame::ParseInfo &, Error, uint8_t, bool) {}
 #endif
 
-    uint8_t                 mReceiveChannel;
+    uint8_t mReceiveChannel;
+#if OPENTHREAD_MTD || OPENTHREAD_FTD
+    bool mWasMacEnabled;
+#endif
     otLinkRawReceiveDone    mReceiveDoneCallback;
     otLinkRawTransmitDone   mTransmitDoneCallback;
     otLinkRawEnergyScanDone mEnergyScanDoneCallback;
