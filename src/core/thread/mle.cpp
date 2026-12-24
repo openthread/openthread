@@ -978,7 +978,7 @@ Error Mle::SetCslTimeout(uint32_t aTimeout)
 {
     Error error = kErrorNone;
 
-    VerifyOrExit(aTimeout <= kMaxCslTimeout, error = kErrorInvalidArgs);
+    VerifyOrExit(aTimeout > 0 && aTimeout <= kMaxCslTimeout, error = kErrorInvalidArgs);
 
     VerifyOrExit(mCslTimeout != aTimeout);
     mCslTimeout = aTimeout;
@@ -3871,14 +3871,7 @@ Error Mle::TxMessage::AppendCslChannelTlv(void)
 
 Error Mle::TxMessage::AppendCslTimeoutTlv(void)
 {
-    uint32_t timeout = Get<Mle>().GetCslTimeout();
-
-    if (timeout == 0)
-    {
-        timeout = Get<Mle>().GetTimeout();
-    }
-
-    return Tlv::Append<CslTimeoutTlv>(*this, timeout);
+    return Tlv::Append<CslTimeoutTlv>(*this, Get<Mle>().GetCslTimeout());
 }
 #endif // OPENTHREAD_CONFIG_MAC_CSL_RECEIVER_ENABLE
 
