@@ -144,6 +144,127 @@ static void SendSeqUdp(Node               &aSender,
     aSender.mInfraIf.SendUdp(aSrcAddr, aDstAddr, kTestUdpPort, kTestUdpPort, *message);
 }
 
+struct Ip6CaptureEntry
+{
+    uint32_t mSeq;
+    uint64_t mTimeUs;
+    Ip6::Ecn mEcn;
+    uint8_t  mDscp;
+    uint32_t mFlow;
+};
+
+struct Ip6CaptureContext
+{
+    std::vector<Ip6CaptureEntry> mEntries;
+
+    static bool HandleIp6(Instance &aInstance, Message &aMessage, void *aContext)
+    {
+        OT_UNUSED_VARIABLE(aInstance);
+
+        bool               handled = false;
+        Ip6CaptureContext *ctx     = static_cast<Ip6CaptureContext *>(aContext);
+        Ip6::Headers       headers;
+
+        VerifyOrQuit(ctx != nullptr);
+        VerifyOrExit(headers.ParseFrom(aMessage) == kErrorNone);
+        VerifyOrExit(headers.IsUdp() && (headers.GetDestinationPort() == kTestUdpPort));
+
+        {
+            Ip6::MessageInfo messageInfo;
+            uint32_t         seqBe = 0;
+
+            messageInfo.Clear();
+            messageInfo.SetPeerAddr(headers.GetSourceAddress());
+            messageInfo.SetSockAddr(headers.GetDestinationAddress());
+            aMessage.SetOffset(sizeof(Ip6::Header));
+            SuccessOrQuit(Checksum::VerifyMessageChecksum(aMessage, messageInfo, Ip6::kProtoUdp));
+
+            SuccessOrQuit(aMessage.Read(kIp6UdpHeaderSize, seqBe));
+            ctx->mEntries.push_back(Ip6CaptureEntry{
+                BigEndian::HostSwap32(seqBe),
+                Core::Get().GetNowMicro64(),
+                headers.GetEcn(),
+                headers.GetIp6Header().GetDscp(),
+                headers.GetIp6Header().GetFlow(),
+            });
+            handled = true;
+        }
+
+    exit:
+        return handled;
+    }
+};
+
+static std::vector<uint8_t> BuildRawSeqUdpPacket(Node               &aHelperNode,
+                                                 const Ip6::Address &aSrcAddr,
+                                                 const Ip6::Address &aDstAddr,
+                                                 uint32_t            aSeq,
+                                                 uint16_t            aTotalIp6Bytes,
+                                                 Ip6::Ecn            aEcn,
+                                                 uint8_t             aDscp,
+                                                 uint32_t            aFlow)
+{
+    uint16_t             payloadLen;
+    OwnedPtr<Message>    message;
+    Ip6::Header          ip6Header;
+    Ip6::UdpHeader       udpHeader;
+    uint32_t             seqBe = BigEndian::HostSwap32(aSeq);
+    std::vector<uint8_t> rawPacket;
+
+    VerifyOrQuit(aTotalIp6Bytes >= (kIp6UdpHeaderSize + sizeof(uint32_t)));
+    payloadLen = aTotalIp6Bytes - kIp6UdpHeaderSize;
+
+    message.Reset(aHelperNode.Get<MessagePool>().Allocate(Message::kTypeIp6));
+    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(message->Append(seqBe));
+
+    if (payloadLen > sizeof(uint32_t))
+    {
+        SuccessOrQuit(message->IncreaseLength(static_cast<uint16_t>(payloadLen - sizeof(uint32_t))));
+    }
+
+    udpHeader.SetSourcePort(kTestUdpPort);
+    udpHeader.SetDestinationPort(kTestUdpPort);
+    udpHeader.SetLength(static_cast<uint16_t>(sizeof(Ip6::UdpHeader) + payloadLen));
+    udpHeader.SetChecksum(0);
+
+    SuccessOrQuit(message->Prepend(udpHeader));
+    message->SetOffset(0);
+    Checksum::UpdateMessageChecksum(*message, aSrcAddr, aDstAddr, Ip6::kProtoUdp);
+
+    ip6Header.Clear();
+    ip6Header.InitVersionTrafficClassFlow();
+    ip6Header.SetDscp(aDscp);
+    ip6Header.SetEcn(aEcn);
+    ip6Header.SetFlow(aFlow);
+    ip6Header.SetPayloadLength(static_cast<uint16_t>(sizeof(Ip6::UdpHeader) + payloadLen));
+    ip6Header.SetNextHeader(Ip6::kProtoUdp);
+    ip6Header.SetHopLimit(64);
+    ip6Header.SetSource(aSrcAddr);
+    ip6Header.SetDestination(aDstAddr);
+
+    SuccessOrQuit(message->Prepend(ip6Header));
+    rawPacket.resize(message->GetLength());
+    VerifyOrQuit(message->ReadBytes(0, rawPacket.data(), static_cast<uint16_t>(rawPacket.size())) == rawPacket.size());
+
+    return rawPacket;
+}
+
+static void SendSeqUdpWithEcn(Node               &aSender,
+                              const Ip6::Address &aSrcAddr,
+                              const Ip6::Address &aDstAddr,
+                              uint32_t            aSeq,
+                              uint16_t            aTotalIp6Bytes,
+                              Ip6::Ecn            aEcn,
+                              uint8_t             aDscp,
+                              uint32_t            aFlow)
+{
+    std::vector<uint8_t> rawPacket =
+        BuildRawSeqUdpPacket(aSender, aSrcAddr, aDstAddr, aSeq, aTotalIp6Bytes, aEcn, aDscp, aFlow);
+
+    SuccessOrQuit(aSender.mInfraIf.SendRawIp6(rawPacket.data(), static_cast<uint16_t>(rawPacket.size())));
+}
+
 static void EnableTrelMdnsIfNeeded(Node &aNode)
 {
 #if !OPENTHREAD_CONFIG_RADIO_LINK_IEEE_802_15_4_ENABLE && OPENTHREAD_CONFIG_RADIO_LINK_TREL_ENABLE
@@ -189,12 +310,11 @@ struct TcpEndpointContext
 
         ClearAllBytes(mEndpoint);
         ClearAllBytes(mReceiveBuffer);
-        ClearAllBytes(mReceivedData);
-        mReceivedLength = 0;
-        mEstablished    = false;
-        mEstablishedUs  = 0;
-        mSendDone       = false;
-        mDisconnected   = false;
+        mReceivedData.clear();
+        mEstablished   = false;
+        mEstablishedUs = 0;
+        mSendDone      = false;
+        mDisconnected  = false;
 
         ClearAllBytes(args);
         args.mContext                  = this;
@@ -247,9 +367,8 @@ struct TcpEndpointContext
 
             for (; buffer != nullptr; buffer = buffer->mNext)
             {
-                VerifyOrQuit((context->mReceivedLength + buffer->mLength) <= sizeof(context->mReceivedData));
-                memcpy(&context->mReceivedData[context->mReceivedLength], buffer->mData, buffer->mLength);
-                context->mReceivedLength += buffer->mLength;
+                context->mReceivedData.insert(context->mReceivedData.end(), buffer->mData,
+                                              buffer->mData + buffer->mLength);
                 total += buffer->mLength;
             }
 
@@ -268,14 +387,13 @@ struct TcpEndpointContext
         context->mDisconnected = true;
     }
 
-    Ip6::Tcp::Endpoint mEndpoint;
-    uint8_t            mReceiveBuffer[OT_TCP_RECEIVE_BUFFER_SIZE_FEW_HOPS];
-    uint8_t            mReceivedData[128];
-    size_t             mReceivedLength;
-    bool               mEstablished;
-    uint64_t           mEstablishedUs;
-    bool               mSendDone;
-    bool               mDisconnected;
+    Ip6::Tcp::Endpoint   mEndpoint;
+    uint8_t              mReceiveBuffer[OT_TCP_RECEIVE_BUFFER_SIZE_FEW_HOPS];
+    std::vector<uint8_t> mReceivedData;
+    bool                 mEstablished;
+    uint64_t             mEstablishedUs;
+    bool                 mSendDone;
+    bool                 mDisconnected;
 };
 
 struct TcpListenerContext
@@ -1213,10 +1331,10 @@ static void TestEndToEndThreadBrWanTcpAndEcho(void)
 
             VerifyOrQuit(clientCtx.mSendDone);
             VerifyOrQuit(serverCtx.mSendDone);
-            VerifyOrQuit(serverCtx.mReceivedLength == (sizeof(kClientMsg) - 1));
-            VerifyOrQuit(memcmp(serverCtx.mReceivedData, kClientMsg, sizeof(kClientMsg) - 1) == 0);
-            VerifyOrQuit(clientCtx.mReceivedLength == (sizeof(kServerMsg) - 1));
-            VerifyOrQuit(memcmp(clientCtx.mReceivedData, kServerMsg, sizeof(kServerMsg) - 1) == 0);
+            VerifyOrQuit(serverCtx.mReceivedData.size() == (sizeof(kClientMsg) - 1));
+            VerifyOrQuit(memcmp(serverCtx.mReceivedData.data(), kClientMsg, sizeof(kClientMsg) - 1) == 0);
+            VerifyOrQuit(clientCtx.mReceivedData.size() == (sizeof(kServerMsg) - 1));
+            VerifyOrQuit(memcmp(clientCtx.mReceivedData.data(), kServerMsg, sizeof(kServerMsg) - 1) == 0);
 
             SuccessOrQuit(clientCtx.mEndpoint.Deinitialize());
             SuccessOrQuit(serverCtx.mEndpoint.Deinitialize());
@@ -1227,6 +1345,701 @@ static void TestEndToEndThreadBrWanTcpAndEcho(void)
         VerifyOrQuit(nexus.GetInfraIfLinkModel().GetStats().mDeliveredPackets > 0);
         VerifyOrQuit(nexus.GetInfraIfLinkModel().GetStats().mCurrentQueuePackets == 0);
         VerifyOrQuit(nexus.GetInfraIfLinkModel().GetStats().mCurrentQueueBytes == 0);
+    }
+}
+
+static void TestEcnThresholdsUnit(void)
+{
+    static constexpr uint64_t kBitrateBps = 800000;
+    static constexpr uint32_t kPacketSize = 100;
+
+    InfraIfLinkModel               model(42);
+    InfraIfLinkParams              params;
+    InfraIfLinkModel::SubmitResult result;
+
+    Log("---------------------------------------------------------------------------------------");
+    Log("TestEcnThresholdsUnit");
+
+    params.mEnabled    = true;
+    params.mBitrateBps = kBitrateBps;
+    model.SetParams(params);
+
+    for (uint32_t i = 0; i < 5; i++)
+    {
+        result = model.Submit(1, kPacketSize, 0);
+        VerifyOrQuit(result.mAccepted);
+        VerifyOrQuit(!result.mMarkEcnCe);
+    }
+
+    VerifyOrQuit(model.GetStats().mEcnMarkedPackets == 0);
+
+    model.Reset();
+    params                      = InfraIfLinkParams{};
+    params.mEnabled             = true;
+    params.mBitrateBps          = 0;
+    params.mEcnThresholdPackets = 1;
+    params.mEcnThresholdBytes   = 1;
+    params.mEcnThresholdDelayUs = 1;
+    model.SetParams(params);
+
+    result = model.Submit(1, kPacketSize, 0);
+    VerifyOrQuit(result.mAccepted);
+    VerifyOrQuit(!result.mMarkEcnCe);
+
+    model.Reset();
+    params                      = InfraIfLinkParams{};
+    params.mEnabled             = true;
+    params.mBitrateBps          = kBitrateBps;
+    params.mMaxQueuePackets     = 4;
+    params.mEcnThresholdPackets = 3;
+    model.SetParams(params);
+
+    result = model.Submit(1, kPacketSize, 0);
+    VerifyOrQuit(result.mAccepted && !result.mMarkEcnCe);
+    result = model.Submit(1, kPacketSize, 0);
+    VerifyOrQuit(result.mAccepted && !result.mMarkEcnCe);
+    result = model.Submit(1, kPacketSize, 0);
+    VerifyOrQuit(result.mAccepted && result.mMarkEcnCe);
+    result = model.Submit(1, kPacketSize, 0);
+    VerifyOrQuit(result.mAccepted && result.mMarkEcnCe);
+    result = model.Submit(1, kPacketSize, 0);
+    VerifyOrQuit(!result.mAccepted && (result.mDropReason == InfraIfLinkModel::kDropQueueFull) && !result.mMarkEcnCe);
+
+    result = model.Submit(1, kPacketSize, 2000);
+    VerifyOrQuit(result.mAccepted && result.mMarkEcnCe);
+
+    result = model.Submit(1, kPacketSize, 10000);
+    VerifyOrQuit(result.mAccepted && !result.mMarkEcnCe);
+
+    model.Reset();
+    params                    = InfraIfLinkParams{};
+    params.mEnabled           = true;
+    params.mBitrateBps        = kBitrateBps;
+    params.mEcnThresholdBytes = 250;
+    model.SetParams(params);
+
+    result = model.Submit(1, kPacketSize, 0);
+    VerifyOrQuit(result.mAccepted && !result.mMarkEcnCe);
+    result = model.Submit(1, kPacketSize, 0);
+    VerifyOrQuit(result.mAccepted && !result.mMarkEcnCe);
+    result = model.Submit(1, kPacketSize, 0);
+    VerifyOrQuit(result.mAccepted && result.mMarkEcnCe);
+
+    model.Reset();
+    params                    = InfraIfLinkParams{};
+    params.mEnabled           = true;
+    params.mBitrateBps        = kBitrateBps;
+    params.mEcnThresholdBytes = 200;
+    model.SetParams(params);
+
+    result = model.Submit(1, kPacketSize, 0);
+    VerifyOrQuit(result.mAccepted && !result.mMarkEcnCe);
+    result = model.Submit(1, kPacketSize, 0);
+    VerifyOrQuit(result.mAccepted && result.mMarkEcnCe);
+
+    model.Reset();
+    params                      = InfraIfLinkParams{};
+    params.mEnabled             = true;
+    params.mBitrateBps          = kBitrateBps;
+    params.mEcnThresholdDelayUs = 2000;
+    model.SetParams(params);
+
+    result = model.Submit(1, kPacketSize, 0);
+    VerifyOrQuit(result.mAccepted && !result.mMarkEcnCe);
+    result = model.Submit(1, kPacketSize, 0);
+    VerifyOrQuit(result.mAccepted && !result.mMarkEcnCe);
+    result = model.Submit(1, kPacketSize, 0);
+    VerifyOrQuit(result.mAccepted && result.mMarkEcnCe);
+    result = model.Submit(1, kPacketSize, 0);
+    VerifyOrQuit(result.mAccepted && result.mMarkEcnCe);
+
+    model.Reset();
+    params                      = InfraIfLinkParams{};
+    params.mEnabled             = true;
+    params.mBitrateBps          = 256000;
+    params.mEcnThresholdDelayUs = 5000;
+    model.SetParams(params);
+
+    result = model.Submit(1, 1280, 0);
+    VerifyOrQuit(result.mAccepted && !result.mMarkEcnCe);
+    VerifyOrQuit(result.mTxEndUs == 40000);
+    result = model.Submit(1, 1280, 0);
+    VerifyOrQuit(result.mAccepted && result.mMarkEcnCe);
+    VerifyOrQuit(result.mTxEndUs == 80000);
+
+    model.Reset();
+    params                      = InfraIfLinkParams{};
+    params.mEnabled             = true;
+    params.mBitrateBps          = kBitrateBps;
+    params.mEcnThresholdPackets = 1;
+    params.mLossRate            = 1.0;
+    model.SetParams(params);
+
+    result = model.Submit(1, kPacketSize, 0);
+    VerifyOrQuit(!result.mAccepted && (result.mDropReason == InfraIfLinkModel::kDropLoss) && !result.mMarkEcnCe);
+
+    model.RecordEcnMarked();
+    model.RecordEcnMarked();
+    VerifyOrQuit(model.GetStats().mEcnMarkedPackets == 2);
+    model.ResetStats();
+    VerifyOrQuit(model.GetStats().mEcnMarkedPackets == 0);
+}
+
+static void TestPerNodeParamsUnit(void)
+{
+    static constexpr uint32_t kNodeA       = 1;
+    static constexpr uint32_t kNodeB       = 2;
+    static constexpr uint32_t kNodeC       = 3;
+    static constexpr uint32_t kPacketBytes = 1280;
+
+    InfraIfLinkModel               model(42);
+    InfraIfLinkParams              paramsA;
+    InfraIfLinkParams              paramsB;
+    InfraIfLinkParams              globalParams;
+    InfraIfLinkModel::SubmitResult result;
+
+    Log("---------------------------------------------------------------------------------------");
+    Log("TestPerNodeParamsUnit");
+
+    VerifyOrQuit(!model.IsEnabled());
+    VerifyOrQuit(!model.IsEnabledFor(kNodeA));
+    VerifyOrQuit(!model.HasNodeParams(kNodeA));
+
+    paramsA.mEnabled    = true;
+    paramsA.mLatencyUs  = 10000;
+    paramsA.mBitrateBps = 100000000;
+    paramsA.mLossRate   = 2.5;
+    model.SetNodeParams(kNodeA, paramsA);
+    VerifyOrQuit(model.GetEffectiveParams(kNodeA).mLossRate == 1.0);
+
+    paramsA.mLossRate = std::numeric_limits<double>::quiet_NaN();
+    model.SetNodeParams(kNodeA, paramsA);
+    VerifyOrQuit(model.GetEffectiveParams(kNodeA).mLossRate == 0.0);
+
+    VerifyOrQuit(model.IsEnabled());
+    VerifyOrQuit(model.IsEnabledFor(kNodeA));
+    VerifyOrQuit(!model.IsEnabledFor(kNodeB));
+    VerifyOrQuit(model.HasNodeParams(kNodeA));
+    VerifyOrQuit(!model.HasNodeParams(kNodeB));
+
+    paramsB.mEnabled    = true;
+    paramsB.mLatencyUs  = 80000;
+    paramsB.mBitrateBps = 256000;
+    model.SetNodeParams(kNodeB, paramsB);
+
+    VerifyOrQuit(model.IsEnabledFor(kNodeB));
+    VerifyOrQuit(!model.IsEnabledFor(kNodeC));
+
+    result = model.Submit(kNodeA, kPacketBytes, 0);
+    VerifyOrQuit(result.mAccepted);
+    VerifyOrQuit(result.mTxEndUs == InfraIfLinkModel::CalcTxDurationUs(kPacketBytes, paramsA.mBitrateBps));
+    VerifyOrQuit(result.mDeliverAtUs == (result.mTxEndUs + paramsA.mLatencyUs));
+
+    result = model.Submit(kNodeB, kPacketBytes, 0);
+    VerifyOrQuit(result.mAccepted);
+    VerifyOrQuit(result.mTxEndUs == 40000);
+    VerifyOrQuit(result.mDeliverAtUs == 120000);
+
+    result = model.Submit(kNodeC, kPacketBytes, 0);
+    VerifyOrQuit(result.mAccepted);
+    VerifyOrQuit(result.mTxEndUs == 0);
+    VerifyOrQuit(result.mDeliverAtUs == 0);
+    VerifyOrQuit(model.GetStats().mSubmittedPackets == 2);
+
+    model.AdvanceTime(200000);
+
+    globalParams.mEnabled   = true;
+    globalParams.mLatencyUs = 50000;
+    model.SetParams(globalParams);
+
+    {
+        InfraIfLinkParams disabledParams;
+
+        disabledParams.mEnabled = false;
+        model.SetNodeParams(kNodeB, disabledParams);
+    }
+
+    VerifyOrQuit(model.IsEnabled());
+    VerifyOrQuit(model.IsEnabledFor(kNodeA));
+    VerifyOrQuit(!model.IsEnabledFor(kNodeB));
+    VerifyOrQuit(model.IsEnabledFor(kNodeC));
+    VerifyOrQuit(model.GetEffectiveParams(kNodeC).mLatencyUs == 50000);
+
+    result = model.Submit(kNodeB, 100, 200000);
+    VerifyOrQuit(result.mAccepted && (result.mDeliverAtUs == 200000));
+
+    result = model.Submit(kNodeC, 100, 200000);
+    VerifyOrQuit(result.mAccepted && (result.mDeliverAtUs == 250000));
+
+    {
+        InfraIfLinkParams longLatency;
+        InfraIfLinkParams disabledParams;
+        InfraIfLinkParams shortLatency;
+
+        model.Reset();
+        model.SetParams(InfraIfLinkParams{});
+
+        longLatency.mEnabled      = true;
+        longLatency.mLatencyUs    = 100000;
+        longLatency.mAllowReorder = false;
+        model.SetNodeParams(kNodeA, longLatency);
+
+        result = model.Submit(kNodeA, 100, 0);
+        VerifyOrQuit(result.mDeliverAtUs == 100000);
+
+        disabledParams.mEnabled = false;
+        model.SetNodeParams(kNodeA, disabledParams);
+        VerifyOrQuit(!model.IsEnabled());
+
+        shortLatency.mEnabled      = true;
+        shortLatency.mLatencyUs    = 1000;
+        shortLatency.mAllowReorder = false;
+        model.SetNodeParams(kNodeA, shortLatency);
+
+        result = model.Submit(kNodeA, 100, 1000);
+        VerifyOrQuit(result.mDeliverAtUs == 2000);
+    }
+
+    {
+        InfraIfLinkParams slowGlobal;
+        InfraIfLinkParams fastGlobal;
+        InfraIfLinkParams disabledNode;
+
+        model.Reset();
+        slowGlobal.mEnabled      = true;
+        slowGlobal.mLatencyUs    = 100000;
+        slowGlobal.mAllowReorder = false;
+        model.SetParams(slowGlobal);
+
+        result = model.Submit(kNodeB, 100, 0);
+        VerifyOrQuit(result.mDeliverAtUs == 100000);
+
+        disabledNode.mEnabled = false;
+        model.SetNodeParams(kNodeB, disabledNode);
+
+        fastGlobal.mEnabled      = true;
+        fastGlobal.mLatencyUs    = 1000;
+        fastGlobal.mAllowReorder = false;
+        model.SetParams(fastGlobal);
+
+        model.ClearNodeParams(kNodeB);
+        VerifyOrQuit(!model.HasNodeParams(kNodeB));
+        VerifyOrQuit(model.IsEnabledFor(kNodeB));
+
+        result = model.Submit(kNodeB, 100, 1000);
+        VerifyOrQuit(result.mDeliverAtUs == 2000);
+    }
+
+    {
+        InfraIfLinkParams queuedParams;
+
+        model.Reset();
+        model.SetParams(InfraIfLinkParams{});
+
+        queuedParams.mEnabled    = true;
+        queuedParams.mLatencyUs  = 10000;
+        queuedParams.mBitrateBps = 800000;
+        model.SetNodeParams(kNodeA, queuedParams);
+        model.SetNodeParams(kNodeB, queuedParams);
+
+        result = model.Submit(kNodeB, 100, 0);
+        VerifyOrQuit(result.mAccepted);
+        VerifyOrQuit(model.GetStats().mCurrentQueuePackets == 1);
+
+        model.ClearNodeQueue(kNodeB);
+        VerifyOrQuit(model.HasNodeParams(kNodeB));
+        VerifyOrQuit(model.IsEnabledFor(kNodeB));
+        VerifyOrQuit(model.GetStats().mCurrentQueuePackets == 0);
+
+        result = model.Submit(kNodeB, 100, 0);
+        VerifyOrQuit(result.mAccepted);
+        VerifyOrQuit(model.GetStats().mCurrentQueuePackets == 1);
+
+        model.RemoveNode(kNodeA);
+        VerifyOrQuit(!model.HasNodeParams(kNodeA));
+        VerifyOrQuit(model.HasNodeParams(kNodeB));
+        VerifyOrQuit(model.IsEnabled());
+        VerifyOrQuit(model.GetStats().mCurrentQueuePackets == 1);
+
+        model.RemoveNode(kNodeB);
+        VerifyOrQuit(!model.HasNodeParams(kNodeB));
+        VerifyOrQuit(!model.IsEnabled());
+        VerifyOrQuit(model.GetStats().mCurrentQueuePackets == 0);
+    }
+
+    {
+        InfraIfLinkParams nodeOverride;
+
+        model.Reset();
+        globalParams            = InfraIfLinkParams{};
+        globalParams.mEnabled   = true;
+        globalParams.mLatencyUs = 20000;
+        model.SetParams(globalParams);
+
+        nodeOverride.mEnabled   = true;
+        nodeOverride.mLatencyUs = 5000;
+        model.SetNodeParams(kNodeA, nodeOverride);
+        model.SetNodeParams(kNodeB, nodeOverride);
+        result = model.Submit(kNodeA, 100, 0);
+        VerifyOrQuit(result.mDeliverAtUs == 5000);
+        VerifyOrQuit(model.GetStats().mSubmittedPackets == 1);
+
+        model.ClearAllNodeParams();
+        VerifyOrQuit(!model.HasNodeParams(kNodeA));
+        VerifyOrQuit(!model.HasNodeParams(kNodeB));
+        VerifyOrQuit(model.GetStats().mSubmittedPackets == 1);
+        VerifyOrQuit(model.GetEffectiveParams(kNodeA).mLatencyUs == 20000);
+
+        model.SetNodeParams(kNodeA, nodeOverride);
+        model.Reset();
+        VerifyOrQuit(!model.HasNodeParams(kNodeA));
+        VerifyOrQuit(model.IsEnabled());
+        VerifyOrQuit(model.GetParams().mLatencyUs == 20000);
+        VerifyOrQuit(model.GetStats().mSubmittedPackets == 0);
+    }
+}
+
+static void TestEcnMarkingEndToEnd(void)
+{
+    static constexpr uint64_t kBitrateBps = 800000;
+    static constexpr uint64_t kLatencyUs  = 10000;
+    static constexpr uint16_t kPacketSize = 100;
+
+    Core              nexus;
+    Node             &nodeA = nexus.CreateNode();
+    Node             &nodeB = nexus.CreateNode();
+    Ip6::Address      addrA;
+    Ip6::Address      addrB;
+    Ip6CaptureContext captureB;
+    InfraIfLinkParams params;
+
+    Log("---------------------------------------------------------------------------------------");
+    Log("TestEcnMarkingEndToEnd");
+
+    SuccessOrQuit(addrA.FromString("2001:db8:1::1"));
+    SuccessOrQuit(addrB.FromString("2001:db8:1::2"));
+    nodeA.mInfraIf.AddAddress(addrA);
+    nodeB.mInfraIf.AddAddress(addrB);
+    nodeB.mInfraIf.SetIp6Hook(Ip6CaptureContext::HandleIp6, &captureB);
+
+    params.mEnabled             = true;
+    params.mLatencyUs           = kLatencyUs;
+    params.mBitrateBps          = kBitrateBps;
+    params.mEcnThresholdPackets = 2;
+    params.mBypassLinkLocal     = true;
+    nexus.SetNodeInfraIfLinkParams(nodeA.GetId(), params);
+
+    SendSeqUdpWithEcn(nodeA, addrA, addrB, 0, kPacketSize, Ip6::kEcnCapable0, Ip6::kDscpCs2, 0x12345);
+    SendSeqUdpWithEcn(nodeA, addrA, addrB, 1, kPacketSize, Ip6::kEcnCapable0, Ip6::kDscpCs2, 0x12345);
+    SendSeqUdpWithEcn(nodeA, addrA, addrB, 2, kPacketSize, Ip6::kEcnCapable1, Ip6::kDscpCs4, 0xabcde);
+    SendSeqUdpWithEcn(nodeA, addrA, addrB, 3, kPacketSize, Ip6::kEcnNotCapable, Ip6::kDscpCs1, 0x54321);
+    SendSeqUdpWithEcn(nodeA, addrA, addrB, 4, kPacketSize, Ip6::kEcnMarked, Ip6::kDscpCs3, 0x0beef);
+
+    nexus.AdvanceTime(50);
+
+    VerifyOrQuit(captureB.mEntries.size() == 5);
+    VerifyOrQuit((captureB.mEntries[0].mSeq == 0) && (captureB.mEntries[0].mEcn == Ip6::kEcnCapable0) &&
+                 (captureB.mEntries[0].mDscp == Ip6::kDscpCs2) && (captureB.mEntries[0].mFlow == 0x12345));
+    VerifyOrQuit((captureB.mEntries[1].mSeq == 1) && (captureB.mEntries[1].mEcn == Ip6::kEcnMarked) &&
+                 (captureB.mEntries[1].mDscp == Ip6::kDscpCs2) && (captureB.mEntries[1].mFlow == 0x12345));
+    VerifyOrQuit((captureB.mEntries[2].mSeq == 2) && (captureB.mEntries[2].mEcn == Ip6::kEcnMarked) &&
+                 (captureB.mEntries[2].mDscp == Ip6::kDscpCs4) && (captureB.mEntries[2].mFlow == 0xabcde));
+    VerifyOrQuit((captureB.mEntries[3].mSeq == 3) && (captureB.mEntries[3].mEcn == Ip6::kEcnNotCapable) &&
+                 (captureB.mEntries[3].mDscp == Ip6::kDscpCs1) && (captureB.mEntries[3].mFlow == 0x54321));
+    VerifyOrQuit((captureB.mEntries[4].mSeq == 4) && (captureB.mEntries[4].mEcn == Ip6::kEcnMarked) &&
+                 (captureB.mEntries[4].mDscp == Ip6::kDscpCs3) && (captureB.mEntries[4].mFlow == 0x0beef));
+
+    VerifyOrQuit(nexus.GetInfraIfLinkModel().GetStats().mSubmittedPackets == 5);
+    VerifyOrQuit(nexus.GetInfraIfLinkModel().GetStats().mDeliveredPackets == 5);
+    VerifyOrQuit(nexus.GetInfraIfLinkModel().GetStats().mEcnMarkedPackets == 2);
+
+    captureB.mEntries.clear();
+    nexus.GetInfraIfLinkModel().ResetStats();
+
+    SendSeqUdpWithEcn(nodeA, nodeA.mInfraIf.GetLinkLocalAddress(), nodeB.mInfraIf.GetLinkLocalAddress(), 50,
+                      kPacketSize, Ip6::kEcnCapable0, Ip6::kDscpCs0, 0);
+    SendSeqUdpWithEcn(nodeA, nodeA.mInfraIf.GetLinkLocalAddress(), nodeB.mInfraIf.GetLinkLocalAddress(), 51,
+                      kPacketSize, Ip6::kEcnCapable0, Ip6::kDscpCs0, 0);
+    nexus.AdvanceTime(0);
+
+    VerifyOrQuit(captureB.mEntries.size() == 2);
+    VerifyOrQuit(captureB.mEntries[0].mEcn == Ip6::kEcnCapable0);
+    VerifyOrQuit(captureB.mEntries[1].mEcn == Ip6::kEcnCapable0);
+    VerifyOrQuit(nexus.GetInfraIfLinkModel().GetStats().mSubmittedPackets == 0);
+    VerifyOrQuit(nexus.GetInfraIfLinkModel().GetStats().mEcnMarkedPackets == 0);
+
+    captureB.mEntries.clear();
+    params.mEcnThresholdPackets = 0;
+    params.mEcnThresholdDelayUs = 2000;
+    nexus.SetNodeInfraIfLinkParams(nodeA.GetId(), params);
+
+    for (uint32_t i = 0; i < 4; i++)
+    {
+        SendSeqUdpWithEcn(nodeA, addrA, addrB, 100 + i, kPacketSize, Ip6::kEcnCapable0, Ip6::kDscpCs0, i);
+    }
+
+    nexus.AdvanceTime(50);
+
+    VerifyOrQuit(captureB.mEntries.size() == 4);
+    VerifyOrQuit(captureB.mEntries[0].mEcn == Ip6::kEcnCapable0);
+    VerifyOrQuit(captureB.mEntries[1].mEcn == Ip6::kEcnCapable0);
+    VerifyOrQuit(captureB.mEntries[2].mEcn == Ip6::kEcnMarked);
+    VerifyOrQuit(captureB.mEntries[3].mEcn == Ip6::kEcnMarked);
+    VerifyOrQuit(nexus.GetInfraIfLinkModel().GetStats().mEcnMarkedPackets == 2);
+
+    nodeB.mInfraIf.SetIp6Hook(nullptr, nullptr);
+}
+
+static void TestAsymmetricLinkAndEndToEndTcpWithEcn(void)
+{
+    static constexpr uint64_t kFastLatencyUs = 10000;
+    static constexpr uint64_t kFastBitrate   = 100000000;
+    static constexpr uint64_t kSlowLatencyUs = 80000;
+    static constexpr uint64_t kSlowBitrate   = 256000;
+    static constexpr uint16_t kDataPktBytes  = 1280;
+    static constexpr uint16_t kEchoPayload   = 64;
+
+    Core nexus;
+
+    Log("---------------------------------------------------------------------------------------");
+    Log("TestAsymmetricLinkAndEndToEndTcpWithEcn");
+
+    {
+        Node             &nodeA = nexus.CreateNode();
+        Node             &nodeB = nexus.CreateNode();
+        Node             &nodeC = nexus.CreateNode();
+        Ip6::Address      addrA;
+        Ip6::Address      addrB;
+        Ip6::Address      addrC;
+        UdpCaptureContext captureA;
+        UdpCaptureContext captureB;
+        EchoReplyTracker  tracker;
+        InfraIfLinkParams paramsA;
+        InfraIfLinkParams paramsB;
+        uint64_t          t0;
+        uint64_t          expectedAtoB;
+        uint64_t          expectedBtoA;
+        uint32_t          echoIp6Bytes = sizeof(Ip6::Header) + sizeof(Ip6::Icmp6Header) + kEchoPayload;
+        uint64_t          expectedEchoRtt;
+
+        SuccessOrQuit(addrA.FromString("2001:db8:2::1"));
+        SuccessOrQuit(addrB.FromString("2001:db8:2::2"));
+        SuccessOrQuit(addrC.FromString("2001:db8:2::3"));
+        nodeA.mInfraIf.AddAddress(addrA);
+        nodeB.mInfraIf.AddAddress(addrB);
+        nodeC.mInfraIf.AddAddress(addrC);
+
+        captureA.mTargetNodeId = nodeA.GetId();
+        captureB.mTargetNodeId = nodeB.GetId();
+        sUdpCaptureA           = &captureA;
+        sUdpCaptureB           = &captureB;
+        nodeA.mInfraIf.SetUdpHook(HandleTestUdpHook);
+        nodeB.mInfraIf.SetUdpHook(HandleTestUdpHook);
+        nodeA.mInfraIf.SetEchoReplyHandler(EchoReplyTracker::HandleReply, &tracker);
+
+        paramsA.mEnabled         = true;
+        paramsA.mLatencyUs       = kFastLatencyUs;
+        paramsA.mBitrateBps      = kFastBitrate;
+        paramsA.mBypassLinkLocal = true;
+        nexus.SetNodeInfraIfLinkParams(nodeA.GetId(), paramsA);
+
+        paramsB.mEnabled         = true;
+        paramsB.mLatencyUs       = kSlowLatencyUs;
+        paramsB.mBitrateBps      = kSlowBitrate;
+        paramsB.mBypassLinkLocal = true;
+        nexus.SetNodeInfraIfLinkParams(nodeB.GetId(), paramsB);
+
+        VerifyOrQuit(nexus.GetInfraIfLinkModel().IsEnabled());
+        VerifyOrQuit(nexus.GetInfraIfLinkModel().IsEnabledFor(nodeA.GetId()));
+        VerifyOrQuit(nexus.GetInfraIfLinkModel().IsEnabledFor(nodeB.GetId()));
+        VerifyOrQuit(!nexus.GetInfraIfLinkModel().IsEnabledFor(nodeC.GetId()));
+
+        t0 = nexus.GetNowMicro64();
+        SendSeqUdp(nodeA, addrA, addrB, 1, kDataPktBytes);
+        SendSeqUdp(nodeB, addrB, addrA, 2, kDataPktBytes);
+        SendSeqUdp(nodeC, addrC, addrA, 3, kDataPktBytes);
+
+        nexus.AdvanceTime(0);
+        VerifyOrQuit(captureA.mArrivals.size() == 1);
+        VerifyOrQuit((captureA.mArrivals[0].mSeq == 3) && (captureA.mArrivals[0].mTimeUs == t0));
+        VerifyOrQuit(captureB.mArrivals.empty());
+
+        nexus.AdvanceTime(200);
+        expectedAtoB = kFastLatencyUs + InfraIfLinkModel::CalcTxDurationUs(kDataPktBytes, kFastBitrate);
+        expectedBtoA = kSlowLatencyUs + InfraIfLinkModel::CalcTxDurationUs(kDataPktBytes, kSlowBitrate);
+
+        VerifyOrQuit(captureB.mArrivals.size() == 1);
+        VerifyOrQuit((captureB.mArrivals[0].mSeq == 1) && ((captureB.mArrivals[0].mTimeUs - t0) == expectedAtoB));
+        VerifyOrQuit(captureA.mArrivals.size() == 2);
+        VerifyOrQuit((captureA.mArrivals[1].mSeq == 2) && ((captureA.mArrivals[1].mTimeUs - t0) == expectedBtoA));
+
+        t0 = nexus.GetNowMicro64();
+        nodeA.mInfraIf.SendEchoRequest(addrA, addrB, kEchoId, kEchoPayload);
+        nexus.AdvanceTime(200);
+
+        expectedEchoRtt = (kFastLatencyUs + InfraIfLinkModel::CalcTxDurationUs(echoIp6Bytes, kFastBitrate)) +
+                          (kSlowLatencyUs + InfraIfLinkModel::CalcTxDurationUs(echoIp6Bytes, kSlowBitrate));
+        VerifyOrQuit(tracker.mCount == 1);
+        VerifyOrQuit((tracker.mLastReplyUs - t0) == expectedEchoRtt);
+
+        nexus.ClearNodeInfraIfLinkParams(nodeB.GetId());
+        VerifyOrQuit(!nexus.GetInfraIfLinkModel().IsEnabledFor(nodeB.GetId()));
+
+        captureA.mArrivals.clear();
+        t0 = nexus.GetNowMicro64();
+        SendSeqUdp(nodeB, addrB, addrA, 4, kDataPktBytes);
+        nexus.AdvanceTime(0);
+        VerifyOrQuit(captureA.mArrivals.size() == 1);
+        VerifyOrQuit((captureA.mArrivals[0].mSeq == 4) && (captureA.mArrivals[0].mTimeUs == t0));
+
+        sUdpCaptureA = nullptr;
+        sUdpCaptureB = nullptr;
+    }
+
+    {
+        static constexpr uint64_t kUplinkLatencyUs   = 40000;
+        static constexpr uint64_t kUplinkBitrate     = 256000;
+        static constexpr uint64_t kDownlinkLatencyUs = 10000;
+        static constexpr uint64_t kDownlinkBitrate   = 10000000;
+        static constexpr size_t   kClientPayloadSize = 4096;
+        static constexpr size_t   kServerPayloadSize = 512;
+
+        nexus.Reset();
+        VerifyOrQuit(!nexus.GetInfraIfLinkModel().IsEnabled());
+
+        {
+            Node             &br1     = nexus.CreateNode();
+            Node             &ed1     = nexus.CreateNode();
+            Node             &wanHost = nexus.CreateNode();
+            InfraIfLinkParams uplinkParams;
+            InfraIfLinkParams downlinkParams;
+            Ip6::Prefix       wanOmrPrefix;
+
+            br1.SetName("BR_1");
+            ed1.SetName("ED_1");
+            wanHost.SetName("WAN_HOST");
+
+            AllowLinkBetween(br1, ed1);
+
+            EnableTrelMdnsIfNeeded(br1);
+            EnableTrelMdnsIfNeeded(ed1);
+            EnableTrelMdnsIfNeeded(wanHost);
+
+            nexus.AdvanceTime(0);
+
+            br1.Form();
+            wanHost.Form();
+            nexus.AdvanceTime(kFormNetworkTime);
+            VerifyOrQuit(br1.Get<Mle::Mle>().IsLeader());
+            VerifyOrQuit(wanHost.Get<Mle::Mle>().IsLeader());
+
+            br1.Get<BorderRouter::InfraIf>().Init(kInfraIfIndex, true);
+            br1.Get<BorderRouter::RoutingManager>().Init();
+            SuccessOrQuit(br1.Get<BorderRouter::RoutingManager>().SetEnabled(true));
+
+            wanHost.Get<BorderRouter::InfraIf>().Init(kInfraIfIndex, true);
+            wanHost.Get<BorderRouter::RoutingManager>().Init();
+            SuccessOrQuit(wanHost.Get<BorderRouter::RoutingManager>().SetEnabled(true));
+
+            ed1.Join(br1, Node::kAsFed);
+            nexus.AdvanceTime(kAttachAsFedTime);
+            VerifyOrQuit(ed1.Get<Mle::Mle>().IsChild());
+
+            nexus.AdvanceTime(kBrActionTime);
+
+            SuccessOrQuit(wanHost.Get<BorderRouter::RoutingManager>().GetOmrPrefix(wanOmrPrefix));
+
+            {
+                const Ip6::Address  &wanHostOmr = wanHost.FindMatchingAddress(wanOmrPrefix.ToString().AsCString());
+                TcpEndpointContext   serverCtx;
+                TcpEndpointContext   clientCtx;
+                TcpListenerContext   listenerCtx;
+                Ip6::SockAddr        listenSockAddr;
+                Ip6::SockAddr        serverSockAddr;
+                std::vector<uint8_t> clientPayload(kClientPayloadSize);
+                std::vector<uint8_t> serverPayload(kServerPayloadSize);
+                otLinkedBuffer       clientSendBuf;
+                otLinkedBuffer       serverSendBuf;
+                uint64_t             connectStartUs;
+
+                for (size_t i = 0; i < clientPayload.size(); i++)
+                {
+                    clientPayload[i] = static_cast<uint8_t>((i * 31 + 7) & 0xff);
+                }
+
+                for (size_t i = 0; i < serverPayload.size(); i++)
+                {
+                    serverPayload[i] = static_cast<uint8_t>((i * 17 + 3) & 0xff);
+                }
+
+                uplinkParams.mEnabled             = true;
+                uplinkParams.mLatencyUs           = kUplinkLatencyUs;
+                uplinkParams.mBitrateBps          = kUplinkBitrate;
+                uplinkParams.mEcnThresholdPackets = 2;
+                uplinkParams.mEcnThresholdDelayUs = 5000;
+                uplinkParams.mBypassLinkLocal     = true;
+                nexus.SetNodeInfraIfLinkParams(br1.GetId(), uplinkParams);
+
+                downlinkParams.mEnabled             = true;
+                downlinkParams.mLatencyUs           = kDownlinkLatencyUs;
+                downlinkParams.mBitrateBps          = kDownlinkBitrate;
+                downlinkParams.mEcnThresholdPackets = 2;
+                downlinkParams.mBypassLinkLocal     = true;
+                nexus.SetNodeInfraIfLinkParams(wanHost.GetId(), downlinkParams);
+                nexus.GetInfraIfLinkModel().ResetStats();
+
+                serverCtx.Initialize(wanHost);
+                listenerCtx.Initialize(wanHost, serverCtx);
+
+                listenSockAddr.Clear();
+                listenSockAddr.SetPort(kTestTcpPort);
+                SuccessOrQuit(listenerCtx.mListener.Listen(listenSockAddr));
+
+                clientCtx.Initialize(ed1);
+
+                serverSockAddr.Clear();
+                serverSockAddr.SetAddress(wanHostOmr);
+                serverSockAddr.SetPort(kTestTcpPort);
+
+                connectStartUs = nexus.GetNowMicro64();
+                SuccessOrQuit(clientCtx.mEndpoint.Connect(serverSockAddr, OT_TCP_CONNECT_NO_FAST_OPEN));
+
+                nexus.AdvanceTime(45);
+                VerifyOrQuit(!clientCtx.mEstablished);
+
+                nexus.AdvanceTime(500);
+                VerifyOrQuit(listenerCtx.mAcceptDone);
+                VerifyOrQuit(serverCtx.mEstablished);
+                VerifyOrQuit(clientCtx.mEstablished);
+                VerifyOrQuit((clientCtx.mEstablishedUs - connectStartUs) >= (kUplinkLatencyUs + kDownlinkLatencyUs));
+
+                ClearAllBytes(clientSendBuf);
+                clientSendBuf.mData   = clientPayload.data();
+                clientSendBuf.mLength = clientPayload.size();
+                SuccessOrQuit(clientCtx.mEndpoint.SendByReference(clientSendBuf, 0));
+
+                ClearAllBytes(serverSendBuf);
+                serverSendBuf.mData   = serverPayload.data();
+                serverSendBuf.mLength = serverPayload.size();
+                SuccessOrQuit(serverCtx.mEndpoint.SendByReference(serverSendBuf, 0));
+
+                nexus.AdvanceTime(3000);
+
+                VerifyOrQuit(clientCtx.mSendDone);
+                VerifyOrQuit(serverCtx.mSendDone);
+                VerifyOrQuit(!clientCtx.mDisconnected);
+                VerifyOrQuit(!serverCtx.mDisconnected);
+                VerifyOrQuit(serverCtx.mReceivedData == clientPayload);
+                VerifyOrQuit(clientCtx.mReceivedData == serverPayload);
+                VerifyOrQuit(nexus.GetInfraIfLinkModel().GetStats().mEcnMarkedPackets > 0);
+                VerifyOrQuit(nexus.GetInfraIfLinkModel().GetStats().mCurrentQueuePackets == 0);
+                VerifyOrQuit(nexus.GetInfraIfLinkModel().GetStats().mCurrentQueueBytes == 0);
+
+                SuccessOrQuit(clientCtx.mEndpoint.Deinitialize());
+                SuccessOrQuit(serverCtx.mEndpoint.Deinitialize());
+                SuccessOrQuit(listenerCtx.mListener.Deinitialize());
+            }
+        }
     }
 }
 
@@ -1277,7 +2090,17 @@ static void TestLifecycleSafety(void)
         nexus.AdvanceTime(1);
         VerifyOrQuit(nexus.GetInfraIfLinkModel().GetStats().mCurrentQueuePackets > 0);
 
+        {
+            InfraIfLinkParams nodeBParams;
+
+            nodeBParams.mEnabled   = true;
+            nodeBParams.mLatencyUs = 12345;
+            nexus.SetNodeInfraIfLinkParams(nodeBId, nodeBParams);
+            VerifyOrQuit(nexus.GetInfraIfLinkModel().HasNodeParams(nodeBId));
+        }
+
         SuccessOrQuit(nexus.RemoveNode(nodeBId));
+        VerifyOrQuit(!nexus.GetInfraIfLinkModel().HasNodeParams(nodeBId));
         nexus.AdvanceTime(200);
         sUdpCaptureB = nullptr;
 
@@ -1352,6 +2175,91 @@ static void TestLifecycleSafety(void)
         nexus.AdvanceTime(1);
         VerifyOrQuit(nexus.GetInfraIfLinkModel().GetStats().mCurrentQueuePackets > 0);
     }
+
+    {
+        static constexpr uint64_t kExtLatencyUs = 30000;
+        static constexpr uint64_t kExtBitrate   = 400000;
+        static constexpr uint16_t kExtPktSize   = 100;
+
+        nexus.Reset();
+        nexus.SetInfraIfLinkParams(InfraIfLinkParams{});
+        VerifyOrQuit(!nexus.GetInfraIfLinkModel().IsEnabled());
+
+        {
+            Node                 &nodeRx    = nexus.CreateNode();
+            ExternalNodeConfig    extConfig = ExternalNodeConfig{};
+            ExternalNodeCallbacks extCbs    = ExternalNodeCallbacks{};
+            uint32_t              extId     = kInvalidNodeId;
+            Ip6::Address          extAddr;
+            Ip6::Address          rxAddr;
+            InfraIfLinkParams     extParams;
+            Ip6CaptureContext     captureRx;
+            std::vector<uint8_t>  pkt;
+            uint64_t              t0;
+
+            SuccessOrQuit(extAddr.FromString("2001:db8:3::1"));
+            SuccessOrQuit(rxAddr.FromString("2001:db8:3::2"));
+            nodeRx.mInfraIf.AddAddress(rxAddr);
+            nodeRx.mInfraIf.SetIp6Hook(Ip6CaptureContext::HandleIp6, &captureRx);
+
+            extConfig.mInfraIfEnabled = true;
+            SuccessOrQuit(nexus.RegisterExternalNode(extConfig, extCbs, extId));
+
+            extParams.mEnabled    = true;
+            extParams.mLatencyUs  = kExtLatencyUs;
+            extParams.mBitrateBps = kExtBitrate;
+            nexus.SetNodeInfraIfLinkParams(extId, extParams);
+            VerifyOrQuit(nexus.GetInfraIfLinkModel().IsEnabled());
+            VerifyOrQuit(nexus.GetInfraIfLinkModel().HasNodeParams(extId));
+
+            pkt =
+                BuildRawSeqUdpPacket(nodeRx, extAddr, rxAddr, 200, kExtPktSize, Ip6::kEcnNotCapable, Ip6::kDscpCs0, 0);
+            SuccessOrQuit(nexus.SubmitExternalInfraIfPacket(extId, pkt.data(), static_cast<uint16_t>(pkt.size())));
+            nexus.AdvanceTime(1);
+            VerifyOrQuit(nexus.GetInfraIfLinkModel().GetStats().mCurrentQueuePackets == 1);
+
+            SuccessOrQuit(nexus.SetExternalNodeInfraIfEnabled(extId, false));
+            VerifyOrQuit(nexus.GetInfraIfLinkModel().GetStats().mCurrentQueuePackets == 0);
+            VerifyOrQuit(nexus.GetInfraIfLinkModel().HasNodeParams(extId));
+            VerifyOrQuit(nexus.GetInfraIfLinkModel().IsEnabledFor(extId));
+
+            SuccessOrQuit(nexus.SetExternalNodeInfraIfEnabled(extId, true));
+            SuccessOrQuit(nexus.SubmitExternalInfraIfPacket(extId, pkt.data(), static_cast<uint16_t>(pkt.size())));
+            nexus.AdvanceTime(1);
+            VerifyOrQuit(nexus.GetInfraIfLinkModel().GetStats().mCurrentQueuePackets == 1);
+
+            SuccessOrQuit(nexus.SetExternalNodePowered(extId, false));
+            VerifyOrQuit(nexus.GetInfraIfLinkModel().GetStats().mCurrentQueuePackets == 0);
+            VerifyOrQuit(nexus.GetInfraIfLinkModel().HasNodeParams(extId));
+            VerifyOrQuit(nexus.GetInfraIfLinkModel().IsEnabledFor(extId));
+
+            nexus.AdvanceTime(100);
+            captureRx.mEntries.clear();
+
+            SuccessOrQuit(nexus.SetExternalNodePowered(extId, true));
+            pkt =
+                BuildRawSeqUdpPacket(nodeRx, extAddr, rxAddr, 201, kExtPktSize, Ip6::kEcnNotCapable, Ip6::kDscpCs0, 0);
+            t0 = nexus.GetNowMicro64();
+            SuccessOrQuit(nexus.SubmitExternalInfraIfPacket(extId, pkt.data(), static_cast<uint16_t>(pkt.size())));
+            nexus.AdvanceTime(100);
+
+            VerifyOrQuit(captureRx.mEntries.size() == 1);
+            VerifyOrQuit(captureRx.mEntries[0].mSeq == 201);
+            VerifyOrQuit((captureRx.mEntries[0].mTimeUs - t0) ==
+                         (kExtLatencyUs + InfraIfLinkModel::CalcTxDurationUs(kExtPktSize, kExtBitrate)));
+
+            SuccessOrQuit(nexus.SubmitExternalInfraIfPacket(extId, pkt.data(), static_cast<uint16_t>(pkt.size())));
+            nexus.AdvanceTime(1);
+            VerifyOrQuit(nexus.GetInfraIfLinkModel().GetStats().mCurrentQueuePackets == 1);
+
+            SuccessOrQuit(nexus.UnregisterExternalNode(extId));
+            VerifyOrQuit(nexus.GetInfraIfLinkModel().GetStats().mCurrentQueuePackets == 0);
+            VerifyOrQuit(!nexus.GetInfraIfLinkModel().HasNodeParams(extId));
+            VerifyOrQuit(!nexus.GetInfraIfLinkModel().IsEnabled());
+
+            nodeRx.mInfraIf.SetIp6Hook(nullptr, nullptr);
+        }
+    }
 }
 
 } // namespace Nexus
@@ -1360,12 +2268,16 @@ static void TestLifecycleSafety(void)
 int main(void)
 {
     ot::Nexus::TestCalcTxDurationAndParamValidation();
+    ot::Nexus::TestEcnThresholdsUnit();
+    ot::Nexus::TestPerNodeParamsUnit();
     ot::Nexus::TestDisabledDefault();
     ot::Nexus::TestPropagationDelay();
     ot::Nexus::TestJitterFifoAndReorder();
     ot::Nexus::TestBitrateQueueTailDropAndFullDuplex();
     ot::Nexus::TestDeterministicLoss();
     ot::Nexus::TestBypassLinkLocal();
+    ot::Nexus::TestEcnMarkingEndToEnd();
+    ot::Nexus::TestAsymmetricLinkAndEndToEndTcpWithEcn();
     ot::Nexus::TestEndToEndThreadBrWanTcpAndEcho();
     ot::Nexus::TestLifecycleSafety();
     printf("All tests passed\n");

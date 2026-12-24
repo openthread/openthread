@@ -412,11 +412,28 @@ public:
     const InfraIfLinkModel &GetInfraIfLinkModel(void) const { return mInfraIfLinkModel; }
 
     /**
-     * Updates the parameters for the infrastructure interface WAN link model.
+     * Updates the global default parameters for the infrastructure interface WAN link model.
      *
      * @param[in] aParams  The new link model parameter set.
      */
     void SetInfraIfLinkParams(const InfraIfLinkParams &aParams);
+
+    /**
+     * Sets or replaces per-sender WAN link model parameters for @p aNodeId.
+     *
+     * Overrides the global parameters set by `SetInfraIfLinkParams()` for egress packets sent by @p aNodeId.
+     *
+     * @param[in] aNodeId  The source node ID.
+     * @param[in] aParams  The per-node link model parameter set.
+     */
+    void SetNodeInfraIfLinkParams(uint32_t aNodeId, const InfraIfLinkParams &aParams);
+
+    /**
+     * Clears any per-sender WAN link model parameter override for @p aNodeId so it falls back to global parameters.
+     *
+     * @param[in] aNodeId  The source node ID.
+     */
+    void ClearNodeInfraIfLinkParams(uint32_t aNodeId);
 
     //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
     // External node bridge API
@@ -516,7 +533,7 @@ public:
      *
      * Powering off cancels all pending radio transmissions, energy scans, queued infrastructure-interface packets,
      * scheduled infrastructure-interface link deliveries, and deferred impairment deliveries for @p aNodeId, and
-     * removes @p aNodeId from `InfraIfLinkModel`.
+     * clears @p aNodeId's egress queue in `InfraIfLinkModel` while preserving any per-node link parameter override.
      *
      * @param[in] aNodeId   The external node ID.
      * @param[in] aPowered  `true` to power on the external node, `false` to abruptly power it off.
@@ -544,8 +561,8 @@ public:
      * Enables or disables infrastructure-interface participation for an external node.
      *
      * Disabling clears any queued outbound infrastructure-interface packets, cancels pending deferred
-     * infrastructure-interface deliveries targeting @p aNodeId without affecting radio activity, and removes @p aNodeId
-     * from `InfraIfLinkModel`.
+     * infrastructure-interface deliveries targeting @p aNodeId without affecting radio activity, and clears @p
+     * aNodeId's egress queue in `InfraIfLinkModel` while preserving any per-node link parameter override.
      *
      * @param[in] aNodeId   The external node ID.
      * @param[in] aEnabled  `true` to enable InfraIf packet delivery and transmission, `false` to disable.
@@ -903,7 +920,7 @@ private:
                                      uint16_t                     aLength,
                                      const std::vector<uint32_t> *aExcludedDstNodeIds = nullptr,
                                      uint8_t                      aCopyCount          = 1);
-    bool  ShouldBypassInfraIfLinkModel(const uint8_t *aBytes, uint16_t aLength) const;
+    bool  ShouldBypassInfraIfLinkModel(uint32_t aSrcNodeId, const uint8_t *aBytes, uint16_t aLength) const;
     void  SubmitInfraIfLinkDelivery(uint32_t                     aSrcNodeId,
                                     uint32_t                     aTargetNodeId,
                                     bool                         aLinkSecurityEnabled,
