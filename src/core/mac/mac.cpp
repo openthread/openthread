@@ -1326,6 +1326,17 @@ Error Mac::ProcessTxDone(TxFrame::ParseInfo &aFrameInfo, RxFrame::ParseInfo &aAc
 
     UpdateNeighborLinkInfo(*neighbor, aAckFrameInfo);
 
+#if OPENTHREAD_CONFIG_THREAD_VERSION >= OT_THREAD_VERSION_1_2 && OPENTHREAD_FTD
+    // A MAC-secured Enh-ACK (validated by `ProcessEnhAckSecurity()`)
+    // from a sleepy child acts as keep-alive, same as a secured data
+    // frame. An unsecured ACK is never used as keep-alive.
+    if (aAckFrameInfo.mIsSecurityEnabled && neighbor->IsStateValid() && !neighbor->IsRxOnWhenIdle() &&
+        neighbor->IsEnhancedKeepAliveSupported())
+    {
+        neighbor->SetLastHeard(TimerMilli::GetNow());
+    }
+#endif
+
 #if OPENTHREAD_CONFIG_MLE_LINK_METRICS_INITIATOR_ENABLE
     ProcessEnhAckProbing(aAckFrameInfo, *neighbor);
 #endif
