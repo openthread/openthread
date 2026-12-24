@@ -127,6 +127,7 @@ private:
     static void    HandleIp6AddressResult(otInstance *aInstance, const otMdnsAddressResult *aResult);
     static void    HandleIp4AddressResult(otInstance *aInstance, const otMdnsAddressResult *aResult);
     static void    HandleRecordResult(otInstance *aInstance, const otMdnsRecordResult *aResult);
+    static void    HandleDisableGracefully(void *aContext);
 
     static otError ParseServiceArgs(Arg aArgs[], otMdnsService &aService, Buffers &aBuffers);
 

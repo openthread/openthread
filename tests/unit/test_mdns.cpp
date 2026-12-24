@@ -10878,6 +10878,393 @@ void TestProbeAndInitialQueryAggregation(void)
     testFreeInstance(sInstance);
 }
 
+//---------------------------------------------------------------------------------------------------------------------
+
+static uint16_t sDisableCallbackCount;
+static bool     sRestartInDisableCallback;
+
+static void HandleDisableGracefully(void *aContext)
+{
+    VerifyOrQuit(aContext == sInstance);
+    Log("Disabled gracefully");
+    sDisableCallbackCount++;
+
+    if (sRestartInDisableCallback)
+    {
+        sRestartInDisableCallback = false;
+        SuccessOrQuit(sInstance->Get<Core>().SetEnabled(true, kInfraIfIndex));
+        SuccessOrQuit(sInstance->Get<Core>().DisableGracefully(HandleDisableGracefully, sInstance));
+    }
+}
+
+void TestDisableGracefully(void)
+{
+    static const char *const kSubTypes[] = {"_s1"};
+
+    // `Core::kGracefulDisableTxWait`
+    static constexpr uint32_t kTxWait = 250;
+
+    Core             *mdns;
+    Core::Host        host;
+    Core::Service     service;
+    Core::Service     probingService;
+    Core::Browser     browser;
+    Core::Key         key;
+    Ip6::Address      hostAddresses[2];
+    LocalHost         localHost;
+    Ip6::Address      ip6Address;
+    Ip4::Address      ip4Address;
+    DnsNameString     fullServiceName;
+    DnsNameString     hostFullName;
+    DnsNameString     localHostFullName;
+    const DnsMessage *dnsMsg;
+    uint16_t          heapAllocations;
+
+    Log("-------------------------------------------------------------------------------------------");
+    Log("TestDisableGracefully");
+
+    SuccessOrQuit(hostAddresses[0].FromString("fd00::aaaa"));
+    SuccessOrQuit(hostAddresses[1].FromString("fd00::bbbb"));
+
+    host.mHostName        = "myhost";
+    host.mAddresses       = hostAddresses;
+    host.mAddressesLength = 2;
+    host.mTtl             = 1500;
+
+    service.mHostName            = "myhost";
+    service.mServiceInstance     = "myservice";
+    service.mServiceType         = "_srv._udp";
+    service.mSubTypeLabels       = kSubTypes;
+    service.mSubTypeLabelsLength = 1;
+    service.mTxtData             = kTxtData1;
+    service.mTxtDataLength       = sizeof(kTxtData1);
+    service.mPort                = 1234;
+    service.mPriority            = 1;
+    service.mWeight              = 2;
+    service.mTtl                 = 1000;
+
+    probingService                      = service;
+    probingService.mServiceInstance     = "probing";
+    probingService.mSubTypeLabels       = nullptr;
+    probingService.mSubTypeLabelsLength = 0;
+
+    fullServiceName.Append("%s.%s.local.", service.mServiceInstance, service.mServiceType);
+    hostFullName.Append("%s.local.", host.mHostName);
+
+    key.mName          = host.mHostName;
+    key.mServiceType   = nullptr;
+    key.mKeyData       = kKey1;
+    key.mKeyDataLength = sizeof(kKey1);
+    key.mTtl           = 8000;
+
+    ClearAllBytes(browser);
+    browser.mServiceType  = "_other._udp";
+    browser.mSubTypeLabel = nullptr;
+    browser.mInfraIfIndex = kInfraIfIndex;
+    browser.mCallback     = HandleBrowseResult;
+
+    mdns = InitTest();
+
+    AdvanceTime(1);
+
+    heapAllocations       = sHeapAllocatedPtrs.GetLength();
+    sDisableCallbackCount = 0;
+    SuccessOrQuit(mdns->SetEnabled(true, kInfraIfIndex));
+    VerifyOrQuit(sInstance->Get<Dnssd>().IsReady());
+
+    Log("- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -");
+    Log("Register a host and a service, wait for their announcements");
+
+    SuccessOrQuit(mdns->RegisterHost(host, 0, HandleSuccessCallback));
+    SuccessOrQuit(mdns->RegisterService(service, 1, HandleSuccessCallback));
+
+    AdvanceTime(10 * 1000);
+    VerifyOrQuit(sRegCallbacks[0].mWasCalled);
+    VerifyOrQuit(sRegCallbacks[1].mWasCalled);
+
+    Log("- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -");
+    Log("Register another service and start a browser, then disable gracefully at once");
+
+    SuccessOrQuit(mdns->RegisterService(probingService, 2, HandleSuccessCallback));
+    SuccessOrQuit(mdns->StartBrowser(browser));
+
+    sDnsMessages.Clear();
+    SuccessOrQuit(mdns->DisableGracefully(HandleDisableGracefully, sInstance));
+
+    VerifyOrQuit(mdns->IsEnabled());
+    VerifyOrQuit(mdns->IsDisablingGracefully());
+    VerifyOrQuit(!sInstance->Get<Dnssd>().IsReady());
+    VerifyOrQuit(mdns->DisableGracefully(HandleDisableGracefully, sInstance) == kErrorBusy);
+    VerifyOrQuit(mdns->SetEnabled(true, kInfraIfIndex) == kErrorBusy);
+    VerifyOrQuit(mdns->RegisterHost(host, 3, HandleSuccessCallback) == kErrorInvalidState);
+    VerifyOrQuit(mdns->StartBrowser(browser) == kErrorInvalidState);
+
+    // Each goodbye retracts all records of the registered host and
+    // service, none of the probing one, and not the shared
+    // `_services._dns-sd._udp` PTR; the browser sends no query.
+
+    for (uint8_t anncCount = 0; anncCount < kNumAnnounces; anncCount++)
+    {
+        AdvanceTime((anncCount == 0) ? 0 : (1U << (anncCount - 1)) * 1000);
+
+        VerifyOrQuit(!sDnsMessages.IsEmpty());
+        dnsMsg = sDnsMessages.GetHead();
+        dnsMsg->ValidateHeader(kMulticastResponse, /* Q */ 0, /* Ans */ 6, /* Auth */ 0, /* Addnl */ 0);
+        dnsMsg->Validate(host, kInAnswerSection, kGoodBye);
+        dnsMsg->Validate(service, kInAnswerSection, kCheckSrv | kCheckTxt | kCheckPtr, kGoodBye);
+        dnsMsg->ValidateSubType(kSubTypes[0], service, kGoodBye);
+        VerifyOrQuit(dnsMsg->GetNext() == nullptr);
+        sDnsMessages.Clear();
+
+        VerifyOrQuit(mdns->IsEnabled());
+        VerifyOrQuit(sDisableCallbackCount == 0);
+    }
+
+    Log("- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -");
+    Log("Check mDNS is disabled once the platform had time to send the last goodbye");
+
+    AdvanceTime(kTxWait - 1);
+    VerifyOrQuit(mdns->IsEnabled());
+    AdvanceTime(1);
+    VerifyOrQuit(!mdns->IsEnabled());
+    VerifyOrQuit(!mdns->IsDisablingGracefully());
+    VerifyOrQuit(sDisableCallbackCount == 1);
+    VerifyOrQuit(!sRegCallbacks[2].mWasCalled);
+
+    AdvanceTime(20 * 1000);
+    VerifyOrQuit(sDnsMessages.IsEmpty());
+    VerifyOrQuit(sDisableCallbackCount == 1);
+    VerifyOrQuit(sHeapAllocatedPtrs.GetLength() <= heapAllocations);
+
+    Log("- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -");
+    Log("Disable gracefully while disabled, check the callback comes after returning");
+
+    SuccessOrQuit(mdns->DisableGracefully(HandleDisableGracefully, sInstance));
+    VerifyOrQuit(sDisableCallbackCount == 1);
+    AdvanceTime(0);
+    VerifyOrQuit(sDisableCallbackCount == 2);
+    VerifyOrQuit(!mdns->IsDisablingGracefully());
+    VerifyOrQuit(sDnsMessages.IsEmpty());
+
+    Log("- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -");
+    Log("Disable gracefully with nothing registered");
+
+    SuccessOrQuit(mdns->SetEnabled(true, kInfraIfIndex));
+    SuccessOrQuit(mdns->DisableGracefully(HandleDisableGracefully, sInstance));
+    AdvanceTime(kTxWait - 1);
+    VerifyOrQuit(mdns->IsEnabled());
+    AdvanceTime(1);
+    VerifyOrQuit(!mdns->IsEnabled());
+    VerifyOrQuit(sDisableCallbackCount == 3);
+    VerifyOrQuit(sDnsMessages.IsEmpty());
+
+    Log("- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -");
+    Log("Add local host addresses, check they get goodbyes too");
+
+    SuccessOrQuit(mdns->SetEnabled(true, kInfraIfIndex));
+    SuccessOrQuit(StringCopy(localHost.mName, mdns->GetLocalHostName()));
+
+    SuccessOrQuit(ip6Address.FromString("fd00:cafe::1"));
+    SuccessOrQuit(localHost.mIp6Addrs.PushBack(ip6Address));
+    otPlatMdnsHandleHostAddressEvent(sInstance, &ip6Address, /* aAdded */ true, kInfraIfIndex);
+
+    SuccessOrQuit(ip4Address.FromString("200.1.5.6"));
+    SuccessOrQuit(localHost.mIp4Addrs.PushBack(ip4Address));
+    ip6Address.InitAsIp4Mapped(ip4Address);
+    otPlatMdnsHandleHostAddressEvent(sInstance, &ip6Address, /* aAdded */ true, kInfraIfIndex);
+
+    AdvanceTime(10 * 1000);
+
+    sDnsMessages.Clear();
+    SuccessOrQuit(mdns->DisableGracefully(HandleDisableGracefully, sInstance));
+
+    // An address the local host gains meanwhile is left out.
+    SuccessOrQuit(ip6Address.FromString("fd00:cafe::2"));
+    otPlatMdnsHandleHostAddressEvent(sInstance, &ip6Address, /* aAdded */ true, kInfraIfIndex);
+
+    for (uint8_t anncCount = 0; anncCount < kNumAnnounces; anncCount++)
+    {
+        AdvanceTime((anncCount == 0) ? 0 : (1U << (anncCount - 1)) * 1000);
+
+        VerifyOrQuit(!sDnsMessages.IsEmpty());
+        dnsMsg = sDnsMessages.GetHead();
+        dnsMsg->ValidateHeader(kMulticastResponse, /* Q */ 0, /* Ans */ 2, /* Auth */ 0, /* Addnl */ 0);
+        dnsMsg->Validate(localHost, kInAnswerSection, kCheckAaaa | kCheckA, kGoodBye);
+        VerifyOrQuit(dnsMsg->GetNext() == nullptr);
+        sDnsMessages.Clear();
+    }
+
+    ValidateLocalHostAddresses(*mdns, localHost);
+
+    AdvanceTime(kTxWait - 1);
+    VerifyOrQuit(mdns->IsEnabled());
+    AdvanceTime(1);
+    VerifyOrQuit(!mdns->IsEnabled());
+    VerifyOrQuit(sDisableCallbackCount == 4);
+
+    Log("- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -");
+    Log("Disable at once while the goodbyes go out");
+
+    SuccessOrQuit(mdns->SetEnabled(true, kInfraIfIndex));
+    sRegCallbacks[0].Reset();
+    SuccessOrQuit(mdns->RegisterHost(host, 0, HandleSuccessCallback));
+    AdvanceTime(10 * 1000);
+    VerifyOrQuit(sRegCallbacks[0].mWasCalled);
+
+    sDnsMessages.Clear();
+    SuccessOrQuit(mdns->DisableGracefully(HandleDisableGracefully, sInstance));
+    AdvanceTime(0);
+    VerifyOrQuit(!sDnsMessages.IsEmpty());
+    sDnsMessages.Clear();
+
+    SuccessOrQuit(mdns->SetEnabled(false, kInfraIfIndex));
+    VerifyOrQuit(!mdns->IsEnabled());
+    VerifyOrQuit(!mdns->IsDisablingGracefully());
+    VerifyOrQuit(sDisableCallbackCount == 5);
+
+    AdvanceTime(20 * 1000);
+    VerifyOrQuit(sDnsMessages.IsEmpty());
+    VerifyOrQuit(sDisableCallbackCount == 5);
+
+    Log("- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -");
+    Log("A conflict while the goodbyes go out removes the service without the rest of them");
+
+    SuccessOrQuit(mdns->SetEnabled(true, kInfraIfIndex));
+    sRegCallbacks[1].Reset();
+    SuccessOrQuit(mdns->RegisterService(service, 1, HandleSuccessCallback));
+    AdvanceTime(10 * 1000);
+    VerifyOrQuit(sRegCallbacks[1].mWasCalled);
+
+    sConflictCallback.Reset();
+    sDnsMessages.Clear();
+    SuccessOrQuit(mdns->DisableGracefully(HandleDisableGracefully, sInstance));
+    AdvanceTime(0);
+
+    VerifyOrQuit(!sDnsMessages.IsEmpty());
+    dnsMsg = sDnsMessages.GetHead();
+    dnsMsg->ValidateHeader(kMulticastResponse, /* Q */ 0, /* Ans */ 4, /* Auth */ 0, /* Addnl */ 0);
+    dnsMsg->Validate(service, kInAnswerSection, kCheckSrv | kCheckTxt | kCheckPtr, kGoodBye);
+    VerifyOrQuit(dnsMsg->GetNext() == nullptr);
+    sDnsMessages.Clear();
+
+    SendResponseWithEmptyKey(fullServiceName.AsCString(), kInAnswerSection);
+    AdvanceTime(kTxWait - 1);
+    VerifyOrQuit(mdns->IsEnabled());
+    AdvanceTime(1);
+    VerifyOrQuit(!mdns->IsEnabled());
+    VerifyOrQuit(sDisableCallbackCount == 6);
+    VerifyOrQuit(!sConflictCallback.mWasCalled);
+
+    AdvanceTime(20 * 1000);
+    VerifyOrQuit(sDnsMessages.IsEmpty());
+
+    Log("- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -");
+    Log("A key registered and an NSEC answer pending right before the graceful disable are dropped");
+
+    SuccessOrQuit(mdns->SetEnabled(true, kInfraIfIndex));
+    sRegCallbacks[0].Reset();
+    SuccessOrQuit(mdns->RegisterHost(host, 0, HandleSuccessCallback));
+    AdvanceTime(10 * 1000);
+    VerifyOrQuit(sRegCallbacks[0].mWasCalled);
+
+    sRegCallbacks[4].Reset();
+    SuccessOrQuit(mdns->RegisterKey(key, 4, HandleCallback));
+    SendQuery(hostFullName.AsCString(), ResourceRecord::kTypeA);
+
+    sDnsMessages.Clear();
+    SuccessOrQuit(mdns->DisableGracefully(HandleDisableGracefully, sInstance));
+
+    for (uint8_t anncCount = 0; anncCount < kNumAnnounces; anncCount++)
+    {
+        AdvanceTime((anncCount == 0) ? 0 : (1U << (anncCount - 1)) * 1000);
+
+        VerifyOrQuit(!sDnsMessages.IsEmpty());
+        dnsMsg = sDnsMessages.GetHead();
+        dnsMsg->ValidateHeader(kMulticastResponse, /* Q */ 0, /* Ans */ 3, /* Auth */ 0, /* Addnl */ 0);
+        dnsMsg->Validate(host, kInAnswerSection, kGoodBye);
+        dnsMsg->Validate(key, kInAnswerSection, kGoodBye);
+        VerifyOrQuit(dnsMsg->GetNext() == nullptr);
+        sDnsMessages.Clear();
+    }
+
+    AdvanceTime(kTxWait - 1);
+    VerifyOrQuit(mdns->IsEnabled());
+    AdvanceTime(1);
+    VerifyOrQuit(!mdns->IsEnabled());
+    VerifyOrQuit(sDisableCallbackCount == 7);
+    VerifyOrQuit(!sRegCallbacks[4].mWasCalled);
+
+    Log("- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -");
+    Log("The callback may enable mDNS and disable it gracefully again");
+
+    SuccessOrQuit(mdns->SetEnabled(true, kInfraIfIndex));
+    sRestartInDisableCallback = true;
+    SuccessOrQuit(mdns->DisableGracefully(HandleDisableGracefully, sInstance));
+    AdvanceTime(kTxWait - 1);
+    AdvanceTime(1);
+    VerifyOrQuit(sDisableCallbackCount == 8);
+    VerifyOrQuit(mdns->IsEnabled());
+    VerifyOrQuit(mdns->IsDisablingGracefully());
+
+    AdvanceTime(kTxWait - 1);
+    VerifyOrQuit(mdns->IsEnabled());
+    AdvanceTime(1);
+    VerifyOrQuit(!mdns->IsEnabled());
+    VerifyOrQuit(sDisableCallbackCount == 9);
+
+    Log("- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -");
+    Log("A conflict on the local host name while its goodbyes go out removes it without the rest");
+
+    SuccessOrQuit(mdns->SetEnabled(true, kInfraIfIndex));
+    SuccessOrQuit(StringCopy(localHost.mName, mdns->GetLocalHostName()));
+    localHostFullName.Clear();
+    localHostFullName.Append("%s.local.", localHost.mName);
+
+    SuccessOrQuit(ip6Address.FromString("fd00:cafe::1"));
+    otPlatMdnsHandleHostAddressEvent(sInstance, &ip6Address, /* aAdded */ true, kInfraIfIndex);
+    AdvanceTime(10 * 1000);
+
+    sDnsMessages.Clear();
+    SuccessOrQuit(mdns->DisableGracefully(HandleDisableGracefully, sInstance));
+    AdvanceTime(0);
+    VerifyOrQuit(!sDnsMessages.IsEmpty());
+    sDnsMessages.Clear();
+
+    SendResponseWithEmptyKey(localHostFullName.AsCString(), kInAnswerSection);
+    AdvanceTime(kTxWait - 1);
+    VerifyOrQuit(mdns->IsEnabled());
+    AdvanceTime(1);
+    VerifyOrQuit(!mdns->IsEnabled());
+    VerifyOrQuit(sDisableCallbackCount == 10);
+    VerifyOrQuit(sDnsMessages.IsEmpty());
+
+#if OPENTHREAD_CONFIG_BORDER_ROUTING_ENABLE
+    Log("- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -");
+    Log("Disable gracefully in auto-enable mode, check the infra-if restarting leaves mDNS disabled");
+
+    mdns->SetAutoEnableMode(true);
+    sInstance->Get<BorderRouter::InfraIf>().Init(kInfraIfIndex, /* aInfraIfIsRunning */ true);
+    VerifyOrQuit(mdns->IsEnabled());
+
+    SuccessOrQuit(mdns->DisableGracefully(HandleDisableGracefully, sInstance));
+    AdvanceTime(kTxWait - 1);
+    VerifyOrQuit(mdns->IsEnabled());
+    AdvanceTime(1);
+    VerifyOrQuit(!mdns->IsEnabled());
+    VerifyOrQuit(sDisableCallbackCount == 11);
+
+    SuccessOrQuit(otPlatInfraIfStateChanged(sInstance, kInfraIfIndex, /* aIsRunning */ false));
+    SuccessOrQuit(otPlatInfraIfStateChanged(sInstance, kInfraIfIndex, /* aIsRunning */ true));
+    VerifyOrQuit(!mdns->IsEnabled());
+#endif
+
+    VerifyOrQuit(sHeapAllocatedPtrs.GetLength() <= heapAllocations);
+
+    Log("End of test");
+
+    testFreeInstance(sInstance);
+}
+
 } // namespace Multicast
 } // namespace Dns
 } // namespace ot
@@ -10918,6 +11305,7 @@ int main(void)
     ot::Dns::Multicast::TestPassiveCache();
     ot::Dns::Multicast::TestLegacyUnicastResponse();
     ot::Dns::Multicast::TestProbeAndInitialQueryAggregation();
+    ot::Dns::Multicast::TestDisableGracefully();
 
     printf("All tests passed\n");
 #else
