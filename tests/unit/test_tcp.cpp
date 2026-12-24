@@ -507,12 +507,12 @@ static void InjectRawSegment(Instance      *aInstance,
                              const uint8_t *aPayload       = nullptr,
                              uint16_t       aPayloadLength = 0)
 {
-    Message         *message = aInstance->Get<MessagePool>().Allocate(Message::kTypeIp6);
-    struct tcphdr    tcpHeader;
-    Ip6::Header      ip6Header;
-    Ip6::MessageInfo messageInfo;
+    OwnedPtr<Message> message;
+    struct tcphdr     tcpHeader;
+    Ip6::Header       ip6Header;
+    Ip6::MessageInfo  messageInfo;
 
-    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(aInstance->Get<MessagePool>().Allocate(Message::kTypeIp6, message));
     VerifyOrQuit((aOptionsLength % 4) == 0);
     VerifyOrQuit(sizeof(tcpHeader) + aOptionsLength <= TCP_MAXHLEN);
 
@@ -551,7 +551,7 @@ static void InjectRawSegment(Instance      *aInstance,
     messageInfo.SetSockAddr(ip6Header.GetDestination());
 
     SuccessOrQuit(aInstance->Get<Ip6::Tcp>().HandleMessage(ip6Header, *message, messageInfo));
-    message->Free();
+    message.Free();
     ProcessAllTasklets(aInstance);
 }
 

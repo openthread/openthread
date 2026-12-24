@@ -86,16 +86,16 @@ void TestSha256(void)
 
     printf("TestSha256\n");
 
-    Instance    *instance = testInitInstance();
-    MessagePool *messagePool;
-    Message     *message;
-    uint16_t     offsets[GetArrayLength(kTestCases)];
-    uint8_t      index;
+    Instance         *instance = testInitInstance();
+    MessagePool      *messagePool;
+    OwnedPtr<Message> message;
+    uint16_t          offsets[GetArrayLength(kTestCases)];
+    uint8_t           index;
 
     VerifyOrQuit(instance != nullptr);
 
     messagePool = &instance->Get<MessagePool>();
-    VerifyOrQuit((message = messagePool->Allocate(Message::kTypeIp6)) != nullptr);
+    SuccessOrQuit(messagePool->Allocate(Message::kTypeIp6, message));
 
     for (const TestCase &testCase : kTestCases)
     {
@@ -135,6 +135,7 @@ void TestSha256(void)
         VerifyOrQuit(hash == static_cast<const Crypto::HmacSha256::Hash &>(testCase.mHash));
     }
 
+    message.Free();
     testFreeInstance(instance);
 }
 
@@ -227,18 +228,18 @@ void TestHmacSha256(void)
         {{&kKey5[0], sizeof(kKey5), 0}, kData5, sizeof(kData5) - 1, kHash5},
     };
 
-    Instance    *instance = testInitInstance();
-    MessagePool *messagePool;
-    Message     *message;
-    uint16_t     offsets[GetArrayLength(kTestCases)];
-    uint8_t      index;
+    Instance         *instance = testInitInstance();
+    MessagePool      *messagePool;
+    OwnedPtr<Message> message;
+    uint16_t          offsets[GetArrayLength(kTestCases)];
+    uint8_t           index;
 
     printf("TestHmacSha256\n");
 
     VerifyOrQuit(instance != nullptr);
 
     messagePool = &instance->Get<MessagePool>();
-    VerifyOrQuit((message = messagePool->Allocate(Message::kTypeIp6)) != nullptr);
+    SuccessOrQuit(messagePool->Allocate(Message::kTypeIp6, message));
 
     for (const TestCase &testCase : kTestCases)
     {
@@ -282,7 +283,7 @@ void TestHmacSha256(void)
         VerifyOrQuit(hash == static_cast<const Crypto::HmacSha256::Hash &>(testCase.mHash));
     }
 
-    message->Free();
+    message.Free();
 
     testFreeInstance(instance);
 }

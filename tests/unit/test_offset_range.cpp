@@ -37,9 +37,9 @@ namespace ot {
 
 void TestOffsetRange(void)
 {
-    Instance   *instance;
-    Message    *message;
-    OffsetRange offsetRange;
+    Instance         *instance;
+    OwnedPtr<Message> message;
+    OffsetRange       offsetRange;
 
     instance = testInitInstance();
     VerifyOrQuit(instance != nullptr);
@@ -144,8 +144,7 @@ void TestOffsetRange(void)
 
     // Init from a `Message` from offset or full length
 
-    message = instance->Get<MessagePool>().Allocate(Message::kTypeOther);
-    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(instance->Get<MessagePool>().Allocate(Message::kTypeOther, message));
 
     SuccessOrQuit(message->SetLength(120));
     VerifyOrQuit(message->GetOffset() == 0);
@@ -173,7 +172,7 @@ void TestOffsetRange(void)
     VerifyOrQuit(offsetRange.GetLength() == 120);
     VerifyOrQuit(offsetRange.GetEndOffset() == 120);
 
-    message->Free();
+    message.Free();
     testFreeInstance(instance);
 }
 

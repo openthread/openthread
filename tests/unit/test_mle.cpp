@@ -716,9 +716,9 @@ public:
 
         for (const TestCase &testCase : kTestCases)
         {
-            Message *message = instance->Get<MessagePool>().Allocate(Message::kTypeIp6);
+            OwnedPtr<Message> message;
 
-            VerifyOrQuit(message != nullptr);
+            SuccessOrQuit(instance->Get<MessagePool>().Allocate(Message::kTypeIp6, message));
             message->SetSubType(Message::kSubTypeMle);
 
             SuccessOrQuit(Tlv::Append<Mle::ModeTlv>(*message, mode.Get()));
@@ -732,8 +732,6 @@ public:
             }
 
             VerifyOrQuit(child->GetCslChannel() == expectedChannel);
-
-            message->Free();
         }
 
         testFreeInstance(instance);
@@ -749,18 +747,16 @@ private:
                                const uint8_t *aNetworkData,
                                uint8_t        aNetworkDataLength)
     {
-        Message    *message = aInstance.Get<MessagePool>().Allocate(Message::kTypeIp6);
-        OffsetRange offsetRange;
+        OwnedPtr<Message> message;
+        OffsetRange       offsetRange;
 
-        VerifyOrQuit(message != nullptr);
+        SuccessOrQuit(aInstance.Get<MessagePool>().Allocate(Message::kTypeIp6, message));
 
         SuccessOrQuit(message->AppendBytes(aNetworkData, aNetworkDataLength));
         offsetRange.Init(0, aNetworkDataLength);
 
         SuccessOrQuit(aInstance.Get<NetworkData::Leader>().SetNetworkData(
             aDataVersion, aStableVersion, NetworkData::kFullSet, *message, offsetRange));
-
-        message->Free();
     }
 
     static Message *NewChildIdResponseMessage(Instance              &aInstance,
@@ -771,10 +767,10 @@ private:
                                               uint8_t                aNetworkDataLength,
                                               bool                   aIncludeNetworkData)
     {
-        Message                      *message = aInstance.Get<MessagePool>().Allocate(Message::kTypeIp6);
+        OwnedPtr<Message>             message;
         const Mle::LeaderDataTlvValue leaderDataTlv(aLeaderData);
 
-        VerifyOrQuit(message != nullptr);
+        SuccessOrQuit(aInstance.Get<MessagePool>().Allocate(Message::kTypeIp6, message));
         message->SetSubType(Message::kSubTypeMle);
 
         SuccessOrQuit(Tlv::Append<Mle::SourceAddressTlv>(*message, aSourceAddress));
@@ -786,7 +782,7 @@ private:
             SuccessOrQuit(Tlv::Append<Mle::NetworkDataTlv>(*message, aNetworkData, aNetworkDataLength));
         }
 
-        return message;
+        return message.Release();
     }
 
     static void PrepareChildIdResponse(Mle::Mle &aMle, const Mac::ExtAddress &aParentExtAddress, uint16_t aParentRloc16)

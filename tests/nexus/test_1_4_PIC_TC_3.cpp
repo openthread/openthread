@@ -111,8 +111,9 @@ bool HandleEth2Udp(Instance &aInstance, Message &aMessage, const Ip6::MessageInf
 
         if (header.GetMsgType() == Dhcp6::kMsgTypeSolicit || header.GetMsgType() == Dhcp6::kMsgTypeRequest)
         {
-            Message *reply = eth2.Get<MessagePool>().Allocate(Message::kTypeIp6);
-            VerifyOrQuit(reply != nullptr);
+            OwnedPtr<Message> reply;
+
+            SuccessOrQuit(eth2.Get<MessagePool>().Allocate(Message::kTypeIp6, reply));
 
             Dhcp6::Header replyHeader;
             replyHeader.Clear();
@@ -178,7 +179,7 @@ bool HandleEth2Udp(Instance &aInstance, Message &aMessage, const Ip6::MessageInf
                                                        reply->GetLength() - sizeof(iaPd) - sizeof(prefixOption));
 
             eth2.mInfraIf.SendUdp(eth2.mInfraIf.GetLinkLocalAddress(), aMessageInfo.GetPeerAddr(), kDhcp6ServerPort,
-                                  kDhcp6ClientPort, *reply);
+                                  kDhcp6ClientPort, *reply.Release());
             handled = true;
         }
     }

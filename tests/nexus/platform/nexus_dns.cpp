@@ -171,21 +171,20 @@ bool UpstreamDns::HandleUpstreamDnsResponse(const Ip6::Address &aSrcAddress, Mes
 
     if (query != nullptr)
     {
+        OwnedPtr<Message> response;
+
         // Found matching query
         // We use kTypeOther as it is appropriate for a payload-only message.
-        Message *response = node.Get<MessagePool>().Allocate(Message::kTypeOther);
-
-        if (response != nullptr)
+        if (node.Get<MessagePool>().Allocate(Message::kTypeOther, response) == kErrorNone)
         {
             if (response->AppendBytesFromMessage(aMessage, aMessage.GetOffset(),
                                                  aMessage.GetLength() - aMessage.GetOffset()) != kErrorNone)
             {
-                response->Free();
-                response = nullptr;
+                response.Free();
             }
         }
 
-        otPlatDnsUpstreamQueryDone(&instance, query->mTxn, response);
+        otPlatDnsUpstreamQueryDone(&instance, query->mTxn, response.Release());
         handled = true;
     }
 

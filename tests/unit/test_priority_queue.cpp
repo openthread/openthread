@@ -162,16 +162,20 @@ void TestPriorityQueue(void)
         // Use the function "Allocate()" to allocate messages with different priorities
         for (int i = 0; i < kNumNewPriorityTestMessages; i++)
         {
-            msg[prio][i] = messagePool->Allocate(Message::kTypeIp6, 0, Message::Settings(priority));
-            VerifyOrQuit(msg[prio][i] != nullptr);
+            OwnedPtr<Message> msgPtr;
+
+            SuccessOrQuit(messagePool->Allocate(Message::kTypeIp6, 0, Message::Settings(priority), msgPtr));
+            msg[prio][i] = msgPtr.Release();
         }
 
         // Use the function "SetPriority()" to allocate messages with different priorities
         for (int i = kNumNewPriorityTestMessages; i < kNumTestMessages; i++)
         {
-            msg[prio][i] = messagePool->Allocate(Message::kTypeIp6);
-            VerifyOrQuit(msg[prio][i] != nullptr);
-            SuccessOrQuit(msg[prio][i]->SetPriority(priority));
+            OwnedPtr<Message> msgPtr;
+
+            SuccessOrQuit(messagePool->Allocate(Message::kTypeIp6, msgPtr));
+            SuccessOrQuit(msgPtr->SetPriority(priority));
+            msg[prio][i] = msgPtr.Release();
         }
     }
 
@@ -700,22 +704,20 @@ void TestPriorityQueue(void)
 
 void TestPriorityQueueEvictIteration(void)
 {
-    Instance     *instance;
-    MessagePool  *messagePool;
-    PriorityQueue queue;
-    Message      *lowMsg;
-    Message      *normalMsg;
-    Message      *foundMsg = nullptr;
+    Instance         *instance;
+    MessagePool      *messagePool;
+    PriorityQueue     queue;
+    OwnedPtr<Message> lowMsg;
+    OwnedPtr<Message> normalMsg;
+    Message          *foundMsg = nullptr;
 
     instance = testInitInstance();
     VerifyOrQuit(instance != nullptr);
 
     messagePool = &instance->Get<MessagePool>();
 
-    lowMsg = messagePool->Allocate(Message::kTypeIp6, 0, Message::Settings(Message::kPriorityLow));
-    VerifyOrQuit(lowMsg != nullptr);
-    normalMsg = messagePool->Allocate(Message::kTypeIp6, 0, Message::Settings(Message::kPriorityNormal));
-    VerifyOrQuit(normalMsg != nullptr);
+    SuccessOrQuit(messagePool->Allocate(Message::kTypeIp6, 0, Message::Settings(Message::kPriorityLow), lowMsg));
+    SuccessOrQuit(messagePool->Allocate(Message::kTypeIp6, 0, Message::Settings(Message::kPriorityNormal), normalMsg));
 
     queue.Enqueue(*lowMsg);
     queue.Enqueue(*normalMsg);
@@ -731,7 +733,7 @@ void TestPriorityQueueEvictIteration(void)
                 break;
             }
 
-            if (message == normalMsg)
+            if (message == normalMsg.Get())
             {
                 foundMsg = message;
                 break;
@@ -739,12 +741,12 @@ void TestPriorityQueueEvictIteration(void)
         }
     }
 
-    VerifyOrQuit(foundMsg == normalMsg, "Failed to inspect equal-or-higher priority message in PriorityQueue");
+    VerifyOrQuit(foundMsg == normalMsg.Get(), "Failed to inspect equal-or-higher priority message in PriorityQueue");
 
     queue.Dequeue(*lowMsg);
     queue.Dequeue(*normalMsg);
-    lowMsg->Free();
-    normalMsg->Free();
+    lowMsg.Free();
+    normalMsg.Free();
 
     testFreeInstance(instance);
 }

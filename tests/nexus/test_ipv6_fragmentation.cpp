@@ -72,8 +72,9 @@ static void MyCustomIp6ReceiveCallback(otMessage *aMessage, void *aContext)
 
 static void SendGapFragment1(Node &aRouter, const Ip6::Address &aLeaderEid, uint32_t aIdentification)
 {
-    Message *message = aRouter.Get<MessagePool>().Allocate(Message::kTypeIp6);
-    VerifyOrQuit(message != nullptr);
+    OwnedPtr<Message> message;
+
+    SuccessOrQuit(aRouter.Get<MessagePool>().Allocate(Message::kTypeIp6, message));
 
     // 1. Outer IPv6 Header
     Ip6::Header outerHeader;
@@ -115,13 +116,14 @@ static void SendGapFragment1(Node &aRouter, const Ip6::Address &aLeaderEid, uint
     SuccessOrQuit(message->SetPriority(Message::kPriorityNormal));
 
     // Send it
-    SuccessOrQuit(aRouter.Get<Ip6::Ip6>().SendRaw(OwnedPtr<Message>(message)));
+    SuccessOrQuit(aRouter.Get<Ip6::Ip6>().SendRaw(message.PassOwnership()));
 }
 
 static void SendGapFragment2(Node &aRouter, const Ip6::Address &aLeaderEid, uint32_t aIdentification)
 {
-    Message *message = aRouter.Get<MessagePool>().Allocate(Message::kTypeIp6);
-    VerifyOrQuit(message != nullptr);
+    OwnedPtr<Message> message;
+
+    SuccessOrQuit(aRouter.Get<MessagePool>().Allocate(Message::kTypeIp6, message));
 
     // 1. Outer IPv6 Header
     Ip6::Header outerHeader;
@@ -146,7 +148,7 @@ static void SendGapFragment2(Node &aRouter, const Ip6::Address &aLeaderEid, uint
     SuccessOrQuit(message->SetPriority(Message::kPriorityNormal));
 
     // Send it
-    SuccessOrQuit(aRouter.Get<Ip6::Ip6>().SendRaw(OwnedPtr<Message>(message)));
+    SuccessOrQuit(aRouter.Get<Ip6::Ip6>().SendRaw(message.PassOwnership()));
 }
 
 void TestIPv6Fragmentation(void)
@@ -402,7 +404,7 @@ static Message *BuildIp6FragmentMessage(Node               &aSender,
                                         uint32_t            aIdentification,
                                         bool                aMulticastLoop)
 {
-    Message            *fragment;
+    OwnedPtr<Message>   fragment;
     Ip6::Header         ip6Header;
     Ip6::FragmentHeader fragmentHeader;
 
@@ -426,15 +428,14 @@ static Message *BuildIp6FragmentMessage(Node               &aSender,
         fragmentHeader.SetMoreFlag();
     }
 
-    fragment = aSender.Get<MessagePool>().Allocate(Message::kTypeIp6);
-    VerifyOrQuit(fragment != nullptr);
+    SuccessOrQuit(aSender.Get<MessagePool>().Allocate(Message::kTypeIp6, fragment));
     SuccessOrQuit(fragment->SetPriority(Message::kPriorityNormal));
     SuccessOrQuit(fragment->Append(ip6Header));
     SuccessOrQuit(fragment->Append(fragmentHeader));
     SuccessOrQuit(fragment->AppendBytesFromMessage(aUpperPayload, aOffsetBytes, aFragPayloadLen));
-    otMessageSetMulticastLoopEnabled(fragment, aMulticastLoop);
+    otMessageSetMulticastLoopEnabled(fragment.Get(), aMulticastLoop);
 
-    return fragment;
+    return fragment.Release();
 }
 
 static void SendRawFragmentedUdpMulticast(Core               &aNexus,
@@ -448,13 +449,13 @@ static void SendRawFragmentedUdpMulticast(Core               &aNexus,
 {
     static constexpr uint16_t kMaxPayloadBuf = 2000;
 
-    uint8_t        payload[kMaxPayloadBuf];
-    Message       *udpMessage;
-    Message       *frag1;
-    Message       *frag2;
-    Ip6::UdpHeader udpHeader;
-    uint16_t       totalUdpLen;
-    uint16_t       frag2Len;
+    uint8_t           payload[kMaxPayloadBuf];
+    OwnedPtr<Message> udpMessage;
+    Message          *frag1;
+    Message          *frag2;
+    Ip6::UdpHeader    udpHeader;
+    uint16_t          totalUdpLen;
+    uint16_t          frag2Len;
 
     VerifyOrQuit(aPayloadLen <= sizeof(payload));
     FillPayloadPattern(payload, aPayloadLen, aTag);
@@ -468,8 +469,7 @@ static void SendRawFragmentedUdpMulticast(Core               &aNexus,
     udpHeader.SetDestinationPort(kMulticastUdpPort);
     udpHeader.SetLength(totalUdpLen);
 
-    udpMessage = aSender.Get<MessagePool>().Allocate(Message::kTypeOther);
-    VerifyOrQuit(udpMessage != nullptr);
+    SuccessOrQuit(aSender.Get<MessagePool>().Allocate(Message::kTypeOther, udpMessage));
     SuccessOrQuit(udpMessage->Append(udpHeader));
     SuccessOrQuit(udpMessage->AppendBytes(payload, aPayloadLen));
     Checksum::UpdateMessageChecksum(*udpMessage, aSource, aDestination, Ip6::kProtoUdp);
@@ -484,8 +484,6 @@ static void SendRawFragmentedUdpMulticast(Core               &aNexus,
     frag2 = BuildIp6FragmentMessage(aSender, aSource, aDestination, Ip6::kProtoUdp, *udpMessage, kRawFrag1PayloadSize,
                                     frag2Len, /* aMoreFragments */ false, aIdentification, aMulticastLoop);
     SuccessOrQuit(otIp6Send(&aSender, frag2));
-
-    udpMessage->Free();
 }
 
 void TestMulticastFragmentation(void)
@@ -777,7 +775,7 @@ void TestMulticastFragmentation(void)
 
         const Ip6::Address &srcAddr = leader.Get<Mle::Mle>().GetMeshLocalEid();
         Ip6::Icmp6Header    icmpHeader;
-        Message            *icmpMessage;
+        OwnedPtr<Message>   icmpMessage;
         Message            *frag;
 
         ResetReceivers(receivers, numReceivers, realmMcast, 0x51, 0);
@@ -785,8 +783,7 @@ void TestMulticastFragmentation(void)
         icmpHeader.Clear();
         icmpHeader.SetType(Ip6::Icmp6Header::kTypeNeighborSolicit);
 
-        icmpMessage = leader.Get<MessagePool>().Allocate(Message::kTypeOther);
-        VerifyOrQuit(icmpMessage != nullptr);
+        SuccessOrQuit(leader.Get<MessagePool>().Allocate(Message::kTypeOther, icmpMessage));
         SuccessOrQuit(icmpMessage->Append(icmpHeader));
         SuccessOrQuit(icmpMessage->AppendBytes(kIcmpBody, sizeof(kIcmpBody)));
         Checksum::UpdateMessageChecksum(*icmpMessage, srcAddr, realmMcast, Ip6::kProtoIcmp6);
@@ -795,7 +792,6 @@ void TestMulticastFragmentation(void)
                                        /* aOffsetBytes */ 0, sizeof(icmpHeader) + sizeof(kIcmpBody),
                                        /* aMoreFragments */ true, 0x51000001, /* aMulticastLoop */ true);
         VerifyOrQuit(otIp6Send(&leader, frag) == OT_ERROR_DROP);
-        icmpMessage->Free();
 
         nexus.AdvanceTime(kPropagationTime);
         VerifyOrQuit(medRx.mHostFragRxCount == 0);
@@ -810,7 +806,7 @@ void TestMulticastFragmentation(void)
 
         const Ip6::Address &srcAddr = leader.Get<Mle::Mle>().GetMeshLocalEid();
         Ip6::Icmp6Header    icmpHeader;
-        Message            *icmpMessage;
+        OwnedPtr<Message>   icmpMessage;
         Message            *frag1;
         Message            *frag2;
 
@@ -819,8 +815,7 @@ void TestMulticastFragmentation(void)
         icmpHeader.Clear();
         icmpHeader.SetType(Ip6::Icmp6Header::kTypeEchoRequest);
 
-        icmpMessage = leader.Get<MessagePool>().Allocate(Message::kTypeOther);
-        VerifyOrQuit(icmpMessage != nullptr);
+        SuccessOrQuit(leader.Get<MessagePool>().Allocate(Message::kTypeOther, icmpMessage));
         SuccessOrQuit(icmpMessage->Append(icmpHeader));
         SuccessOrQuit(icmpMessage->AppendBytes(kEchoPayload, sizeof(kEchoPayload)));
         Checksum::UpdateMessageChecksum(*icmpMessage, srcAddr, realmMcast, Ip6::kProtoIcmp6);
@@ -836,7 +831,6 @@ void TestMulticastFragmentation(void)
                                         kShortFrag2Len, /* aMoreFragments */ false, 0x52000002,
                                         /* aMulticastLoop */ true);
         SuccessOrQuit(otIp6Send(&leader, frag2));
-        icmpMessage->Free();
 
         nexus.AdvanceTime(kPropagationTime);
         VerifyOrQuit(router1Rx.mHostFragRxCount == 2);
@@ -850,7 +844,7 @@ void TestMulticastFragmentation(void)
         const Ip6::Address &srcAddr = leader.Get<Mle::Mle>().GetMeshLocalEid();
         uint8_t             payload[kAtomicPayloadSize];
         Ip6::UdpHeader      udpHeader;
-        Message            *udpMessage;
+        OwnedPtr<Message>   udpMessage;
         Message            *atomicFrag;
 
         ResetReceivers(receivers, numReceivers, realmMcast, 0x53, kAtomicPayloadSize);
@@ -861,8 +855,7 @@ void TestMulticastFragmentation(void)
         udpHeader.SetDestinationPort(kMulticastUdpPort);
         udpHeader.SetLength(sizeof(udpHeader) + kAtomicPayloadSize);
 
-        udpMessage = leader.Get<MessagePool>().Allocate(Message::kTypeOther);
-        VerifyOrQuit(udpMessage != nullptr);
+        SuccessOrQuit(leader.Get<MessagePool>().Allocate(Message::kTypeOther, udpMessage));
         SuccessOrQuit(udpMessage->Append(udpHeader));
         SuccessOrQuit(udpMessage->AppendBytes(payload, kAtomicPayloadSize));
         Checksum::UpdateMessageChecksum(*udpMessage, srcAddr, realmMcast, Ip6::kProtoUdp);
@@ -871,7 +864,6 @@ void TestMulticastFragmentation(void)
                                              /* aOffsetBytes */ 0, sizeof(udpHeader) + kAtomicPayloadSize,
                                              /* aMoreFragments */ false, 0x53000003, /* aMulticastLoop */ true);
         SuccessOrQuit(otIp6Send(&leader, atomicFrag));
-        udpMessage->Free();
 
         nexus.AdvanceTime(kPropagationTime);
         VerifyOrQuit(leaderRx.mUdpRxCount == 1);

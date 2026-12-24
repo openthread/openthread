@@ -44,13 +44,13 @@ void TestMessage(uint16_t aReservedLength)
     static constexpr uint16_t kOffsetStep = 101;
     static constexpr uint16_t kLengthStep = 21;
 
-    Instance    *instance;
-    MessagePool *messagePool;
-    Message     *message;
-    Message     *message2;
-    uint8_t      writeBuffer[kMaxSize];
-    uint8_t      readBuffer[kMaxSize];
-    uint8_t      zeroBuffer[kMaxSize];
+    Instance         *instance;
+    MessagePool      *messagePool;
+    OwnedPtr<Message> message;
+    OwnedPtr<Message> message2;
+    uint8_t           writeBuffer[kMaxSize];
+    uint8_t           readBuffer[kMaxSize];
+    uint8_t           zeroBuffer[kMaxSize];
 
     printf("TestMessage(aReservedLength: %u)\n", aReservedLength);
 
@@ -63,7 +63,7 @@ void TestMessage(uint16_t aReservedLength)
 
     Random::NonCrypto::FillBuffer(writeBuffer, kMaxSize);
 
-    VerifyOrQuit((message = messagePool->Allocate(Message::kTypeIp6, aReservedLength)) != nullptr);
+    SuccessOrQuit(messagePool->Allocate(Message::kTypeIp6, aReservedLength, message));
     message->SetLinkSecurityEnabled(kWithLinkSecurity);
     SuccessOrQuit(message->SetPriority(Message::Priority::kPriorityNet));
     message->SetType(Message::Type::kType6lowpan);
@@ -169,7 +169,7 @@ void TestMessage(uint16_t aReservedLength)
     // Test `WriteBytesFromMessage()` behavior copying between different
     // messages.
 
-    VerifyOrQuit((message2 = messagePool->Allocate(Message::kTypeIp6, aReservedLength)) != nullptr);
+    SuccessOrQuit(messagePool->Allocate(Message::kTypeIp6, aReservedLength, message2));
     SuccessOrQuit(message2->SetLength(kMaxSize));
 
     for (uint16_t readOffset = 0; readOffset < kMaxSize; readOffset += kOffsetStep)
@@ -292,8 +292,8 @@ void TestMessage(uint16_t aReservedLength)
         }
     }
 
-    message->Free();
-    message2->Free();
+    message.Free();
+    message2.Free();
 
     // Verify `RemoveHeader()`
 
@@ -301,7 +301,7 @@ void TestMessage(uint16_t aReservedLength)
     {
         for (uint16_t length = 0; length <= kMaxSize - offset; length += kLengthStep)
         {
-            VerifyOrQuit((message = messagePool->Allocate(Message::kTypeIp6, aReservedLength)) != nullptr);
+            SuccessOrQuit(messagePool->Allocate(Message::kTypeIp6, aReservedLength, message));
             SuccessOrQuit(message->AppendBytes(writeBuffer, kMaxSize));
 
             message->RemoveHeader(offset, length);
@@ -312,7 +312,7 @@ void TestMessage(uint16_t aReservedLength)
 
             VerifyOrQuit(memcmp(&readBuffer[0], &writeBuffer[0], offset) == 0);
             VerifyOrQuit(memcmp(&readBuffer[offset], &writeBuffer[offset + length], kMaxSize - length - offset) == 0);
-            message->Free();
+            message.Free();
         }
     }
 
@@ -322,7 +322,7 @@ void TestMessage(uint16_t aReservedLength)
     {
         for (uint16_t length = 0; length <= kMaxSize; length += kLengthStep)
         {
-            VerifyOrQuit((message = messagePool->Allocate(Message::kTypeIp6, aReservedLength)) != nullptr);
+            SuccessOrQuit(messagePool->Allocate(Message::kTypeIp6, aReservedLength, message));
             SuccessOrQuit(message->AppendBytes(writeBuffer, kMaxSize));
 
             SuccessOrQuit(message->InsertHeader(offset, length));
@@ -334,7 +334,7 @@ void TestMessage(uint16_t aReservedLength)
 
             SuccessOrQuit(message->Read(offset + length, readBuffer, kMaxSize - offset));
             VerifyOrQuit(memcmp(&readBuffer[0], &writeBuffer[offset], kMaxSize - offset) == 0);
-            message->Free();
+            message.Free();
         }
     }
 
@@ -362,8 +362,12 @@ public:
         messagePool = &instance->Get<MessagePool>();
 
         // Create a message with specific properties
-        message = messagePool->Allocate(Message::kTypeIp6, /* aReserveHeader */ 60);
-        VerifyOrQuit(message != nullptr);
+        {
+            OwnedPtr<Message> msgPtr;
+
+            SuccessOrQuit(messagePool->Allocate(Message::kTypeIp6, /* aReserveHeader */ 60, msgPtr));
+            message = msgPtr.Release();
+        }
 
         Random::NonCrypto::FillBuffer(buffer, sizeof(buffer));
         SuccessOrQuit(message->Append(buffer));
@@ -455,14 +459,14 @@ public:
         static constexpr uint16_t kPayloadLength = 100;
         static const uint8_t      kPattern[]     = {0x12, 0x34, 0x56, 0x78};
 
-        Instance    *instance;
-        MessagePool *messagePool;
-        Message     *message;
-        uint16_t     expectedBuffers;
-        uint16_t     initialBuffers;
-        uint16_t     maxPrependBuffers;
-        uint16_t     overflowPrepend;
-        uint8_t      header[kReserved];
+        Instance         *instance;
+        MessagePool      *messagePool;
+        OwnedPtr<Message> message;
+        uint16_t          expectedBuffers;
+        uint16_t          initialBuffers;
+        uint16_t          maxPrependBuffers;
+        uint16_t          overflowPrepend;
+        uint8_t           header[kReserved];
 
         printf("TestMaxLength()\n");
 
@@ -474,8 +478,7 @@ public:
         expectedBuffers = static_cast<uint16_t>(
             1 + DivideAndRoundUp<uint32_t>(kMaxLength - Message::kHeadBufferDataSize, Message::kBufferDataSize));
 
-        message = messagePool->Allocate(Message::kTypeOther, /* aReserveHeader */ 0);
-        VerifyOrQuit(message != nullptr);
+        SuccessOrQuit(messagePool->Allocate(Message::kTypeOther, /* aReserveHeader */ 0, message));
 
         VerifyOrQuit(message->PrependBytes(nullptr, kMaxLength) == kErrorNoBufs);
         VerifyOrQuit(message->GetReserved() == 0);
@@ -523,10 +526,7 @@ public:
 #endif
         }
 
-        message->Free();
-
-        message = messagePool->Allocate(Message::kTypeIp6, kReserved);
-        VerifyOrQuit(message != nullptr);
+        SuccessOrQuit(messagePool->Allocate(Message::kTypeIp6, kReserved, message));
 
         if (static_cast<uint32_t>(messagePool->GetFreeBufferCount()) + message->GetBufferCount() >= expectedBuffers)
         {
@@ -548,12 +548,11 @@ public:
             VerifyOrQuit(message->GetLength() == kMaxLength);
         }
 
-        message->Free();
+        message.Free();
 
         if (messagePool->GetFreeBufferCount() >= expectedBuffers)
         {
-            message = messagePool->Allocate(Message::kTypeOther, kMaxLength);
-            VerifyOrQuit(message != nullptr);
+            SuccessOrQuit(messagePool->Allocate(Message::kTypeOther, kMaxLength, message));
             VerifyOrQuit(message->GetReserved() == kMaxLength);
             VerifyOrQuit(message->GetLength() == 0);
             VerifyOrQuit(message->GetBufferCount() == expectedBuffers);
@@ -564,11 +563,12 @@ public:
             VerifyOrQuit(message->GetLength() == sizeof(kPattern));
             VerifyOrQuit(message->Compare(0, kPattern));
 
-            message->Free();
+            message.Free();
         }
         else
         {
-            VerifyOrQuit(messagePool->Allocate(Message::kTypeOther, kMaxLength) == nullptr);
+            VerifyOrQuit(messagePool->Allocate(Message::kTypeOther, kMaxLength, message) == kErrorNoBufs);
+            VerifyOrQuit(message == nullptr);
         }
 
         testFreeInstance(instance);
@@ -682,11 +682,11 @@ private:
 #if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
     static void ExhaustMessagePool(Instance &aInstance, MessageQueue &aQueue)
     {
-        Message *message;
+        OwnedPtr<Message> message;
 
-        while ((message = aInstance.Get<MessagePool>().Allocate(Message::kTypeOther)) != nullptr)
+        while (aInstance.Get<MessagePool>().Allocate(Message::kTypeOther, message) == kErrorNone)
         {
-            aQueue.Enqueue(*message);
+            aQueue.Enqueue(*message.Release());
         }
 
         VerifyOrQuit(aInstance.Get<MessagePool>().GetFreeBufferCount() == 0);
@@ -702,7 +702,7 @@ void TestAppender(void)
     static constexpr uint16_t kMaxBufferSize = sizeof(kData1) * 2 + sizeof(kData2);
 
     Instance               *instance;
-    Message                *message;
+    OwnedPtr<Message>       message;
     uint8_t                 buffer[kMaxBufferSize];
     uint8_t                 zeroBuffer[kMaxBufferSize];
     Appender                bufAppender(buffer, sizeof(buffer));
@@ -713,8 +713,7 @@ void TestAppender(void)
     instance = static_cast<Instance *>(testInitInstance());
     VerifyOrQuit(instance != nullptr);
 
-    message = instance->Get<MessagePool>().Allocate(Message::kTypeIp6);
-    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(instance->Get<MessagePool>().Allocate(Message::kTypeIp6, message));
 
     memset(buffer, 0, sizeof(buffer));
     memset(zeroBuffer, 0, sizeof(zeroBuffer));
@@ -779,7 +778,7 @@ void TestAppender(void)
         VerifyOrQuit(message->Compare(offset + sizeof(kData1), kData2));
     }
 
-    message->Free();
+    message.Free();
     testFreeInstance(instance);
 }
 

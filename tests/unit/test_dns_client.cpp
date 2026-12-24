@@ -642,16 +642,14 @@ void ValidateSrvRecordData(const QueryRecordInfo::Record &aRecord, const char *a
     // Validate that the read SRV record data contains
     // the uncompressed host name.
 
-    Message *data   = sInstance->Get<MessagePool>().Allocate(Message::kTypeOther);
-    uint16_t offset = sizeof(Dns::SrvRecord) - sizeof(Dns::ResourceRecord);
+    OwnedPtr<Message> data;
+    uint16_t          offset = sizeof(Dns::SrvRecord) - sizeof(Dns::ResourceRecord);
 
-    VerifyOrQuit(data != nullptr);
+    SuccessOrQuit(sInstance->Get<MessagePool>().Allocate(Message::kTypeOther, data));
     SuccessOrQuit(data->AppendBytes(aRecord.mDataBuffer, aRecord.mRecordLength));
 
     SuccessOrQuit(Dns::Name::CompareName(*data, offset, aFullHostName));
     VerifyOrQuit(offset == data->GetLength());
-
-    data->Free();
 }
 
 void ValidatePtrRecordData(const QueryRecordInfo::Record &aRecord, const char *aFullInstanceName)
@@ -659,16 +657,14 @@ void ValidatePtrRecordData(const QueryRecordInfo::Record &aRecord, const char *a
     // Validate that the read PTR record data contains
     // the uncompressed service instance name.
 
-    Message *data   = sInstance->Get<MessagePool>().Allocate(Message::kTypeOther);
-    uint16_t offset = 0;
+    OwnedPtr<Message> data;
+    uint16_t          offset = 0;
 
-    VerifyOrQuit(data != nullptr);
+    SuccessOrQuit(sInstance->Get<MessagePool>().Allocate(Message::kTypeOther, data));
     SuccessOrQuit(data->AppendBytes(aRecord.mDataBuffer, aRecord.mRecordLength));
 
     SuccessOrQuit(Dns::Name::CompareName(*data, offset, aFullInstanceName));
     VerifyOrQuit(offset == data->GetLength());
-
-    data->Free();
 }
 
 void ValidateSoaRecordData(const QueryRecordInfo::Record &aRecord, const char *aServerName)
@@ -680,15 +676,14 @@ void ValidateSoaRecordData(const QueryRecordInfo::Record &aRecord, const char *a
     static constexpr uint32_t kSoaMinimum = 10;
 
     uint16_t          offset;
-    Message          *message;
+    OwnedPtr<Message> message;
     Dns::Name::Buffer name;
 
     VerifyOrQuit(StringMatch(aRecord.mNameBuffer, "default.service.arpa."));
     VerifyOrQuit(aRecord.mRecordType == Dns::ResourceRecord::kTypeSoa);
     VerifyOrQuit(aRecord.mTtl == 7200);
 
-    message = sInstance->Get<MessagePool>().Allocate(Message::kTypeOther);
-    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(sInstance->Get<MessagePool>().Allocate(Message::kTypeOther, message));
 
     VerifyOrQuit(aRecord.mRecordLength == aRecord.mDataBufferSize);
     SuccessOrQuit(message->AppendBytes(aRecord.mDataBuffer, aRecord.mDataBufferSize));
@@ -727,22 +722,19 @@ void ValidateSoaRecordData(const QueryRecordInfo::Record &aRecord, const char *a
     offset += sizeof(uint32_t);
 
     VerifyOrQuit(offset == message->GetLength());
-
-    message->Free();
 }
 
 void ValidateNsRecordData(const QueryRecordInfo::Record &aRecord, const char *aServerName)
 {
     uint16_t          offset;
-    Message          *message;
+    OwnedPtr<Message> message;
     Dns::Name::Buffer name;
 
     VerifyOrQuit(StringMatch(aRecord.mNameBuffer, "default.service.arpa."));
     VerifyOrQuit(aRecord.mRecordType == Dns::ResourceRecord::kTypeNs);
     VerifyOrQuit(aRecord.mTtl == 7200);
 
-    message = sInstance->Get<MessagePool>().Allocate(Message::kTypeOther);
-    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(sInstance->Get<MessagePool>().Allocate(Message::kTypeOther, message));
 
     VerifyOrQuit(aRecord.mRecordLength == aRecord.mDataBufferSize);
     SuccessOrQuit(message->AppendBytes(aRecord.mDataBuffer, aRecord.mDataBufferSize));
@@ -755,8 +747,6 @@ void ValidateNsRecordData(const QueryRecordInfo::Record &aRecord, const char *aS
     VerifyOrQuit(StringMatch(name, aServerName, kStringCaseInsensitiveMatch));
 
     VerifyOrQuit(offset == message->GetLength());
-
-    message->Free();
 }
 
 //----------------------------------------------------------------------------------------------------------------------
@@ -2128,12 +2118,12 @@ void TestDnsClientResponseValidation(void)
     // 1. Validate peer address, peer port, local destination IP, QTYPE, and QCLASS checks on AAAA response.
 
     {
-        auto buildAaaaResponse = [&](uint16_t aMsgId, uint16_t aQType, uint16_t aQClass) -> Message * {
-            Message        *msg = sInstance->Get<MessagePool>().Allocate(Message::kTypeOther);
-            Dns::Header     header;
-            Dns::AaaaRecord aaaaRecord;
+        auto buildAaaaResponse = [&](uint16_t aMsgId, uint16_t aQType, uint16_t aQClass) -> OwnedPtr<Message> {
+            OwnedPtr<Message> msg;
+            Dns::Header       header;
+            Dns::AaaaRecord   aaaaRecord;
 
-            VerifyOrQuit(msg != nullptr);
+            SuccessOrQuit(sInstance->Get<MessagePool>().Allocate(Message::kTypeOther, msg));
             header.SetMessageId(aMsgId);
             header.SetType(Dns::Header::kTypeResponse);
             header.SetQueryType(Dns::Header::kQueryTypeStandard);
@@ -2152,9 +2142,9 @@ void TestDnsClientResponseValidation(void)
             return msg;
         };
 
-        Message *validResp;
-        Message *wrongTypeResp;
-        Message *wrongClassResp;
+        OwnedPtr<Message> validResp;
+        OwnedPtr<Message> wrongTypeResp;
+        OwnedPtr<Message> wrongClassResp;
 
         sAddressInfo.Reset();
         mockServer.Reset();
@@ -2199,26 +2189,23 @@ void TestDnsClientResponseValidation(void)
         SuccessOrQuit(sAddressInfo.mError);
         VerifyOrQuit(sAddressInfo.mNumHostAddresses == 1);
         VerifyOrQuit(sAddressInfo.mHostAddresses[0] == expectedAddr);
-
-        validResp->Free();
-        wrongTypeResp->Free();
-        wrongClassResp->Free();
     }
 
     //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
     // 2. Validate multi-question (SRV + TXT) response QTYPE checks, including order-agnostic [TXT, SRV].
 
     {
-        auto buildSrvTxtResponse = [&](uint16_t aMsgId, uint16_t aFirstQType, uint16_t aSecondQType) -> Message * {
-            Message       *msg = sInstance->Get<MessagePool>().Allocate(Message::kTypeOther);
-            Dns::Header    header;
-            Dns::SrvRecord srvRecord;
-            Dns::TxtRecord txtRecord;
-            uint16_t       srvOffset;
-            uint16_t       afterHostOffset;
-            const uint8_t  kTxtByte = 0;
+        auto buildSrvTxtResponse = [&](uint16_t aMsgId, uint16_t aFirstQType,
+                                       uint16_t aSecondQType) -> OwnedPtr<Message> {
+            OwnedPtr<Message> msg;
+            Dns::Header       header;
+            Dns::SrvRecord    srvRecord;
+            Dns::TxtRecord    txtRecord;
+            uint16_t          srvOffset;
+            uint16_t          afterHostOffset;
+            const uint8_t     kTxtByte = 0;
 
-            VerifyOrQuit(msg != nullptr);
+            SuccessOrQuit(sInstance->Get<MessagePool>().Allocate(Message::kTypeOther, msg));
             header.SetMessageId(aMsgId);
             header.SetType(Dns::Header::kTypeResponse);
             header.SetQueryType(Dns::Header::kQueryTypeStandard);
@@ -2262,9 +2249,9 @@ void TestDnsClientResponseValidation(void)
             return msg;
         };
 
-        Message *dupSrvResp;
-        Message *badSecondResp;
-        Message *reversedValidResp;
+        OwnedPtr<Message> dupSrvResp;
+        OwnedPtr<Message> badSecondResp;
+        OwnedPtr<Message> reversedValidResp;
 
         queryConfig.mServiceMode = OT_DNS_SERVICE_MODE_SRV_TXT;
         sResolveServiceInfo.Reset();
@@ -2296,20 +2283,16 @@ void TestDnsClientResponseValidation(void)
         SuccessOrQuit(sResolveServiceInfo.mError);
         VerifyOrQuit(sResolveServiceInfo.mInfo.mPort == kSrvPort);
         VerifyOrQuit(StringMatch(sResolveServiceInfo.mInfo.mHostNameBuffer, kHostFullName));
-
-        dupSrvResp->Free();
-        badSecondResp->Free();
-        reversedValidResp->Free();
     }
 
     //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
     // 3. Validate SERVFAIL with QDCOUNT == 0: rejected from wrong peer, accepted from matching server.
 
     {
-        Message    *servFailResp = sInstance->Get<MessagePool>().Allocate(Message::kTypeOther);
-        Dns::Header header;
+        OwnedPtr<Message> servFailResp;
+        Dns::Header       header;
 
-        VerifyOrQuit(servFailResp != nullptr);
+        SuccessOrQuit(sInstance->Get<MessagePool>().Allocate(Message::kTypeOther, servFailResp));
 
         sAddressInfo.Reset();
         mockServer.Reset();
@@ -2336,8 +2319,6 @@ void TestDnsClientResponseValidation(void)
         InjectDnsUdpResponse(*servFailResp, mlEid, kMockServerPort, mlEid, mockServer.mLastClientPort);
         VerifyOrQuit(sAddressInfo.mCallbackCount == 1);
         VerifyOrQuit(sAddressInfo.mError == kErrorFailed);
-
-        servFailResp->Free();
     }
 
     SuccessOrQuit(serverSocket.Close());

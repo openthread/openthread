@@ -128,10 +128,10 @@ void HandleAutoClose(void *aContext)
 
 OwnedPtr<Message> PrepareMessage(Node &aNode)
 {
-    Message *message = aNode.Get<MessagePool>().Allocate(Message::kTypeOther);
-    uint16_t length;
+    OwnedPtr<Message> message;
+    uint16_t          length;
 
-    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(aNode.Get<MessagePool>().Allocate(Message::kTypeOther, message));
 
     length = Random::NonCrypto::GenerateFromMinUpToExcluding<uint16_t>(1, kMessageSize);
 
@@ -140,7 +140,7 @@ OwnedPtr<Message> PrepareMessage(Node &aNode)
         SuccessOrQuit(message->Append(Random::NonCrypto::Generate<uint8_t>()));
     }
 
-    return OwnedPtr<Message>(message);
+    return message;
 }
 
 class DtlsTransportAndSingleSession : public InstanceLocator, public Dtls::Transport, public Dtls::Session
@@ -371,10 +371,10 @@ void TestDtlsSingleSession(void)
 
         for (uint16_t length : kTestLengths)
         {
-            OwnedPtr<Message> msg(node1.Get<MessagePool>().Allocate(Message::kTypeOther));
+            OwnedPtr<Message> msg;
             uint32_t          receiveCount = sDtlsReceiveCount[node0.GetId()];
 
-            VerifyOrQuit(msg != nullptr);
+            SuccessOrQuit(node1.Get<MessagePool>().Allocate(Message::kTypeOther, msg));
 
             for (uint16_t index = 0; index < length; index++)
             {

@@ -106,16 +106,9 @@ Error MessagePool::Allocate(Message::Type            aType,
     return (aMessage != nullptr) ? kErrorNone : kErrorNoBufs;
 }
 
-Message *MessagePool::Allocate(Message::Type aType) { return Allocate(aType, 0, Message::Settings::GetDefault()); }
-
 Error MessagePool::Allocate(Message::Type aType, OwnedPtr<Message> &aMessage)
 {
     return Allocate(aType, 0, Message::Settings::GetDefault(), aMessage);
-}
-
-Message *MessagePool::Allocate(Message::Type aType, uint16_t aReserveHeader)
-{
-    return Allocate(aType, aReserveHeader, Message::Settings::GetDefault());
 }
 
 Error MessagePool::Allocate(Message::Type aType, uint16_t aReserveHeader, OwnedPtr<Message> &aMessage)

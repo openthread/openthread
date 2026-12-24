@@ -294,13 +294,12 @@ Message *PrepareUdpMessage(Node               &aNode,
                            uint16_t            aDstPort    = 1235,
                            uint16_t            aPayloadLen = 10)
 {
-    Message       *message = nullptr;
-    Ip6::Prefix    nat64Prefix;
-    Ip6::Header    ip6Header;
-    Ip6::UdpHeader udpHeader;
+    OwnedPtr<Message> message;
+    Ip6::Prefix       nat64Prefix;
+    Ip6::Header       ip6Header;
+    Ip6::UdpHeader    udpHeader;
 
-    message = aNode.Get<MessagePool>().Allocate(Message::kTypeIp6);
-    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(aNode.Get<MessagePool>().Allocate(Message::kTypeIp6, message));
 
     ip6Header.Clear();
     ip6Header.InitVersionTrafficClassFlow();
@@ -327,7 +326,7 @@ Message *PrepareUdpMessage(Node               &aNode,
         SuccessOrQuit(message->Append<uint8_t>(static_cast<uint8_t>(i & 0xff)));
     }
 
-    return message;
+    return message.Release();
 }
 
 Message *PrepareTcpMessage(Node               &aNode,
@@ -337,13 +336,12 @@ Message *PrepareTcpMessage(Node               &aNode,
                            uint16_t            aDstPort    = 1235,
                            uint16_t            aPayloadLen = 10)
 {
-    Message       *message = nullptr;
-    Ip6::Prefix    nat64Prefix;
-    Ip6::Header    ip6Header;
-    Ip6::TcpHeader tcpHeader;
+    OwnedPtr<Message> message;
+    Ip6::Prefix       nat64Prefix;
+    Ip6::Header       ip6Header;
+    Ip6::TcpHeader    tcpHeader;
 
-    message = aNode.Get<MessagePool>().Allocate(Message::kTypeIp6);
-    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(aNode.Get<MessagePool>().Allocate(Message::kTypeIp6, message));
 
     ip6Header.Clear();
     ip6Header.InitVersionTrafficClassFlow();
@@ -369,7 +367,7 @@ Message *PrepareTcpMessage(Node               &aNode,
         SuccessOrQuit(message->Append<uint8_t>(static_cast<uint8_t>(i & 0xff)));
     }
 
-    return message;
+    return message.Release();
 }
 
 Message *PrepareIcmp6Message(Node               &aNode,
@@ -377,13 +375,12 @@ Message *PrepareIcmp6Message(Node               &aNode,
                              const Ip4::Address &aDstIp4Address,
                              uint16_t            aPayloadLen = 10)
 {
-    Message         *message = nullptr;
-    Ip6::Prefix      nat64Prefix;
-    Ip6::Header      ip6Header;
-    Ip6::Icmp6Header icmpHeader;
+    OwnedPtr<Message> message;
+    Ip6::Prefix       nat64Prefix;
+    Ip6::Header       ip6Header;
+    Ip6::Icmp6Header  icmpHeader;
 
-    message = aNode.Get<MessagePool>().Allocate(Message::kTypeIp6);
-    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(aNode.Get<MessagePool>().Allocate(Message::kTypeIp6, message));
 
     ip6Header.Clear();
     ip6Header.InitVersionTrafficClassFlow();
@@ -411,7 +408,7 @@ Message *PrepareIcmp6Message(Node               &aNode,
     message->SetOffset(sizeof(Ip6::Header));
     Checksum::UpdateMessageChecksum(*message, ip6Header.GetSource(), ip6Header.GetDestination(), Ip6::kProtoIcmp6);
 
-    return message;
+    return message.Release();
 }
 
 void LogAddressMapping(const Nat64::Translator::AddressMapping &aMapping)
@@ -1138,8 +1135,8 @@ void TestNat64IhlBypass(void)
     {
         Log("Translate an IPv6 message to create mapping");
         OwnedPtr<Message> message;
-        message.Reset(node.Get<MessagePool>().Allocate(Message::kTypeIp6));
-        VerifyOrQuit(message != nullptr);
+
+        SuccessOrQuit(node.Get<MessagePool>().Allocate(Message::kTypeIp6, message));
 
         Ip6::Header ip6Header;
         ip6Header.Clear();
@@ -1169,8 +1166,8 @@ void TestNat64IhlBypass(void)
     Log("Test 2 (IHL=6, options)");
     {
         OwnedPtr<Message> message;
-        message.Reset(node.Get<MessagePool>().Allocate(Message::kTypeIp4));
-        VerifyOrQuit(message != nullptr);
+
+        SuccessOrQuit(node.Get<MessagePool>().Allocate(Message::kTypeIp4, message));
 
         Ip4::Header ip4Header;
         ip4Header.Clear();
@@ -1223,8 +1220,8 @@ void TestNat64IhlBypass(void)
     Log("Test 3 (IHL=7, LSRR option)");
     {
         OwnedPtr<Message> message;
-        message.Reset(node.Get<MessagePool>().Allocate(Message::kTypeIp4));
-        VerifyOrQuit(message != nullptr);
+
+        SuccessOrQuit(node.Get<MessagePool>().Allocate(Message::kTypeIp4, message));
 
         Ip4::Header ip4Header;
         ip4Header.Clear();
@@ -1269,8 +1266,8 @@ void TestNat64IhlBypass(void)
     Log("Test 4 (IHL=7, SSRR option)");
     {
         OwnedPtr<Message> message;
-        message.Reset(node.Get<MessagePool>().Allocate(Message::kTypeIp4));
-        VerifyOrQuit(message != nullptr);
+
+        SuccessOrQuit(node.Get<MessagePool>().Allocate(Message::kTypeIp4, message));
 
         Ip4::Header ip4Header;
         ip4Header.Clear();
