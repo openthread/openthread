@@ -42,6 +42,9 @@
 #include "nexus_mdns.hpp"
 #include "nexus_radio.hpp"
 #include "nexus_settings.hpp"
+#if OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE
+#include "nexus_tcp.hpp"
+#endif
 #include "nexus_trel.hpp"
 #include "nexus_udp.hpp"
 #include "nexus_utils.hpp"
@@ -62,7 +65,10 @@ public:
     UpstreamDns mUpstreamDns;
     InfraIf     mInfraIf;
     Udp         mUdp;
-    Settings    mSettings;
+#if OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE
+    Tcp mTcp;
+#endif
+    Settings mSettings;
 #if OPENTHREAD_CONFIG_RADIO_LINK_TREL_ENABLE
     Trel mTrel;
 #endif
@@ -74,6 +80,9 @@ protected:
         : mUpstreamDns(aInstance)
         , mInfraIf(aInstance)
         , mUdp(aInstance)
+#if OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE
+        , mTcp(aInstance)
+#endif
         , mPendingTasklet(false)
         , mPendingReset(false)
         , mPowered(true)
@@ -321,6 +330,9 @@ public:
     using Platform::mPendingTasklet;
     using Platform::mRadio;
     using Platform::mSettings;
+#if OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE
+    using Platform::mTcp;
+#endif
     using Platform::mUdp;
     using Platform::mUpstreamDns;
 #if OPENTHREAD_CONFIG_RADIO_LINK_TREL_ENABLE
@@ -364,9 +376,12 @@ void UnallowLinkBetween(Node &aFirstNode, Node &aSecondNode);
 
 } // namespace Nexus
 
-template <> inline Nexus::Node        &Instance::Get(void) { return Nexus::AsNode(this); }
-template <> inline Nexus::InfraIf     &Instance::Get(void) { return static_cast<Nexus::Node *>(this)->mInfraIf; }
-template <> inline Nexus::Udp         &Instance::Get(void) { return static_cast<Nexus::Node *>(this)->mUdp; }
+template <> inline Nexus::Node    &Instance::Get(void) { return Nexus::AsNode(this); }
+template <> inline Nexus::InfraIf &Instance::Get(void) { return static_cast<Nexus::Node *>(this)->mInfraIf; }
+template <> inline Nexus::Udp     &Instance::Get(void) { return static_cast<Nexus::Node *>(this)->mUdp; }
+#if OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE
+template <> inline Nexus::Tcp &Instance::Get(void) { return static_cast<Nexus::Node *>(this)->mTcp; }
+#endif
 template <> inline Nexus::Trel        &Instance::Get(void) { return static_cast<Nexus::Node *>(this)->mTrel; }
 template <> inline Nexus::Mdns        &Instance::Get(void) { return static_cast<Nexus::Node *>(this)->mMdns; }
 template <> inline Nexus::UpstreamDns &Instance::Get(void) { return static_cast<Nexus::Node *>(this)->mUpstreamDns; }

@@ -493,6 +493,9 @@ void Core::DestroyAllNodes(void)
         node->mPowered = false;
         UpdateActiveInstance(&node->GetInstance());
         node->mInfraIf.Reset();
+#if OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE
+        node->mTcp.Reset();
+#endif
         node->mRadio.CancelScheduledTx();
         node->mRadio.CancelEnergyScan();
         node->mRadio.CancelTimedTx();
@@ -900,6 +903,9 @@ Error Core::RemoveNode(uint32_t aNodeId)
 
     UpdateActiveInstance(&node->GetInstance());
     node->mInfraIf.Reset();
+#if OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE
+    node->mTcp.Reset();
+#endif
     node->mAlarmMilli.Reset();
     node->mAlarmMicro.Reset();
     node->mRadio.CancelScheduledTx();

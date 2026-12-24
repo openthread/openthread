@@ -116,6 +116,7 @@ set(NEXUS_PLATFORM_SOURCES
     platform/nexus_settings.cpp
     platform/nexus_sim.cpp
     platform/nexus_spatial_index.cpp
+    platform/nexus_tcp.cpp
     platform/nexus_tcp_utils.cpp
     platform/nexus_trel.cpp
     platform/nexus_udp.cpp
@@ -516,6 +517,7 @@ ot_nexus_test(panid_query "core;nexus")
 ot_nexus_test(pbbr_aloc "core;nexus")
 ot_nexus_test(pcap "core;nexus")
 ot_nexus_test(ping_lla_src "core;nexus")
+ot_nexus_test(plat_tcp "core;nexus")
 ot_nexus_test(radio_filter "core;nexus")
 ot_nexus_test(radio_model "core;nexus")
 ot_nexus_test(radio_tx_power "core;nexus")
