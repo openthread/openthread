@@ -862,6 +862,19 @@ exit:
     return result;
 }
 
+Error Message::Clone(uint16_t aLength, uint16_t aReserveHeader, OwnedPtr<Message> &aClone) const
+{
+    // Free first (when not self-cloning) so held buffers return to `MessagePool` before allocating.
+    if (aClone != this)
+    {
+        aClone.Free();
+    }
+
+    aClone.Reset(Clone(aLength, aReserveHeader));
+
+    return (aClone != nullptr) ? kErrorNone : kErrorNoBufs;
+}
+
 template <> Message *Message::Clone<kNoReservedHeader>(void) const { return Clone(GetLength(), 0); }
 
 template <> Message *Message::Clone<kSameReservedHeader>(void) const { return Clone(GetLength(), GetReserved()); }
@@ -871,6 +884,26 @@ template <> Message *Message::Clone<kNoReservedHeader>(uint16_t aLength) const {
 template <> Message *Message::Clone<kSameReservedHeader>(uint16_t aLength) const
 {
     return Clone(aLength, GetReserved());
+}
+
+template <> Error Message::Clone<kNoReservedHeader>(OwnedPtr<Message> &aClone) const
+{
+    return Clone(GetLength(), 0, aClone);
+}
+
+template <> Error Message::Clone<kSameReservedHeader>(OwnedPtr<Message> &aClone) const
+{
+    return Clone(GetLength(), GetReserved(), aClone);
+}
+
+template <> Error Message::Clone<kNoReservedHeader>(uint16_t aLength, OwnedPtr<Message> &aClone) const
+{
+    return Clone(aLength, 0, aClone);
+}
+
+template <> Error Message::Clone<kSameReservedHeader>(uint16_t aLength, OwnedPtr<Message> &aClone) const
+{
+    return Clone(aLength, GetReserved(), aClone);
 }
 
 Error Message::GetLinkInfo(ThreadLinkInfo &aLinkInfo) const
