@@ -37,6 +37,9 @@ import time
 # Network topology
 #
 #    r1 ---- r2
+#            |
+#            |
+#            c2 (mtd)
 #
 
 test_name = __file__[:-3] if __file__.endswith('.py') else __file__
@@ -46,18 +49,22 @@ print('Starting \'{}\''.format(test_name))
 # -----------------------------------------------------------------------------------------------------------------------
 # Creating `cli.Node` instances
 
-speedup = 40
+speedup = 20
 cli.Node.set_time_speedup_factor(speedup)
 
 r1 = cli.Node()
 r2 = cli.Node()
 c2 = cli.Node()
 
+all_nodes = [r1, r2, c2]
+
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -  - - - - - - - - - - - - - - - - - - - - - - -
 
 
-def verify_slaac_address_for_prefix(prefix, preferred, nodes=[r1, r2], origin='slaac'):
-    # Verify that both nodes have SLAAC address based on `prefix`.
+def verify_slaac_address_for_prefix(prefix, preferred, nodes=None, origin='slaac'):
+    if nodes is None:
+        nodes = all_nodes
+
     for node in nodes:
         ip_addrs = node.get_ip_addrs('-v')
         matched_addrs = [addr for addr in ip_addrs if addr.startswith(prefix)]
@@ -66,26 +73,26 @@ def verify_slaac_address_for_prefix(prefix, preferred, nodes=[r1, r2], origin='s
         verify('origin:' + origin in addr)
         verify('plen:64' in addr)
         verify('valid:1' in addr)
-        if (preferred):
+        if preferred:
             verify('preferred:1' in addr)
         else:
             verify('preferred:0' in addr)
 
 
 def verify_no_slaac_address_for_prefix(prefix):
-    for node in [r1, r2]:
+    for node in all_nodes:
         ip_addrs = node.get_ip_addrs('-v')
         matched_addrs = [addr for addr in ip_addrs if addr.startswith(prefix)]
         verify(len(matched_addrs) == 0)
 
 
 def check_num_netdata_prefixes(num_prefixes):
-    for node in [r1, r2]:
+    for node in all_nodes:
         verify(len(node.get_netdata_prefixes()) == num_prefixes)
 
 
 def check_num_netdata_routes(num_routes):
-    for node in [r1, r2]:
+    for node in all_nodes:
         verify(len(node.get_netdata_routes()) == num_routes)
 
 
@@ -244,7 +251,8 @@ r1.register_netdata()
 verify_within(check_num_netdata_prefixes, 100, 2)
 
 verify_slaac_address_for_prefix('fd00:11:0:0:', preferred=True)
-verify_slaac_address_for_prefix('fd00:33:0:0:', preferred=True, origin='manual')
+verify_slaac_address_for_prefix('fd00:33:0:0:', preferred=True, nodes=[r1, r2], origin='manual')
+verify_slaac_address_for_prefix('fd00:33:0:0:', preferred=True, nodes=[c2], origin='slaac')
 
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 # Remove the manually added address on `r2` which should trigger
@@ -254,13 +262,13 @@ r2.remove_ip_addr('fd00:33::2')
 time.sleep(0.1)
 
 verify_slaac_address_for_prefix('fd00:11:0:0:', preferred=True)
-verify_slaac_address_for_prefix('fd00:33:0:0:', preferred=True, nodes=[r2], origin='slaac')
+verify_slaac_address_for_prefix('fd00:33:0:0:', preferred=True, nodes=[r2, c2], origin='slaac')
 verify_slaac_address_for_prefix('fd00:33:0:0:', preferred=True, nodes=[r1], origin='manual')
 
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 # Remove the prefix and make sure the manually added address
-# is not impacted, but the one added by SLAAC on `r2` should
-# be deprecating.
+# is not impacted, while the SLAAC addresses on `r2` and `c2`
+# should be deprecating.
 
 r1.remove_prefix("fd00:33:0:0::/64")
 r1.register_netdata()
@@ -268,7 +276,7 @@ r1.register_netdata()
 verify_within(check_num_netdata_prefixes, 100, 1)
 
 verify_slaac_address_for_prefix('fd00:11:0:0:', preferred=True)
-verify_slaac_address_for_prefix('fd00:33:0:0:', preferred=False, nodes=[r2], origin='slaac')
+verify_slaac_address_for_prefix('fd00:33:0:0:', preferred=False, nodes=[r2, c2], origin='slaac')
 verify_slaac_address_for_prefix('fd00:33:0:0:', preferred=True, nodes=[r1], origin='manual')
 
 r1.remove_ip_addr('fd00:33::1')
@@ -298,7 +306,7 @@ verify_slaac_address_for_prefix('fd00:11:0:0:', preferred=True)
 verify_slaac_address_for_prefix('fd00:22:0:0:', preferred=True)
 verify_slaac_address_for_prefix('fd00:33:0:0:', preferred=True)
 verify_slaac_address_for_prefix('fd00:44:0:0:', preferred=True)
-verify_no_slaac_address_for_prefix('fd00:55:0:0::/64')
+verify_no_slaac_address_for_prefix('fd00:55:0:0:')
 
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 # Remove one of the prefixes which should deprecate an
@@ -314,7 +322,7 @@ verify_slaac_address_for_prefix('fd00:11:0:0:', preferred=True)
 verify_slaac_address_for_prefix('fd00:22:0:0:', preferred=True)
 verify_slaac_address_for_prefix('fd00:33:0:0:', preferred=True)
 verify_slaac_address_for_prefix('fd00:55:0:0:', preferred=True)
-verify_no_slaac_address_for_prefix('fd00:44:0:0::/64')
+verify_no_slaac_address_for_prefix('fd00:44:0:0:')
 
 # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 # Validate oldest entry is evicted when multiple addresses are deprecating
@@ -322,14 +330,16 @@ verify_no_slaac_address_for_prefix('fd00:44:0:0::/64')
 
 r1.remove_prefix("fd00:33:0:0::/64")
 r1.register_netdata()
-time.sleep(0.05)
-r1.remove_prefix("fd00:22:0:0::/64")
-r1.register_netdata()
-time.sleep(0.05)
-r1.remove_prefix("fd00:55:0:0::/64")
-r1.register_netdata()
+verify_within(check_num_netdata_prefixes, 100, 3)
 time.sleep(0.05)
 
+r1.remove_prefix("fd00:22:0:0::/64")
+r1.register_netdata()
+verify_within(check_num_netdata_prefixes, 100, 2)
+time.sleep(0.05)
+
+r1.remove_prefix("fd00:55:0:0::/64")
+r1.register_netdata()
 verify_within(check_num_netdata_prefixes, 100, 1)
 
 verify_slaac_address_for_prefix('fd00:11:0:0:', preferred=True)
