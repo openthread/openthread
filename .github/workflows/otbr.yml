@@ -95,18 +95,23 @@ jobs:
       run: |
         echo "FIREWALL=0" >> $GITHUB_ENV
     - name: Bootstrap
-      timeout-minutes: 25
+      timeout-minutes: 10
       shell: bash ./script/retry {0}
-      env:
-        PR_BODY: ${{ (github.event.pull_request.author_association == 'OWNER' || github.event.pull_request.author_association == 'MEMBER' || github.event.pull_request.author_association == 'COLLABORATOR') && github.event.pull_request.body || '' }}
-        TREL: ${{ matrix.otbr_trel }}
       run: |
         sudo apt-get update
         sudo apt-get --no-install-recommends install -y python3-setuptools python3-wheel ninja-build lcov
         sudo bash script/install_socat
         python3 -m pip install -r tests/scripts/thread-cert/requirements.txt
-        ./script/test build_otbr_docker
         ./script/test get_thread_wireshark
+    - name: Build OTBR Docker Image
+      timeout-minutes: 40
+      shell: bash ./script/retry {0}
+      env:
+        OT_RETRY_TIMEOUT: 660
+        PR_BODY: ${{ (github.event.pull_request.author_association == 'OWNER' || github.event.pull_request.author_association == 'MEMBER' || github.event.pull_request.author_association == 'COLLABORATOR') && github.event.pull_request.body || '' }}
+        TREL: ${{ matrix.otbr_trel }}
+      run: |
+        ./script/test build_otbr_docker
     - name: Build
       run: |
         ./script/test build
