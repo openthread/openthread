@@ -132,8 +132,6 @@
 namespace ot {
 namespace Posix {
 
-const char HdlcInterface::kLogModuleName[] = "HdlcIntface";
-
 HdlcInterface::HdlcInterface(const Url::Url &aRadioUrl)
     : mReceiveFrameCallback(nullptr)
     , mReceiveFrameContext(nullptr)

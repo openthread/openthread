@@ -60,8 +60,6 @@ namespace {
 extern "C" void platformRadioInit(const char *aUrl) { sRadio.Init(aUrl); }
 } // namespace
 
-const char Radio::kLogModuleName[] = "Radio";
-
 Radio::Radio(void)
     : mRadioSpinel()
 #if OPENTHREAD_POSIX_CONFIG_RCP_CAPS_DIAG_ENABLE

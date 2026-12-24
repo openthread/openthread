@@ -55,7 +55,7 @@ namespace Posix {
 class Radio : public Logger<Radio>
 {
 public:
-    static const char kLogModuleName[]; ///< Module name used for logging.
+    static constexpr char kLogModuleName[] = "Radio"; ///< Module name used for logging.
 
     /**
      * Creates the radio manager.

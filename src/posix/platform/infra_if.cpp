@@ -194,8 +194,6 @@ void otSysCountInfraNetifAddresses(otSysInfraNetIfAddressCounters *aAddressCount
 namespace ot {
 namespace Posix {
 
-const char InfraNetif::kLogModuleName[] = "InfraNetif";
-
 int InfraNetif::CreateIcmp6Socket(const char *aInfraIfName)
 {
     int                 sock;

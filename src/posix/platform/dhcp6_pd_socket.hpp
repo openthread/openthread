@@ -59,7 +59,7 @@ namespace Posix {
 class Dhcp6PdSocket : public Logger<Dhcp6PdSocket>, private NonCopyable
 {
 public:
-    static const char kLogModuleName[]; ///< Module name used for logging.
+    static constexpr char kLogModuleName[] = "Dhcp6PdSocket"; ///< Module name used for logging.
 
     /**
      * Initializes the `Dhcp6PdSocket`.

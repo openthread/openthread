@@ -78,8 +78,6 @@ namespace Posix {
 
 using namespace ot::Posix::Ip6Utils;
 
-const char MdnsSocket::kLogModuleName[] = "MdnsSocket";
-
 MdnsSocket &MdnsSocket::Get(void)
 {
     static MdnsSocket sInstance;

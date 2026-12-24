@@ -71,8 +71,6 @@ typedef char(Filename)[sizeof(sockaddr_un::sun_path)];
         VerifyOrDie(rval > 0 && static_cast<size_t>(rval) < sizeof(aFilename), OT_EXIT_INVALID_ARGUMENTS);     \
     } while (0)
 
-const char Daemon::kLogModuleName[] = "Daemon";
-
 int Daemon::OutputFormat(const char *aFormat, ...)
 {
     int     ret;

@@ -69,8 +69,6 @@ ot::Posix::Resolver gResolver;
 namespace ot {
 namespace Posix {
 
-const char Resolver::kLogModuleName[] = "Resolver";
-
 void Resolver::Init(void)
 {
     memset(mUpstreamTransaction, 0, sizeof(mUpstreamTransaction));

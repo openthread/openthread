@@ -55,7 +55,7 @@ namespace Posix {
 class Configuration : public Logger<Configuration>
 {
 public:
-    static const char kLogModuleName[]; ///< Module name used for logging.
+    static constexpr char kLogModuleName[] = "Config"; ///< Module name used for logging.
 
     Configuration(void)
         : mFactoryConfigFile(OPENTHREAD_POSIX_CONFIG_FACTORY_CONFIG_FILE)

@@ -45,7 +45,7 @@ namespace Posix {
 class Daemon : public Mainloop::Source, public Logger<Daemon>, private NonCopyable
 {
 public:
-    static const char kLogModuleName[];
+    static constexpr char kLogModuleName[] = "Daemon";
 
     static Daemon &Get(void);
 
