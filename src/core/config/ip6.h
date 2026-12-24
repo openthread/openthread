@@ -253,6 +253,17 @@
 #endif
 
 /**
+ * @def OPENTHREAD_CONFIG_IP6_TESTING_API_ENABLE
+ *
+ * Define as 1 to enable testing related APIs to be provided by `Ip6::Ip6`.
+ *
+ * This is intended for testing only. Production devices SHOULD set this to zero.
+ */
+#ifndef OPENTHREAD_CONFIG_IP6_TESTING_API_ENABLE
+#define OPENTHREAD_CONFIG_IP6_TESTING_API_ENABLE 0
+#endif
+
+/**
  * @}
  */
 

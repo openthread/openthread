@@ -232,6 +232,13 @@ public:
      */
     uint64_t GetResetCount(void) const { return mResetCount; }
 
+    /**
+     * Returns the unique creation token for this node instance.
+     *
+     * @returns The node instance token.
+     */
+    uint64_t GetInstanceToken(void) const { return mInstanceToken; }
+
     //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
     // Helper methods - Access OpenThread Core components
 
@@ -367,6 +374,7 @@ private:
     uint32_t   mLastParentId;
     uint32_t   mKeyRefIndex;
     uint64_t   mResetCount;
+    uint64_t   mInstanceToken;
 };
 
 inline Node &AsNode(otInstance *aInstance) { return Node::From(aInstance); }

@@ -1456,7 +1456,25 @@ exit:
     return;
 }
 
+#if OPENTHREAD_CONFIG_IP6_TESTING_API_ENABLE
 Error Ip6::HandleDatagram(OwnedPtr<Message> aMessagePtr, bool aIsReassembled, uint8_t aRecursionDepth)
+{
+    return HandleDatagram(aMessagePtr.PassOwnership(), aIsReassembled, aRecursionDepth, /* aAllowRxHook */ true);
+}
+
+Error Ip6::HandleDatagramWithoutRxHook(OwnedPtr<Message> aMessagePtr)
+{
+    return HandleDatagram(aMessagePtr.PassOwnership(), /* aIsReassembled */ false, /* aRecursionDepth */ 0,
+                          /* aAllowRxHook */ false);
+}
+
+Error Ip6::HandleDatagram(OwnedPtr<Message> aMessagePtr,
+                          bool              aIsReassembled,
+                          uint8_t           aRecursionDepth,
+                          bool              aAllowRxHook)
+#else
+Error Ip6::HandleDatagram(OwnedPtr<Message> aMessagePtr, bool aIsReassembled, uint8_t aRecursionDepth)
+#endif
 {
     Error   error;
     Header  header;
@@ -1466,6 +1484,15 @@ Error Ip6::HandleDatagram(OwnedPtr<Message> aMessagePtr, bool aIsReassembled, ui
     uint8_t nextHeader;
 
     VerifyOrExit(aRecursionDepth <= kMaxRecursionDepth, error = kErrorDrop);
+
+#if OPENTHREAD_CONFIG_IP6_TESTING_API_ENABLE
+    if (aAllowRxHook && aMessagePtr->IsOriginThreadNetif() && !aIsReassembled && (aRecursionDepth == 0) &&
+        mThreadNetifRxHook.IsSet())
+    {
+        aMessagePtr->SetOffset(0);
+        SuccessOrExit(error = mThreadNetifRxHook.Invoke(*aMessagePtr));
+    }
+#endif
 
     SuccessOrExit(error = header.ParseFrom(*aMessagePtr));
 
