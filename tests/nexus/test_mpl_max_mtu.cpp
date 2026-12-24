@@ -213,7 +213,7 @@ static Message *BuildRawUdpMulticastDatagram(Node               &aNode,
                                              uint16_t            aUdpPayloadLen,
                                              uint8_t             aTag)
 {
-    static constexpr uint16_t kMaxPayloadBuf = 2100;
+    static constexpr uint16_t kMaxPayloadBuf = Ip6::kMaxAssembledDatagramLength + 100;
 
     uint8_t        payload[kMaxPayloadBuf];
     Message       *udpMsg;

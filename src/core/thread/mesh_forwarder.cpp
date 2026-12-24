@@ -34,6 +34,9 @@
 #include "mesh_forwarder.hpp"
 
 #include "instance/instance.hpp"
+#if OPENTHREAD_CONFIG_IP6_FRAGMENTATION_ENABLE
+#include "net/ip6_fragments.hpp"
+#endif
 #include "utils/static_counter.hpp"
 
 namespace ot {
@@ -42,7 +45,7 @@ RegisterLogModule("MeshForwarder");
 
 void MeshForwarder::Counters::UpdateOnTxDone(const Message &aMessage, bool aTxSuccess)
 {
-    if (aMessage.GetType() == Message::kTypeIp6)
+    if (aMessage.GetType() == Message::kTypeIp6 && aMessage.GetSubType() != Message::kSubTypeIp6Fragment)
     {
         aTxSuccess ? mTxSuccess++ : mTxFailure++;
     }
@@ -120,6 +123,22 @@ void MeshForwarder::Stop(void)
 
     Get<TimeTicker>().UnregisterReceiver(TimeTicker::kMeshForwarder);
     Get<Mle::DiscoverScanner>().Stop();
+
+#if OPENTHREAD_CONFIG_IP6_FRAGMENTATION_ENABLE
+    // `mSendQueue.DequeueAndFreeAll()` below frees each message directly (bypassing
+    // `FinalizeMessageDirectTx()`). An IPv6 fragment message never carries its own `TxCallback`
+    // (only its `mFragmentParent` does), so we must explicitly abort the fragmentation chain here,
+    // otherwise the parent datagram (which is intentionally kept off `mSendQueue`) would never be
+    // freed nor have its `TxCallback` invoked.
+    for (Message &message : mSendQueue)
+    {
+        if (message.GetSubType() == Message::kSubTypeIp6Fragment)
+        {
+            message.SetTxSuccess(false);
+            Get<Ip6::Fragments>().HandleIpFragmentTxDone(message, kErrorDrop);
+        }
+    }
+#endif
 
     mSendQueue.DequeueAndFreeAll();
     mReassemblyList.DequeueAndFreeAll();
@@ -1237,6 +1256,30 @@ void MeshForwarder::FinalizeDirectTxAndRemoveMessageIfNoPendingTx(Message       
     VerifyOrExit(aMessage.IsDirectTransmission());
 
     aMessage.ClearDirectTransmission();
+
+#if OPENTHREAD_CONFIG_IP6_FRAGMENTATION_ENABLE
+    // Clones of an IPv6 fragment (e.g. MPL buffered copies) keep the sub-type but have no
+    // parent, so they are finalized like any other message.
+    if ((aMessage.GetSubType() == Message::kSubTypeIp6Fragment) && (aMessage.GetFragmentParent() != nullptr))
+    {
+        if (aError != kErrorNone)
+        {
+            aMessage.SetTxSuccess(false);
+        }
+
+#if OPENTHREAD_FTD
+        // If this fragment is also pending indirect transmission to sleepy children, wait for all of
+        // those transmissions to finish before advancing the parent fragmentation chain.
+        if ((aError != kErrorNone) || aMessage.GetIndirectTxChildMask().IsEmpty())
+#endif
+        {
+            Get<Ip6::Fragments>().HandleIpFragmentTxDone(aMessage, aError);
+        }
+
+        ExitNow();
+    }
+#endif
+
     aMessage.SetOffset(0);
 
     if (aError != kErrorNone)
