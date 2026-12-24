@@ -632,18 +632,16 @@ exit:
 
 void BleSecure::HandleTransmit(void)
 {
-    Error                 error = kErrorNone;
-    ot::Message          *head  = mTransmitQueue.GetHead();
-    OwnedPtr<ot::Message> message;
+    Error        error   = kErrorNone;
+    ot::Message *message = mTransmitQueue.GetHead();
 
 #if OT_SHOULD_LOG_AT(OT_LOG_LEVEL_DEBG) && OPENTHREAD_CONFIG_LOG_PKT_DUMP
     uint16_t len;
     uint8_t  buf[kTlsDataMaxSize];
 #endif
 
-    VerifyOrExit(head != nullptr);
-    mTransmitQueue.Dequeue(*head);
-    message.Reset(head);
+    VerifyOrExit(message != nullptr);
+    mTransmitQueue.Dequeue(*message);
 
     if (mTransmitQueue.GetHead() != nullptr)
     {
@@ -654,8 +652,7 @@ void BleSecure::HandleTransmit(void)
     len = message->ReadBytes(message->GetOffset(), buf, sizeof(buf));
 #endif
 
-    SuccessOrExit(error = mTls.Send(*message));
-    message.Release();
+    SuccessOrExit(error = mTls.Send(OwnedPtr<ot::Message>(message)));
 
 #if OT_SHOULD_LOG_AT(OT_LOG_LEVEL_DEBG) && OPENTHREAD_CONFIG_LOG_PKT_DUMP
     DumpDebg("Tx", buf, len);
@@ -665,32 +662,33 @@ exit:
     LogWarnOnError(error, "transmit");
 }
 
-Error BleSecure::HandleTransport(void *aContext, ot::Message &aMessage, const Ip6::MessageInfo &aMessageInfo)
+Error BleSecure::HandleTransport(void *aContext, OwnedPtr<ot::Message> &&aMessage, const Ip6::MessageInfo &aMessageInfo)
 {
     OT_UNUSED_VARIABLE(aMessageInfo);
-    return static_cast<BleSecure *>(aContext)->HandleTransport(aMessage);
+    return static_cast<BleSecure *>(aContext)->HandleTransport(aMessage.PassOwnership());
 }
 
-Error BleSecure::HandleTransport(ot::Message &aMessage)
+Error BleSecure::HandleTransport(OwnedPtr<ot::Message> &&aMessage)
 {
-    Error       error = kErrorNone;
-    RadioPacket packet;
-    OffsetRange offsetRange;
+    Error                 error = kErrorNone;
+    OwnedPtr<ot::Message> message(aMessage.PassOwnership());
+    RadioPacket           packet;
+    OffsetRange           offsetRange;
 
-    offsetRange.InitFromMessageFullLength(aMessage);
+    OT_ASSERT(message != nullptr);
+
+    offsetRange.InitFromMessageFullLength(*message);
 
     while (!offsetRange.IsEmpty())
     {
         packet.mLength = Min(offsetRange.GetLength(), Min<uint16_t>(mMtuSize - kGattOverhead, kPacketBufferSize));
 
-        IgnoreError(aMessage.ReadAndAdvance(offsetRange, mPacketBuffer, packet.mLength));
+        IgnoreError(message->ReadAndAdvance(offsetRange, mPacketBuffer, packet.mLength));
         packet.mValue = mPacketBuffer;
         packet.mPower = OT_BLE_DEFAULT_POWER;
 
         SuccessOrExit(error = otPlatBleGattServerIndicate(&GetInstance(), kTxBleHandle, &packet));
     }
-
-    aMessage.Free();
 
 exit:
     return error;

@@ -110,9 +110,21 @@
 // progresses when a test calls AdvanceTime().
 static uint32_t sNow = 0;
 static uint32_t sAlarmTime;
-static bool     sAlarmOn = false;
+static bool     sAlarmOn                  = false;
+static otError  sPlatBleGattIndicateError = OT_ERROR_NONE;
+static uint32_t sPlatBleGattIndicateCount = 0;
 
 extern "C" {
+
+otError otPlatBleGattServerIndicate(otInstance *aInstance, uint16_t aHandle, const otBleRadioPacket *aPacket)
+{
+    OT_UNUSED_VARIABLE(aInstance);
+    OT_UNUSED_VARIABLE(aHandle);
+    OT_UNUSED_VARIABLE(aPacket);
+
+    sPlatBleGattIndicateCount++;
+    return sPlatBleGattIndicateError;
+}
 
 void otPlatAlarmMilliStop(otInstance *) { sAlarmOn = false; }
 
@@ -1703,6 +1715,34 @@ public:
         VerifyOrQuit(bleSecure.mTransmitQueue.GetHead() == nullptr);
         VerifyOrQuit(freedCount == 1);
         VerifyOrQuit(instance->Get<MessagePool>().GetFreeBufferCount() == freeBuffers);
+
+        // Verify HandleTransport() takes ownership and frees the message on both success and failure.
+        {
+            OwnedPtr<Message> transportMsg;
+
+            sPlatBleGattIndicateError = OT_ERROR_NONE;
+            sPlatBleGattIndicateCount = 0;
+            SuccessOrQuit(instance->Get<MessagePool>().Allocate(Message::kTypeBle, transportMsg));
+            SuccessOrQuit(transportMsg->AppendBytes(kSampleData, sizeof(kSampleData)));
+            transportMsg->RegisterTxCallback(HandleMessageFreed, &freedCount);
+            SuccessOrQuit(bleSecure.HandleTransport(transportMsg.PassOwnership()));
+            VerifyOrQuit(transportMsg == nullptr);
+            VerifyOrQuit(sPlatBleGattIndicateCount == 1);
+            VerifyOrQuit(freedCount == 2);
+            VerifyOrQuit(instance->Get<MessagePool>().GetFreeBufferCount() == freeBuffers);
+
+            sPlatBleGattIndicateError = OT_ERROR_NO_BUFS;
+            SuccessOrQuit(instance->Get<MessagePool>().Allocate(Message::kTypeBle, transportMsg));
+            SuccessOrQuit(transportMsg->AppendBytes(kSampleData, sizeof(kSampleData)));
+            transportMsg->RegisterTxCallback(HandleMessageFreed, &freedCount);
+            VerifyOrQuit(bleSecure.HandleTransport(transportMsg.PassOwnership()) == kErrorNoBufs);
+            VerifyOrQuit(transportMsg == nullptr);
+            VerifyOrQuit(sPlatBleGattIndicateCount == 2);
+            VerifyOrQuit(freedCount == 3);
+            VerifyOrQuit(instance->Get<MessagePool>().GetFreeBufferCount() == freeBuffers);
+
+            sPlatBleGattIndicateError = OT_ERROR_NONE;
+        }
 
         // Start a live TLS handshake (kStateConnecting) and populate RX, TX, and queued TX messages.
         SuccessOrQuit(otBleSecureConnect(instance));

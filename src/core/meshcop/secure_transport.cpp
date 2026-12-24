@@ -416,20 +416,25 @@ exit:
     return;
 }
 
-Error SecureSession::Send(Message &aMessage)
+Error SecureSession::Send(OwnedPtr<Message> &&aMessage)
 {
-    Error    error  = kErrorNone;
-    uint16_t length = aMessage.GetLength();
+    Error    error = kErrorNone;
+    uint16_t length;
     uint8_t  buffer[kApplicationDataMaxLength];
 
-    VerifyOrExit(length <= sizeof(buffer), error = kErrorNoBufs);
+    {
+        OwnedPtr<Message> message(aMessage.PassOwnership());
 
-    mMessageSubType = aMessage.GetSubType();
-    aMessage.ReadBytes(0, buffer, length);
+        OT_ASSERT(message != nullptr);
 
-    SuccessOrExit(error = Crypto::MbedTls::MapError(mbedtls_ssl_write(&mSsl, buffer, length)));
+        length = message->GetLength();
+        VerifyOrExit(length <= sizeof(buffer), error = kErrorNoBufs);
 
-    aMessage.Free();
+        mMessageSubType = message->GetSubType();
+        message->ReadBytes(0, buffer, length);
+    }
+
+    error = Crypto::MbedTls::MapError(mbedtls_ssl_write(&mSsl, buffer, length));
 
 exit:
     return error;
@@ -948,8 +953,7 @@ int SecureTransport::Transmit(const unsigned char    *aBuf,
     }
     else
     {
-        SuccessOrExit(error = mTransportCallback.Invoke(*message, aMessageInfo));
-        message.Release();
+        error = mTransportCallback.Invoke(message.PassOwnership(), aMessageInfo);
     }
 
 exit:

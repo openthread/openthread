@@ -197,17 +197,14 @@ public:
     void DisconnectTimeout(void) { Disconnect(kDisconnectedTimeout); }
 
     /**
-     * Sends message to the secure session.
+     * Sends a message over the secure session.
      *
-     * When successful (returning `kErrorNone`), this method takes over the ownership of @p aMessage and will free
-     * it after transmission. Otherwise, the caller keeps the ownership of @p aMessage.
-     *
-     * @param[in]  aMessage   A message to send.
+     * @param[in]  aMessage   An `OwnedPtr` rvalue reference to the message to send (always takes ownership).
      *
      * @retval kErrorNone     Successfully sent the message.
      * @retval kErrorNoBufs   @p aMessage is too long.
      */
-    Error Send(Message &aMessage);
+    Error Send(OwnedPtr<Message> &&aMessage);
 
     /**
      * Returns the session's peer address.
@@ -355,8 +352,10 @@ public:
     /**
      * Pointer to function that is called to send an encrypted message.
      *
+     * The callback always takes ownership of @p aMessage and must free it on both success and failure.
+     *
      * @param[in]  aContext      A pointer to arbitrary context information.
-     * @param[in]  aMessage      A reference to the message to send.
+     * @param[in]  aMessage      An `OwnedPtr` rvalue reference to the message to send (always takes ownership).
      * @param[in]  aMessageInfo  A reference to the message info associated with @p aMessage.
      *
      * @retval kErrorNone         Successfully sent message.
@@ -365,7 +364,9 @@ public:
      * @retval kErrorFailed       Failure to send, for other reasons. Note that any other errors not listed here
      *                            will map to kErrorFailed.
      */
-    typedef Error (*TransportCallback)(void *aContext, ot::Message &aMessage, const Ip6::MessageInfo &aMessageInfo);
+    typedef Error (*TransportCallback)(void                   *aContext,
+                                       OwnedPtr<ot::Message> &&aMessage,
+                                       const Ip6::MessageInfo &aMessageInfo);
 
     /**
      * Callback to notify when the transport is automatically closed due to reaching the maximum number of connection

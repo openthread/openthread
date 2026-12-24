@@ -359,8 +359,10 @@ private:
 
     void HandleTransmit(void);
 
-    static Error HandleTransport(void *aContext, ot::Message &aMessage, const Ip6::MessageInfo &aMessageInfo);
-    Error        HandleTransport(ot::Message &aMessage);
+    static Error HandleTransport(void                   *aContext,
+                                 OwnedPtr<ot::Message> &&aMessage,
+                                 const Ip6::MessageInfo &aMessageInfo);
+    Error        HandleTransport(OwnedPtr<ot::Message> &&aMessage);
 
     Error SetRequestedBleAdvertisementsState(void);
 
