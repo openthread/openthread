@@ -189,7 +189,13 @@ public:
      *
      * @param[out] aBuffer  The buffer to copy the bytes into.
      */
-    void CopyBytesTo(void *aBuffer) const { memcpy(aBuffer, mBuffer, mLength); }
+    void CopyBytesTo(void *aBuffer) const
+    {
+        if (mLength > 0)
+        {
+            memcpy(aBuffer, mBuffer, mLength);
+        }
+    }
 
     /**
      * Compares the `Data` content with the bytes from a given buffer.
@@ -201,7 +207,10 @@ public:
      * @retval TRUE   The `Data` content matches the bytes in @p aBuffer.
      * @retval FALSE  The `Data` content does not match the byes in @p aBuffer.
      */
-    bool MatchesBytesIn(const void *aBuffer) const { return memcmp(mBuffer, aBuffer, mLength) == 0; }
+    bool MatchesBytesIn(const void *aBuffer) const
+    {
+        return (mLength == 0) || (memcmp(mBuffer, aBuffer, mLength) == 0);
+    }
 
     /**
      * Compares the `Data` content with the bytes from a given buffer using a given `Matcher` function.
@@ -325,7 +334,13 @@ public:
     /**
      * Clears all the bytes (sets them to zero) in the buffer pointed by the `MutableData`.
      */
-    void ClearBytes(void) { memset(GetBytes(), 0, mLength); }
+    void ClearBytes(void)
+    {
+        if (mLength > 0)
+        {
+            memset(GetBytes(), 0, mLength);
+        }
+    }
 
     /**
      * Copies the bytes from a given buffer into the `MutableData` buffer.
@@ -347,7 +362,11 @@ public:
         Error error = (mLength >= aLength) ? kErrorNone : kErrorNoBufs;
 
         mLength = Min(mLength, aLength);
-        memcpy(AsNonConst(mBuffer), aBuffer, mLength);
+
+        if (mLength > 0)
+        {
+            memcpy(AsNonConst(mBuffer), aBuffer, mLength);
+        }
 
         return error;
     }
