@@ -72,7 +72,7 @@ public:
     /**
      * Defines the tag value indicating an invalid tag (e.g., when there is no frame).
      */
-    static const FrameTag kInvalidTag;
+    static constexpr FrameTag kInvalidTag = nullptr;
 
     /**
      * Defines the structure to hold a write position for an input frame (frame being written).

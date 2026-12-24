@@ -39,8 +39,6 @@
 namespace ot {
 namespace Spinel {
 
-const Buffer::FrameTag Buffer::kInvalidTag = nullptr;
-
 Buffer::Buffer(uint8_t *aBuffer, uint16_t aBufferLength)
     : mBuffer(aBuffer)
     , mBufferEnd(aBuffer + aBufferLength)
