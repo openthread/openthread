@@ -221,6 +221,7 @@ set(COMMON_SOURCES
     net/srp_server.cpp
     net/tcp6.cpp
     net/tcp6_ext.cpp
+    net/tcp6_options.cpp
     net/udp6.cpp
     radio/ble_secure.cpp
     radio/radio.cpp

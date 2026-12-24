@@ -849,13 +849,27 @@ private:
 } OT_TOOL_PACKED_END;
 
 /**
- * Implements TCP header parsing.
+ * Implements TCP header generation and parsing.
  */
 OT_TOOL_PACKED_BEGIN
 class TcpHeader : public Clearable<TcpHeader>
 {
 public:
-    static constexpr uint8_t kChecksumFieldOffset = 16; ///< Byte offset of the Checksum field in the TCP header.
+    static constexpr uint8_t  kChecksumFieldOffset = 16; ///< Byte offset of the Checksum field in the TCP header.
+    static constexpr uint8_t  kMinHeaderLength     = 20; ///< Minimum TCP header length in bytes (no options).
+    static constexpr uint8_t  kMaxHeaderLength     = 60; ///< Maximum TCP header length in bytes (Data Offset = 15).
+    static constexpr uint8_t  kMaxOptionsLength    = kMaxHeaderLength - kMinHeaderLength; ///< Max TCP options length.
+    static constexpr uint8_t  kDataOffsetShift     = 12;      ///< Bit shift of Data Offset in the flags word.
+    static constexpr uint16_t kDataOffsetMask      = 0xf000;  ///< Mask for Data Offset in the flags word.
+    static constexpr uint16_t kControlFlagsMask    = 0x00ff;  ///< Mask for the 8 RFC 9293 control flags.
+    static constexpr uint8_t  kFlagFin             = 1u << 0; ///< FIN flag (No more data from sender).
+    static constexpr uint8_t  kFlagSyn             = 1u << 1; ///< SYN flag (Synchronize sequence numbers).
+    static constexpr uint8_t  kFlagRst             = 1u << 2; ///< RST flag (Reset the connection).
+    static constexpr uint8_t  kFlagPsh             = 1u << 3; ///< PSH flag (Push function).
+    static constexpr uint8_t  kFlagAck             = 1u << 4; ///< ACK flag (Acknowledgment field significant).
+    static constexpr uint8_t  kFlagUrg             = 1u << 5; ///< URG flag (Urgent Pointer field significant).
+    static constexpr uint8_t  kFlagEce             = 1u << 6; ///< ECE flag (ECN-Echo).
+    static constexpr uint8_t  kFlagCwr             = 1u << 7; ///< CWR flag (Congestion Window Reduced).
 
     /**
      * Returns the TCP Source Port.
@@ -893,6 +907,13 @@ public:
     uint32_t GetSequenceNumber(void) const { return BigEndian::HostSwap32(mSequenceNumber); }
 
     /**
+     * Sets the TCP Sequence Number.
+     *
+     * @param[in]  aSequenceNumber  The TCP Sequence Number.
+     */
+    void SetSequenceNumber(uint32_t aSequenceNumber) { mSequenceNumber = BigEndian::HostSwap32(aSequenceNumber); }
+
+    /**
      * Returns the TCP Acknowledgment Sequence Number.
      *
      * @returns The TCP Acknowledgment Sequence Number.
@@ -900,11 +921,118 @@ public:
     uint32_t GetAcknowledgmentNumber(void) const { return BigEndian::HostSwap32(mAckNumber); }
 
     /**
-     * Returns the TCP Flags.
+     * Sets the TCP Acknowledgment Sequence Number.
      *
-     * @returns The TCP Flags.
+     * @param[in]  aAckNumber  The TCP Acknowledgment Sequence Number.
+     */
+    void SetAcknowledgmentNumber(uint32_t aAckNumber) { mAckNumber = BigEndian::HostSwap32(aAckNumber); }
+
+    /**
+     * Returns the TCP Flags (Data Offset, Reserved, and Control bits).
+     *
+     * @returns The TCP Flags word in host byte order.
      */
     uint16_t GetFlags(void) const { return BigEndian::HostSwap16(mFlags); }
+
+    /**
+     * Sets the TCP Flags (Data Offset, Reserved, and Control bits).
+     *
+     * @param[in]  aFlags  The TCP Flags word in host byte order.
+     */
+    void SetFlags(uint16_t aFlags) { mFlags = BigEndian::HostSwap16(aFlags); }
+
+    /**
+     * Returns the 4-bit TCP Data Offset field (header length in 32-bit words).
+     *
+     * @returns The TCP Data Offset value.
+     */
+    uint8_t GetDataOffset(void) const
+    {
+        return static_cast<uint8_t>((GetFlags() & kDataOffsetMask) >> kDataOffsetShift);
+    }
+
+    /**
+     * Sets the 4-bit TCP Data Offset field while preserving reserved and control flag bits.
+     *
+     * @param[in]  aDataOffset  The TCP Data Offset value (in 32-bit words).
+     */
+    void SetDataOffset(uint8_t aDataOffset)
+    {
+        uint16_t flags =
+            static_cast<uint16_t>((GetFlags() & ~kDataOffsetMask) |
+                                  ((static_cast<uint16_t>(aDataOffset) << kDataOffsetShift) & kDataOffsetMask));
+
+        SetFlags(flags);
+    }
+
+    /**
+     * Returns the TCP header length in bytes.
+     *
+     * @returns The TCP header length in bytes (`GetDataOffset() * 4`).
+     */
+    uint8_t GetHeaderLength(void) const { return static_cast<uint8_t>(GetDataOffset() * sizeof(uint32_t)); }
+
+    /**
+     * Sets the TCP header length in bytes while preserving reserved and control flag bits.
+     *
+     * @p aHeaderLength MUST be a multiple of 4 in the range [`kMinHeaderLength`, `kMaxHeaderLength`].
+     *
+     * @param[in]  aHeaderLength  The TCP header length in bytes.
+     */
+    void SetHeaderLength(uint8_t aHeaderLength)
+    {
+        SetDataOffset(static_cast<uint8_t>(aHeaderLength / sizeof(uint32_t)));
+    }
+
+    /**
+     * Returns the 8-bit TCP control flags (`CWR`..`FIN`).
+     *
+     * @returns The TCP control flags.
+     */
+    uint8_t GetControlFlags(void) const { return static_cast<uint8_t>(GetFlags() & kControlFlagsMask); }
+
+    /**
+     * Sets the 8-bit TCP control flags while preserving the Data Offset and reserved bits.
+     *
+     * @param[in]  aControlFlags  The TCP control flags.
+     */
+    void SetControlFlags(uint8_t aControlFlags)
+    {
+        SetFlags(static_cast<uint16_t>((GetFlags() & ~kControlFlagsMask) | aControlFlags));
+    }
+
+    /**
+     * Indicates whether any of the specified TCP control flag(s) in @p aFlag is set.
+     *
+     * Bits outside `kControlFlagsMask` are ignored.
+     *
+     * @param[in]  aFlag  The TCP control flag bitmask (e.g., `kFlagSyn`, `kFlagAck`).
+     *
+     * @retval TRUE   If any specified control flag is set.
+     * @retval FALSE  If none of the specified control flags are set.
+     */
+    bool HasFlag(uint16_t aFlag) const { return (GetFlags() & (aFlag & kControlFlagsMask)) != 0; }
+
+    /**
+     * Sets the specified TCP control flag(s) while preserving the Data Offset and reserved bits.
+     *
+     * Bits outside `kControlFlagsMask` are ignored.
+     *
+     * @param[in]  aFlag  The TCP control flag bitmask to set.
+     */
+    void SetFlag(uint16_t aFlag) { SetFlags(static_cast<uint16_t>(GetFlags() | (aFlag & kControlFlagsMask))); }
+
+    /**
+     * Clears the specified TCP control flag(s) while preserving the Data Offset and reserved bits.
+     *
+     * Bits outside `kControlFlagsMask` are ignored.
+     *
+     * @param[in]  aFlag  The TCP control flag bitmask to clear.
+     */
+    void ClearFlag(uint16_t aFlag)
+    {
+        SetFlags(static_cast<uint16_t>(GetFlags() & static_cast<uint16_t>(~(aFlag & kControlFlagsMask))));
+    }
 
     /**
      * Returns the TCP Window.
@@ -914,6 +1042,13 @@ public:
     uint16_t GetWindow(void) const { return BigEndian::HostSwap16(mWindow); }
 
     /**
+     * Sets the TCP Window.
+     *
+     * @param[in]  aWindow  The TCP Window.
+     */
+    void SetWindow(uint16_t aWindow) { mWindow = BigEndian::HostSwap16(aWindow); }
+
+    /**
      * Returns the TCP Checksum.
      *
      * @returns The TCP Checksum.
@@ -921,11 +1056,25 @@ public:
     uint16_t GetChecksum(void) const { return BigEndian::HostSwap16(mChecksum); }
 
     /**
+     * Sets the TCP Checksum.
+     *
+     * @param[in]  aChecksum  The TCP Checksum.
+     */
+    void SetChecksum(uint16_t aChecksum) { mChecksum = BigEndian::HostSwap16(aChecksum); }
+
+    /**
      * Returns the TCP Urgent Pointer.
      *
      * @returns The TCP Urgent Pointer.
      */
     uint16_t GetUrgentPointer(void) const { return BigEndian::HostSwap16(mUrgentPointer); }
+
+    /**
+     * Sets the TCP Urgent Pointer.
+     *
+     * @param[in]  aUrgentPointer  The TCP Urgent Pointer.
+     */
+    void SetUrgentPointer(uint16_t aUrgentPointer) { mUrgentPointer = BigEndian::HostSwap16(aUrgentPointer); }
 
 private:
     uint16_t mSource;
@@ -937,6 +1086,8 @@ private:
     uint16_t mChecksum;
     uint16_t mUrgentPointer;
 } OT_TOOL_PACKED_END;
+
+static_assert(sizeof(TcpHeader) == TcpHeader::kMinHeaderLength, "invalid TcpHeader structure");
 
 /**
  * Implements ICMPv6 header generation and parsing.
