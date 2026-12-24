@@ -96,11 +96,13 @@ struct ExternalRadioAck
  */
 struct ExternalRadioTxRequest
 {
-    const uint8_t *mPsdu         = nullptr; ///< Pointer to PSDU bytes to transmit.
-    uint16_t       mLength       = 0;       ///< Length of PSDU in bytes (`1..OT_RADIO_FRAME_MAX_SIZE`).
-    uint8_t        mChannel      = 11;      ///< IEEE 802.15.4 channel number.
-    int8_t         mTxPower      = 0;       ///< Transmit power in dBm.
-    bool           mAckRequested = false;   ///< `true` if the transmitter expects an ACK frame.
+    const uint8_t *mPsdu          = nullptr; ///< Pointer to PSDU bytes to transmit.
+    uint16_t       mLength        = 0;       ///< Length of PSDU in bytes (`1..OT_RADIO_FRAME_MAX_SIZE`).
+    uint8_t        mChannel       = 11;      ///< IEEE 802.15.4 channel number.
+    int8_t         mTxPower       = 0;       ///< Transmit power in dBm.
+    bool           mAckRequested  = false;   ///< `true` if the transmitter expects an ACK frame.
+    bool           mCsmaCaEnabled = false;   ///< `true` to perform CCA before transmitting in timed mode.
+    int8_t         mCcaThreshold  = Radio::kDefaultCcaEnergyDetectThreshold; ///< CCA energy detect threshold in dBm.
 };
 
 /**
@@ -129,7 +131,7 @@ struct ExternalNodeCallbacks
      *
      * @param[in] aNodeId   The transmitting external node ID.
      * @param[in] aAck      Pointer to the received ACK frame, or `nullptr` if none was received.
-     * @param[in] aError    Transmission result (`kErrorNone`, `kErrorNoAck`, `kErrorNotImplemented`, etc.).
+     * @param[in] aError    Transmission result (`kErrorNone`, `kErrorNoAck`, `kErrorChannelAccessFailure`, etc.).
      * @param[in] aContext  Opaque user context registered with the external node.
      */
     using RadioTxDoneCallback = void (*)(uint32_t aNodeId, const ExternalRadioAck *aAck, Error aError, void *aContext);
@@ -170,6 +172,12 @@ struct ExternalNode
         kTxIdle,
         kTxPendingInstant,
         kTxInstantActive,
+        kTxPendingTimed,
+        kTxCca,
+        kTxAir,
+        kTxAckWaitTimeout,
+        kTxAckTurnaround,
+        kTxAckAir,
     };
 
     struct TxState
@@ -178,13 +186,27 @@ struct ExternalNode
         void Reset(void);
         bool IsActive(void) const { return mPhase != kTxIdle; }
 
-        TxPhase            mPhase        = kTxIdle;
-        uint8_t            mChannel      = 0;
-        int8_t             mTxPower      = 0;
-        bool               mAckRequested = false;
-        uint64_t           mToken        = 0;
-        Scheduler::EventId mEventId      = Scheduler::kInvalidEventId;
+        TxPhase            mPhase               = kTxIdle;
+        uint8_t            mChannel             = 0;
+        int8_t             mTxPower             = 0;
+        int8_t             mCcaThreshold        = Radio::kDefaultCcaEnergyDetectThreshold;
+        bool               mCsmaCaEnabled       = false;
+        bool               mAckRequested        = false;
+        bool               mAckIsExternal       = false;
+        bool               mAckFramePending     = false;
+        int8_t             mAckRxRssi           = OT_RADIO_RSSI_INVALID;
+        uint32_t           mAckNodeId           = kInvalidNodeId;
+        uint64_t           mToken               = 0;
+        uint64_t           mTxSfdTimeUs         = 0;
+        uint64_t           mTxEndTimeUs         = 0;
+        uint64_t           mAckSfdTimeUs        = 0;
+        uint64_t           mAckNodeResetCount   = 0;
+        uint64_t           mAckNodeDisableCount = 0;
+        uint64_t           mAckExtInstanceToken = 0;
+        uint64_t           mAckExtPowerOffCount = 0;
+        Scheduler::EventId mEventId             = Scheduler::kInvalidEventId;
         Radio::Frame       mTxFrame;
+        Radio::Frame       mAckFrame;
     };
 
     ExternalNode(uint32_t                     aId,

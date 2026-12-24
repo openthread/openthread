@@ -481,10 +481,10 @@ public:
     /**
      * Unregisters and destroys an external node by its ID.
      *
-     * Cancels all pending radio transmissions, pending or on-air ACKs, energy scans, queued infrastructure-interface
-     * packets, scheduled infrastructure-interface link deliveries, and deferred impairment deliveries for @p aNodeId,
-     * removes it from `SpatialIndex` and `InfraIfLinkModel`, and notifies attached observers via
-     * `Observer::OnNodeRemoved()`.
+     * Cancels all pending or active radio transmissions, pending or on-air ACKs, energy scans, queued
+     * infrastructure-interface packets, scheduled infrastructure-interface link deliveries, and deferred impairment
+     * deliveries for @p aNodeId, removes it from `SpatialIndex` and `InfraIfLinkModel`, and notifies attached observers
+     * via `Observer::OnNodeRemoved()`.
      *
      * @param[in] aNodeId  The ID of the external node to unregister.
      *
@@ -532,7 +532,7 @@ public:
     /**
      * Sets the power state of an external node.
      *
-     * Powering off cancels all pending radio transmissions, pending or on-air ACKs, energy scans, queued
+     * Powering off cancels all pending or active radio transmissions, pending or on-air ACKs, energy scans, queued
      * infrastructure-interface packets, scheduled infrastructure-interface link deliveries, and deferred impairment
      * deliveries for @p aNodeId, and clears @p aNodeId's egress queue in `InfraIfLinkModel` while preserving any
      * per-node link parameter override.
@@ -581,18 +581,24 @@ public:
      * Submits an IEEE 802.15.4 radio frame transmission from an external node onto the shared medium.
      *
      * Completion is always delivered asynchronously via `ExternalNodeCallbacks::mOnRadioTxDone` during
-     * `AdvanceTime()` / `AdvanceTimeUs()` at `mNow` in instant radio model mode.
+     * `AdvanceTime()` / `AdvanceTimeUs()` (at `mNow` in instant radio model mode, or after optional CCA, frame
+     * air-time, and optional ACK turnaround/air-time or timeout in timed radio model mode).
+     *
+     * In timed mode, when @p aRequest.mCsmaCaEnabled is `true`, CCA samples co-channel RSSI against
+     * @p aRequest.mCcaThreshold after `Radio::kCcaDurationUs` and reports `kErrorChannelAccessFailure` if the channel
+     * is busy. When @p aRequest.mAckRequested is `true`, completion delivers the received ACK with `kErrorNone`, or
+     * `nullptr` with `kErrorNoAck` if no ACK arrives within `Radio::kAckWaitTimeoutUs` or an ACK is corrupted or
+     * dropped.
      *
      * @param[in] aNodeId   The transmitting external node ID.
      * @param[in] aRequest  Transmission parameters and PSDU payload.
      *
-     * @retval kErrorNone            Successfully accepted the transmission request.
-     * @retval kErrorNotFound        No external node with @p aNodeId exists.
-     * @retval kErrorInvalidState    The external node is powered off.
-     * @retval kErrorNotImplemented  Timed RF radio model mode is active (only instant mode is supported).
-     * @retval kErrorInvalidArgs     @p aRequest.mPsdu is `nullptr`, @p aRequest.mLength is outside
-     *                               `1..OT_RADIO_FRAME_MAX_SIZE`, or @p aRequest.mChannel is invalid.
-     * @retval kErrorBusy            The external node already has a transmission, energy scan, or ACK in flight.
+     * @retval kErrorNone          Successfully accepted the transmission request.
+     * @retval kErrorNotFound      No external node with @p aNodeId exists.
+     * @retval kErrorInvalidState  The external node is powered off.
+     * @retval kErrorInvalidArgs   @p aRequest.mPsdu is `nullptr`, @p aRequest.mLength is outside
+     *                             `1..OT_RADIO_FRAME_MAX_SIZE`, or @p aRequest.mChannel is invalid.
+     * @retval kErrorBusy          The external node already has a transmission, energy scan, or ACK in flight.
      */
     Error SubmitExternalRadioTx(uint32_t aNodeId, const ExternalRadioTxRequest &aRequest);
 
@@ -847,29 +853,43 @@ private:
     void                RegisterExternalNodeInternal(uint32_t                     aNodeId,
                                                      const ExternalNodeConfig    &aConfig,
                                                      const ExternalNodeCallbacks &aCallbacks);
-    bool                IsExternalTxContextValid(uint32_t aTxNodeId, uint64_t aTxToken) const;
-    bool                IsInstantTxContextValid(const InstantTxGuard &aGuard) const;
-    void                CancelExternalNodeActivity(ExternalNode &aExtNode);
-    void                CancelExternalTx(ExternalNode &aExtNode);
-    void                CancelExternalEnergyScan(ExternalNode &aExtNode);
-    void                MarkExternalPendingInfraIf(ExternalNode &aExtNode);
-    void                ClearExternalPendingInfraIf(ExternalNode &aExtNode);
-    void                ProcessExternalInfraIf(uint32_t aNodeId);
-    void                AbortPendingAcksFromExternal(ExternalNode &aAckNode);
-    bool                DeliverInstantToExternalNode(const InstantTxGuard &aTxGuard,
-                                                     const RadioEndpoint  &aTxEndpoint,
-                                                     uint32_t              aRxNodeId,
-                                                     const Radio::Frame   &aTxFrame,
-                                                     uint8_t               aChannel,
-                                                     bool                  aAckRequested,
-                                                     InstantAckInfo       &aAckInfo);
-    bool                DeliverExternalRadioRxFrame(uint32_t            aRxNodeId,
-                                                    const Radio::Frame &aRxFrame,
-                                                    const PacketAction &aAction,
-                                                    ExternalRadioAck   *aOutAck);
-    void                CompleteExternalRadioTx(ExternalNode &aExtNode, const ExternalRadioAck *aAck, Error aError);
-    void                HandleExternalInstantTx(ExternalNode &aExtNode);
-    void                HandleExternalEnergyScanDone(ExternalNode &aExtNode);
+    bool IsExternalTxContextValid(uint32_t aTxNodeId, uint64_t aTxToken, ExternalNode::TxPhase aPhase) const;
+    bool IsInstantTxContextValid(const InstantTxGuard &aGuard) const;
+    void CancelExternalNodeActivity(ExternalNode &aExtNode);
+    void CancelExternalTx(ExternalNode &aExtNode);
+    void CancelExternalEnergyScan(ExternalNode &aExtNode);
+    void MarkExternalPendingInfraIf(ExternalNode &aExtNode);
+    void ClearExternalPendingInfraIf(ExternalNode &aExtNode);
+    void ProcessExternalInfraIf(uint32_t aNodeId);
+    void AbortPendingAcksFromExternal(ExternalNode &aAckNode);
+    void AbortExternalPendingAcksFrom(uint32_t  aAckNodeId,
+                                      bool      aAckIsExternal,
+                                      uint64_t  aExtInstanceToken,
+                                      uint16_t &aPendingAckCount,
+                                      uint16_t &aAckOnAirCount);
+    bool DeliverInstantToExternalNode(const InstantTxGuard &aTxGuard,
+                                      const RadioEndpoint  &aTxEndpoint,
+                                      uint32_t              aRxNodeId,
+                                      const Radio::Frame   &aTxFrame,
+                                      uint8_t               aChannel,
+                                      bool                  aAckRequested,
+                                      InstantAckInfo       &aAckInfo);
+    bool DeliverExternalRadioRxFrame(uint32_t            aRxNodeId,
+                                     const Radio::Frame &aRxFrame,
+                                     const PacketAction &aAction,
+                                     ExternalRadioAck   *aOutAck);
+    void CompleteExternalRadioTx(ExternalNode &aExtNode, const ExternalRadioAck *aAck, Error aError);
+    void StartExternalTimedRadioTx(ExternalNode &aExtNode);
+    void StartExternalTimedTxOnAir(ExternalNode &aExtNode);
+    void ScheduleExternalTimedTxAckTimeout(ExternalNode &aExtNode);
+    void HandleExternalInstantTx(ExternalNode &aExtNode);
+    void HandleExternalTimedTxStart(ExternalNode &aExtNode);
+    void HandleExternalTimedTxCcaDone(ExternalNode &aExtNode);
+    void HandleExternalTimedTxAirDone(ExternalNode &aExtNode);
+    void HandleExternalTimedTxAckStart(ExternalNode &aExtNode);
+    void HandleExternalTimedTxAckDone(ExternalNode &aExtNode);
+    void HandleExternalTimedTxAckTimeout(ExternalNode &aExtNode);
+    void HandleExternalEnergyScanDone(ExternalNode &aExtNode);
 
     void  ProcessPendingActions(void);
     void  ProcessPendingActions(Node &aNode);
@@ -970,6 +990,12 @@ private:
     static void          HandleTimedTxAckTimeout(void *aContext);
     static void          HandleInfraIfDelivery(void *aContext);
     static void          HandleExternalInstantTx(void *aContext);
+    static void          HandleExternalTimedTxStart(void *aContext);
+    static void          HandleExternalTimedTxCcaDone(void *aContext);
+    static void          HandleExternalTimedTxAirDone(void *aContext);
+    static void          HandleExternalTimedTxAckStart(void *aContext);
+    static void          HandleExternalTimedTxAckDone(void *aContext);
+    static void          HandleExternalTimedTxAckTimeout(void *aContext);
     static void          HandleExternalEnergyScanDone(void *aContext);
 
     static AckPriority DetermineAckPriority(const Node &aTxNode, const Node &aRxNode, const Neighbor *aDstNeighbor);
