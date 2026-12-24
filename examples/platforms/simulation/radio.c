@@ -363,8 +363,18 @@ static void RadioSendAck(void)
 
         sAckIeDataLength = GenerateAckIeData(dataPtr, linkMetricsDataLen, &sReceiveFrame);
 
-        otEXPECT(otMacFrameGenerateEnhAck(&sReceiveFrame, sReceiveFrame.mInfo.mRxInfo.mAckedWithFramePending,
-                                          sAckIeData, sAckIeDataLength, &sAckFrame) == OT_ERROR_NONE);
+        if ((sAckIeDataLength == 0) && otMacFrameIsCslIeOmittedFromEnhAck(&sRadioContext))
+        {
+            otEXPECT(otMacFrameGenerateUnsecuredEnhAck(&sReceiveFrame,
+                                                       sReceiveFrame.mInfo.mRxInfo.mAckedWithFramePending,
+                                                       &sAckFrame) == OT_ERROR_NONE);
+        }
+        else
+        {
+            otEXPECT(otMacFrameGenerateEnhAck(&sReceiveFrame, sReceiveFrame.mInfo.mRxInfo.mAckedWithFramePending,
+                                              sAckIeData, sAckIeDataLength, &sAckFrame) == OT_ERROR_NONE);
+        }
+
         otEXPECT(otMacFrameProcessTxSfd(&sAckFrame, otPlatTimeGet(), &sRadioContext) == OT_ERROR_NONE);
     }
     else
@@ -1151,17 +1161,29 @@ otError otPlatRadioEnableCsl(otInstance         *aInstance,
                              const otExtAddress *aExtAddr)
 {
     OT_UNUSED_VARIABLE(aInstance);
-    otError error = OT_ERROR_NONE;
+    otError error           = OT_ERROR_NONE;
+    bool    omitEnhAckCslIe = (aShortAddr == OT_RADIO_INVALID_SHORT_ADDR) && (aExtAddr == NULL);
 
     assert(aCslPeriod < UINT16_MAX);
-    otEXPECT_ACTION((aShortAddr != OT_RADIO_BROADCAST_SHORT_ADDR) && (aShortAddr != OT_RADIO_INVALID_SHORT_ADDR),
-                    error = OT_ERROR_FAILED);
-    otEXPECT_ACTION(aExtAddr != NULL, error = OT_ERROR_FAILED);
+
+    if ((aCslPeriod > 0) && !omitEnhAckCslIe)
+    {
+        otEXPECT_ACTION((aShortAddr != OT_RADIO_BROADCAST_SHORT_ADDR) && (aShortAddr != OT_RADIO_INVALID_SHORT_ADDR),
+                        error = OT_ERROR_FAILED);
+        otEXPECT_ACTION(aExtAddr != NULL, error = OT_ERROR_FAILED);
+    }
 
     sRadioContext.mCslPeriod       = (uint16_t)aCslPeriod;
     sRadioContext.mCslShortAddress = aShortAddr;
 
-    ReverseExtAddress(&sRadioContext.mCslExtAddress, aExtAddr);
+    if (aExtAddr != NULL)
+    {
+        ReverseExtAddress(&sRadioContext.mCslExtAddress, aExtAddr);
+    }
+    else
+    {
+        memset(&sRadioContext.mCslExtAddress, 0, sizeof(sRadioContext.mCslExtAddress));
+    }
 
 exit:
     return error;

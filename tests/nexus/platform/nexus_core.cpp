@@ -1777,7 +1777,15 @@ Error Core::GenerateAckFrame(Node                          &aAckNode,
             }
         }
 #endif
-        SuccessOrExit(error = aAckFrame.GenerateEnhAck(rxFrame, aAckFramePending, ackIeData, ackIeDataLength));
+        if ((ackIeDataLength == 0) && otMacFrameIsCslIeOmittedFromEnhAck(&aAckNode.mRadio.mRadioContext))
+        {
+            SuccessOrExit(error = aAckFrame.GenerateUnsecuredEnhAck(rxFrame, aAckFramePending));
+        }
+        else
+        {
+            SuccessOrExit(error = aAckFrame.GenerateEnhAck(rxFrame, aAckFramePending, ackIeData, ackIeDataLength));
+        }
+
         SuccessOrExit(error = otMacFrameProcessTxSfd(&aAckFrame, mNow, &aAckNode.mRadio.mRadioContext));
     }
     else
