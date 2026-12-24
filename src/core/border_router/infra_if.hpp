@@ -256,10 +256,11 @@ public:
      *
      * The message must be sent from the DHCPv6 client UDP port 546 to the server port 547.
      *
-     * @param[in] aMessage       The `Message` containing the DHCPv6 payload. Ownership is transferred.
+     * @param[in] aMessagePtr    An `OwnedPtr` rvalue reference to the `Message` containing the DHCPv6 payload (MUST
+     *                           NOT be null; always takes ownership).
      * @param[in] aDestAddress   The IPv6 destination address.
      */
-    void SendDhcp6(Message &aMessage, Ip6::Address &aDestAddress);
+    void SendDhcp6(OwnedPtr<Message> &&aMessagePtr, const Ip6::Address &aDestAddress) const;
 
 #endif // OPENTHREAD_CONFIG_BORDER_ROUTING_DHCP6_PD_ENABLE && OPENTHREAD_CONFIG_BORDER_ROUTING_DHCP6_PD_CLIENT_ENABLE
 
