@@ -88,6 +88,7 @@ namespace Mac {
 
 #define OT_CONFIG_MAC_TARGET_TIME_RX_ENABLE                                                    \
     (OPENTHREAD_CONFIG_MAC_CSL_RECEIVER_ENABLE || OPENTHREAD_CONFIG_TD_WAKE_LISTENER_ENABLE || \
+     OPENTHREAD_CONFIG_TD_WAKE_INITIATOR_ENABLE ||                                             \
      ((OPENTHREAD_RADIO || OPENTHREAD_CONFIG_LINK_RAW_ENABLE) && OPENTHREAD_CONFIG_MAC_SOFTWARE_RX_TIMING_ENABLE))
 
 #ifdef OT_CONFIG_MAC_SCHEDULED_TX_ENABLE
@@ -710,8 +711,10 @@ private:
         Radio::Time64 GetEndTime(void) const { return mStartTime + mDuration; }
         uint32_t      GetDuration(void) const { return mDuration; }
         uint8_t       GetChannel(void) const { return mChannel; }
-        bool          HasStarted(const Radio::SyncedTime &aNow) const { return mStartTime <= aNow.GetAsTime64(); }
-        bool          HasEnded(const Radio::SyncedTime &aNow) const { return GetEndTime() <= aNow.GetAsTime64(); }
+        bool          HasStarted(Radio::Time64 aTime) const { return mStartTime <= aTime; }
+        bool          HasStarted(const Radio::SyncedTime &aNow) const { return HasStarted(aNow.GetAsTime64()); }
+        bool          HasEnded(Radio::Time64 aTime) const { return GetEndTime() <= aTime; }
+        bool          HasEnded(const Radio::SyncedTime &aNow) const { return HasEnded(aNow.GetAsTime64()); }
         void          AdvanceStartTime(uint32_t aInterval) { mStartTime += aInterval; }
         void          ApplyTimeAhead(void);
         void          ScheduleOnRadio(Radio::Radio &aRadio) const;

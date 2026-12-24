@@ -134,6 +134,85 @@ Error Initiator::GetRequestInfo(RequestInfo &aRequestInfo) const
     return kErrorNotFound;
 }
 
+uint32_t Initiator::DetermineRendezvousTimeInUsec(void) const
+{
+    return static_cast<uint32_t>(mRendezvousTime) * kRendezvousTimeUnit;
+}
+
+uint32_t Initiator::DetermineRetryIntervalInUsec(void) const
+{
+    return static_cast<uint32_t>(mRetryInterval) * kRetryIntervalUnit;
+}
+
+uint8_t Initiator::DetermineLinkChannel(void) const { return (mLinkChannel != 0) ? mLinkChannel : mWakeChannel; }
+
+Error Initiator::DetermineConnWindow(ConnWindowSearchMode aMode, Radio::Time64 aTime, TimedRx &aTimedRx) const
+{
+    Error    error         = kErrorNotFound;
+    uint32_t wakeCount     = (mWakeDuration - 1) / mWakeInterval + 1;
+    uint32_t retryInterval = DetermineRetryIntervalInUsec();
+    TimedRx  firstWindow;
+
+    aTimedRx.Clear();
+
+    firstWindow.Init(mWakeStartTime + DetermineRendezvousTimeInUsec(), kConnWindowDuration, DetermineLinkChannel());
+
+    // Each Wake frame (`0` to `wakeCount - 1`) schedules `mRetryCount + 1`
+    // Connection Windows spaced by `retryInterval`. For each retry count `k`,
+    // locate the matching Wake frame's window according to `aMode` and keep
+    // the earliest (`kNextConnWindowAtOrAfter`) or latest
+    // (`kPrevConnWindowAtOrBefore`) across all `k`.
+
+    for (uint8_t k = 0; k <= mRetryCount; k++, firstWindow.AdvanceStartTime(retryInterval))
+    {
+        TimedRx  candidate = firstWindow;
+        uint64_t index;
+
+        switch (aMode)
+        {
+        case kNextConnWindowAtOrAfter:
+            if (candidate.HasEnded(aTime))
+            {
+                index = 1 + (aTime - candidate.GetEndTime()) / mWakeInterval;
+
+                if (index >= wakeCount)
+                {
+                    continue;
+                }
+
+                candidate.AdvanceStartTime(static_cast<uint32_t>(index * mWakeInterval));
+            }
+
+            if (!aTimedRx.IsSpecified() || (candidate.GetStartTime() < aTimedRx.GetStartTime()))
+            {
+                aTimedRx = candidate;
+            }
+            break;
+
+        case kPrevConnWindowAtOrBefore:
+            if (!candidate.HasStarted(aTime))
+            {
+                continue;
+            }
+
+            index = Min<uint64_t>((aTime - candidate.GetStartTime()) / mWakeInterval, wakeCount - 1);
+            candidate.AdvanceStartTime(static_cast<uint32_t>(index * mWakeInterval));
+
+            if (!aTimedRx.IsSpecified() || (candidate.GetStartTime() > aTimedRx.GetStartTime()))
+            {
+                aTimedRx = candidate;
+            }
+            break;
+        }
+    }
+
+    VerifyOrExit(aTimedRx.IsSpecified());
+    error = kErrorNone;
+
+exit:
+    return error;
+}
+
 void Initiator::DetermineNextTx(SchedInfo &aSchedInfo)
 {
     TxRequest request;
