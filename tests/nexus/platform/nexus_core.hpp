@@ -481,9 +481,10 @@ public:
     /**
      * Unregisters and destroys an external node by its ID.
      *
-     * Cancels all pending radio transmissions, energy scans, queued infrastructure-interface packets, scheduled
-     * infrastructure-interface link deliveries, and deferred impairment deliveries for @p aNodeId, removes it from
-     * `SpatialIndex` and `InfraIfLinkModel`, and notifies attached observers via `Observer::OnNodeRemoved()`.
+     * Cancels all pending radio transmissions, pending or on-air ACKs, energy scans, queued infrastructure-interface
+     * packets, scheduled infrastructure-interface link deliveries, and deferred impairment deliveries for @p aNodeId,
+     * removes it from `SpatialIndex` and `InfraIfLinkModel`, and notifies attached observers via
+     * `Observer::OnNodeRemoved()`.
      *
      * @param[in] aNodeId  The ID of the external node to unregister.
      *
@@ -531,9 +532,10 @@ public:
     /**
      * Sets the power state of an external node.
      *
-     * Powering off cancels all pending radio transmissions, energy scans, queued infrastructure-interface packets,
-     * scheduled infrastructure-interface link deliveries, and deferred impairment deliveries for @p aNodeId, and
-     * clears @p aNodeId's egress queue in `InfraIfLinkModel` while preserving any per-node link parameter override.
+     * Powering off cancels all pending radio transmissions, pending or on-air ACKs, energy scans, queued
+     * infrastructure-interface packets, scheduled infrastructure-interface link deliveries, and deferred impairment
+     * deliveries for @p aNodeId, and clears @p aNodeId's egress queue in `InfraIfLinkModel` while preserving any
+     * per-node link parameter override.
      *
      * @param[in] aNodeId   The external node ID.
      * @param[in] aPowered  `true` to power on the external node, `false` to abruptly power it off.
@@ -545,6 +547,9 @@ public:
 
     /**
      * Updates the radio channel, transmit power, and idle receive state of an external node.
+     *
+     * Changing the channel or disabling idle reception (@p aRxOn is `false`) aborts any pending or on-air ACKs from
+     * the external node.
      *
      * @param[in] aNodeId   The external node ID.
      * @param[in] aChannel  IEEE 802.15.4 channel number.
@@ -587,7 +592,7 @@ public:
      * @retval kErrorNotImplemented  Timed RF radio model mode is active (only instant mode is supported).
      * @retval kErrorInvalidArgs     @p aRequest.mPsdu is `nullptr`, @p aRequest.mLength is outside
      *                               `1..OT_RADIO_FRAME_MAX_SIZE`, or @p aRequest.mChannel is invalid.
-     * @retval kErrorBusy            The external node already has a transmission or energy scan in flight.
+     * @retval kErrorBusy            The external node already has a transmission, energy scan, or ACK in flight.
      */
     Error SubmitExternalRadioTx(uint32_t aNodeId, const ExternalRadioTxRequest &aRequest);
 
@@ -616,7 +621,7 @@ public:
      * @retval kErrorNotFound      No external node with @p aNodeId exists.
      * @retval kErrorInvalidState  The external node is powered off.
      * @retval kErrorInvalidArgs   @p aChannel is not a valid IEEE 802.15.4 channel.
-     * @retval kErrorBusy          The external node is already scanning or transmitting.
+     * @retval kErrorBusy          The external node is already scanning, transmitting, or sending an ACK.
      */
     Error StartExternalNodeEnergyScan(uint32_t aNodeId, uint8_t aChannel, uint16_t aDurationMs);
 
@@ -681,6 +686,11 @@ public:
     void ScheduleRadioTx(Node &aNode);
     void ScheduleEnergyScan(Node &aNode, uint16_t aScanDuration);
     void AbortPendingAcksFrom(uint32_t aAckNodeId, Radio &aAckRadio);
+    void ReleaseAck(uint32_t aAckNodeId,
+                    bool     aAckIsExternal,
+                    bool     aOnAir,
+                    uint64_t aExtInstanceToken,
+                    uint64_t aExtPowerOffCount);
     void MarkPendingAction(Node &aNode);
     void ClearPendingAction(Node &aNode);
     void CancelImpairmentEventsForNode(uint32_t aNodeId);
@@ -745,7 +755,12 @@ private:
     struct TimedRxDelivery
     {
         uint32_t             mNodeId                = kInvalidNodeId;
+        uint64_t             mNodeResetCount        = 0;
+        uint64_t             mNodeDisableCount      = 0;
+        uint64_t             mExtInstanceToken      = 0;
+        uint64_t             mExtPowerOffCount      = 0;
         int8_t               mRssi                  = 0;
+        bool                 mIsExternal            = false;
         bool                 mAckedWithFramePending = false;
         bool                 mHasCustomPsdu         = false;
         std::vector<uint8_t> mPsdu;
@@ -840,6 +855,7 @@ private:
     void                MarkExternalPendingInfraIf(ExternalNode &aExtNode);
     void                ClearExternalPendingInfraIf(ExternalNode &aExtNode);
     void                ProcessExternalInfraIf(uint32_t aNodeId);
+    void                AbortPendingAcksFromExternal(ExternalNode &aAckNode);
     bool                DeliverInstantToExternalNode(const InstantTxGuard &aTxGuard,
                                                      const RadioEndpoint  &aTxEndpoint,
                                                      uint32_t              aRxNodeId,
@@ -865,7 +881,10 @@ private:
     void  StartTimedRadioTx(Node &aNode, Radio::Frame &aTxFrame, Radio::TxType aTxType);
     void  StartTimedTxOnAir(Node &aNode);
     void  ScheduleTimedTxAckTimeout(Node &aNode);
-    void  DeliverTimedRxFrame(const Radio::Frame &aTxFrame, uint64_t aSfdTimeUs, const TimedRxDelivery &aDelivery);
+    bool  DeliverTimedRxFrame(const Radio::Frame    &aTxFrame,
+                              uint64_t               aSfdTimeUs,
+                              const TimedRxDelivery &aDelivery,
+                              ExternalRadioAck      *aOutAck = nullptr);
     void  DeliverRadioRxFrame(Node &aRxNode, Radio::Frame &aRxFrame, const PacketAction &aAction);
     void  ScheduleRadioRxDelivery(uint32_t aRxNodeId, const Radio::Frame &aRxFrame, uint64_t aDeliveryTimeUs);
     void  DeliverDeferredRadioRx(const PacketImpairment::RadioRxDelivery &aDelivery);

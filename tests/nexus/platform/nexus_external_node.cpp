@@ -107,6 +107,11 @@ bool ExternalNode::CanReceiveOnChannel(uint8_t aChannel) const
     return mPowered && mRxOn && (mChannel == aChannel) && !mEnergyScanning;
 }
 
+bool ExternalNode::CanReceiveTimedOnChannel(uint8_t aChannel) const
+{
+    return CanReceiveOnChannel(aChannel) && !IsTxActive() && !IsAckTxBusy();
+}
+
 //---------------------------------------------------------------------------------------------------------------------
 // Core external node management
 
@@ -122,6 +127,57 @@ const ExternalNode *Core::FindExternalNodeById(uint32_t aNodeId) const
     auto it = mExternalNodes.find(aNodeId);
 
     return (it != mExternalNodes.end()) ? it->second.get() : nullptr;
+}
+
+void Core::ReleaseAck(uint32_t aAckNodeId,
+                      bool     aAckIsExternal,
+                      bool     aOnAir,
+                      uint64_t aExtInstanceToken,
+                      uint64_t aExtPowerOffCount)
+{
+    if (aAckIsExternal)
+    {
+        ExternalNode *ackExt = FindExternalNodeById(aAckNodeId);
+
+        VerifyOrExit((ackExt != nullptr) && (ackExt->mInstanceToken == aExtInstanceToken) &&
+                     (ackExt->mPowerOffCount == aExtPowerOffCount));
+
+        if (aOnAir)
+        {
+            VerifyOrQuit(ackExt->mAckOnAirCount > 0);
+            ackExt->mAckOnAirCount--;
+        }
+        else
+        {
+            VerifyOrQuit(ackExt->mPendingAckCount > 0);
+            ackExt->mPendingAckCount--;
+        }
+    }
+    else
+    {
+        Node *ackNode = FindNodeById(aAckNodeId);
+
+        VerifyOrExit(ackNode != nullptr);
+
+        if (aOnAir)
+        {
+            VerifyOrQuit(ackNode->mRadio.mAckOnAirCount > 0);
+            ackNode->mRadio.mAckOnAirCount--;
+        }
+        else
+        {
+            VerifyOrQuit(ackNode->mRadio.mPendingAckCount > 0);
+            ackNode->mRadio.mPendingAckCount--;
+        }
+
+        if (!ackNode->mRadio.IsAckTxBusy())
+        {
+            ackNode->mRadio.mAckSelfNodeId = kInvalidNodeId;
+        }
+    }
+
+exit:
+    return;
 }
 
 bool Core::IsExternalTxContextValid(uint32_t aTxNodeId, uint64_t aTxToken) const
@@ -264,13 +320,20 @@ Error Core::SetExternalNodeRadioState(uint32_t aNodeId, uint8_t aChannel, int8_t
 {
     Error         error   = kErrorNone;
     ExternalNode *extNode = FindExternalNodeById(aNodeId);
+    uint8_t       prevChannel;
 
     VerifyOrExit(extNode != nullptr, error = kErrorNotFound);
     VerifyOrExit(ot::Radio::IsChannelValid(aChannel), error = kErrorInvalidArgs);
 
+    prevChannel       = extNode->mChannel;
     extNode->mChannel = aChannel;
     extNode->mTxPower = aTxPower;
     extNode->mRxOn    = aRxOn;
+
+    if (!aRxOn || (aChannel != prevChannel))
+    {
+        AbortPendingAcksFromExternal(*extNode);
+    }
 
 exit:
     return error;
@@ -310,7 +373,7 @@ Error Core::SubmitExternalRadioTx(uint32_t aNodeId, const ExternalRadioTxRequest
     VerifyOrExit((aRequest.mPsdu != nullptr) && (aRequest.mLength >= 1) && (aRequest.mLength <= Radio::kMaxFrameSize) &&
                      ot::Radio::IsChannelValid(aRequest.mChannel),
                  error = kErrorInvalidArgs);
-    VerifyOrExit(!extNode->IsTxActive() && !extNode->mEnergyScanning, error = kErrorBusy);
+    VerifyOrExit(!extNode->IsTxActive() && !extNode->mEnergyScanning && !extNode->IsAckTxBusy(), error = kErrorBusy);
 
     extNode->mTx.Reset();
     extNode->mTx.mToken            = mNextExternalTxToken++;
@@ -358,7 +421,7 @@ Error Core::StartExternalNodeEnergyScan(uint32_t aNodeId, uint8_t aChannel, uint
     VerifyOrExit(extNode != nullptr, error = kErrorNotFound);
     VerifyOrExit(extNode->mPowered, error = kErrorInvalidState);
     VerifyOrExit(ot::Radio::IsChannelValid(aChannel), error = kErrorInvalidArgs);
-    VerifyOrExit(!extNode->mEnergyScanning && !extNode->IsTxActive(), error = kErrorBusy);
+    VerifyOrExit(!extNode->mEnergyScanning && !extNode->IsTxActive() && !extNode->IsAckTxBusy(), error = kErrorBusy);
 
     initialRssi = mRadioModel.IsTimedMode() ? mRadioModel.SampleChannelRssi(extNode->ToRadioEndpoint(), aChannel, *this)
                                             : static_cast<double>(Radio::kRadioSensitivity);
@@ -399,6 +462,7 @@ void Core::CancelExternalNodeActivity(ExternalNode &aExtNode)
     CancelExternalTx(aExtNode);
     CancelExternalEnergyScan(aExtNode);
     ClearExternalPendingInfraIf(aExtNode);
+    AbortPendingAcksFromExternal(aExtNode);
     mImpairment.CancelForNode(mScheduler, aExtNode.mId);
     CancelPendingInfraIfDeliveriesForTarget(aExtNode.mId);
     mInfraIfLinkModel.ClearNodeQueue(aExtNode.mId);
@@ -437,6 +501,52 @@ void Core::CancelExternalEnergyScan(ExternalNode &aExtNode)
     }
 
     aExtNode.mEnergyScanChannel = 0;
+}
+
+void Core::AbortPendingAcksFromExternal(ExternalNode &aAckNode)
+{
+    uint32_t ackNodeId     = aAckNode.mId;
+    uint64_t instanceToken = aAckNode.mInstanceToken;
+
+    VerifyOrExit(aAckNode.IsAckTxBusy());
+
+    for (Node &txNode : mNodes)
+    {
+        Radio::TimedTx &timedTx = txNode.mRadio.mTimedTx;
+
+        if (!timedTx.mAckIsExternal || (timedTx.mAckNodeId != ackNodeId) ||
+            (timedTx.mAckExtInstanceToken != instanceToken))
+        {
+            continue;
+        }
+
+        if (timedTx.mPhase == Radio::kTimedTxAckTurnaround)
+        {
+            timedTx.mAckNodeId           = kInvalidNodeId;
+            timedTx.mAckIsExternal       = false;
+            timedTx.mAckExtInstanceToken = 0;
+            timedTx.mAckExtPowerOffCount = 0;
+            VerifyOrQuit(aAckNode.mPendingAckCount > 0);
+            aAckNode.mPendingAckCount--;
+            ScheduleTimedTxAckTimeout(txNode);
+        }
+        else if (timedTx.mPhase == Radio::kTimedTxAckAir)
+        {
+            mRadioModel.EndTx(ackNodeId, timedTx.mChannel);
+            timedTx.mAckNodeId           = kInvalidNodeId;
+            timedTx.mAckIsExternal       = false;
+            timedTx.mAckExtInstanceToken = 0;
+            timedTx.mAckExtPowerOffCount = 0;
+            VerifyOrQuit(aAckNode.mAckOnAirCount > 0);
+            aAckNode.mAckOnAirCount--;
+            ScheduleTimedTxAckTimeout(txNode);
+        }
+    }
+
+    VerifyOrQuit(!aAckNode.IsAckTxBusy());
+
+exit:
+    return;
 }
 
 bool Core::DeliverInstantToExternalNode(const InstantTxGuard &aTxGuard,
@@ -525,7 +635,8 @@ bool Core::DeliverExternalRadioRxFrame(uint32_t            aRxNodeId,
 
     if (aAction.mDelayUs == 0)
     {
-        ExternalNode        *extRx = FindExternalNodeById(aRxNodeId);
+        uint64_t             resetCount = mResetCount;
+        ExternalNode        *extRx      = FindExternalNodeById(aRxNodeId);
         uint64_t             rxInstanceToken;
         uint64_t             rxPowerOffCount;
         ExternalRadioRxFrame rxInfo;
@@ -560,22 +671,16 @@ bool Core::DeliverExternalRadioRxFrame(uint32_t            aRxNodeId,
             }
         }
 
-        extRx = FindExternalNodeById(aRxNodeId);
-
-        if ((extRx != nullptr) && (extRx->mInstanceToken == rxInstanceToken) &&
-            (extRx->mPowerOffCount == rxPowerOffCount) && extRx->mPowered && (aOutAck != nullptr) &&
-            (localAck.mLength > 0) && (localAck.mLength <= Radio::kMaxFrameSize))
-        {
-            *aOutAck = localAck;
-            gotAck   = true;
-        }
+        VerifyOrExit(mResetCount == resetCount);
 
         if (aAction.mDuplicate && (aAction.mDuplicateDelayUs == 0))
         {
             extRx = FindExternalNodeById(aRxNodeId);
 
             if ((extRx != nullptr) && (extRx->mInstanceToken == rxInstanceToken) &&
-                (extRx->mPowerOffCount == rxPowerOffCount) && extRx->CanReceiveOnChannel(aRxFrame.mChannel))
+                (extRx->mPowerOffCount == rxPowerOffCount) &&
+                (mRadioModel.IsTimedMode() ? extRx->CanReceiveTimedOnChannel(aRxFrame.mChannel)
+                                           : extRx->CanReceiveOnChannel(aRxFrame.mChannel)))
             {
                 ExternalNodeCallbacks::RadioRxCallback callback = extRx->mCallbacks.mOnRadioRx;
                 void                                  *context  = extRx->mCallbacks.mContext;
@@ -588,6 +693,19 @@ bool Core::DeliverExternalRadioRxFrame(uint32_t            aRxNodeId,
                     callback(aRxNodeId, rxInfo, dupAck, context);
                 }
             }
+        }
+
+        VerifyOrExit(mResetCount == resetCount);
+
+        extRx = FindExternalNodeById(aRxNodeId);
+
+        if ((extRx != nullptr) && (extRx->mInstanceToken == rxInstanceToken) &&
+            (extRx->mPowerOffCount == rxPowerOffCount) &&
+            (mRadioModel.IsTimedMode() ? extRx->CanReceiveTimedOnChannel(aRxFrame.mChannel) : extRx->mPowered) &&
+            (aOutAck != nullptr) && (localAck.mLength > 0) && (localAck.mLength <= Radio::kMaxFrameSize))
+        {
+            *aOutAck = localAck;
+            gotAck   = true;
         }
     }
     else

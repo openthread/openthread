@@ -606,38 +606,17 @@ void Radio::CancelTimedTx(void)
         case kTimedTxAckTurnaround:
             if (mTimedTx.mAckNodeId != kInvalidNodeId)
             {
-                Node *ackNode = core.FindNodeById(mTimedTx.mAckNodeId);
-
-                if (ackNode != nullptr)
-                {
-                    VerifyOrQuit(ackNode->mRadio.mPendingAckCount > 0);
-                    ackNode->mRadio.mPendingAckCount--;
-
-                    if (!ackNode->mRadio.IsAckTxBusy())
-                    {
-                        ackNode->mRadio.mAckSelfNodeId = kInvalidNodeId;
-                    }
-                }
+                core.ReleaseAck(mTimedTx.mAckNodeId, mTimedTx.mAckIsExternal, /* aOnAir */ false,
+                                mTimedTx.mAckExtInstanceToken, mTimedTx.mAckExtPowerOffCount);
             }
             break;
 
         case kTimedTxAckAir:
             if (mTimedTx.mAckNodeId != kInvalidNodeId)
             {
-                Node *ackNode = core.FindNodeById(mTimedTx.mAckNodeId);
-
                 core.GetRadioModel().EndTx(mTimedTx.mAckNodeId, mTimedTx.mChannel);
-
-                if (ackNode != nullptr)
-                {
-                    VerifyOrQuit(ackNode->mRadio.mAckOnAirCount > 0);
-                    ackNode->mRadio.mAckOnAirCount--;
-
-                    if (!ackNode->mRadio.IsAckTxBusy())
-                    {
-                        ackNode->mRadio.mAckSelfNodeId = kInvalidNodeId;
-                    }
-                }
+                core.ReleaseAck(mTimedTx.mAckNodeId, mTimedTx.mAckIsExternal, /* aOnAir */ true,
+                                mTimedTx.mAckExtInstanceToken, mTimedTx.mAckExtPowerOffCount);
             }
             break;
 
@@ -837,16 +816,19 @@ Radio::TimedTx::TimedTx(void) { Reset(); }
 
 void Radio::TimedTx::Reset(void)
 {
-    mPhase           = kTimedTxIdle;
-    mTxType          = kRegularTx;
-    mChannel         = 0;
-    mAckFramePending = false;
-    mAckRxRssi       = OT_RADIO_RSSI_INVALID;
-    mTxNodeId        = kInvalidNodeId;
-    mAckNodeId       = kInvalidNodeId;
-    mTxEndTimeUs     = 0;
-    mAckSfdTimeUs    = 0;
-    mEventId         = Scheduler::kInvalidEventId;
+    mPhase               = kTimedTxIdle;
+    mTxType              = kRegularTx;
+    mChannel             = 0;
+    mAckFramePending     = false;
+    mAckIsExternal       = false;
+    mAckRxRssi           = OT_RADIO_RSSI_INVALID;
+    mTxNodeId            = kInvalidNodeId;
+    mAckNodeId           = kInvalidNodeId;
+    mAckExtInstanceToken = 0;
+    mAckExtPowerOffCount = 0;
+    mTxEndTimeUs         = 0;
+    mAckSfdTimeUs        = 0;
+    mEventId             = Scheduler::kInvalidEventId;
     mAckFrame.Reset();
 }
 
