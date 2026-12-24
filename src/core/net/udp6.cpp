@@ -106,7 +106,7 @@ Error Udp::Socket::SendTo(Message &aMessage, const MessageInfo &aMessageInfo)
     return Get<Udp>().SendTo(*this, aMessage, aMessageInfo);
 }
 
-Error Udp::Socket::SendTo(OwnedPtr<Message> aMessage, const MessageInfo &aMessageInfo)
+Error Udp::Socket::SendTo(OwnedPtr<Message> &&aMessage, const MessageInfo &aMessageInfo)
 {
     Error error;
 
@@ -469,7 +469,7 @@ exit:
     return error;
 }
 
-Error Udp::SendDatagram(OwnedPtr<Message> aMessage, MessageInfo &aMessageInfo)
+Error Udp::SendDatagram(OwnedPtr<Message> &&aMessage, MessageInfo &aMessageInfo)
 {
     Error error;
 
