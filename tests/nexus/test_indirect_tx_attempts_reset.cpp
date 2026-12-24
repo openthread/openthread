@@ -71,7 +71,6 @@ static void HandleRadioFrame(const RadioPacketInfo &aInfo,
 
     if (aInfo.mIsAck)
     {
-        // Drop the acks from the SSED to the Leader.
         aAction.mDrop = context.mDropAcks && (aInfo.mTxNodeId == context.mSsedId);
     }
     else if ((aInfo.mTxNodeId == context.mLeaderId) && (aInfo.mRxNodeId == context.mSsedId))
@@ -162,6 +161,7 @@ void TestIndirectTxAttemptsReset(TxTrigger aTxTrigger)
     context.mLeaderId = leader.GetId();
     context.mSsedId   = ssed.GetId();
 
+    ssed.Get<Ip6::Icmp>().SetEchoMode(OT_ICMP6_ECHO_HANDLER_DISABLED);
     SuccessOrQuit(ssed.Get<Ip6::Icmp>().RegisterHandler(icmpHandler));
     nexus.SetRadioImpairmentHook(HandleRadioFrame, &context);
 
@@ -177,6 +177,7 @@ void TestIndirectTxAttemptsReset(TxTrigger aTxTrigger)
     }
 
     VerifyOrQuit(context.mIsLastFrameValid);
+    VerifyOrQuit(child->GetCslTxAttempts() == 1);
 
     Log("---------------------------------------------------------------------------------------");
     Log("Step 3: Lose the acks after data polls, until the Leader drops frame X");
