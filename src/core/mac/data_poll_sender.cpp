@@ -121,6 +121,53 @@ exit:
     return error;
 }
 
+void DataPollSender::HandlePollTimer(void)
+{
+#if OPENTHREAD_CONFIG_MAC_CSL_RECEIVER_ENABLE && (OPENTHREAD_CONFIG_MAC_DATA_POLL_SKIP_CSL_THRESHOLD > 0)
+    if (!TrySkipFastPoll())
+#endif
+    {
+        IgnoreError(SendDataPoll());
+    }
+}
+
+#if OPENTHREAD_CONFIG_MAC_CSL_RECEIVER_ENABLE && (OPENTHREAD_CONFIG_MAC_DATA_POLL_SKIP_CSL_THRESHOLD > 0)
+bool DataPollSender::TrySkipFastPoll(void)
+{
+    bool      shouldSkip = false;
+    TimeMilli now;
+    TimeMilli keepAliveDeadline;
+    TimeMilli nextFireTime;
+
+    VerifyOrExit(!mAttachMode && !mRetxMode && (mRemainingFastPolls > 0));
+    VerifyOrExit(Get<Mac::Mac>().IsCslSampleSoon(OPENTHREAD_CONFIG_MAC_DATA_POLL_SKIP_CSL_THRESHOLD));
+
+    now               = TimerMilli::GetNow();
+    keepAliveDeadline = mTimerStartTime + GetKeepAlivePollPeriod();
+
+    VerifyOrExit(now < keepAliveDeadline);
+
+    LogDebg("Skipping data poll: CSL sample scheduled within %u ms",
+            OPENTHREAD_CONFIG_MAC_DATA_POLL_SKIP_CSL_THRESHOLD);
+
+    mRemainingFastPolls--;
+
+    if (mRemainingFastPolls == 0)
+    {
+        ClearFastPollRequesters();
+    }
+
+    mPollPeriod  = CalculatePollPeriod();
+    nextFireTime = (mRemainingFastPolls > 0) ? Min(now + mPollPeriod, keepAliveDeadline) : keepAliveDeadline;
+    mTimer.FireAt(nextFireTime);
+
+    shouldSkip = true;
+
+exit:
+    return shouldSkip;
+}
+#endif
+
 #if OPENTHREAD_CONFIG_MULTI_RADIO
 Error DataPollSender::GetPollDestinationAddress(Mac::Address &aDest, Radio::Type &aRadioType) const
 #else
@@ -167,18 +214,6 @@ Error DataPollSender::SetExternalPollPeriod(uint32_t aPeriod)
 
 exit:
     return error;
-}
-
-uint32_t DataPollSender::GetKeepAlivePollPeriod(void) const
-{
-    uint32_t period = DetermineMaxPollPeriod();
-
-    if (mExternalPollPeriod != 0)
-    {
-        period = Min(period, mExternalPollPeriod);
-    }
-
-    return period;
 }
 
 void DataPollSender::HandlePollTxDone(Mac::TxFrame::ParseInfo &aFrameInfo, Error aError)
@@ -454,9 +489,23 @@ exit:
     return;
 }
 
-uint32_t DataPollSender::CalculatePollPeriod(void) const
+uint32_t DataPollSender::GetKeepAlivePollPeriod(void) const
 {
     uint32_t period = DetermineMaxPollPeriod();
+
+    if (mExternalPollPeriod != 0)
+    {
+        period = Min(period, mExternalPollPeriod);
+    }
+
+    period = Max(period, kMinPollPeriod);
+
+    return period;
+}
+
+uint32_t DataPollSender::CalculatePollPeriod(void) const
+{
+    uint32_t period = GetKeepAlivePollPeriod();
 
     if (mAttachMode)
     {
@@ -478,11 +527,6 @@ uint32_t DataPollSender::CalculatePollPeriod(void) const
     if (mRemainingFastPolls != 0)
     {
         period = Min(period, kFastPollPeriod);
-    }
-
-    if (mExternalPollPeriod != 0)
-    {
-        period = Min(period, mExternalPollPeriod);
     }
 
     period = Max(period, kMinPollPeriod);
