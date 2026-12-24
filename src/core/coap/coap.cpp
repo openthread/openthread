@@ -315,6 +315,15 @@ Error CoapBase::SendMessage(OwnedPtr<Message>     &&aMessage,
                             ResponseHandler         aHandler,
                             void                   *aContext)
 {
+    return SendMessage(aMessage.PassOwnership(), aMessageInfo, /* aTxParameters */ nullptr, aHandler, aContext);
+}
+
+Error CoapBase::SendMessage(OwnedPtr<Message>     &&aMessage,
+                            const Ip6::MessageInfo &aMessageInfo,
+                            const TxParameters     *aTxParameters,
+                            ResponseHandler         aHandler,
+                            void                   *aContext)
+{
     Error             error;
     OwnedPtr<Message> message(aMessage.PassOwnership());
     SendCallbacks     callbacks;
@@ -325,7 +334,7 @@ Error CoapBase::SendMessage(OwnedPtr<Message>     &&aMessage,
     callbacks.mContext         = aContext;
     callbacks.mResponseHandler = aHandler;
 
-    SuccessOrExit(error = SendMessage(*message, aMessageInfo, /* aTxParameters */ nullptr, callbacks));
+    SuccessOrExit(error = SendMessage(*message, aMessageInfo, aTxParameters, callbacks));
     message.Release();
 
 exit:
@@ -1647,6 +1656,11 @@ void CoapBase::PendingRequests::AbortRequestsMatching(const Ip6::Address &aAddre
     IgnoreError(AbortAllMatching(Matcher(aAddress)));
 }
 
+void CoapBase::PendingRequests::AbortRequestsMatching(DestinationFilter aFilter, void *aContext)
+{
+    IgnoreError(AbortAllMatching(Matcher(aFilter, aContext)));
+}
+
 Error CoapBase::PendingRequests::AbortRequestsMatching(ResponseHandler aHandler, void *aContext)
 {
     return AbortAllMatching(Matcher(aHandler, aContext));
@@ -1778,6 +1792,9 @@ bool CoapBase::PendingRequests::Matcher::Matches(const Request &aRequest) const
         break;
     case kHandler:
         VerifyOrExit(aRequest.GetCallbacks().Matches(mHandler, mContext));
+        break;
+    case kDestinationFilter:
+        VerifyOrExit(mDestFilter(mContext, aRequest.GetDestinationAddress()));
         break;
     }
 
