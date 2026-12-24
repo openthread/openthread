@@ -104,6 +104,14 @@ proc expect_line {line} {
     return $expect_out(1,string)
 }
 
+proc reset_and_wait {{command "reset"}} {
+    wait_for_prompt
+    send "$command\n"
+    wait_for_prompt
+    wait_for "state" "disabled"
+    expect_line "Done"
+}
+
 proc spawn_node {id {type ""} {args ""}} {
     global spawn_id
     global spawn_ids
@@ -159,33 +167,21 @@ proc spawn_node {id {type ""} {args ""}} {
             # avoid the error: "bind(sTxFd): Address already in use"
             sleep 0.2
             spawn /usr/bin/env GCOV_PREFIX=$gcov_prefix $ot_posix_apps/ot-cli $radio_url
-            wait_for_prompt
-            send "factoryreset\n"
-            wait_for_prompt
-            wait_for "state" "disabled"
-            expect_line "Done"
+            reset_and_wait "factoryreset"
             send "routerselectionjitter 1\n"
             expect_line "Done"
         }
         cli {
             spawn /usr/bin/env GCOV_PREFIX=$gcov_prefix $ot_simulation_apps/cli/ot-cli-ftd \
                 -L$ot_simulation_local_host $id
-            wait_for_prompt
-            send "factoryreset\n"
-            wait_for_prompt
-            wait_for "state" "disabled"
-            expect_line "Done"
+            reset_and_wait "factoryreset"
             send "routerselectionjitter 1\n"
             expect_line "Done"
         }
         mtd {
             spawn /usr/bin/env GCOV_PREFIX=$gcov_prefix $ot_simulation_apps/cli/ot-cli-mtd \
                 -L$ot_simulation_local_host $id
-            wait_for_prompt
-            send "factoryreset\n"
-            wait_for_prompt
-            wait_for "state" "disabled"
-            expect_line "Done"
+            reset_and_wait "factoryreset"
         }
         adb {
             set adb_cmd [list /usr/bin/env adb]

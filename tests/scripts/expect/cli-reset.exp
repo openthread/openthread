@@ -46,8 +46,7 @@ expect_line "Done"
 
 sleep 10
 
-send "reset\n"
-sleep 3
+reset_and_wait "reset"
 
 send "ifconfig\n"
 expect "down"
@@ -61,8 +60,7 @@ expect_line "Done"
 send "thread start\n"
 expect_line "Done"
 
-send "factoryreset\n"
-sleep 3
+reset_and_wait "factoryreset"
 
 send "ifconfig\n"
 expect "down"

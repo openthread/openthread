@@ -64,11 +64,7 @@ try {
     send "ping $addr\n"
     expect "16 bytes from $addr: icmp_seq=1"
     expect_line "Done"
-    send "reset\n"
-    expect "reset"
-    wait_for_prompt
-    wait_for "state" "disabled"
-    expect_line "Done"
+    reset_and_wait "reset"
     send "ifconfig up\n"
     expect_line "Done"
     send "thread start\n"
