@@ -5686,7 +5686,7 @@ void Core::MultiPacketRxMessages::RxMsgEntry::Add(OwnedPtr<RxMessage> &aRxMessag
     // We push the new `RxMessage` at tail of the list to keep the
     // first query containing questions at the head of the list.
 
-    mRxMessages.PushAfterTail(*aRxMessagePtr.Release());
+    mRxMessages.PushAfterTail(aRxMessagePtr.PassOwnership());
 
     Get<Core>().mMultiPacketRxMessages.mTimer.FireAtIfEarlier(mProcessTime);
 
@@ -7760,7 +7760,7 @@ void Core::AddrCache::CommitNewResponseEntries(void)
         }
         else
         {
-            mCommittedEntries.Push(*newEntry.Release());
+            mCommittedEntries.Push(newEntry.PassOwnership());
         }
     }
 
