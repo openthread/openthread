@@ -647,14 +647,19 @@ int HdlcInterface::OpenFile(const Url::Url &aRadioUrl)
         {
             tios.c_cflag |= CRTSCTS;
         }
-        else if (aRadioUrl.HasParam("uart-init-deassert"))
+        else
         {
-            // When flow control is disabled, deassert DTR and RTS on init
-            int flags = TIOCM_DTR | TIOCM_RTS;
+            // When lacking hardware flow control, enable software XON/XOFF flow control.
+            tios.c_iflag |= IXON | IXOFF;
 
-            VerifyOrExit((rval = ioctl(fd, TIOCMBIC, &flags)) == 0, perror("tiocmbic"));
+            if (aRadioUrl.HasParam("uart-init-deassert"))
+            {
+                // When hardware flow control is disabled, deassert DTR and RTS on init
+                int flags = TIOCM_DTR | TIOCM_RTS;
+
+                VerifyOrExit((rval = ioctl(fd, TIOCMBIC, &flags)) == 0, perror("tiocmbic"));
+            }
         }
-
         VerifyOrExit((rval = cfsetspeed(&tios, static_cast<speed_t>(speed))) == 0, perror("cfsetspeed"));
         rval = tcsetattr(fd, TCSANOW, &tios);
 
