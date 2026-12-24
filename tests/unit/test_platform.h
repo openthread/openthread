@@ -51,6 +51,22 @@
 
 #include "test_util.h"
 
+#define OT_TEST_USE_MOCK_KEY_STORAGE                     \
+    (OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE && \
+     (OPENTHREAD_CONFIG_CRYPTO_LIB != OPENTHREAD_CONFIG_CRYPTO_LIB_PSA))
+
+#if OT_TEST_USE_MOCK_KEY_STORAGE
+#include <map>
+#include <vector>
+#include <openthread/platform/crypto.h>
+
+extern std::map<otCryptoKeyRef, std::vector<uint8_t>> gTestCryptoKeys;
+extern unsigned int                                   gTestCryptoImports;
+extern unsigned int                                   gTestCryptoDestroys;
+extern otCryptoKeyRef                                 gTestCryptoFailExport;
+extern void (*gTestCryptoChangeCallback)(void);
+#endif
+
 ot::Instance *testInitInstance(void);
 ot::Instance *testResetInstance(ot::Instance *aInstance);
 #if OPENTHREAD_CONFIG_MULTIPLE_INSTANCE_ENABLE && OPENTHREAD_CONFIG_MULTIPLE_STATIC_INSTANCE_ENABLE

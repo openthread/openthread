@@ -67,6 +67,10 @@ void Storage::KeyRefManager::DestroyPersistentKeys(void)
     DestroyKey(KeyRefFor(kActiveDatasetPskc));
     DestroyKey(KeyRefFor(kPendingDatasetNetworkKey));
     DestroyKey(KeyRefFor(kPendingDatasetPskc));
+    DestroyKey(KeyRefFor(kActiveDatasetNetworkKeyB));
+    DestroyKey(KeyRefFor(kActiveDatasetPskcB));
+    DestroyKey(KeyRefFor(kPendingDatasetNetworkKeyB));
+    DestroyKey(KeyRefFor(kPendingDatasetPskcB));
     DestroyKey(KeyRefFor(kEcdsa));
 }
 

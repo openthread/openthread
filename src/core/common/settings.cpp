@@ -242,6 +242,11 @@ exit:
     return error;
 }
 
+Error Settings::CheckOperationalDataset(MeshCoP::Dataset::Type aType) const
+{
+    return Get<SettingsDriver>().Get(KeyForDatasetType(aType), nullptr, nullptr);
+}
+
 void Settings::DeleteOperationalDataset(MeshCoP::Dataset::Type aType)
 {
     Key   key   = KeyForDatasetType(aType);
