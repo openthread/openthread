@@ -85,7 +85,7 @@ namespace Posix {
 class MdnsSocket : public Mainloop::Source, public Logger<MdnsSocket>, private NonCopyable
 {
 public:
-    static const char kLogModuleName[]; ///< Module name used for logging.
+    static constexpr char kLogModuleName[] = "MdnsSocket"; ///< Module name used for logging.
 
     /**
      * Gets the `MdnsSocket` singleton.

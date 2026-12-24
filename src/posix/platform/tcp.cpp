@@ -310,8 +310,6 @@ exit:
 namespace ot {
 namespace Posix {
 
-const char Tcp::kLogModuleName[] = "Tcp";
-
 Tcp &Tcp::Get(void)
 {
     static Tcp sInstance;
