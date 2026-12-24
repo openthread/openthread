@@ -631,6 +631,86 @@ void TestOwningList(void)
     }
     VerifyOrQuit(b.GetFreeCount() == 1);
 
+    // Test `Push(OwnedPtr &&)` and `PushAfterTail(OwnedPtr &&)`
+
+    a.ResetTestFlags();
+    b.ResetTestFlags();
+    c.ResetTestFlags();
+    d.ResetTestFlags();
+
+    ptr.Reset(&a);
+    list.Push(ptr.PassOwnership());
+    VerifyOrQuit(ptr.IsNull());
+    VerifyOrQuit(!a.WasFreed());
+    VerifyLinkedListContent(&list, &a, nullptr);
+
+    list.Push(OwnedPtr<Entry>(&b));
+    VerifyOrQuit(!b.WasFreed());
+    VerifyLinkedListContent(&list, &b, &a, nullptr);
+
+    list.Push(c);
+    VerifyLinkedListContent(&list, &c, &b, &a, nullptr);
+
+    list.Free();
+    VerifyOrQuit(list.IsEmpty());
+    VerifyOrQuit(a.GetFreeCount() == 1);
+    VerifyOrQuit(b.GetFreeCount() == 1);
+    VerifyOrQuit(c.GetFreeCount() == 1);
+
+    a.ResetTestFlags();
+    b.ResetTestFlags();
+    c.ResetTestFlags();
+
+    ptr.Reset(&a);
+    list.PushAfterTail(ptr.PassOwnership());
+    VerifyOrQuit(ptr.IsNull());
+    VerifyOrQuit(!a.WasFreed());
+    VerifyLinkedListContent(&list, &a, nullptr);
+
+    list.PushAfterTail(OwnedPtr<Entry>(&b));
+    VerifyOrQuit(!b.WasFreed());
+    VerifyLinkedListContent(&list, &a, &b, nullptr);
+
+    list.PushAfterTail(c);
+    VerifyLinkedListContent(&list, &a, &b, &c, nullptr);
+
+    ptr.Reset(&d);
+    list.PushAfterTail(ptr.PassOwnership());
+    VerifyOrQuit(ptr.IsNull());
+    VerifyOrQuit(!d.WasFreed());
+    VerifyLinkedListContent(&list, &a, &b, &c, &d, nullptr);
+
+    list.Free();
+    VerifyOrQuit(list.IsEmpty());
+    VerifyOrQuit(a.GetFreeCount() == 1);
+    VerifyOrQuit(b.GetFreeCount() == 1);
+    VerifyOrQuit(c.GetFreeCount() == 1);
+    VerifyOrQuit(d.GetFreeCount() == 1);
+
+    a.ResetTestFlags();
+    b.ResetTestFlags();
+
+    {
+        OwningList<Entry> scopedList;
+
+        {
+            OwnedPtr<Entry> entryA(&a);
+            OwnedPtr<Entry> entryB(&b);
+
+            scopedList.Push(entryA.PassOwnership());
+            scopedList.PushAfterTail(entryB.PassOwnership());
+            VerifyOrQuit(entryA.IsNull());
+            VerifyOrQuit(entryB.IsNull());
+        }
+
+        VerifyOrQuit(!a.WasFreed());
+        VerifyOrQuit(!b.WasFreed());
+        VerifyLinkedListContent(&scopedList, &a, &b, nullptr);
+    }
+
+    VerifyOrQuit(a.GetFreeCount() == 1);
+    VerifyOrQuit(b.GetFreeCount() == 1);
+
     // Test `OwningList` with private `Free()` (only `OwnedPtr` is a friend)
 
     {

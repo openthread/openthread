@@ -38,6 +38,7 @@
 #include "openthread-core-config.h"
 
 #include "common/const_cast.hpp"
+#include "common/debug.hpp"
 #include "common/linked_list.hpp"
 #include "common/non_copyable.hpp"
 #include "common/owned_ptr.hpp"
@@ -77,6 +78,38 @@ public:
      * Clears the list and frees all existing entries in it.
      */
     void Clear(void) { Free(); }
+
+    using LinkedList<Type>::Push;
+
+    /**
+     * Pushes an entry at the head of the linked list.
+     *
+     * Transfers ownership of the entry to the list. @p aEntry MUST NOT be null. After this call, @p aEntry is set to
+     * null.
+     *
+     * @param[in] aEntry  An `OwnedPtr` rvalue reference to the entry to push (always takes ownership).
+     */
+    void Push(OwnedPtr<Type> &&aEntry)
+    {
+        OT_ASSERT(aEntry != nullptr);
+        LinkedList<Type>::Push(*aEntry.Release());
+    }
+
+    using LinkedList<Type>::PushAfterTail;
+
+    /**
+     * Pushes an entry after the tail in the linked list.
+     *
+     * Transfers ownership of the entry to the list. @p aEntry MUST NOT be null. After this call, @p aEntry is set to
+     * null.
+     *
+     * @param[in] aEntry  An `OwnedPtr` rvalue reference to the entry to push (always takes ownership).
+     */
+    void PushAfterTail(OwnedPtr<Type> &&aEntry)
+    {
+        OT_ASSERT(aEntry != nullptr);
+        LinkedList<Type>::PushAfterTail(*aEntry.Release());
+    }
 
     /**
      * Pops an entry from head of the linked list and return an `OwnedPtr` to it.

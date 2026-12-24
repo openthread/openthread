@@ -576,7 +576,7 @@ void Server::HandleServiceUpdateResult(ServiceUpdateId aId, Error aError)
     // completed updates are processed from `mCompletedUpdateTask`
     // and `ProcessCompletedUpdates()`.
 
-    mCompletedUpdates.PushAfterTail(*update.Release());
+    mCompletedUpdates.PushAfterTail(update.PassOwnership());
     mCompletedUpdateTask.Post();
 
     if (mOutstandingUpdates.IsEmpty())
@@ -659,8 +659,8 @@ void Server::CommitSrpUpdate(Error                    aError,
         ExitNow();
     }
 
-    host = aHost.Release();
-    mHosts.Push(*host);
+    host = aHost.Get();
+    mHosts.Push(aHost.PassOwnership());
 
     for (Service &service : host->mServices)
     {
@@ -2238,7 +2238,7 @@ exit:
 void Server::Host::AddService(OwnedPtr<Service> &&aService)
 {
     aService->mHost = this;
-    mServices.Push(*aService.Release());
+    mServices.Push(aService.PassOwnership());
 }
 
 void Server::Host::RemoveService(Service &aService, RetainName aRetainName, NotifyMode aNotifyServiceHandler)
