@@ -125,7 +125,6 @@ RadioSpinel::RadioSpinel(void)
     , mCompatibilityErrorCallback(nullptr)
     , mCompatibilityErrorContext(nullptr)
 #endif
-    , mTimeSyncEnabled(false)
     , mTimeSyncOn(false)
     , mSupportsTargetPower(true)
     , mSpinelDriver(nullptr)
@@ -139,8 +138,7 @@ RadioSpinel::RadioSpinel(void)
 void RadioSpinel::Init(bool          aSkipRcpVersionCheck,
                        bool          aSoftwareReset,
                        SpinelDriver *aSpinelDriver,
-                       otRadioCaps   aRequiredRadioCaps,
-                       bool          aEnableRcpTimeSync)
+                       otRadioCaps   aRequiredRadioCaps)
 {
     otError error = OT_ERROR_NONE;
     bool    supportsRcpApiVersion;
@@ -151,8 +149,6 @@ void RadioSpinel::Init(bool          aSkipRcpVersionCheck,
 #if OPENTHREAD_SPINEL_CONFIG_RCP_RESTORATION_MAX_COUNT > 0
     mResetRadioOnStartup = aSoftwareReset;
 #endif
-
-    mTimeSyncEnabled = aEnableRcpTimeSync;
 
     mSpinelDriver = aSpinelDriver;
     mSpinelDriver->SetFrameHandler(&HandleReceivedFrame, &HandleSavedFrame, this);
@@ -848,11 +844,7 @@ void RadioSpinel::Process(const void *aContext)
 
     ProcessRadioStateMachine();
     RecoverFromRcpFailure();
-
-    if (mTimeSyncEnabled)
-    {
-        CalcRcpTimeOffset();
-    }
+    CalcRcpTimeOffset();
 }
 
 otError RadioSpinel::SetPromiscuous(bool aEnable)
@@ -2539,10 +2531,7 @@ void RadioSpinel::RestoreProperties(void)
     }
 #endif
 
-    if (mTimeSyncEnabled)
-    {
-        CalcRcpTimeOffset();
-    }
+    CalcRcpTimeOffset();
 }
 #endif // OPENTHREAD_SPINEL_CONFIG_RCP_RESTORATION_MAX_COUNT > 0
 

@@ -83,11 +83,6 @@ void Radio::Init(const char *aUrl)
     bool      skipCompatibilityCheck;
     RadioUrl &radioUrl = SpinelManager::GetSpinelManager().GetRadioUrl();
 
-#if OPENTHREAD_CONFIG_THREAD_VERSION >= OT_THREAD_VERSION_1_2 && OPENTHREAD_CONFIG_MAC_CSL_TRANSMITTER_ENABLE
-    bool aEnableRcpTimeSync = true;
-#else
-    bool aEnableRcpTimeSync = false;
-#endif
     struct ot::Spinel::RadioSpinelCallbacks callbacks;
 
     VerifyOrDie(radioUrl.GetPath() != nullptr, OT_EXIT_INVALID_ARGUMENTS);
@@ -115,7 +110,7 @@ void Radio::Init(const char *aUrl)
 
     mRadioSpinel.SetCallbacks(callbacks);
     mRadioSpinel.Init(skipCompatibilityCheck, resetRadio, &GetSpinelDriver(),
-                      (skipCompatibilityCheck ? 0 : kRequiredRadioCaps), aEnableRcpTimeSync);
+                      (skipCompatibilityCheck ? 0 : kRequiredRadioCaps));
 
     ProcessRadioUrl(radioUrl);
 }
@@ -285,10 +280,15 @@ void platformRadioDeinit(void) { sRadio.Deinit(); }
 
 void platformRadioHandleStateChange(otInstance *aInstance, otChangedFlags aFlags)
 {
+#if (OPENTHREAD_CONFIG_THREAD_VERSION >= OT_THREAD_VERSION_1_2) && OPENTHREAD_CONFIG_MAC_CSL_TRANSMITTER_ENABLE
     if (OT_CHANGED_THREAD_NETIF_STATE & aFlags)
     {
         GetRadioSpinel().SetTimeSyncState(otIp6IsEnabled(aInstance));
     }
+#else
+    OT_UNUSED_VARIABLE(aInstance);
+    OT_UNUSED_VARIABLE(aFlags);
+#endif
 }
 
 void otPlatRadioGetIeeeEui64(otInstance *aInstance, uint8_t *aIeeeEui64)
