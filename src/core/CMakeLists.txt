@@ -90,6 +90,7 @@ set(COMMON_SOURCES
     api/tasklet_api.cpp
     api/tcp_api.cpp
     api/tcp_ext_api.cpp
+    api/tcp_service_api.cpp
     api/thread_api.cpp
     api/thread_direct_api.cpp
     api/thread_direct_initiator_api.cpp

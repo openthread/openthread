@@ -42,6 +42,8 @@
 #include <openthread/error.h>
 #include <openthread/instance.h>
 #include <openthread/ip6.h>
+#include <openthread/message.h>
+#include <openthread/udp.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -745,6 +747,513 @@ otError otTcpStopListening(otTcpListener *aListener);
  * @retval OT_ERROR_FAILED  Failed to deinitialize the TCP listener.
  */
 otError otTcpListenerDeinitialize(otTcpListener *aListener);
+
+//----------------------------------------------------------------------------------------------------------------------
+// `otTcpConnection` / `otTcpServer` APIs (opaque, `otMessage`-native; backed by `otPlatTcp` or native TCP)
+
+/**
+ * Represents an opaque TCP connection handle.
+ *
+ * Connection handles are allocated and owned by OpenThread. A handle remains valid until the application calls
+ * `otTcpConnectionClose()` or `otTcpConnectionAbort()`, or until an `OT_TCP_EVENT_DISCONNECTED` callback returns.
+ *
+ * The `otTcpNewMessage()`, `otTcpConnection*()`, and `otTcpServer*()` APIs are available when either
+ * `OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE` or `OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE` is enabled.
+ */
+typedef struct otTcpConnection otTcpConnection;
+
+/**
+ * Represents an opaque TCP server (listener) handle.
+ *
+ * Server handles are allocated and owned by OpenThread. A handle remains valid until the application calls
+ * `otTcpServerStop()`.
+ */
+typedef struct otTcpServer otTcpServer;
+
+/**
+ * Defines events reported to a TCP connection callback (`otTcpCallback`).
+ */
+typedef enum otTcpEvent
+{
+    OT_TCP_EVENT_CONNECTED,    ///< TCP connection is established and ready for sending and receiving data.
+    OT_TCP_EVENT_RECEIVE,      ///< New received data is available to inspect or read.
+    OT_TCP_EVENT_PEER_CLOSED,  ///< Peer closed its send half (FIN received); the local send half may remain open.
+    OT_TCP_EVENT_SEND_READY,   ///< Transmit queue space is available for sending additional data.
+    OT_TCP_EVENT_DISCONNECTED, ///< Connection terminated (terminal event; handle becomes invalid upon return).
+} otTcpEvent;
+
+/**
+ * Defines reasons for a TCP connection disconnection.
+ */
+typedef enum otTcpDisconnectReason
+{
+    OT_TCP_DISCONNECT_REASON_NONE,      ///< No disconnection (connection is still active).
+    OT_TCP_DISCONNECT_REASON_CLOSED,    ///< Connection was gracefully closed.
+    OT_TCP_DISCONNECT_REASON_REFUSED,   ///< Connection was refused by the peer.
+    OT_TCP_DISCONNECT_REASON_RESET,     ///< Connection was reset by the peer.
+    OT_TCP_DISCONNECT_REASON_TIMED_OUT, ///< Connection timed out.
+    OT_TCP_DISCONNECT_REASON_ABORTED,   ///< Connection was aborted locally.
+    OT_TCP_DISCONNECT_REASON_NO_BUFS,   ///< Connection was terminated due to insufficient buffers.
+    OT_TCP_DISCONNECT_REASON_ERROR,     ///< Connection was terminated due to another error.
+} otTcpDisconnectReason;
+
+/**
+ * Defines actions returned from `otTcpAcceptCallback` for an incoming TCP connection.
+ */
+typedef enum otTcpAcceptAction
+{
+    OT_TCP_ACCEPT_ACTION_ACCEPT, ///< Accept the incoming connection.
+    OT_TCP_ACCEPT_ACTION_DEFER,  ///< Defer (ignore) the incoming connection request.
+    OT_TCP_ACCEPT_ACTION_REFUSE, ///< Refuse the incoming connection request.
+} otTcpAcceptAction;
+
+/**
+ * Defines flags passed to `otTcpConnectionSendMessage()` and `otTcpConnectionSend()`.
+ */
+enum
+{
+    OT_TCP_SEND_MORE = 1 << 0, ///< Hint that additional send data follows immediately (coalesce before flushing).
+};
+
+/**
+ * Callback function pointer to notify the application of events on a TCP connection.
+ *
+ * When @p aEvent is `OT_TCP_EVENT_DISCONNECTED`, this is the final callback for @p aConn. Within this callback, the
+ * application may inspect `otTcpConnectionGetInfo()` (including `mDisconnectReason`) and read any remaining buffered
+ * received data via `otTcpConnectionGetRxMessage()` or `otTcpConnectionRead()`. Calling `otTcpConnectionClose()` or
+ * `otTcpConnectionAbort()` reentrantly from any callback is safe. Upon return from `OT_TCP_EVENT_DISCONNECTED`,
+ * @p aConn is reclaimed by OpenThread and MUST NOT be referenced again.
+ *
+ * @param[in] aConn     The TCP connection handle.
+ * @param[in] aEvent    The TCP event.
+ * @param[in] aContext  A pointer to application-specific context.
+ */
+typedef void (*otTcpCallback)(otTcpConnection *aConn, otTcpEvent aEvent, void *aContext);
+
+/**
+ * Callback function pointer to handle an incoming TCP connection on a TCP server.
+ *
+ * OpenThread allocates a tentative connection handle @p aConn before invoking this callback. If the application
+ * returns `OT_TCP_ACCEPT_ACTION_ACCEPT`, @p aConn becomes active and the application should bind its connection event
+ * callback via `otTcpConnectionSetCallback()` (and may configure options or inspect `otTcpConnectionGetInfo()`) inside
+ * this callback before returning. `OT_TCP_EVENT_CONNECTED` is emitted once the handshake completes.
+ *
+ * If the application returns `OT_TCP_ACCEPT_ACTION_DEFER` or `OT_TCP_ACCEPT_ACTION_REFUSE` (or closes/aborts @p aConn
+ * inside this callback), OpenThread reclaims @p aConn immediately upon return and the caller MUST NOT retain @p aConn.
+ * Backends that do not distinguish defer from refuse reject the incoming connection.
+ *
+ * @param[in] aServer   The TCP server that received the incoming connection.
+ * @param[in] aConn     The candidate TCP connection handle for the incoming connection.
+ * @param[in] aPeer     The peer's IPv6 socket address and port.
+ * @param[in] aContext  A pointer to application-specific context.
+ *
+ * @returns The action describing whether to accept, defer, or refuse the incoming connection.
+ */
+typedef otTcpAcceptAction (*otTcpAcceptCallback)(otTcpServer      *aServer,
+                                                 otTcpConnection  *aConn,
+                                                 const otSockAddr *aPeer,
+                                                 void             *aContext);
+
+/**
+ * Represents configuration parameters for initiating an outbound TCP connection via `otTcpConnectionConnect()`.
+ *
+ * `mMessageSettings` specifies the link layer security and message priority applied to all outgoing TCP segments
+ * transmitted on the connection and to messages allocated via `otTcpConnectionNewMessage()`.
+ *
+ * @note If `mMessageSettings` is `NULL`, link layer security is enabled and the message priority is set to
+ * `OT_MESSAGE_PRIORITY_NORMAL` by default (matching `otTcpNewMessage()`).
+ */
+typedef struct otTcpConnectConfig
+{
+    otSockAddr               mPeerAddr;    ///< Peer IPv6 address and port (`mPort` MUST be non-zero).
+    otSockAddr               mLocalAddr;   ///< Optional local IPv6 address and port (zero/unspecified for auto).
+    otNetifIdentifier        mNetif;       ///< Network interface identifier (`OT_NETIF_UNSPECIFIED` for default).
+    otTcpCallback            mCallback;    ///< Connection event callback (may be `NULL`).
+    void                    *mContext;     ///< Application-specific context pointer passed to `mCallback`.
+    otMessage               *mInitialData; ///< Optional initial payload to transmit upon connection (may be `NULL`).
+    uint32_t                 mMaxRxWindow; ///< Maximum receive window in bytes (`0` uses stack default).
+    uint32_t                 mMaxTxQueue;  ///< Maximum transmit queue cap in bytes (`0` uses stack default).
+    const otMessageSettings *mMessageSettings; ///< Optional message settings (`NULL` uses default secure/normal).
+    bool                     mNoDelay;         ///< TRUE to disable Nagle's algorithm (`TCP_NODELAY`).
+} otTcpConnectConfig;
+
+/**
+ * Represents configuration parameters for starting a TCP server via `otTcpServerListen()`.
+ */
+typedef struct otTcpServerConfig
+{
+    otSockAddr          mLocalAddr;      ///< Local IPv6 address and port to listen on (`mPort` MUST be non-zero).
+    otNetifIdentifier   mNetif;          ///< Network interface identifier (`OT_NETIF_UNSPECIFIED` for default).
+    otTcpAcceptCallback mAcceptCallback; ///< Incoming connection accept callback (MUST NOT be `NULL`).
+    void               *mContext;        ///< Application-specific context pointer passed to `mAcceptCallback`.
+    uint32_t            mMaxRxWindow;    ///< Maximum receive window for accepted connections (`0` uses default).
+    uint32_t            mMaxTxQueue;     ///< Maximum transmit queue cap for accepted connections (`0` uses default).
+    uint16_t            mBacklog;        ///< Maximum pending incoming connections (`0` uses stack default).
+    bool                mAllowFastOpen;  ///< TRUE to allow passive TCP Fast Open (defaults to FALSE when zeroed).
+} otTcpServerConfig;
+
+/**
+ * Represents live status and queue accounting information for a TCP connection.
+ */
+typedef struct otTcpConnectionInfo
+{
+    otSockAddr            mLocalAddr;        ///< Local IPv6 address and port.
+    otSockAddr            mPeerAddr;         ///< Peer IPv6 address and port.
+    otTcpDisconnectReason mDisconnectReason; ///< Disconnection reason (`OT_TCP_DISCONNECT_REASON_NONE` while active).
+    uint16_t              mMss;              ///< Effective Maximum Segment Size in bytes (`0` if unavailable).
+    uint32_t              mTxQueuedBytes;    ///< Unsent bytes currently queued in the transmit queue.
+    uint32_t              mTxInFlightBytes;  ///< Sent but unacknowledged bytes in flight (`0` if unavailable).
+    uint32_t              mTxFreeBytes;      ///< Remaining transmit queue capacity in bytes.
+    uint32_t              mRxQueuedBytes;    ///< Unread bytes currently buffered in the receive queue.
+    uint32_t              mRxWindowBytes;    ///< Effective available receive window in bytes.
+    uint32_t              mSrttMs;           ///< Smoothed round-trip time estimate in milliseconds (`0` if unknown).
+} otTcpConnectionInfo;
+
+/**
+ * Allocates a new message buffer for sending TCP stream data.
+ *
+ * Requires `OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE` or `OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE`.
+ *
+ * This function is useful when allocating a message before a connection handle exists (such as `mInitialData` for
+ * `otTcpConnectionConnect()`). For allocating payload messages on an existing connection, prefer
+ * `otTcpConnectionNewMessage()` so the allocated message inherits the connection's `mMessageSettings`.
+ *
+ * @note If @p aSettings is `NULL`, link layer security is enabled and the message priority is set to
+ * `OT_MESSAGE_PRIORITY_NORMAL` by default.
+ *
+ * @param[in] aInstance  A pointer to an OpenThread instance.
+ * @param[in] aSettings  A pointer to the message settings, or `NULL` to use default settings.
+ *
+ * @returns A pointer to the message buffer, or `NULL` if no message buffers are available or parameters are invalid.
+ *
+ * @sa otMessageFree
+ * @sa otTcpConnectionNewMessage
+ */
+otMessage *otTcpNewMessage(otInstance *aInstance, const otMessageSettings *aSettings);
+
+/**
+ * Initiates an outbound TCP connection.
+ *
+ * Requires `OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE` or `OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE`.
+ *
+ * If `OT_ERROR_NONE` is returned, OpenThread allocates and outputs the new handle in @p aConn, copies the configuration
+ * parameters (including `*aConfig->mMessageSettings` if non-`NULL`), and takes ownership of `aConfig->mInitialData`
+ * (if non-`NULL`). The initial payload is transmitted automatically once the connection is established (or via TCP Fast
+ * Open when supported by the backend) and freed automatically if the connection fails or is aborted.
+ *
+ * If any error other than `OT_ERROR_NONE` is returned, `*aConn` is set to `NULL` (when @p aConn is non-`NULL`) and the
+ * caller retains ownership of `aConfig->mInitialData` (and MUST free it if no longer needed).
+ *
+ * @param[in]  aInstance  A pointer to an OpenThread instance.
+ * @param[in]  aConfig    A pointer to the connection configuration.
+ * @param[out] aConn      A pointer to output the newly created TCP connection handle.
+ *
+ * @retval OT_ERROR_NONE             Successfully initiated the TCP connection.
+ * @retval OT_ERROR_INVALID_ARGS     @p aConfig or @p aConn is `NULL`, peer address is unspecified or multicast, peer
+ *                                   port is zero, or another config field is invalid.
+ * @retval OT_ERROR_NO_BUFS          No external connection slot is available or `mInitialData` exceeds `mMaxTxQueue`.
+ * @retval OT_ERROR_NOT_IMPLEMENTED  The selected TCP backend is not implemented.
+ * @retval OT_ERROR_FAILED           Failed to initiate the TCP connection in the underlying backend.
+ *
+ * @sa otTcpConnectionClose
+ * @sa otTcpConnectionAbort
+ */
+otError otTcpConnectionConnect(otInstance *aInstance, const otTcpConnectConfig *aConfig, otTcpConnection **aConn);
+
+/**
+ * Sets or updates the event callback and context for a TCP connection.
+ *
+ * Requires `OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE` or `OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE`.
+ *
+ * @param[in] aConn      The TCP connection handle (no-op if `NULL`).
+ * @param[in] aCallback  The event callback function pointer (may be `NULL` to clear).
+ * @param[in] aContext   A pointer to application-specific context.
+ */
+void otTcpConnectionSetCallback(otTcpConnection *aConn, otTcpCallback aCallback, void *aContext);
+
+/**
+ * Allocates a new message buffer inheriting a TCP connection's configured message settings.
+ *
+ * Requires `OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE` or `OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE`.
+ *
+ * Allocates the message using @p aConn's OpenThread instance and configured `mMessageSettings` (link layer security
+ * and message priority), so buffer allocation priority matches the connection for message pool eviction.
+ *
+ * @param[in] aConn  The TCP connection handle.
+ *
+ * @returns A pointer to the message buffer, or `NULL` if @p aConn is `NULL`, the connection is not active, or no
+ *          message buffers are available.
+ *
+ * @sa otMessageFree
+ * @sa otTcpNewMessage
+ * @sa otTcpConnectionSendMessage
+ */
+otMessage *otTcpConnectionNewMessage(otTcpConnection *aConn);
+
+/**
+ * Enqueues an `otMessage` for transmission over a TCP connection.
+ *
+ * Requires `OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE` or `OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE`.
+ *
+ * Because TCP is a byte stream, all outgoing TCP segments use the connection's configured `mMessageSettings`;
+ * per-message link layer security and priority settings on @p aMessage do not alter transmitted wire segments.
+ * Callers should prefer `otTcpConnectionNewMessage()` so message allocation priority matches the connection for
+ * message pool eviction.
+ *
+ * If `OT_ERROR_NONE` is returned, OpenThread takes ownership of @p aMessage, and the caller MUST NOT reference or
+ * free @p aMessage afterward. If any error other than `OT_ERROR_NONE` is returned, the caller retains ownership of
+ * @p aMessage and MUST free it if no longer needed.
+ *
+ * @param[in] aConn     The TCP connection handle.
+ * @param[in] aMessage  A pointer to the message containing payload bytes to transmit.
+ * @param[in] aFlags    Send flags (bitwise OR of `OT_TCP_SEND_*` flags, or `0`).
+ *
+ * @retval OT_ERROR_NONE           Successfully queued @p aMessage for transmission (ownership transferred).
+ * @retval OT_ERROR_INVALID_ARGS   @p aConn or @p aMessage is `NULL`, or @p aFlags is invalid.
+ * @retval OT_ERROR_INVALID_STATE  The connection is not connected or send has already been shut down.
+ * @retval OT_ERROR_NO_BUFS        Insufficient space remaining in the connection's transmit queue (`mMaxTxQueue`).
+ *
+ * @sa otTcpConnectionNewMessage
+ * @sa otTcpNewMessage
+ * @sa otTcpConnectionSend
+ */
+otError otTcpConnectionSendMessage(otTcpConnection *aConn, otMessage *aMessage, uint32_t aFlags);
+
+/**
+ * Copies bytes from a contiguous buffer into the transmit queue of a TCP connection.
+ *
+ * Requires `OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE` or `OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE`.
+ *
+ * Copies up to the available transmit queue capacity (`mTxFreeBytes`), up to @p aLength bytes. On `OT_ERROR_NONE`,
+ * @p aWritten (if non-`NULL`) is set to the number of bytes accepted (which may be less than @p aLength if the
+ * transmit queue is partially full). When @p aLength is zero, returns `OT_ERROR_NONE` with `*aWritten = 0`.
+ *
+ * @param[in]  aConn     The TCP connection handle.
+ * @param[in]  aData     A pointer to the bytes to transmit (may be `NULL` only if @p aLength is zero).
+ * @param[in]  aLength   The number of bytes to transmit.
+ * @param[in]  aFlags    Send flags (bitwise OR of `OT_TCP_SEND_*` flags, or `0`).
+ * @param[out] aWritten  An optional pointer to output the number of bytes accepted (may be `NULL`).
+ *
+ * @retval OT_ERROR_NONE           Successfully queued `*aWritten` bytes for transmission.
+ * @retval OT_ERROR_INVALID_ARGS   @p aConn is `NULL`, @p aData is `NULL` with non-zero @p aLength, or @p aFlags is
+ *                                 invalid.
+ * @retval OT_ERROR_INVALID_STATE  The connection is not connected or send has already been shut down.
+ * @retval OT_ERROR_NO_BUFS        Transmit queue is full or no message buffers are available.
+ *
+ * @sa otTcpConnectionSendMessage
+ */
+otError otTcpConnectionSend(otTcpConnection *aConn,
+                            const uint8_t   *aData,
+                            uint16_t         aLength,
+                            uint32_t         aFlags,
+                            uint16_t        *aWritten);
+
+/**
+ * Gets a read-only view of the buffered received stream for a TCP connection.
+ *
+ * Requires `OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE` or `OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE`.
+ *
+ * The returned `otMessage` is owned by OpenThread; the caller MUST NOT modify or free it. Unread received stream
+ * bytes start at offset `0` and extend to `otMessageGetLength()` (callers MUST read from offset `0`, not
+ * `otMessageGetOffset()`). The pointer remains valid until `otTcpConnectionConsumeRx()`, `otTcpConnectionRead()`,
+ * `otTcpConnectionClose()`, `otTcpConnectionAbort()`, or the next event callback invocation.
+ *
+ * @param[in] aConn  The TCP connection handle.
+ *
+ * @returns A pointer to the buffered received message, or `NULL` if @p aConn is `NULL` or no received data is buffered.
+ *
+ * @sa otTcpConnectionConsumeRx
+ * @sa otTcpConnectionRead
+ */
+const otMessage *otTcpConnectionGetRxMessage(const otTcpConnection *aConn);
+
+/**
+ * Consumes (removes) bytes from the head of a TCP connection's receive stream.
+ *
+ * Requires `OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE` or `OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE`.
+ *
+ * @param[in] aConn    The TCP connection handle.
+ * @param[in] aLength  The number of bytes to consume from the head of the receive buffer.
+ *
+ * @retval OT_ERROR_NONE           Successfully consumed @p aLength bytes.
+ * @retval OT_ERROR_INVALID_ARGS   @p aConn is `NULL` or @p aLength exceeds the currently buffered receive length.
+ * @retval OT_ERROR_INVALID_STATE  The connection is not attached.
+ *
+ * @sa otTcpConnectionGetRxMessage
+ */
+otError otTcpConnectionConsumeRx(otTcpConnection *aConn, uint16_t aLength);
+
+/**
+ * Reads and consumes bytes from the head of a TCP connection's receive stream into a contiguous buffer.
+ *
+ * Requires `OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE` or `OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE`.
+ *
+ * @param[in]  aConn       The TCP connection handle.
+ * @param[out] aBuffer     A pointer to the destination buffer.
+ * @param[in]  aMaxLength  The maximum number of bytes to read into @p aBuffer.
+ *
+ * @returns The actual number of bytes copied into @p aBuffer and consumed from the receive stream (`0` if @p aConn or
+ *          @p aBuffer is `NULL`, or no received data is buffered).
+ *
+ * @sa otTcpConnectionGetRxMessage
+ * @sa otTcpConnectionConsumeRx
+ */
+uint16_t otTcpConnectionRead(otTcpConnection *aConn, uint8_t *aBuffer, uint16_t aMaxLength);
+
+/**
+ * Shuts down the send half of a TCP connection (queues FIN after pending transmit data).
+ *
+ * Requires `OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE` or `OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE`.
+ *
+ * After calling this function, subsequent calls to `otTcpConnectionSendMessage()` and `otTcpConnectionSend()` fail
+ * with `OT_ERROR_INVALID_STATE`. The connection handle remains attached to the application until
+ * `OT_TCP_EVENT_DISCONNECTED` is delivered or the application calls `otTcpConnectionClose()` or
+ * `otTcpConnectionAbort()`. Backends that do not support TCP half-close (such as `otPlatTcp`) perform a full graceful
+ * close once queued transmit data drains.
+ *
+ * @param[in] aConn  The TCP connection handle.
+ *
+ * @retval OT_ERROR_NONE           Successfully initiated send shutdown.
+ * @retval OT_ERROR_INVALID_ARGS   @p aConn is `NULL`.
+ * @retval OT_ERROR_INVALID_STATE  The connection is not connected or send has already been shut down.
+ *
+ * @sa otTcpConnectionClose
+ */
+otError otTcpConnectionShutdownSend(otTcpConnection *aConn);
+
+/**
+ * Gracefully closes a TCP connection (fire-and-forget).
+ *
+ * Requires `OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE` or `OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE`.
+ *
+ * Immediately detaches the caller from @p aConn so zero further callbacks (including `OT_TCP_EVENT_DISCONNECTED`) will
+ * be invoked. Any previously queued transmit data is drained to the peer before closing the underlying connection, and
+ * OpenThread automatically reclaims the connection slot once teardown completes. The caller MUST NOT reference
+ * @p aConn after this call returns. Safe to call reentrantly from any TCP callback.
+ *
+ * @param[in] aConn  The TCP connection handle (no-op if `NULL`).
+ *
+ * @sa otTcpConnectionAbort
+ */
+void otTcpConnectionClose(otTcpConnection *aConn);
+
+/**
+ * Forcefully aborts a TCP connection (fire-and-forget).
+ *
+ * Requires `OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE` or `OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE`.
+ *
+ * Immediately detaches the caller from @p aConn so zero further callbacks (including `OT_TCP_EVENT_DISCONNECTED`) will
+ * be invoked, discards any unsent transmit data, resets the underlying connection, and automatically reclaims the
+ * connection slot. The caller MUST NOT reference @p aConn after this call returns. Safe to call reentrantly from any
+ * TCP callback.
+ *
+ * @param[in] aConn  The TCP connection handle (no-op if `NULL`).
+ *
+ * @sa otTcpConnectionClose
+ */
+void otTcpConnectionAbort(otTcpConnection *aConn);
+
+/**
+ * Enables or disables Nagle's algorithm (`TCP_NODELAY`) on a TCP connection.
+ *
+ * Requires `OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE` or `OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE`.
+ *
+ * @param[in] aConn    The TCP connection handle.
+ * @param[in] aEnable  TRUE to disable Nagle's algorithm, FALSE to allow Nagle coalescing.
+ *
+ * @retval OT_ERROR_NONE           Successfully updated the `TCP_NODELAY` option.
+ * @retval OT_ERROR_INVALID_ARGS   @p aConn is `NULL`.
+ * @retval OT_ERROR_INVALID_STATE  The connection is not active.
+ */
+otError otTcpConnectionSetNoDelay(otTcpConnection *aConn, bool aEnable);
+
+/**
+ * Configures TCP keep-alive probes on a TCP connection.
+ *
+ * Requires `OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE` or `OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE`.
+ *
+ * @param[in] aConn        The TCP connection handle.
+ * @param[in] aEnable      TRUE to enable keep-alive probes, FALSE to disable.
+ * @param[in] aIdleMs      Idle time in milliseconds before the first probe (MUST be non-zero when @p aEnable is TRUE).
+ * @param[in] aIntervalMs  Interval in milliseconds between probes (MUST be non-zero when @p aEnable is TRUE).
+ * @param[in] aCount       Maximum unacknowledged probes before timing out (MUST be non-zero when @p aEnable is TRUE).
+ *
+ * @retval OT_ERROR_NONE           Successfully updated keep-alive configuration.
+ * @retval OT_ERROR_INVALID_ARGS   @p aConn is `NULL`, or @p aEnable is TRUE with a zero parameter.
+ * @retval OT_ERROR_INVALID_STATE  The connection is not active.
+ */
+otError otTcpConnectionSetKeepAlive(otTcpConnection *aConn,
+                                    bool             aEnable,
+                                    uint32_t         aIdleMs,
+                                    uint32_t         aIntervalMs,
+                                    uint8_t          aCount);
+
+/**
+ * Sets the maximum receive window size for a TCP connection.
+ *
+ * Requires `OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE` or `OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE`.
+ *
+ * @param[in] aConn       The TCP connection handle.
+ * @param[in] aMaxWindow  Maximum receive window size in bytes (MUST be non-zero).
+ *
+ * @retval OT_ERROR_NONE           Successfully updated the maximum receive window.
+ * @retval OT_ERROR_INVALID_ARGS   @p aConn is `NULL` or @p aMaxWindow is zero.
+ * @retval OT_ERROR_INVALID_STATE  The connection is not active.
+ */
+otError otTcpConnectionSetRxWindowMax(otTcpConnection *aConn, uint32_t aMaxWindow);
+
+/**
+ * Retrieves live status, addresses, and queue accounting information for a TCP connection.
+ *
+ * Requires `OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE` or `OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE`.
+ *
+ * @param[in]  aConn  The TCP connection handle.
+ * @param[out] aInfo  A pointer to an `otTcpConnectionInfo` structure to populate.
+ *
+ * @retval OT_ERROR_NONE           Successfully populated @p aInfo.
+ * @retval OT_ERROR_INVALID_ARGS   @p aConn or @p aInfo is `NULL`.
+ * @retval OT_ERROR_INVALID_STATE  The connection is not attached.
+ */
+otError otTcpConnectionGetInfo(const otTcpConnection *aConn, otTcpConnectionInfo *aInfo);
+
+/**
+ * Starts a TCP server listening for incoming connections.
+ *
+ * Requires `OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE` or `OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE`.
+ *
+ * If any error other than `OT_ERROR_NONE` is returned, `*aServer` is set to `NULL` (when @p aServer is non-`NULL`).
+ *
+ * @param[in]  aInstance  A pointer to an OpenThread instance.
+ * @param[in]  aConfig    A pointer to the server configuration.
+ * @param[out] aServer    A pointer to output the newly created TCP server handle.
+ *
+ * @retval OT_ERROR_NONE             Successfully started listening.
+ * @retval OT_ERROR_INVALID_ARGS     @p aConfig or @p aServer is `NULL`, local address is multicast, local port is
+ *                                   zero, `mAcceptCallback` is `NULL`, or `mNetif` is invalid.
+ * @retval OT_ERROR_ALREADY          Another server is already listening on an overlapping address and port.
+ * @retval OT_ERROR_NO_BUFS          No server slot is available.
+ * @retval OT_ERROR_NOT_IMPLEMENTED  The selected TCP backend is not implemented or TCP server support is disabled
+ *                                   (`OPENTHREAD_CONFIG_TCP_MAX_SERVERS == 0`).
+ * @retval OT_ERROR_FAILED           Failed to enable the listener in the underlying backend.
+ *
+ * @sa otTcpServerStop
+ */
+otError otTcpServerListen(otInstance *aInstance, const otTcpServerConfig *aConfig, otTcpServer **aServer);
+
+/**
+ * Stops a TCP server from listening for new incoming connections.
+ *
+ * Requires `OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE` or `OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE`.
+ *
+ * Immediately detaches the caller from @p aServer so zero further `otTcpAcceptCallback` invocations occur, and
+ * automatically reclaims the server slot. Previously accepted connections remain active and independent. The caller
+ * MUST NOT reference @p aServer after this call returns. Safe to call reentrantly from `otTcpAcceptCallback`.
+ *
+ * @param[in] aServer  The TCP server handle (no-op if `NULL`).
+ *
+ * @sa otTcpServerListen
+ */
+void otTcpServerStop(otTcpServer *aServer);
 
 /**
  * @}

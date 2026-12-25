@@ -178,6 +178,21 @@ exit:
     return;
 }
 
+Error TcpService::Connection::NewMessage(OwnedPtr<Message> &aMessage) const
+{
+    Error error = kErrorNone;
+
+    aMessage.Free();
+
+    VerifyOrExit(mAppAttached && (mState != kStateUnused) && (mState != kStateDisconnected),
+                 error = kErrorInvalidState);
+
+    error = Get<TcpService>().NewMessage(GetMessageSettings(), aMessage);
+
+exit:
+    return error;
+}
+
 Error TcpService::Connection::SendMessage(Message &aMessage, uint32_t aFlags)
 {
     Error    error = kErrorNone;
@@ -299,7 +314,7 @@ Error TcpService::Connection::Send(const uint8_t *aData, uint16_t aLength, uint3
 
     toWrite = static_cast<uint16_t>(Min<uint32_t>(aLength, freeBytes));
 
-    SuccessOrExit(error = Get<TcpService>().NewMessage(GetMessageSettings(), message));
+    SuccessOrExit(error = NewMessage(message));
     SuccessOrExit(error = message->AppendBytes(aData, toWrite));
     SuccessOrExit(error = SendMessage(*message, aFlags));
 
@@ -683,7 +698,7 @@ void TcpService::Connection::EmitEvent(Event aEvent)
 
     wasInCallback = mInCallback;
     mInCallback   = true;
-    callback.Invoke(this, aEvent);
+    callback.Invoke(this, MapEnum(aEvent));
     mInCallback = wasInCallback;
 
     TryReclaim();
@@ -700,7 +715,7 @@ void TcpService::Connection::EmitDisconnected(void)
 
     wasInCallback = mInCallback;
     mInCallback   = true;
-    mCallback.InvokeAndClearIfSet(this, kEventDisconnected);
+    mCallback.InvokeAndClearIfSet(this, OT_TCP_EVENT_DISCONNECTED);
     mInCallback  = wasInCallback;
     mAppAttached = false;
 #if OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE
@@ -1061,7 +1076,7 @@ PlatTcp::Connection *TcpService::Server::HandlePlatAccept(const PlatTcp::SockAdd
     Connection              *conn         = nullptr;
     Callback<AcceptCallback> callback     = mAcceptCallback;
     const SockAddr          &peerSockAddr = AsCoreType(&aPeerSockAddr.mSockAddr);
-    AcceptAction             action;
+    otTcpAcceptAction        action;
 
     VerifyOrExit(mAppAttached && callback.IsSet());
 
@@ -1071,12 +1086,12 @@ PlatTcp::Connection *TcpService::Server::HandlePlatAccept(const PlatTcp::SockAdd
     conn->PrepareIncoming(*this, peerSockAddr);
 
     mInCallback = true;
-    action      = callback.Invoke(this, conn, &peerSockAddr);
+    action      = callback.Invoke(this, conn, &aPeerSockAddr.mSockAddr);
     mInCallback = false;
 
     conn->mInCallback = false;
 
-    if ((action == kAcceptActionAccept) && conn->mAppAttached)
+    if ((action == OT_TCP_ACCEPT_ACTION_ACCEPT) && conn->mAppAttached)
     {
         conn->mState     = Connection::kStateConnecting;
         conn->mPlatOwned = true;
@@ -1148,16 +1163,16 @@ TcpService::~TcpService(void)
     }
 }
 
-bool TcpService::IsValidNetif(NetifIdentifier aNetif)
+bool TcpService::IsValidNetif(otNetifIdentifier aNetif)
 {
     bool isValid = false;
 
     switch (aNetif)
     {
-    case kNetifUnspecified:
-    case kNetifThreadHost:
-    case kNetifThreadInternal:
-    case kNetifBackbone:
+    case OT_NETIF_UNSPECIFIED:
+    case OT_NETIF_THREAD_HOST:
+    case OT_NETIF_THREAD_INTERNAL:
+    case OT_NETIF_BACKBONE:
         isValid = true;
         break;
     default:
@@ -1328,7 +1343,7 @@ Error TcpService::Connect(const ConnectConfig &aConfig, Connection *&aConnection
     VerifyOrExit(aConfig.GetPeerAddr().GetPort() != 0, error = kErrorInvalidArgs);
     VerifyOrExit(!peerAddr.IsUnspecified() && !peerAddr.IsMulticast(), error = kErrorInvalidArgs);
     VerifyOrExit(!localAddr.IsMulticast(), error = kErrorInvalidArgs);
-    VerifyOrExit(IsValidNetif(aConfig.GetNetif()), error = kErrorInvalidArgs);
+    VerifyOrExit(IsValidNetif(aConfig.mNetif), error = kErrorInvalidArgs);
 
     if (aConfig.GetMessageSettings() != nullptr)
     {
@@ -1431,7 +1446,7 @@ Error TcpService::Listen(const ServerConfig &aConfig, Server *&aServer, bool aIs
     VerifyOrExit(aConfig.GetLocalAddr().GetPort() != 0, error = kErrorInvalidArgs);
     VerifyOrExit(!aConfig.GetLocalAddr().GetAddress().IsMulticast(), error = kErrorInvalidArgs);
     VerifyOrExit(aConfig.mAcceptCallback != nullptr, error = kErrorInvalidArgs);
-    VerifyOrExit(IsValidNetif(aConfig.GetNetif()), error = kErrorInvalidArgs);
+    VerifyOrExit(IsValidNetif(aConfig.mNetif), error = kErrorInvalidArgs);
 
     backend = SelectBackend(aConfig.GetNetif());
 
