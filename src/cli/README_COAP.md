@@ -270,7 +270,7 @@ Done
 
 Starts the application coap service.
 
-- port: Use the specified port instead of the default CoAP port.
+- port: Use the specified port instead of the default CoAP port (`5683`) for both the local server and outgoing CLI requests.
 
 ```bash
 > coap start
