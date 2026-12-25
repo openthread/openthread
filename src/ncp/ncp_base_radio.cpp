@@ -607,6 +607,9 @@ otError NcpBase::HandlePropertySet_SPINEL_PROP_STREAM_RAW(uint8_t aHeader)
 
     VerifyOrExit(otLinkRawIsEnabled(mInstance), error = OT_ERROR_INVALID_STATE);
 
+    // Reject the request while a transmission or energy scan is ongoing, so that the frame in use is not modified.
+    VerifyOrExit(!otLinkRawIsTransmittingOrScanning(mInstance), error = OT_ERROR_INVALID_STATE);
+
     frame = otLinkRawGetTransmitBuffer(mInstance);
     VerifyOrExit(frame != nullptr, error = OT_ERROR_NO_BUFS);
 
