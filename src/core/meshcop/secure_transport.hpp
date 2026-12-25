@@ -702,14 +702,16 @@ public:
     bool IsLinkSecurityEnabled(void) const { return mLayerTwoSecurity; }
 
     /**
-     * Sets whether to use layer two security or not.
+     * Enables or disables link security for the secure transport.
      *
-     * @param[in] aLayerTwoSecurity     Specifies whether to use layer two security or not.
+     * This method can only be called when the transport is closed.
      *
-     * @retval kErrorNone               Successfully set the layer two security.
-     * @retval kErrorInvalidState       Cannot set layer two security when already connected.
+     * @param[in] aEnabled  TRUE to enable link security, FALSE to disable it.
+     *
+     * @retval kErrorNone          Successfully updated the link security setting.
+     * @retval kErrorInvalidState  Transport is not closed.
      */
-    Error SetLayerTwoSecurity(bool aLayerTwoSecurity);
+    Error SetLinkSecurityEnabled(bool aEnabled);
 
     /**
      * Indicates whether or not the secure transport uses a UDP socket.
