@@ -337,8 +337,9 @@ exit:
  * coap start 1234
  * Done
  * @endcode
- * @cparam coap start @ca{port}
- *   * `port`: The UDP port to use for the CoAP server.
+ * @cparam coap start [@ca{port}]
+ *   * `port`: Optional UDP port to bind for the CoAP server and use as the peer port for outgoing requests
+ *     (defaults to `OT_DEFAULT_COAP_PORT`, 5683).
  * @par
  * Starts the CoAP server. @moreinfo{@coap}.
  * @sa otCoapStart
