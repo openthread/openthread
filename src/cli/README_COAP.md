@@ -47,7 +47,7 @@ coap response sent
 
 - [help](#help)
 - [cancel](#cancel)
-- [delete](#delete-address-uri-path-type-payload)
+- [delete](#delete-address-uri-path-type-encoding-payload)
 - [get](#get-address-uri-path-type)
 - [linksecurity](#linksecurity)
 - [observe](#observe-address-uri-path-type)
