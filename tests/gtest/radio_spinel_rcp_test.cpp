@@ -2600,7 +2600,7 @@ static void ObserveRcpTimestampResponses(FakeCoprocessorPlatform &aPlatform, uin
 
 TEST(RadioSpinelTimeSync, recalcStartFollowsTimeSyncState)
 {
-    FakeCoprocessorPlatform platform(OT_RADIO_CAPS_NONE, /* aSoftwareReset */ false, /* aEnableRcpTimeSync */ true);
+    FakeCoprocessorPlatform platform;
     Spinel::RadioSpinel    &radioSpinel = platform.mRadioSpinel;
     uint32_t                syncCount   = 0;
 
@@ -2652,24 +2652,6 @@ TEST(RadioSpinelTimeSync, recalcStartFollowsTimeSyncState)
     EXPECT_EQ(radioSpinel.GetNextRadioTimeRecalcStart(),
               platform.GetNow() + OPENTHREAD_SPINEL_CONFIG_RCP_TIME_SYNC_INTERVAL);
     EXPECT_NE(radioSpinel.GetNow(), UINT64_MAX);
-}
-
-TEST(RadioSpinelTimeSync, recalcStartStaysUnsetWhenRcpTimeSyncDisabled)
-{
-    FakeCoprocessorPlatform platform;
-    Spinel::RadioSpinel    &radioSpinel = platform.mRadioSpinel;
-    uint32_t                syncCount   = 0;
-
-    ObserveRcpTimestampResponses(platform, syncCount);
-
-    ASSERT_EQ(radioSpinel.Enable(FakePlatform::CurrentInstance()), kErrorNone);
-    radioSpinel.SetTimeSyncState(true);
-    EXPECT_EQ(radioSpinel.GetNextRadioTimeRecalcStart(), UINT64_MAX);
-
-    radioSpinel.Process(nullptr);
-    EXPECT_EQ(syncCount, 0u);
-    EXPECT_EQ(radioSpinel.GetNextRadioTimeRecalcStart(), UINT64_MAX);
-    EXPECT_EQ(radioSpinel.GetNow(), UINT64_MAX);
 }
 
 #if OPENTHREAD_SPINEL_CONFIG_RCP_RESTORATION_MAX_COUNT == 0

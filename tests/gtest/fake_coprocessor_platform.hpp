@@ -114,9 +114,7 @@ private:
 class FakeCoprocessorPlatform : public FakePlatform
 {
 public:
-    explicit FakeCoprocessorPlatform(otRadioCaps aRadioCaps         = OT_RADIO_CAPS_NONE,
-                                     bool        aSoftwareReset     = false,
-                                     bool        aEnableRcpTimeSync = false);
+    explicit FakeCoprocessorPlatform(otRadioCaps aRadioCaps = OT_RADIO_CAPS_NONE, bool aSoftwareReset = false);
     virtual ~FakeCoprocessorPlatform() = default;
 
     Spinel::RadioSpinel   mRadioSpinel;
