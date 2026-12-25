@@ -107,7 +107,7 @@ expect_line "Done"
 # Test CoAP over unsecure port
 send "coap get $addr_1 test/coap\n"
 expect_line "Done"
-expect "coap response from $addr_1 with payload: 54657374696e67313233" # ASCII of "Testing123"
+expect "coap response from $addr_1 with payload: 54657374696e67313233" ;# ASCII of "Testing123"
 send "coap post $addr_1 test/coap none Testing123\n"
 expect_line "Done"
 send "coap post $addr_1 test/coap none -x 11223344\n"
