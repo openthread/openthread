@@ -678,6 +678,128 @@ public:
         testFreeInstance(instance);
     }
 
+    static void TestRemoveHeaderAndReclaim(void)
+    {
+        static constexpr uint16_t kPayloadSize = Buffer::kBufferDataSize * 4 + 37;
+        static const uint16_t     kSteps[] = {1, 7, 19, 63, Buffer::kBufferDataSize, Buffer::kBufferDataSize * 2 + 5};
+        static const uint16_t     kInitReserved[] = {0, 50};
+
+        Instance         *instance;
+        MessagePool      *messagePool;
+        OwnedPtr<Message> message;
+        uint8_t           payload[kPayloadSize];
+        uint8_t           readBuf[kPayloadSize];
+        uint16_t          consumed;
+        uint16_t          step;
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+        uint16_t initialFreeBuffers;
+#endif
+
+        printf("TestRemoveHeaderAndReclaim()\n");
+
+        instance = static_cast<Instance *>(testInitInstance());
+        VerifyOrQuit(instance != nullptr);
+
+        messagePool = &instance->Get<MessagePool>();
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+        initialFreeBuffers = messagePool->GetFreeBufferCount();
+#endif
+
+        Random::NonCrypto::FillBuffer(payload, sizeof(payload));
+
+        VerifyOrQuit(Message::CalculateBufferCount(0) == 1);
+        VerifyOrQuit(Message::CalculateBufferCount(Buffer::kHeadBufferDataSize) == 1);
+        VerifyOrQuit(Message::CalculateBufferCount(Buffer::kHeadBufferDataSize + 1) == 2);
+        VerifyOrQuit(Message::CalculateBufferCount(Buffer::kHeadBufferDataSize + Buffer::kBufferDataSize) == 2);
+        VerifyOrQuit(Message::CalculateBufferCount(Buffer::kHeadBufferDataSize + Buffer::kBufferDataSize + 1) == 3);
+
+        SuccessOrQuit(messagePool->Allocate(Message::kTypeOther, message));
+        VerifyOrQuit(message->GetFreeTailBytes() == Buffer::kHeadBufferDataSize);
+        VerifyOrQuit(message->CalculateAdditionalBuffers(0) == 0);
+        VerifyOrQuit(message->CalculateAdditionalBuffers(Buffer::kHeadBufferDataSize) == 0);
+        VerifyOrQuit(message->CalculateAdditionalBuffers(Buffer::kHeadBufferDataSize + 1) == 1);
+        VerifyOrQuit(message->CalculateAdditionalBuffersForPrepend(0) == 0);
+        VerifyOrQuit(message->CalculateAdditionalBuffersForPrepend(1) == 1);
+        VerifyOrQuit(message->CalculateAdditionalBuffersForPrepend(Buffer::kBufferDataSize) == 1);
+        VerifyOrQuit(message->CalculateAdditionalBuffersForPrepend(Buffer::kBufferDataSize + 1) == 2);
+
+        SuccessOrQuit(message->AppendBytes(payload, 100));
+        VerifyOrQuit(message->CalculateAdditionalBuffers(NumericLimits<uint16_t>::kMax) ==
+                     NumericLimits<uint16_t>::kMax);
+        VerifyOrQuit(message->CalculateAdditionalBuffersForPrepend(NumericLimits<uint16_t>::kMax) ==
+                     NumericLimits<uint16_t>::kMax);
+        message.Free();
+
+        for (uint16_t initReserved : kInitReserved)
+        {
+            for (uint16_t stepSize : kSteps)
+            {
+                uint16_t expectedOffset = 75;
+
+                SuccessOrQuit(messagePool->Allocate(Message::kTypeOther, initReserved, message));
+                SuccessOrQuit(message->SetPriority(Message::kPriorityHigh));
+                message->SetOrigin(Message::kOriginHostUntrusted);
+                SuccessOrQuit(message->AppendBytes(payload, sizeof(payload)));
+                message->SetOffset(expectedOffset);
+
+                consumed = 0;
+
+                while (consumed < sizeof(payload))
+                {
+                    uint16_t prevBuffers = message->GetBufferCount();
+                    uint16_t remaining   = static_cast<uint16_t>(sizeof(payload) - consumed);
+
+                    step = Min(stepSize, remaining);
+                    Message::RemoveHeaderAndReclaim(message, step);
+                    consumed       = static_cast<uint16_t>(consumed + step);
+                    expectedOffset = (expectedOffset > step) ? static_cast<uint16_t>(expectedOffset - step) : 0;
+
+                    VerifyOrQuit(message->GetLength() == sizeof(payload) - consumed);
+                    VerifyOrQuit(message->GetReserved() < Buffer::kBufferDataSize);
+                    VerifyOrQuit(message->GetOffset() == expectedOffset);
+                    VerifyOrQuit(message->GetBufferCount() <= prevBuffers);
+                    VerifyOrQuit(message->GetBufferCount() == Message::CalculateBufferCount(static_cast<uint16_t>(
+                                                                  message->GetReserved() + message->GetLength())));
+                    VerifyOrQuit(message->GetPriority() == Message::kPriorityHigh);
+                    VerifyOrQuit(message->GetOrigin() == Message::kOriginHostUntrusted);
+
+                    if (message->GetLength() > 0)
+                    {
+                        SuccessOrQuit(message->Read(0, readBuf, message->GetLength()));
+                        VerifyOrQuit(memcmp(readBuf, payload + consumed, message->GetLength()) == 0);
+                    }
+                    else
+                    {
+                        VerifyOrQuit(message->GetReserved() == 0);
+                        VerifyOrQuit(message->GetOffset() == 0);
+                        VerifyOrQuit(message->GetBufferCount() == 1);
+                    }
+                }
+
+                message.Free();
+            }
+        }
+
+        Message::RemoveHeaderAndReclaim(message, 10);
+        VerifyOrQuit(message == nullptr);
+
+        SuccessOrQuit(messagePool->Allocate(Message::kTypeOther, message));
+        SuccessOrQuit(message->AppendBytes(payload, 50));
+        Message::RemoveHeaderAndReclaim(message, 0);
+        VerifyOrQuit(message->GetLength() == 50);
+        Message::RemoveHeaderAndReclaim(message, 500);
+        VerifyOrQuit(message->GetLength() == 0);
+        VerifyOrQuit(message->GetReserved() == 0);
+        VerifyOrQuit(message->GetBufferCount() == 1);
+        message.Free();
+
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+        VerifyOrQuit(messagePool->GetFreeBufferCount() == initialFreeBuffers);
+#endif
+
+        testFreeInstance(instance);
+    }
+
 private:
 #if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
     static void ExhaustMessagePool(Instance &aInstance, MessageQueue &aQueue)
@@ -964,6 +1086,7 @@ int main(void)
     ot::UnitTester::TestCloning();
     ot::UnitTester::TestMaxLength();
     ot::UnitTester::TestMessagePoolOwnedPtr();
+    ot::UnitTester::TestRemoveHeaderAndReclaim();
     ot::TestAppender();
 #if OPENTHREAD_CONFIG_IP6_FRAGMENTATION_ENABLE
     ot::TestFragmentLoopbackToHost();
