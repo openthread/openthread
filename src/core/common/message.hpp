@@ -208,9 +208,11 @@ protected:
 
     static_assert(kSize > sizeof(Metadata) + sizeof(otMessageBuffer), "Metadata does not fit in a single buffer");
 
-    static constexpr uint16_t kBufferDataSize     = kSize - sizeof(otMessageBuffer);
-    static constexpr uint16_t kHeadBufferDataSize = kBufferDataSize - sizeof(Metadata);
+public:
+    static constexpr uint16_t kBufferDataSize     = kSize - sizeof(otMessageBuffer); ///< Data size of non-head buffer.
+    static constexpr uint16_t kHeadBufferDataSize = kBufferDataSize - sizeof(Metadata); ///< Data size of head buffer.
 
+protected:
     Metadata       &GetMetadata(void) OT_LIFETIME_BOUND { return mBuffer.mHead.mMetadata; }
     const Metadata &GetMetadata(void) const OT_LIFETIME_BOUND { return mBuffer.mHead.mMetadata; }
 
@@ -490,6 +492,45 @@ public:
     uint16_t GetBufferCount(void) const;
 
     /**
+     * Calculates the exact number of `Buffer` instances required to store a message of a given total size (reserved
+     * header bytes plus payload length).
+     *
+     * @param[in] aSize  The total byte size (reserved header bytes plus payload length).
+     *
+     * @returns The number of `Buffer` instances required.
+     */
+    static uint16_t CalculateBufferCount(uint16_t aSize);
+
+    /**
+     * Returns the number of payload bytes that can be appended to the message without allocating an additional buffer
+     * or exceeding the maximum `uint16_t` message size.
+     *
+     * @returns The number of free bytes remaining in the tail buffer.
+     */
+    uint16_t GetFreeTailBytes(void) const;
+
+    /**
+     * Calculates the number of additional `Buffer` instances required to append a given number of bytes to the message.
+     *
+     * @param[in] aAddLength  The number of bytes to append.
+     *
+     * @returns The number of additional `Buffer` instances needed, or `NumericLimits<uint16_t>::kMax` if appending
+     *          @p aAddLength bytes would overflow the maximum `uint16_t` message size.
+     */
+    uint16_t CalculateAdditionalBuffers(uint16_t aAddLength) const;
+
+    /**
+     * Calculates the number of additional `Buffer` instances required to prepend a given number of bytes to the
+     * message via `PrependBytes()`.
+     *
+     * @param[in] aPrependLength  The number of bytes to prepend.
+     *
+     * @returns The number of additional `Buffer` instances needed, or `NumericLimits<uint16_t>::kMax` if prepending
+     *          @p aPrependLength bytes would overflow the maximum `uint16_t` message size.
+     */
+    uint16_t CalculateAdditionalBuffersForPrepend(uint16_t aPrependLength) const;
+
+    /**
      * Returns the byte offset within the message.
      *
      * @returns A byte offset within the message.
@@ -699,6 +740,22 @@ public:
      * @param[in]  aLength  Number of header bytes to remove from start of `Message`.
      */
     void RemoveHeader(uint16_t aLength);
+
+    /**
+     * Removes header bytes from the start of a message and reclaims any completely unused leading buffers in O(1)
+     * amortized time without shifting remaining payload bytes.
+     *
+     * Whenever the reserved header prefix reaches or exceeds `Buffer::kBufferDataSize`, fully consumed leading buffers
+     * are unlinked and returned to `MessagePool` and the next buffer is promoted to become the new head `Message`,
+     * updating @p aMessage accordingly. If all remaining bytes are removed, the reserved header prefix is reset to
+     * zero and all trailing buffers are released.
+     *
+     * The caller MUST ensure that @p aMessage is not currently enqueued in a `MessageQueue` or `PriorityQueue`.
+     *
+     * @param[in,out] aMessage  The `OwnedPtr` owning the message. May be updated if leading buffers are reclaimed.
+     * @param[in]     aLength   Number of bytes to remove from the start of @p aMessage (clamped to message length).
+     */
+    static void RemoveHeaderAndReclaim(OwnedPtr<Message> &aMessage, uint16_t aLength);
 
     /**
      * Removes header bytes from the message at a given offset.

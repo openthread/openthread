@@ -328,6 +328,59 @@ uint16_t Message::GetBufferCount(void) const
     return rval;
 }
 
+uint16_t Message::CalculateBufferCount(uint16_t aSize)
+{
+    uint16_t count = 1;
+
+    if (aSize > kHeadBufferDataSize)
+    {
+        count += static_cast<uint16_t>(DivideAndRoundUp<uint32_t>(aSize - kHeadBufferDataSize, kBufferDataSize));
+    }
+
+    return count;
+}
+
+uint16_t Message::GetFreeTailBytes(void) const
+{
+    uint32_t used        = static_cast<uint32_t>(GetReserved()) + GetLength();
+    uint16_t bufferCount = CalculateBufferCount(static_cast<uint16_t>(used));
+    uint32_t capacity    = kHeadBufferDataSize + static_cast<uint32_t>(bufferCount - 1) * kBufferDataSize;
+    uint32_t maxCapacity = Min<uint32_t>(capacity, NumericLimits<uint16_t>::kMax);
+
+    return (maxCapacity > used) ? static_cast<uint16_t>(maxCapacity - used) : 0;
+}
+
+uint16_t Message::CalculateAdditionalBuffers(uint16_t aAddLength) const
+{
+    uint16_t additional = NumericLimits<uint16_t>::kMax;
+    uint32_t used       = static_cast<uint32_t>(GetReserved()) + GetLength();
+    uint32_t newUsed    = used + aAddLength;
+
+    VerifyOrExit(newUsed <= NumericLimits<uint16_t>::kMax);
+
+    additional =
+        CalculateBufferCount(static_cast<uint16_t>(newUsed)) - CalculateBufferCount(static_cast<uint16_t>(used));
+
+exit:
+    return additional;
+}
+
+uint16_t Message::CalculateAdditionalBuffersForPrepend(uint16_t aPrependLength) const
+{
+    uint16_t additional = 0;
+
+    if (aPrependLength > GetReserved())
+    {
+        uint32_t needed  = DivideAndRoundUp<uint32_t>(aPrependLength - GetReserved(), kBufferDataSize);
+        uint32_t newSize = static_cast<uint32_t>(GetReserved()) + GetLength() + needed * kBufferDataSize;
+
+        additional =
+            (newSize <= NumericLimits<uint16_t>::kMax) ? static_cast<uint16_t>(needed) : NumericLimits<uint16_t>::kMax;
+    }
+
+    return additional;
+}
+
 void Message::MoveOffset(int16_t aDelta)
 {
     int32_t newOffset = static_cast<int32_t>(GetOffset()) + aDelta;
@@ -447,13 +500,7 @@ Error Message::PrependBytes(const void *aBuf, uint16_t aLength)
     Error   error     = kErrorNone;
     Buffer *newBuffer = nullptr;
 
-    if (aLength > GetReserved())
-    {
-        uint32_t numBuffers = DivideAndRoundUp<uint32_t>(aLength - GetReserved(), kBufferDataSize);
-        uint32_t newSize    = static_cast<uint32_t>(GetReserved()) + GetLength() + numBuffers * kBufferDataSize;
-
-        VerifyOrExit(newSize <= NumericLimits<uint16_t>::kMax, error = kErrorNoBufs);
-    }
+    VerifyOrExit(CalculateAdditionalBuffersForPrepend(aLength) != NumericLimits<uint16_t>::kMax, error = kErrorNoBufs);
 
     while (aLength > GetReserved())
     {
@@ -500,6 +547,62 @@ void Message::RemoveHeader(uint16_t aLength)
     {
         GetMetadata().mOffset = 0;
     }
+}
+
+void Message::RemoveHeaderAndReclaim(OwnedPtr<Message> &aMessage, uint16_t aLength)
+{
+    static_assert(kHeadBufferDataSize + sizeof(Metadata) == kBufferDataSize,
+                  "Buffer head layout must place kHeadBufferDataSize immediately after Metadata");
+
+    Message *message = aMessage.Get();
+    uint16_t removeLen;
+    uint16_t reserved;
+    Buffer  *prevBuffer;
+    Buffer  *newHead;
+    Message *newMessage;
+    Message *oldMessage;
+
+    VerifyOrExit((message != nullptr) && (aLength > 0));
+    OT_ASSERT(!message->IsInAQueue());
+
+    removeLen = Min(aLength, message->GetLength());
+    message->RemoveHeader(removeLen);
+
+    if (message->GetLength() == 0)
+    {
+        message->SetReserved(0);
+        message->SetOffset(0);
+        IgnoreError(message->ResizeMessage(0));
+        ExitNow();
+    }
+
+    reserved = message->GetReserved();
+    VerifyOrExit(reserved >= kBufferDataSize);
+
+    prevBuffer = nullptr;
+    newHead    = message;
+
+    while (reserved >= kBufferDataSize)
+    {
+        prevBuffer = newHead;
+        newHead    = newHead->GetNextBuffer();
+        OT_ASSERT(newHead != nullptr);
+        reserved -= kBufferDataSize;
+    }
+
+    newMessage = static_cast<Message *>(newHead);
+    oldMessage = aMessage.Release();
+
+    prevBuffer->SetNextBuffer(nullptr);
+    newMessage->GetMetadata() = oldMessage->GetMetadata();
+    newMessage->SetReserved(reserved);
+    newMessage->MarkAsNotInAQueue();
+
+    newMessage->Get<MessagePool>().FreeBuffers(static_cast<Buffer *>(oldMessage));
+    aMessage.Reset(newMessage);
+
+exit:
+    return;
 }
 
 void Message::RemoveHeader(uint16_t aOffset, uint16_t aLength)
