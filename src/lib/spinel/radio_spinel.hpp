@@ -815,7 +815,8 @@ public:
     /**
      * Returns the next timepoint to recalculate RCP time offset.
      *
-     * @returns The timepoint to start the recalculation of RCP time offset.
+     * @returns The timepoint to start the recalculation of RCP time offset, or `UINT64_MAX` if the time
+     *          synchronization is not active.
      */
     uint64_t GetNextRadioTimeRecalcStart(void) const { return mRadioTimeRecalcStart; }
 
@@ -1071,7 +1072,11 @@ public:
      *
      * @param[in]  aOn  TRUE to turn on the time synchronization, FALSE otherwise.
      */
-    void SetTimeSyncState(bool aOn) { mTimeSyncOn = aOn; }
+    void SetTimeSyncState(bool aOn)
+    {
+        mTimeSyncOn           = aOn;
+        mRadioTimeRecalcStart = (mTimeSyncEnabled && mTimeSyncOn) ? 0 : UINT64_MAX;
+    }
 
 #if OPENTHREAD_SPINEL_CONFIG_RCP_RESTORATION_MAX_COUNT > 0
     /**

@@ -84,7 +84,7 @@ int DirectSpinelInterface::Receive(const uint8_t *aBuffer, uint16_t aLength)
     return aLength;
 }
 
-FakeCoprocessorPlatform::FakeCoprocessorPlatform(otRadioCaps aRadioCaps, bool aSoftwareReset)
+FakeCoprocessorPlatform::FakeCoprocessorPlatform(otRadioCaps aRadioCaps, bool aSoftwareReset, bool aEnableRcpTimeSync)
     : FakePlatform(aRadioCaps)
 {
     spinel_iid_t iids[]{
@@ -110,7 +110,7 @@ FakeCoprocessorPlatform::FakeCoprocessorPlatform(otRadioCaps aRadioCaps, bool aS
 
     mSpinelDriver.Init(mSpinelInterface, false, iids, OT_ARRAY_LENGTH(iids));
 
-    mRadioSpinel.Init(true, aSoftwareReset, &mSpinelDriver, 0, false);
+    mRadioSpinel.Init(true, aSoftwareReset, &mSpinelDriver, 0, aEnableRcpTimeSync);
 }
 
 } // namespace ot
