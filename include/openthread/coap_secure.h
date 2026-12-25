@@ -386,15 +386,17 @@ void otCoapSecureSetClientConnectEventCallback(otInstance                     *a
 bool otCoapSecureIsLinkSecurityEnabled(otInstance *aInstance);
 
 /**
- * Sets whether to use layer two security or not.
+ * Enables or disables link security for CoAP Secure communication.
  *
- * @param[in]  aInstance            A pointer to an OpenThread instance.
- * @param[in]  aLayerTwoSecurity    Specifies whether to use layer two security or not.
+ * Link security is enabled by default. This function must be called while the CoAP Secure service is stopped.
  *
- * @retval OT_ERROR_NONE            Successfully set the layer two security.
- * @retval OT_ERROR_INVALID_STATE   Cannot set layer two security when already connected.
+ * @param[in]  aInstance  A pointer to an OpenThread instance.
+ * @param[in]  aEnabled   TRUE to enable link security, FALSE to disable it.
+ *
+ * @retval OT_ERROR_NONE           Successfully updated the link security setting.
+ * @retval OT_ERROR_INVALID_STATE  The CoAP Secure service is already started.
  */
-otError otCoapSecureSetLayerTwoSecurity(otInstance *aInstance, bool aLayerTwoSecurity);
+otError otCoapSecureSetLinkSecurityEnabled(otInstance *aInstance, bool aEnabled);
 
 /**
  * Sends a CoAP response block-wise from the CoAP Secure server.
