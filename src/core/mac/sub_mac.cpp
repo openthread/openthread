@@ -437,6 +437,13 @@ void SubMac::HandleReceiveDone(RxFrame *aFrame, Error aError)
     }
 #endif
 
+#if (OPENTHREAD_FTD || OPENTHREAD_MTD) && OPENTHREAD_CONFIG_TD_WAKE_INITIATOR_ENABLE
+    if (aError == kErrorNone)
+    {
+        VerifyOrExit(!Get<ThreadDirect::InitiatorManager>().ProcessRxFrame(frameInfo));
+    }
+#endif
+
     mCallbacks.ReceiveDone(frameInfo, aError);
     ExitNow();
 
