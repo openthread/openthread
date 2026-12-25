@@ -30,6 +30,8 @@
 #include <openthread/tasklet.h>
 #include <openthread/thread_direct.h>
 #include <openthread/thread_direct_initiator.h>
+#include <openthread/platform/alarm-micro.h>
+#include <openthread/platform/alarm-milli.h>
 #include <openthread/platform/radio.h>
 
 #include "test_platform.h"
@@ -53,12 +55,50 @@ static uint32_t      sCancelScheduledTxCount = 0;
 static otRadioTime64 sLastScheduledTxTime    = 0;
 static otError       sScheduleTxReturnError  = OT_ERROR_NONE;
 static otError       sCancelReturnError      = OT_ERROR_NONE;
+static uint32_t      sReceiveAtCount         = 0;
+static uint8_t       sLastReceiveAtChannel   = 0;
+static uint32_t      sLastReceiveAtStart     = 0;
+static uint32_t      sLastReceiveAtDuration  = 0;
+static bool          sMicroAlarmRunning      = false;
+static uint32_t      sMicroAlarmTime         = 0;
+static bool          sMilliAlarmRunning      = false;
+static uint32_t      sMilliAlarmTime         = 0;
 
 extern "C" {
 
 otRadioCaps otPlatRadioGetCaps(otInstance *) { return sRadioCaps; }
 
 uint64_t otPlatRadioGetNow(otInstance *) { return sRadioNow; }
+
+otError otPlatRadioReceiveAt(otInstance *, uint8_t aChannel, uint32_t aStart, uint32_t aDuration)
+{
+    sReceiveAtCount++;
+    sLastReceiveAtChannel  = aChannel;
+    sLastReceiveAtStart    = aStart;
+    sLastReceiveAtDuration = aDuration;
+
+    return OT_ERROR_NONE;
+}
+
+void otPlatAlarmMicroStartAt(otInstance *, uint32_t aT0, uint32_t aDt)
+{
+    sMicroAlarmRunning = true;
+    sMicroAlarmTime    = aT0 + aDt;
+}
+
+void otPlatAlarmMicroStop(otInstance *) { sMicroAlarmRunning = false; }
+
+uint32_t otPlatAlarmMicroGetNow(void) { return static_cast<uint32_t>(sRadioNow); }
+
+void otPlatAlarmMilliStartAt(otInstance *, uint32_t aT0, uint32_t aDt)
+{
+    sMilliAlarmRunning = true;
+    sMilliAlarmTime    = aT0 + aDt;
+}
+
+void otPlatAlarmMilliStop(otInstance *) { sMilliAlarmRunning = false; }
+
+uint32_t otPlatAlarmMilliGetNow(void) { return static_cast<uint32_t>(sRadioNow / Time::kOneMsecInUsec); }
 
 otRadioFrame *otPlatRadioGetScheduledTxFrame(otInstance *)
 {
@@ -91,9 +131,11 @@ public:
     static constexpr ConnWindowSearchMode kNextConnWindowAtOrAfter  = Initiator::kNextConnWindowAtOrAfter;
     static constexpr ConnWindowSearchMode kPrevConnWindowAtOrBefore = Initiator::kPrevConnWindowAtOrBefore;
 
-    static constexpr uint32_t kRendezvousTimeUnit = Initiator::kRendezvousTimeUnit;
-    static constexpr uint32_t kRetryIntervalUnit  = Initiator::kRetryIntervalUnit;
-    static constexpr uint32_t kConnWindowDuration = Initiator::kConnWindowDuration;
+    static constexpr uint32_t kRendezvousTimeUnit    = Initiator::kRendezvousTimeUnit;
+    static constexpr uint32_t kRetryIntervalUnit     = Initiator::kRetryIntervalUnit;
+    static constexpr uint32_t kConnWindowDuration    = Initiator::kConnWindowDuration;
+    static constexpr uint32_t kCompletionGracePeriod = Initiator::kCompletionGracePeriod;
+    static constexpr uint32_t kTimedRxTimeAhead      = OPENTHREAD_CONFIG_MAC_TIMED_RX_TIME_AHEAD;
 
     static void SetKeyFrameCounter(Key &aKey, uint32_t aFrameCounter) { aKey.SetFrameCounters(aFrameCounter); }
 
@@ -103,6 +145,20 @@ public:
                                      TimedRx             &aTimedRx)
     {
         return aInitiator.DetermineConnWindow(aMode, aTime, aTimedRx);
+    }
+
+    static bool IsExpireTimerRunning(Instance &aInstance)
+    {
+        return aInstance.Get<InitiatorManager>().mTimer.IsRunning();
+    }
+
+    static bool CallProcessRxFrame(Instance &aInstance, Mac::RxFrame &aRxFrame)
+    {
+        Mac::RxFrame::ParseInfo frameInfo;
+
+        IgnoreError(frameInfo.ParseFrom(aRxFrame, Mac::Frame::kParseFully));
+
+        return aInstance.Get<InitiatorManager>().ProcessRxFrame(frameInfo);
     }
 };
 
@@ -128,6 +184,14 @@ static void ResetPlatformState(otRadioTime64 aNow = 1000000ULL, otRadioCaps aCap
     sLastScheduledTxTime    = 0;
     sScheduleTxReturnError  = OT_ERROR_NONE;
     sCancelReturnError      = OT_ERROR_NONE;
+    sReceiveAtCount         = 0;
+    sLastReceiveAtChannel   = 0;
+    sLastReceiveAtStart     = 0;
+    sLastReceiveAtDuration  = 0;
+    sMicroAlarmRunning      = false;
+    sMicroAlarmTime         = 0;
+    sMilliAlarmRunning      = false;
+    sMilliAlarmTime         = 0;
 }
 
 static void DrainTasklets(Instance *aInstance)
@@ -1068,6 +1132,782 @@ void TestDetermineConnWindow(void)
     testFreeInstance(instance);
 }
 
+void TestConnWindowListenSchedulingAndCompletion(void)
+{
+    Instance                     *instance;
+    otThreadDirectKey            *key1;
+    otThreadDirectKey            *key2;
+    otThreadDirectInitiatorConfig config1;
+    otThreadDirectInitiatorConfig config2;
+    otThreadDirectInitiator      *init1;
+    otThreadDirectInitiator      *init2;
+    DoneTracker                   tracker1;
+    DoneTracker                   tracker2;
+    Radio::Time64                 startTime = 1000000ULL;
+
+    printf("TestConnWindowListenSchedulingAndCompletion()\n");
+    ResetPlatformState(startTime, OT_RADIO_CAPS_SCHEDULED_TX | OT_RADIO_CAPS_RECEIVE_TIMING);
+
+    instance = InitTestInstance();
+    key1     = RegisterTestKey(instance, 0x90);
+    key2     = RegisterTestKey(instance, 0x91);
+
+    // 1. Single initiator: verify all 4 Connection Windows are scheduled in order and completion fires `mDoneCallback`.
+    // Wakes at 1000000 and 1015000, R = 16 * 625 = 10000, RI = 4 * 2500 = 10000, RC = 1.
+    // Expected Connection Windows: 1010000, 1020000, 1025000, 1035000 (each duration 3000).
+    {
+        static const Radio::Time64 kExpectedStarts[] = {1010000ULL, 1020000ULL, 1025000ULL, 1035000ULL};
+
+        tracker1.Reset();
+        ClearAllBytes(config1);
+        config1.mKey                 = key1;
+        config1.mDoneCallback        = DoneTracker::HandleDone;
+        config1.mDoneCallbackContext = &tracker1;
+        config1.mHasConnParams       = true;
+        config1.mWakeChannel         = 15;
+        config1.mLinkChannel         = 22;
+        config1.mStartTime           = startTime;
+        config1.mWakeInterval        = 15000;
+        config1.mWakeDuration        = 20000;
+        config1.mRendezvousTime      = 16;
+        config1.mRetryInterval       = 4;
+        config1.mRetryCount          = 1;
+
+        init1 = otThreadDirectInitiatorStart(instance, &config1);
+        VerifyOrQuit(init1 != nullptr);
+
+        for (Radio::Time64 expectedStart : kExpectedStarts)
+        {
+            Radio::Time64 expectedEnd = expectedStart + UnitTester::kConnWindowDuration;
+
+            VerifyOrQuit(sLastReceiveAtChannel == 22);
+            VerifyOrQuit(sLastReceiveAtStart == static_cast<uint32_t>(expectedStart - UnitTester::kTimedRxTimeAhead));
+            VerifyOrQuit(sLastReceiveAtDuration == UnitTester::kConnWindowDuration + UnitTester::kTimedRxTimeAhead);
+            VerifyOrQuit(sMicroAlarmRunning);
+            VerifyOrQuit(sMicroAlarmTime == static_cast<uint32_t>(expectedEnd));
+            VerifyOrQuit(tracker1.mCount == 0);
+
+            sRadioNow = expectedEnd;
+            otPlatAlarmMicroFired(instance);
+        }
+
+        // All Connection Windows have elapsed: listen timer stopped, initiator remains alive during grace period.
+        VerifyOrQuit(!sMicroAlarmRunning);
+        VerifyOrQuit(sMilliAlarmRunning);
+        VerifyOrQuit(sMilliAlarmTime ==
+                     static_cast<uint32_t>((1038000ULL + UnitTester::kCompletionGracePeriod) / Time::kOneMsecInUsec));
+        VerifyOrQuit(tracker1.mCount == 0);
+        VerifyOrQuit(!instance->Get<InitiatorManager>().GetInitiatorList().IsEmpty());
+
+        // Firing the milli timer slightly early (before grace period ends) keeps the initiator alive and re-arms timer.
+        sRadioNow = 1038000ULL + UnitTester::kCompletionGracePeriod - 500;
+        otPlatAlarmMilliFired(instance);
+        VerifyOrQuit(tracker1.mCount == 0);
+        VerifyOrQuit(sMilliAlarmRunning);
+        VerifyOrQuit(sMilliAlarmTime ==
+                     static_cast<uint32_t>((1038000ULL + UnitTester::kCompletionGracePeriod) / Time::kOneMsecInUsec));
+        VerifyOrQuit(!instance->Get<InitiatorManager>().GetInitiatorList().IsEmpty());
+
+        // Once the grace period elapses, `mDoneCallback` fires with `OT_ERROR_NONE` and the initiator is freed.
+        sRadioNow = 1038000ULL + UnitTester::kCompletionGracePeriod;
+        otPlatAlarmMilliFired(instance);
+        VerifyOrQuit(tracker1.mCount == 1);
+        VerifyOrQuit(tracker1.mLastInitiator == init1);
+        VerifyOrQuit(tracker1.mLastError == OT_ERROR_NONE);
+        VerifyOrQuit(instance->Get<InitiatorManager>().GetInitiatorList().IsEmpty());
+        VerifyOrQuit(!UnitTester::IsExpireTimerRunning(*instance));
+    }
+
+    // 2. Concurrent initiators: earlier Connection Window preempts, `Stop()` switches back without `mDoneCallback`.
+    {
+        sRadioNow = 2000000ULL;
+        tracker1.Reset();
+        tracker2.Reset();
+
+        ClearAllBytes(config1);
+        config1.mKey                 = key1;
+        config1.mDoneCallback        = DoneTracker::HandleDone;
+        config1.mDoneCallbackContext = &tracker1;
+        config1.mHasConnParams       = true;
+        config1.mLinkChannel         = 20;
+        config1.mStartTime           = 2000000ULL;
+        config1.mWakeInterval        = 15000;
+        config1.mWakeDuration        = 1;
+        config1.mRendezvousTime      = 32; // 20000 us -> CW at 2020000..2023000
+        config1.mRetryInterval       = 1;
+        config1.mRetryCount          = 0;
+
+        init1 = otThreadDirectInitiatorStart(instance, &config1);
+        VerifyOrQuit(init1 != nullptr);
+        VerifyOrQuit(sLastReceiveAtChannel == 20);
+        VerifyOrQuit(sLastReceiveAtStart == static_cast<uint32_t>(2020000ULL - UnitTester::kTimedRxTimeAhead));
+        VerifyOrQuit(sMilliAlarmRunning);
+        VerifyOrQuit(sMilliAlarmTime ==
+                     static_cast<uint32_t>((2023000ULL + UnitTester::kCompletionGracePeriod) / Time::kOneMsecInUsec));
+
+        ClearAllBytes(config2);
+        config2.mKey                 = key2;
+        config2.mDoneCallback        = DoneTracker::HandleDone;
+        config2.mDoneCallbackContext = &tracker2;
+        config2.mHasConnParams       = true;
+        config2.mLinkChannel         = 24;
+        config2.mStartTime           = 2000000ULL;
+        config2.mWakeInterval        = 15000;
+        config2.mWakeDuration        = 1;
+        config2.mRendezvousTime      = 16; // 10000 us -> CW at 2010000..2013000 (earlier than init1)
+        config2.mRetryInterval       = 1;
+        config2.mRetryCount          = 0;
+
+        init2 = otThreadDirectInitiatorStart(instance, &config2);
+        VerifyOrQuit(init2 != nullptr);
+        VerifyOrQuit(sLastReceiveAtChannel == 24);
+        VerifyOrQuit(sLastReceiveAtStart == static_cast<uint32_t>(2010000ULL - UnitTester::kTimedRxTimeAhead));
+        VerifyOrQuit(sMilliAlarmTime ==
+                     static_cast<uint32_t>((2013000ULL + UnitTester::kCompletionGracePeriod) / Time::kOneMsecInUsec));
+
+        // Stopping `init2` must immediately restore `init1`'s Connection Window and timer, without `init2`'s callback.
+        otThreadDirectInitiatorStop(init2);
+        VerifyOrQuit(sLastReceiveAtChannel == 20);
+        VerifyOrQuit(sLastReceiveAtStart == static_cast<uint32_t>(2020000ULL - UnitTester::kTimedRxTimeAhead));
+        VerifyOrQuit(tracker2.mCount == 0);
+        VerifyOrQuit(sMilliAlarmRunning);
+        VerifyOrQuit(sMilliAlarmTime ==
+                     static_cast<uint32_t>((2023000ULL + UnitTester::kCompletionGracePeriod) / Time::kOneMsecInUsec));
+
+        // Let `init1`'s Connection Window and grace period complete normally.
+        sRadioNow = 2023000ULL;
+        otPlatAlarmMicroFired(instance);
+        VerifyOrQuit(!sMicroAlarmRunning);
+        VerifyOrQuit(tracker1.mCount == 0);
+
+        sRadioNow = 2023000ULL + UnitTester::kCompletionGracePeriod;
+        otPlatAlarmMilliFired(instance);
+        VerifyOrQuit(tracker1.mCount == 1);
+        VerifyOrQuit(tracker1.mLastInitiator == init1);
+        VerifyOrQuit(tracker1.mLastError == OT_ERROR_NONE);
+        VerifyOrQuit(instance->Get<InitiatorManager>().GetInitiatorList().IsEmpty());
+        VerifyOrQuit(!UnitTester::IsExpireTimerRunning(*instance));
+    }
+
+    // 3. Concurrent initiators expiring naturally at different times (plus harmless `Stop()` inside `mDoneCallback`).
+    {
+        auto handleDoneWithStop = [](otThreadDirectInitiator *aInitiator, otError aError, void *aContext) {
+            DoneTracker::HandleDone(aInitiator, aError, aContext);
+            otThreadDirectInitiatorStop(aInitiator);
+        };
+
+        sRadioNow = 3000000ULL;
+        tracker1.Reset();
+        tracker2.Reset();
+
+        ClearAllBytes(config1);
+        config1.mKey                 = key1;
+        config1.mDoneCallback        = DoneTracker::HandleDone;
+        config1.mDoneCallbackContext = &tracker1;
+        config1.mHasConnParams       = true;
+        config1.mLinkChannel         = 20;
+        config1.mStartTime           = 3000000ULL;
+        config1.mWakeInterval        = 15000;
+        config1.mWakeDuration        = 1;
+        config1.mRendezvousTime      = 32; // 20000 us -> CW at 3020000..3023000
+        config1.mRetryInterval       = 1;
+        config1.mRetryCount          = 0;
+
+        init1 = otThreadDirectInitiatorStart(instance, &config1);
+        VerifyOrQuit(init1 != nullptr);
+
+        ClearAllBytes(config2);
+        config2.mKey                 = key2;
+        config2.mDoneCallback        = handleDoneWithStop;
+        config2.mDoneCallbackContext = &tracker2;
+        config2.mHasConnParams       = true;
+        config2.mLinkChannel         = 24;
+        config2.mStartTime           = 3000000ULL;
+        config2.mWakeInterval        = 15000;
+        config2.mWakeDuration        = 1;
+        config2.mRendezvousTime      = 16; // 10000 us -> CW at 3010000..3013000
+        config2.mRetryInterval       = 1;
+        config2.mRetryCount          = 0;
+
+        init2 = otThreadDirectInitiatorStart(instance, &config2);
+        VerifyOrQuit(init2 != nullptr);
+        VerifyOrQuit(sMilliAlarmRunning);
+        VerifyOrQuit(sMilliAlarmTime ==
+                     static_cast<uint32_t>((3013000ULL + UnitTester::kCompletionGracePeriod) / Time::kOneMsecInUsec));
+
+        // First `init2` expires: callback runs (including harmless `Stop()`), timer re-arms for `init1`.
+        sRadioNow = 3013000ULL + UnitTester::kCompletionGracePeriod;
+        otPlatAlarmMilliFired(instance);
+        VerifyOrQuit(tracker2.mCount == 1);
+        VerifyOrQuit(tracker2.mLastInitiator == init2);
+        VerifyOrQuit(tracker2.mLastError == OT_ERROR_NONE);
+        VerifyOrQuit(tracker1.mCount == 0);
+        VerifyOrQuit(sMilliAlarmRunning);
+        VerifyOrQuit(sMilliAlarmTime ==
+                     static_cast<uint32_t>((3023000ULL + UnitTester::kCompletionGracePeriod) / Time::kOneMsecInUsec));
+
+        // Then `init1` expires and stops the timer.
+        sRadioNow = 3023000ULL + UnitTester::kCompletionGracePeriod;
+        otPlatAlarmMilliFired(instance);
+        VerifyOrQuit(tracker1.mCount == 1);
+        VerifyOrQuit(tracker1.mLastInitiator == init1);
+        VerifyOrQuit(tracker1.mLastError == OT_ERROR_NONE);
+        VerifyOrQuit(instance->Get<InitiatorManager>().GetInitiatorList().IsEmpty());
+        VerifyOrQuit(!UnitTester::IsExpireTimerRunning(*instance));
+    }
+
+    testFreeInstance(instance);
+}
+
+static Mac::ExtAddress MakeExtAddr(const uint8_t aBytes[8])
+{
+    Mac::ExtAddress addr;
+
+    addr.Set(aBytes);
+    return addr;
+}
+
+struct RequestTracker
+{
+    uint32_t                           mCount;
+    otThreadDirectInitiator           *mLastInitiator;
+    otThreadDirectInitiatorRequestInfo mLastInfo;
+    bool                               mStopOnCallback;
+
+    void Reset(void)
+    {
+        mCount          = 0;
+        mLastInitiator  = nullptr;
+        mStopOnCallback = false;
+        ClearAllBytes(mLastInfo);
+    }
+
+    static void HandleRequest(otThreadDirectInitiator *aInitiator, void *aContext)
+    {
+        RequestTracker *tracker = static_cast<RequestTracker *>(aContext);
+
+        tracker->mCount++;
+        tracker->mLastInitiator = aInitiator;
+        SuccessOrQuit(otThreadDirectInitiatorGetRequestInfo(aInitiator, &tracker->mLastInfo));
+
+        if (tracker->mStopOnCallback)
+        {
+            otThreadDirectInitiatorStop(aInitiator);
+        }
+    }
+};
+
+struct LinkRequestFrameConfig
+{
+    uint8_t                   mChannel;
+    Radio::Time64             mTimestamp;
+    Mac::Frame::Type          mType;
+    Mac::Frame::Version       mVersion;
+    bool                      mAckRequest;
+    Mac::Frame::SecurityLevel mSecurityLevel;
+    Mac::Frame::KeyIdMode     mKeyIdMode;
+    bool                      mHasDstPanId;
+    bool                      mHasSrcPanId;
+    Mac::PanId                mDstPanId;
+    Mac::PanId                mSrcPanId;
+    Mac::Addresses            mAddrs;
+    KeyId                     mKeyId;
+    uint32_t                  mFrameCounter;
+    Mac::KeyMaterial          mEncryptKey;
+    LinkRequestCommand::Info  mCmdInfo;
+    bool                      mUseRawPayload;
+    const uint8_t            *mRawPayload;
+    uint16_t                  mRawPayloadLength;
+    bool                      mCorruptMic;
+
+    void InitDefault(const Key &aKey, uint32_t aEchoedFrameCounter, Radio::Time64 aTimestamp, uint8_t aChannel)
+    {
+        mChannel       = aChannel;
+        mTimestamp     = aTimestamp;
+        mType          = Mac::Frame::kTypeMacCmd;
+        mVersion       = Mac::Frame::kVersion2015;
+        mAckRequest    = true;
+        mSecurityLevel = Mac::Frame::kSecurityEncMic32;
+        mKeyIdMode     = Mac::Frame::kKeyIdMode2;
+        mHasDstPanId   = false;
+        mHasSrcPanId   = false;
+        mDstPanId      = kDevicePanId;
+        mSrcPanId      = kDevicePanId;
+
+        mAddrs.mSource.SetExtended(MakeExtAddr(kDstExtBytes));
+        mAddrs.mDestination.SetExtended(MakeExtAddr(kSrcExtBytes));
+
+        mKeyId            = aKey.GetId();
+        mFrameCounter     = 100;
+        mEncryptKey       = aKey.GetKeyMaterial();
+        mUseRawPayload    = false;
+        mRawPayload       = nullptr;
+        mRawPayloadLength = 0;
+        mCorruptMic       = false;
+
+        mCmdInfo.Clear();
+        mCmdInfo.mEchoedFrameCounter = aEchoedFrameCounter;
+    }
+
+    void BuildRxFrame(Mac::RxFrame &aRxFrame, uint8_t (&aPsduBuf)[OT_RADIO_FRAME_MAX_SIZE]) const
+    {
+        static const uint8_t kKeySourceMode3[Mac::Frame::kKeySourceSizeMode3] = {
+            0xaa, 0xbb, 0xcc, 0xdd, 0x11, 0x22, 0x33, 0x44,
+        };
+
+        Mac::TxFrame                 txFrame;
+        Mac::TxFrame::BuildInfo      buildInfo;
+        Mac::TxFrame::PayloadBuilder payloadBuilder;
+        Mac::TxFrame::ParseInfo      txInfo;
+        LinkRequestCommand::Info     cmdInfo = mCmdInfo;
+
+        memset(aPsduBuf, 0, sizeof(aPsduBuf));
+        ClearAllBytes(txFrame);
+
+        txFrame.mPsdu = aPsduBuf;
+        txFrame.SetChannel(mChannel);
+#if OPENTHREAD_CONFIG_MULTI_RADIO
+        txFrame.SetRadioType(Radio::kTypeIeee802154);
+#endif
+
+        buildInfo.mType             = mType;
+        buildInfo.mVersion          = mVersion;
+        buildInfo.mAddrs            = mAddrs;
+        buildInfo.mSecurityLevel    = mSecurityLevel;
+        buildInfo.mKeyIdMode        = mKeyIdMode;
+        buildInfo.mSuppressSequence = (mVersion == Mac::Frame::kVersion2015);
+
+        if ((mType == Mac::Frame::kTypeMacCmd) && (mVersion != Mac::Frame::kVersion2015))
+        {
+            buildInfo.mCommandId = Mac::Frame::kCmdThread;
+        }
+
+        if (mHasDstPanId && mHasSrcPanId)
+        {
+            buildInfo.mPanIds.SetDestination(mDstPanId);
+            buildInfo.mPanIds.SetSource(mSrcPanId);
+        }
+        else if (mHasDstPanId)
+        {
+            buildInfo.mPanIds.SetDestination(mDstPanId);
+        }
+        else if (mHasSrcPanId)
+        {
+            buildInfo.mPanIds.SetSource(mSrcPanId);
+        }
+
+        txFrame.PrepareHeaders(buildInfo, payloadBuilder);
+        txFrame.SetAckRequest(mAckRequest);
+
+        if (mUseRawPayload)
+        {
+            SuccessOrQuit(payloadBuilder.AppendBytes(mRawPayload, mRawPayloadLength));
+        }
+        else
+        {
+            SuccessOrQuit(cmdInfo.PrepareIn(payloadBuilder, mTimestamp));
+        }
+
+        txFrame.FinishPayload(payloadBuilder);
+
+        if (mSecurityLevel != Mac::Frame::kSecurityNone)
+        {
+            Mac::ExtAddress nonceAddr;
+
+            SuccessOrQuit(txInfo.ParseFrom(txFrame, Mac::Frame::kParseFully));
+
+            if (mKeyIdMode == Mac::Frame::kKeyIdMode2)
+            {
+                mKeyId.WriteTo(txInfo);
+            }
+            else if (mKeyIdMode == Mac::Frame::kKeyIdMode1)
+            {
+                txInfo.WriteKeyIndex(1);
+            }
+            else if (mKeyIdMode == Mac::Frame::kKeyIdMode3)
+            {
+                txInfo.WriteKeySource(kKeySourceMode3);
+                txInfo.WriteKeyIndex(1);
+            }
+
+            txInfo.WriteFrameCounter(mFrameCounter);
+            txInfo.SetAesKey(mEncryptKey);
+
+            if (mAddrs.mSource.IsExtended())
+            {
+                nonceAddr = mAddrs.mSource.GetExtended();
+            }
+            else
+            {
+                nonceAddr.Set(kDstExtBytes);
+            }
+
+            txInfo.ProcessTransmitAesCcm(nonceAddr);
+            txInfo.ClearAesKey();
+
+            if (mCorruptMic)
+            {
+                aPsduBuf[txFrame.GetLength() - 3] ^= 0xff;
+            }
+        }
+
+        ClearAllBytes(aRxFrame);
+        aRxFrame.mPsdu                    = aPsduBuf;
+        aRxFrame.mLength                  = txFrame.GetLength();
+        aRxFrame.mChannel                 = mChannel;
+        aRxFrame.mInfo.mRxInfo.mTimestamp = mTimestamp;
+#if OPENTHREAD_CONFIG_MULTI_RADIO
+        aRxFrame.SetRadioType(Radio::kTypeIeee802154);
+#endif
+    }
+};
+
+static void VerifyRxFrameRejectedAndRestored(Instance &aInstance, const LinkRequestFrameConfig &aFrameCfg)
+{
+    uint8_t      psduBuf[OT_RADIO_FRAME_MAX_SIZE];
+    uint8_t      origPsdu[OT_RADIO_FRAME_MAX_SIZE];
+    Mac::RxFrame rxFrame;
+
+    aFrameCfg.BuildRxFrame(rxFrame, psduBuf);
+    memcpy(origPsdu, psduBuf, rxFrame.GetLength());
+
+    VerifyOrQuit(!UnitTester::CallProcessRxFrame(aInstance, rxFrame));
+    VerifyOrQuit(memcmp(psduBuf, origPsdu, rxFrame.GetLength()) == 0);
+}
+
+void TestProcessRxLinkRequest(void)
+{
+    static const uint8_t kOtherPeerBytes[8] = {0xb1, 0xb2, 0xb3, 0xb4, 0xb5, 0xb6, 0xb7, 0xb8};
+
+    Instance                          *instance;
+    otThreadDirectKey                 *key1;
+    otThreadDirectKey                 *key2;
+    otThreadDirectKey                 *key3;
+    otThreadDirectInitiatorConfig      config1;
+    otThreadDirectInitiatorConfig      config2;
+    otThreadDirectInitiator           *init1;
+    otThreadDirectInitiator           *init2;
+    otThreadDirectInitiatorRequestInfo reqInfo;
+    RequestTracker                     tracker1;
+    RequestTracker                     tracker2;
+    LinkRequestFrameConfig             frameCfg;
+    uint8_t                            psduBuf[OT_RADIO_FRAME_MAX_SIZE];
+    Mac::RxFrame                       rxFrame;
+    Radio::Time64                      startTime = 1000000ULL;
+    Radio::Time64                      firstCwStart;
+    uint32_t                           firstWakeCounter;
+
+    printf("TestProcessRxLinkRequest()\n");
+    ResetPlatformState(startTime, OT_RADIO_CAPS_SCHEDULED_TX | OT_RADIO_CAPS_RECEIVE_TIMING);
+
+    instance = InitTestInstance();
+    key1     = RegisterTestKey(instance, 0xa0);
+    key2     = RegisterTestKey(instance, 0xb0);
+
+    // Register `key3` with the same `KeyId` as `key1` but different key material.
+    {
+        otThreadDirectKeyMaterial keyMat3;
+        otThreadDirectKeyId       keyId3;
+
+        ClearAllBytes(keyMat3);
+
+        for (uint8_t i = 0; i < sizeof(keyMat3.mKeyMaterial.mKey.m8); i++)
+        {
+            keyMat3.mKeyMaterial.mKey.m8[i] = static_cast<uint8_t>(0xc0 + i);
+        }
+
+        keyId3 = AsCoreType(key1).GetId();
+        key3   = otThreadDirectRegisterKey(instance, &keyMat3, &keyId3);
+        VerifyOrQuit(key3 != nullptr);
+    }
+
+    // 1. No active initiators: valid Link Request frame is rejected (`false`).
+    frameCfg.InitDefault(AsCoreType(key1), 0, startTime + 20000, 22);
+    VerifyRxFrameRejectedAndRestored(*instance, frameCfg);
+
+    // 2. Start broadcast initiator (`mIncludePanId = false`), check pre-wake and pre-CW rejection, then valid RX.
+    tracker1.Reset();
+    ClearAllBytes(config1);
+    config1.mKey                    = key1;
+    config1.mRequestCallback        = RequestTracker::HandleRequest;
+    config1.mRequestCallbackContext = &tracker1;
+    config1.mHasConnParams          = true;
+    config1.mWakeChannel            = 15;
+    config1.mLinkChannel            = 22;
+    config1.mStartTime              = startTime;
+    config1.mWakeInterval           = 15000;
+    config1.mWakeDuration           = 30000;
+    config1.mRendezvousTime         = 16; // 10000 us -> first CW starts at startTime + 10000
+    config1.mRetryInterval          = 4;
+    config1.mRetryCount             = 2;
+
+    firstCwStart = startTime + 10000;
+    UnitTester::SetKeyFrameCounter(AsCoreType(key1), 50);
+    firstWakeCounter = AsCoreType(key1).GetFrameCounter();
+
+    init1 = otThreadDirectInitiatorStart(instance, &config1);
+    VerifyOrQuit(init1 != nullptr);
+    VerifyOrQuit(otThreadDirectInitiatorGetRequestInfo(init1, &reqInfo) == OT_ERROR_NOT_FOUND);
+
+    // Before first Wake frame is prepared/sent (`mFirstWakeFrameCounter == kMax`), request must be rejected.
+    frameCfg.InitDefault(AsCoreType(key1), firstWakeCounter, firstCwStart + 500, 22);
+    VerifyRxFrameRejectedAndRestored(*instance, frameCfg);
+    VerifyOrQuit(tracker1.mCount == 0);
+
+    // Drain tasklets to prepare/schedule Wake #0 (sets `mFirstWakeFrameCounter = firstWakeCounter`).
+    DrainTasklets(instance);
+    VerifyOrQuit(sScheduleTxCount == 1);
+
+    // Before first Connection Window (even accounting for `kTimedRxTimeAhead`), request must be rejected.
+    frameCfg.InitDefault(AsCoreType(key1), firstWakeCounter, firstCwStart - UnitTester::kTimedRxTimeAhead - 1, 22);
+    VerifyRxFrameRejectedAndRestored(*instance, frameCfg);
+    VerifyOrQuit(tracker1.mCount == 0);
+
+    // Valid Link Request right at `firstCwStart - kTimedRxTimeAhead` (guard boundary) must be accepted.
+    frameCfg.InitDefault(AsCoreType(key1), firstWakeCounter, firstCwStart - UnitTester::kTimedRxTimeAhead, 22);
+    frameCfg.mFrameCounter = 100;
+    frameCfg.BuildRxFrame(rxFrame, psduBuf);
+    VerifyOrQuit(UnitTester::CallProcessRxFrame(*instance, rxFrame));
+    VerifyOrQuit(tracker1.mCount == 1);
+    VerifyOrQuit(tracker1.mLastInitiator == init1);
+    VerifyOrQuit(tracker1.mLastInfo.mRxTimestamp == firstCwStart - UnitTester::kTimedRxTimeAhead);
+    VerifyOrQuit(AsCoreType(&tracker1.mLastInfo.mExtAddress) == MakeExtAddr(kDstExtBytes));
+
+    SuccessOrQuit(otThreadDirectInitiatorGetRequestInfo(init1, &reqInfo));
+    VerifyOrQuit(reqInfo.mRxTimestamp == firstCwStart - UnitTester::kTimedRxTimeAhead);
+    VerifyOrQuit(AsCoreType(&reqInfo.mExtAddress) == MakeExtAddr(kDstExtBytes));
+
+    // 3. Peer List replay protection: same or lower frame counter is consumed (`true`) without invoking callback.
+    frameCfg.mFrameCounter = 100;
+    frameCfg.BuildRxFrame(rxFrame, psduBuf);
+    VerifyOrQuit(UnitTester::CallProcessRxFrame(*instance, rxFrame));
+    VerifyOrQuit(tracker1.mCount == 1);
+
+    frameCfg.mFrameCounter = 99;
+    frameCfg.BuildRxFrame(rxFrame, psduBuf);
+    VerifyOrQuit(UnitTester::CallProcessRxFrame(*instance, rxFrame));
+    VerifyOrQuit(tracker1.mCount == 1);
+
+    // Higher frame counter from same peer is accepted and updates `GetRequestInfo()`.
+    frameCfg.mFrameCounter = 101;
+    frameCfg.mTimestamp    = firstCwStart + 1000;
+    frameCfg.BuildRxFrame(rxFrame, psduBuf);
+    VerifyOrQuit(UnitTester::CallProcessRxFrame(*instance, rxFrame));
+    VerifyOrQuit(tracker1.mCount == 2);
+    VerifyOrQuit(tracker1.mLastInfo.mRxTimestamp == firstCwStart + 1000);
+
+    // 4. Common MAC/security header rejections (must return `false` and restore PSDU).
+    {
+        static const uint8_t kWakePayload[] = {Mac::Frame::kCmdThread, 0x01};
+
+        LinkRequestFrameConfig badCfg;
+
+        // Wrong frame type.
+        badCfg.InitDefault(AsCoreType(key1), firstWakeCounter, firstCwStart + 500, 22);
+        badCfg.mFrameCounter = 200;
+        badCfg.mType         = Mac::Frame::kTypeData;
+        VerifyRxFrameRejectedAndRestored(*instance, badCfg);
+
+        // Wrong version.
+        badCfg.InitDefault(AsCoreType(key1), firstWakeCounter, firstCwStart + 500, 22);
+        badCfg.mFrameCounter = 201;
+        badCfg.mVersion      = Mac::Frame::kVersion2006;
+        VerifyRxFrameRejectedAndRestored(*instance, badCfg);
+
+        // Ack Request = false.
+        badCfg.InitDefault(AsCoreType(key1), firstWakeCounter, firstCwStart + 500, 22);
+        badCfg.mFrameCounter = 202;
+        badCfg.mAckRequest   = false;
+        VerifyRxFrameRejectedAndRestored(*instance, badCfg);
+
+        // Security disabled.
+        badCfg.InitDefault(AsCoreType(key1), firstWakeCounter, firstCwStart + 500, 22);
+        badCfg.mFrameCounter  = 203;
+        badCfg.mSecurityLevel = Mac::Frame::kSecurityNone;
+        VerifyRxFrameRejectedAndRestored(*instance, badCfg);
+
+        // Wrong security level (MIC-32 without encryption).
+        badCfg.InitDefault(AsCoreType(key1), firstWakeCounter, firstCwStart + 500, 22);
+        badCfg.mFrameCounter  = 204;
+        badCfg.mSecurityLevel = Mac::Frame::kSecurityMic32;
+        VerifyRxFrameRejectedAndRestored(*instance, badCfg);
+
+        // Short source address (not Extended).
+        badCfg.InitDefault(AsCoreType(key1), firstWakeCounter, firstCwStart + 500, 22);
+        badCfg.mFrameCounter = 205;
+        badCfg.mAddrs.mSource.SetShort(0x1234);
+        VerifyRxFrameRejectedAndRestored(*instance, badCfg);
+
+        // Short destination address (not Extended).
+        badCfg.InitDefault(AsCoreType(key1), firstWakeCounter, firstCwStart + 500, 22);
+        badCfg.mFrameCounter = 205;
+        badCfg.mAddrs.mDestination.SetShort(0x5678);
+        VerifyRxFrameRejectedAndRestored(*instance, badCfg);
+
+        // Mismatched Destination PAN ID.
+        badCfg.InitDefault(AsCoreType(key1), firstWakeCounter, firstCwStart + 500, 22);
+        badCfg.mFrameCounter = 206;
+        badCfg.mHasDstPanId  = true;
+        badCfg.mDstPanId     = kDevicePanId + 1;
+        VerifyRxFrameRejectedAndRestored(*instance, badCfg);
+
+        // Source address equals local Extended Address.
+        badCfg.InitDefault(AsCoreType(key1), firstWakeCounter, firstCwStart + 500, 22);
+        badCfg.mFrameCounter = 207;
+        badCfg.mAddrs.mSource.SetExtended(MakeExtAddr(kSrcExtBytes));
+        VerifyRxFrameRejectedAndRestored(*instance, badCfg);
+
+        // Destination address does not match local Extended Address.
+        badCfg.InitDefault(AsCoreType(key1), firstWakeCounter, firstCwStart + 500, 22);
+        badCfg.mFrameCounter = 208;
+        badCfg.mAddrs.mDestination.SetExtended(MakeExtAddr(kOtherPeerBytes));
+        VerifyRxFrameRejectedAndRestored(*instance, badCfg);
+
+        // Wrong KeyIdMode.
+        badCfg.InitDefault(AsCoreType(key1), firstWakeCounter, firstCwStart + 500, 22);
+        badCfg.mFrameCounter = 209;
+        badCfg.mKeyIdMode    = Mac::Frame::kKeyIdMode3;
+        VerifyRxFrameRejectedAndRestored(*instance, badCfg);
+
+        // Frame counter == kMax.
+        badCfg.InitDefault(AsCoreType(key1), firstWakeCounter, firstCwStart + 500, 22);
+        badCfg.mFrameCounter = NumericLimits<uint32_t>::kMax;
+        VerifyRxFrameRejectedAndRestored(*instance, badCfg);
+
+        // Wrong channel.
+        badCfg.InitDefault(AsCoreType(key1), firstWakeCounter, firstCwStart + 500, 22);
+        badCfg.mFrameCounter = 210;
+        badCfg.mChannel      = 15;
+        VerifyRxFrameRejectedAndRestored(*instance, badCfg);
+
+        // Wrong KeyId.
+        badCfg.InitDefault(AsCoreType(key1), firstWakeCounter, firstCwStart + 500, 22);
+        badCfg.mFrameCounter = 211;
+        badCfg.mKeyId        = AsCoreType(key2).GetId();
+        VerifyRxFrameRejectedAndRestored(*instance, badCfg);
+
+        // Corrupted MIC (PSDU must be restored byte-for-byte).
+        badCfg.InitDefault(AsCoreType(key1), firstWakeCounter, firstCwStart + 500, 22);
+        badCfg.mFrameCounter = 212;
+        badCfg.mCorruptMic   = true;
+        VerifyRxFrameRejectedAndRestored(*instance, badCfg);
+
+        // Echoed frame counter out of range (< `mFirstWakeFrameCounter` and >= current key frame counter).
+        badCfg.InitDefault(AsCoreType(key1), firstWakeCounter - 1, firstCwStart + 500, 22);
+        badCfg.mFrameCounter = 213;
+        VerifyRxFrameRejectedAndRestored(*instance, badCfg);
+
+        badCfg.InitDefault(AsCoreType(key1), AsCoreType(key1).GetFrameCounter(), firstCwStart + 500, 22);
+        badCfg.mFrameCounter = 214;
+        VerifyRxFrameRejectedAndRestored(*instance, badCfg);
+
+        // Malformed / non-Link-Request payload (e.g., Wake sub-command).
+        badCfg.InitDefault(AsCoreType(key1), firstWakeCounter, firstCwStart + 500, 22);
+        badCfg.mFrameCounter     = 214;
+        badCfg.mUseRawPayload    = true;
+        badCfg.mRawPayload       = kWakePayload;
+        badCfg.mRawPayloadLength = sizeof(kWakePayload);
+        VerifyRxFrameRejectedAndRestored(*instance, badCfg);
+
+        // Invalid LinkRequestCommand (`mHasChannel = true` with invalid channel 0).
+        badCfg.InitDefault(AsCoreType(key1), firstWakeCounter, firstCwStart + 500, 22);
+        badCfg.mFrameCounter        = 215;
+        badCfg.mCmdInfo.mHasChannel = true;
+        badCfg.mCmdInfo.mChannel    = 0;
+        VerifyRxFrameRejectedAndRestored(*instance, badCfg);
+
+        VerifyOrQuit(tracker1.mCount == 2);
+    }
+
+    // 5. Same `KeyId`, different key material (`key3`): `init1` fails decrypt & restores PSDU, `init2` accepts.
+    tracker2.Reset();
+    ClearAllBytes(config2);
+    config2.mKey                    = key3;
+    config2.mRequestCallback        = RequestTracker::HandleRequest;
+    config2.mRequestCallbackContext = &tracker2;
+    config2.mHasConnParams          = true;
+    config2.mWakeChannel            = 15;
+    config2.mLinkChannel            = 22;
+    config2.mStartTime              = startTime + 5000;
+    config2.mWakeInterval           = 15000;
+    config2.mWakeDuration           = 30000;
+    config2.mRendezvousTime         = 16;
+    config2.mRetryInterval          = 4;
+    config2.mRetryCount             = 2;
+
+    init2 = otThreadDirectInitiatorStart(instance, &config2);
+    VerifyOrQuit(init2 != nullptr);
+
+    // Complete `init1`'s TX #0 so `init2`'s Wake #0 at `startTime + 5000` gets prepared/scheduled.
+    sRadioNow = startTime + 1000;
+    otPlatRadioScheduledTxDone(instance, nullptr, OT_ERROR_NONE);
+    DrainTasklets(instance);
+    VerifyOrQuit(sScheduleTxCount == 2);
+
+    frameCfg.InitDefault(AsCoreType(key3), 0, startTime + 5000 + 10500, 22);
+    frameCfg.mFrameCounter = 300;
+    frameCfg.BuildRxFrame(rxFrame, psduBuf);
+    VerifyOrQuit(UnitTester::CallProcessRxFrame(*instance, rxFrame));
+    VerifyOrQuit(tracker1.mCount == 2);
+    VerifyOrQuit(tracker2.mCount == 1);
+    VerifyOrQuit(tracker2.mLastInitiator == init2);
+
+    otThreadDirectInitiatorStop(init1);
+    otThreadDirectInitiatorStop(init2);
+    DrainTasklets(instance);
+
+    // 6. Unicast + `mIncludePanId = true` initiator, plus calling `Stop()` inside `mRequestCallback`.
+    sRadioNow = 2000000ULL;
+    tracker1.Reset();
+    ClearAllBytes(config1);
+    config1.mKey                    = key2;
+    config1.mRequestCallback        = RequestTracker::HandleRequest;
+    config1.mRequestCallbackContext = &tracker1;
+    config1.mIsUnicast              = true;
+    config1.mIncludePanId           = true;
+    config1.mHasConnParams          = true;
+    config1.mWakeChannel            = 15;
+    config1.mLinkChannel            = 24;
+    config1.mStartTime              = 2000000ULL;
+    config1.mWakeInterval           = 15000;
+    config1.mWakeDuration           = 30000;
+    config1.mRendezvousTime         = 16;
+    config1.mRetryInterval          = 4;
+    config1.mRetryCount             = 1;
+    memcpy(config1.mDstExtAddress.m8, kDstExtBytes, sizeof(kDstExtBytes));
+
+    firstWakeCounter = AsCoreType(key2).GetFrameCounter();
+    init1            = otThreadDirectInitiatorStart(instance, &config1);
+    VerifyOrQuit(init1 != nullptr);
+    DrainTasklets(instance);
+
+    // Wrong source Extended Address (not `mDstExtAddress`) must be rejected.
+    frameCfg.InitDefault(AsCoreType(key2), firstWakeCounter, 2010500ULL, 24);
+    frameCfg.mHasDstPanId  = true;
+    frameCfg.mFrameCounter = 400;
+    frameCfg.mAddrs.mSource.SetExtended(MakeExtAddr(kOtherPeerBytes));
+    VerifyRxFrameRejectedAndRestored(*instance, frameCfg);
+
+    // Omitted Destination PAN ID when `mIncludePanId = true` must be rejected.
+    frameCfg.InitDefault(AsCoreType(key2), firstWakeCounter, 2010500ULL, 24);
+    frameCfg.mHasDstPanId  = false;
+    frameCfg.mFrameCounter = 401;
+    VerifyRxFrameRejectedAndRestored(*instance, frameCfg);
+
+    // Matching source Extended Address + matching Destination PAN ID succeeds, and `Stop()` inside callback is safe.
+    tracker1.mStopOnCallback = true;
+    frameCfg.InitDefault(AsCoreType(key2), firstWakeCounter, 2010500ULL, 24);
+    frameCfg.mHasDstPanId  = true;
+    frameCfg.mFrameCounter = 402;
+    frameCfg.BuildRxFrame(rxFrame, psduBuf);
+    VerifyOrQuit(UnitTester::CallProcessRxFrame(*instance, rxFrame));
+    VerifyOrQuit(tracker1.mCount == 1);
+    VerifyOrQuit(tracker1.mLastInitiator == init1);
+    VerifyOrQuit(instance->Get<InitiatorManager>().GetInitiatorList().IsEmpty());
+
+    testFreeInstance(instance);
+}
+
 #endif // OPENTHREAD_CONFIG_TD_WAKE_INITIATOR_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE
 
 } // namespace ThreadDirect
@@ -1082,6 +1922,8 @@ int main(void)
     ot::ThreadDirect::TestStopAndKeyUnregisterCancellation();
     ot::ThreadDirect::TestFrameCounterExhaustion();
     ot::ThreadDirect::TestDetermineConnWindow();
+    ot::ThreadDirect::TestConnWindowListenSchedulingAndCompletion();
+    ot::ThreadDirect::TestProcessRxLinkRequest();
 
     printf("All tests passed!\n");
 #else

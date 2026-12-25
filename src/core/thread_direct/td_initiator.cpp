@@ -123,15 +123,25 @@ void Initiator::Init(Instance &aInstance, const Config &aConfig, Radio::Time64 a
     mIsUnicast      = aConfig.mIsUnicast;
     mIncludePanId   = aConfig.mIncludePanId;
     mHasConnParams  = aConfig.mHasConnParams;
+    mExpireTime     = DetermineExpireTime(aNow);
+    SetToUintMax(mFirstWakeFrameCounter);
+    mRxRequest.Clear();
 }
 
 void Initiator::Stop(void) { Get<InitiatorManager>().Stop(*this); }
 
 Error Initiator::GetRequestInfo(RequestInfo &aRequestInfo) const
 {
-    OT_UNUSED_VARIABLE(aRequestInfo);
+    Error error = kErrorNotFound;
 
-    return kErrorNotFound;
+    VerifyOrExit(mRxRequest.mIsValid);
+
+    aRequestInfo.mRxTimestamp = mRxRequest.mRxTimestamp;
+    aRequestInfo.mExtAddress  = mRxRequest.mExtAddress;
+    error                     = kErrorNone;
+
+exit:
+    return error;
 }
 
 uint32_t Initiator::DetermineRendezvousTimeInUsec(void) const
@@ -146,10 +156,40 @@ uint32_t Initiator::DetermineRetryIntervalInUsec(void) const
 
 uint8_t Initiator::DetermineLinkChannel(void) const { return (mLinkChannel != 0) ? mLinkChannel : mWakeChannel; }
 
+uint32_t Initiator::DetermineMaxWakeCount(void) const { return (mWakeDuration - 1) / mWakeInterval + 1; }
+
+TimeMilli Initiator::DetermineExpireTime(Radio::Time64 aNow) const
+{
+    // Determines the `TimeMilli` when this initiator finishes and can be
+    // freed. This is calculated as the end of the final Connection Window
+    // (after the last possible Wake frame and all of its retry windows) plus
+    // `kCompletionGracePeriod` (to allow any Link Request received near the
+    // end of the last window to finish reception and be processed).
+
+    static constexpr uint64_t kMaxTotalDurationUs =
+        Config::kMaxFutureStartOffset + NumericLimits<uint32_t>::kMax +
+        static_cast<uint64_t>(NumericLimits<uint8_t>::kMax) * kRendezvousTimeUnit +
+        static_cast<uint64_t>(Config::kMaxRetryCount) * Config::kMaxRetryInterval * kRetryIntervalUnit +
+        kConnWindowDuration + kCompletionGracePeriod;
+
+    static_assert(DivideAndRoundUp<uint64_t>(kMaxTotalDurationUs, Time::kOneMsecInUsec) <= TimerMilli::kMaxDelay,
+                  "Maximum initiator lifetime exceeds TimerMilli::kMaxDelay");
+
+    Radio::Time64 expireTime = mWakeStartTime;
+
+    expireTime += static_cast<uint64_t>(DetermineMaxWakeCount() - 1) * mWakeInterval;
+    expireTime += DetermineRendezvousTimeInUsec();
+    expireTime += mRetryCount * DetermineRetryIntervalInUsec();
+    expireTime += kConnWindowDuration + kCompletionGracePeriod;
+
+    return TimerMilli::GetNow() +
+           static_cast<uint32_t>(DivideAndRoundUp<uint64_t>(expireTime - aNow, Time::kOneMsecInUsec));
+}
+
 Error Initiator::DetermineConnWindow(ConnWindowSearchMode aMode, Radio::Time64 aTime, TimedRx &aTimedRx) const
 {
     Error    error         = kErrorNotFound;
-    uint32_t wakeCount     = (mWakeDuration - 1) / mWakeInterval + 1;
+    uint32_t wakeCount     = DetermineMaxWakeCount();
     uint32_t retryInterval = DetermineRetryIntervalInUsec();
     TimedRx  firstWindow;
 
@@ -325,6 +365,8 @@ Error Initiator::PrepareWakeFrame(Radio::Time64 aTxTime, Mac::TxFrame &aFrame)
     frameInfo.WriteFrameCounter(frameCounter);
     mKey->IncrementFrameCounter();
 
+    mFirstWakeFrameCounter = Min(mFirstWakeFrameCounter, frameCounter);
+
     frameInfo.SetAesKey(mKey->GetKeyMaterial());
     frameInfo.ProcessTransmitAesCcm(Get<Mac::SubMac>().GetExtAddress());
     frameInfo.ClearAesKey();
@@ -340,6 +382,76 @@ void Initiator::HandleWakeTxDone(Mac::TxFrame &aTxFrame, Mac::RxFrame *aAckFrame
     OT_UNUSED_VARIABLE(aError);
 
     mNextWakeTxTime += mWakeInterval;
+}
+
+bool Initiator::ProcessRxFrame(Mac::RxFrame::ParseInfo &aFrameInfo, const KeyId &aKeyId)
+{
+    bool                     processed = false;
+    Radio::SavedPsdu         savedPsdu;
+    TimedRx                  connWindow;
+    LinkRequestCommand::Info cmdInfo;
+    Peer                    *peer;
+
+    VerifyOrExit(mKey->HasId(aKeyId));
+    VerifyOrExit(mFirstWakeFrameCounter != NumericLimits<uint32_t>::kMax);
+    VerifyOrExit(aFrameInfo.GetChannel() == DetermineLinkChannel());
+
+    if (mIsUnicast)
+    {
+        VerifyOrExit(aFrameInfo.mAddrs.mSource.GetExtended() == mDstExtAddress);
+    }
+
+    if (mIncludePanId)
+    {
+        VerifyOrExit(aFrameInfo.mPanIds.IsDestinationPresent());
+    }
+
+    SuccessOrExit(DetermineConnWindow(kPrevConnWindowAtOrBefore,
+                                      aFrameInfo.GetTimestamp() + Mac::SubMac::kTimedRxTimeAhead, connWindow));
+
+    SuccessOrExit(aFrameInfo.SavePsdu(savedPsdu));
+    SuccessOrExit(aFrameInfo.ProcessReceiveAesCcm(aFrameInfo.mAddrs.mSource.GetExtended(), mKey->GetKeyMaterial()));
+
+    SuccessOrExit(cmdInfo.ParseFrom(aFrameInfo.mPayload, aFrameInfo.GetTimestamp()));
+    VerifyOrExit(cmdInfo.IsValid());
+
+    VerifyOrExit(cmdInfo.mEchoedFrameCounter >= mFirstWakeFrameCounter);
+    VerifyOrExit(cmdInfo.mEchoedFrameCounter < mKey->GetFrameCounter());
+
+    // Frame authenticated with `mKey` and matched this initiator. Mark as
+    // processed so it is not passed to other initiators or normal MAC.
+
+    processed = true;
+
+    peer = mKey->GetPeers().Find(aFrameInfo.mAddrs.mSource.GetExtended());
+
+    if (peer != nullptr)
+    {
+        SuccessOrExit(peer->VerifyAndUpdateFrameCounter(aFrameInfo.mFrameCounter));
+    }
+    else
+    {
+        peer = mKey->GetPeers().AddNew(aFrameInfo.mAddrs.mSource.GetExtended(), aFrameInfo.mFrameCounter);
+        VerifyOrExit(peer != nullptr);
+    }
+
+    // Save preliminary request details. Additional fields (such as
+    // `connWindow`, `cmdInfo`, and `mFrameCounter`) will be stored here in a
+    // future change when link establishment is implemented.
+
+    mRxRequest.mIsValid     = true;
+    mRxRequest.mRxTimestamp = aFrameInfo.GetTimestamp();
+    mRxRequest.mExtAddress  = aFrameInfo.mAddrs.mSource.GetExtended();
+
+    mRequestCallback.InvokeIfSet(this);
+
+exit:
+    if (!processed && savedPsdu.IsSaved())
+    {
+        aFrameInfo.RestorePsdu(savedPsdu);
+    }
+
+    return processed;
 }
 
 //---------------------------------------------------------------------------------------------------------------------
@@ -367,6 +479,7 @@ Initiator *InitiatorManager::Iterator::GetNext(void)
 
 InitiatorManager::InitiatorManager(Instance &aInstance)
     : InstanceLocator(aInstance)
+    , mTimer(aInstance)
 {
 }
 
@@ -405,6 +518,8 @@ Initiator *InitiatorManager::AllocateInitiator(void)
 void InitiatorManager::FreeInitiator(Initiator &aInitiator)
 {
     Get<Mac::SubMac>().mTxScheduler.CancelRequestBy(&aInitiator);
+    Get<Mac::SubMac>().mListenScheduler.UpdateOnTdInitiatorChange();
+    UpdateTimer();
 
 #if OPENTHREAD_CONFIG_TD_WAKE_INITIATOR_USE_HEAP_ENABLE
     aInitiator.Free();
@@ -431,6 +546,8 @@ Initiator *InitiatorManager::Start(const Initiator::Config &aConfig)
     initiator->Init(GetInstance(), aConfig, now);
     mInitiators.Push(*initiator);
     Get<Mac::SubMac>().mTxScheduler.Update();
+    Get<Mac::SubMac>().mListenScheduler.UpdateOnTdInitiatorChange();
+    mTimer.FireAtIfEarlier(initiator->mExpireTime);
 
 exit:
     return initiator;
@@ -456,12 +573,98 @@ void InitiatorManager::HandleKeyUnregistered(Key &aKey)
     }
 }
 
-void InitiatorManager::DetermineNextTx(SchedInfo &aSchedInfo)
+void InitiatorManager::DetermineNextTx(TxSchedInfo &aSchedInfo)
 {
     for (Initiator &initiator : mInitiators)
     {
         initiator.DetermineNextTx(aSchedInfo);
     }
+}
+
+void InitiatorManager::DetermineNextConnWindow(ListenSchedInfo &aSchedInfo, uint8_t aPriority)
+{
+    Radio::Time64 now = aSchedInfo.GetNow().GetAsTime64();
+
+    for (const Initiator &initiator : mInitiators)
+    {
+        Initiator::TimedRx timedRx;
+
+        if (initiator.DetermineConnWindow(Initiator::kNextConnWindowAtOrAfter, now, timedRx) == kErrorNone)
+        {
+            timedRx.ApplyTimeAhead();
+            aSchedInfo.Update(timedRx, aPriority);
+        }
+    }
+}
+
+bool InitiatorManager::ProcessRxFrame(Mac::RxFrame::ParseInfo &aFrameInfo)
+{
+    bool  processed = false;
+    KeyId keyId;
+
+    VerifyOrExit(!mInitiators.IsEmpty());
+
+    VerifyOrExit(aFrameInfo.mParsedFully);
+
+    VerifyOrExit(aFrameInfo.mType == Mac::Frame::kTypeMacCmd);
+    VerifyOrExit(aFrameInfo.mVersion == Mac::Frame::kVersion2015);
+    VerifyOrExit(aFrameInfo.mIsAckRequest);
+    VerifyOrExit(aFrameInfo.mIsSecurityEnabled);
+
+    VerifyOrExit(!aFrameInfo.mPanIds.IsSourcePresent());
+
+    if (aFrameInfo.mPanIds.IsDestinationPresent())
+    {
+        VerifyOrExit(Mac::MatchPanIds(aFrameInfo.mPanIds.GetDestination(), Get<Mac::SubMac>().GetPanId()));
+    }
+
+    VerifyOrExit(aFrameInfo.mAddrs.mSource.IsExtended());
+    VerifyOrExit(aFrameInfo.mAddrs.mSource.GetExtended() != Get<Mac::SubMac>().GetExtAddress());
+
+    VerifyOrExit(aFrameInfo.mAddrs.mDestination.IsExtended());
+    VerifyOrExit(aFrameInfo.mAddrs.mDestination.GetExtended() == Get<Mac::SubMac>().GetExtAddress());
+
+    VerifyOrExit(aFrameInfo.mSecurityLevel == Mac::Frame::kSecurityEncMic32);
+    SuccessOrExit(keyId.ReadFrom(aFrameInfo));
+    VerifyOrExit(aFrameInfo.mFrameCounter != NumericLimits<uint32_t>::kMax);
+
+    for (Initiator &initiator : mInitiators)
+    {
+        if (initiator.ProcessRxFrame(aFrameInfo, keyId))
+        {
+            processed = true;
+            break;
+        }
+    }
+
+exit:
+    return processed;
+}
+
+void InitiatorManager::UpdateTimer(void)
+{
+    NextFireTime nextTime;
+
+    for (const Initiator &initiator : mInitiators)
+    {
+        nextTime.UpdateIfEarlier(initiator.mExpireTime);
+    }
+
+    mTimer.FireAt(nextTime);
+}
+
+void InitiatorManager::HandleTimer(void)
+{
+    ExpirationChecker checker(TimerMilli::GetNow());
+    Initiator        *initiator;
+
+    while ((initiator = mInitiators.RemoveMatching(checker)) != nullptr)
+    {
+        initiator->mDoneCallback.InvokeIfSet(initiator, kErrorNone);
+        FreeInitiator(*initiator);
+    }
+
+    UpdateTimer();
 }
 
 } // namespace ThreadDirect

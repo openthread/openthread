@@ -227,9 +227,10 @@ public:
     Error GetRequestInfo(RequestInfo &aRequestInfo) const;
 
 private:
-    static constexpr uint32_t kRendezvousTimeUnit = SlotGrid::kSlotDuration;
-    static constexpr uint32_t kRetryIntervalUnit  = 2500; // in usec
-    static constexpr uint32_t kConnWindowDuration = 3000; // in usec
+    static constexpr uint32_t kRendezvousTimeUnit    = SlotGrid::kSlotDuration;
+    static constexpr uint32_t kRetryIntervalUnit     = 2500; // in usec
+    static constexpr uint32_t kConnWindowDuration    = 3000; // in usec
+    static constexpr uint32_t kCompletionGracePeriod = 40 * Time::kOneMsecInUsec;
 
     using SchedInfo = Mac::SubMac::TxScheduler::SchedInfo;
     using TxRequest = Mac::SubMac::ScheduledTransmitter::Request;
@@ -241,17 +242,31 @@ private:
         kPrevConnWindowAtOrBefore,
     };
 
+    // Preliminary storage for the most recently received Link Request.
+    // Additional fields (such as connection window timing, frame counter,
+    // and parsed command parameters) will be added with link establishment.
+    struct RxRequest : public Clearable<RxRequest>
+    {
+        bool            mIsValid : 1;
+        Radio::Time64   mRxTimestamp;
+        Mac::ExtAddress mExtAddress;
+    };
+
     void         Init(Instance &aInstance, const Config &aConfig, Radio::Time64 aNow);
     bool         Matches(const Key &aKey) const { return mKey == &aKey; }
+    bool         Matches(const ExpirationChecker &aChecker) const { return aChecker.IsExpired(mExpireTime); }
     uint32_t     DetermineRendezvousTimeInUsec(void) const;
     uint32_t     DetermineRetryIntervalInUsec(void) const;
     uint8_t      DetermineLinkChannel(void) const;
+    uint32_t     DetermineMaxWakeCount(void) const;
+    TimeMilli    DetermineExpireTime(Radio::Time64 aNow) const;
     Error        DetermineConnWindow(ConnWindowSearchMode aMode, Radio::Time64 aTime, TimedRx &aTimedRx) const;
     void         DetermineNextTx(SchedInfo &aSchedInfo);
     static Error PrepareWakeFrame(Radio::Time64 aTxTime, Mac::TxFrame &aFrame, void *aContext);
     static void  HandleWakeTxDone(Mac::TxFrame &aTxFrame, Mac::RxFrame *aAckFrame, Error aError, void *aContext);
     Error        PrepareWakeFrame(Radio::Time64 aTxTime, Mac::TxFrame &aFrame);
     void         HandleWakeTxDone(Mac::TxFrame &aTxFrame, Mac::RxFrame *aAckFrame, Error aError);
+    bool         ProcessRxFrame(Mac::RxFrame::ParseInfo &aFrameInfo, const KeyId &aKeyId);
 
     Initiator                *mNext;
     Key                      *mKey;
@@ -259,9 +274,11 @@ private:
     Callback<RequestCallback> mRequestCallback;
     Radio::Time64             mWakeStartTime;
     Radio::Time64             mNextWakeTxTime;
+    TimeMilli                 mExpireTime;
     Mac::ExtAddress           mDstExtAddress;
     uint32_t                  mWakeInterval;
     uint32_t                  mWakeDuration;
+    uint32_t                  mFirstWakeFrameCounter;
     uint8_t                   mWakeChannel;
     uint8_t                   mLinkChannel;
     uint8_t                   mRendezvousTime;
@@ -270,6 +287,7 @@ private:
     bool                      mIsUnicast : 1;
     bool                      mIncludePanId : 1;
     bool                      mHasConnParams : 1;
+    RxRequest                 mRxRequest;
 };
 
 /**
@@ -357,14 +375,22 @@ public:
 private:
     static constexpr uint16_t kMaxInitiators = OPENTHREAD_CONFIG_TD_WAKE_INITIATOR_MAX_CONCURRENT;
 
-    using SchedInfo = Mac::SubMac::TxScheduler::SchedInfo;
+    using TxSchedInfo     = Mac::SubMac::TxScheduler::SchedInfo;
+    using ListenSchedInfo = Mac::SubMac::ListenScheduler::SchedInfo;
 
     Initiator *AllocateInitiator(void);
     void       FreeInitiator(Initiator &aInitiator);
     void       HandleKeyUnregistered(Key &aKey);
-    void       DetermineNextTx(SchedInfo &aSchedInfo);
+    void       DetermineNextTx(TxSchedInfo &aSchedInfo);
+    void       DetermineNextConnWindow(ListenSchedInfo &aSchedInfo, uint8_t aPriority);
+    bool       ProcessRxFrame(Mac::RxFrame::ParseInfo &aFrameInfo);
+    void       UpdateTimer(void);
+    void       HandleTimer(void);
+
+    using ExpireTimer = TimerMilliIn<InitiatorManager, &InitiatorManager::HandleTimer>;
 
     LinkedList<Initiator> mInitiators;
+    ExpireTimer           mTimer;
 #if !OPENTHREAD_CONFIG_TD_WAKE_INITIATOR_USE_HEAP_ENABLE
     Pool<Initiator, kMaxInitiators> mPool;
 #endif

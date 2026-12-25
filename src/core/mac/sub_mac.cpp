@@ -437,6 +437,13 @@ void SubMac::HandleReceiveDone(RxFrame *aFrame, Error aError)
     }
 #endif
 
+#if (OPENTHREAD_FTD || OPENTHREAD_MTD) && OPENTHREAD_CONFIG_TD_WAKE_INITIATOR_ENABLE
+    if (aError == kErrorNone)
+    {
+        VerifyOrExit(!Get<ThreadDirect::InitiatorManager>().ProcessRxFrame(frameInfo));
+    }
+#endif
+
     mCallbacks.ReceiveDone(frameInfo, aError);
     ExitNow();
 
@@ -1466,8 +1473,9 @@ void SubMac::ListenScheduler::Schedule(void)
 
     VerifyOrExit(Get<SubMac>().IsEnabled());
 
-    // `ScheduleCsl()` must be called before `ScheduleTdListener()`. It
-    // uses `info.Init()` to set the initial window without scheduling a
+    // `ScheduleCsl()` must be called before other listen schedulers
+    // (`ScheduleTdListener()` and `InitiatorManager::DetermineNextConnWindow()`).
+    // It uses `info.Init()` to set the initial window without scheduling a
     // timer for the window's end time, avoiding an extra timer wakeup at
     // the end of each CSL window when only CSL is active.
 
@@ -1477,6 +1485,10 @@ void SubMac::ListenScheduler::Schedule(void)
 
 #if (OPENTHREAD_FTD || OPENTHREAD_MTD) && OPENTHREAD_CONFIG_TD_WAKE_LISTENER_ENABLE
     ScheduleTdListener(info);
+#endif
+
+#if (OPENTHREAD_FTD || OPENTHREAD_MTD) && OPENTHREAD_CONFIG_TD_WAKE_INITIATOR_ENABLE
+    Get<ThreadDirect::InitiatorManager>().DetermineNextConnWindow(info, kTdInitiatorPriority);
 #endif
 
     info.ScheduleNextFireTimeOn(mTimer);
