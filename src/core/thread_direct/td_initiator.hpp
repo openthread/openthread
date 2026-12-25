@@ -230,6 +230,7 @@ private:
     static constexpr uint32_t kRendezvousTimeUnit    = SlotGrid::kSlotDuration;
     static constexpr uint32_t kRetryIntervalUnit     = 2500; // in usec
     static constexpr uint32_t kConnWindowDuration    = 3000; // in usec
+    static constexpr uint32_t kConnWindowEndMargin   = 1000; // in usec
     static constexpr uint32_t kCompletionGracePeriod = 40 * Time::kOneMsecInUsec;
 
     using SchedInfo = Mac::SubMac::TxScheduler::SchedInfo;
@@ -240,6 +241,16 @@ private:
     {
         kNextConnWindowAtOrAfter,
         kPrevConnWindowAtOrBefore,
+    };
+
+    // Preliminary storage for the most recently received Link Request.
+    // Additional fields (such as connection window timing, frame counter,
+    // and parsed command parameters) will be added with link establishment.
+    struct RxRequest : public Clearable<RxRequest>
+    {
+        bool            mIsValid : 1;
+        Radio::Time64   mRxTimestamp;
+        Mac::ExtAddress mExtAddress;
     };
 
     void          Init(Instance &aInstance, const Config &aConfig, Radio::Time64 aNow);
@@ -256,6 +267,7 @@ private:
     static void   HandleWakeTxDone(Mac::TxFrame &aTxFrame, Mac::RxFrame *aAckFrame, Error aError, void *aContext);
     Error         PrepareWakeFrame(Radio::Time64 aTxTime, Mac::TxFrame &aFrame);
     void          HandleWakeTxDone(Mac::TxFrame &aTxFrame, Mac::RxFrame *aAckFrame, Error aError);
+    bool          ProcessRxFrame(Mac::RxFrame::ParseInfo &aFrameInfo, const KeyId &aKeyId);
 
     Initiator                *mNext;
     Key                      *mKey;
@@ -267,6 +279,8 @@ private:
     Mac::ExtAddress           mDstExtAddress;
     uint32_t                  mWakeInterval;
     uint32_t                  mWakeDuration;
+    uint32_t                  mFirstWakeFrameCounter;
+    uint32_t                  mLastWakeFrameCounter;
     uint8_t                   mWakeChannel;
     uint8_t                   mLinkChannel;
     uint8_t                   mRendezvousTime;
@@ -275,6 +289,7 @@ private:
     bool                      mIsUnicast : 1;
     bool                      mIncludePanId : 1;
     bool                      mHasConnParams : 1;
+    RxRequest                 mRxRequest;
 };
 
 /**
@@ -370,6 +385,7 @@ private:
     void       HandleKeyUnregistered(Key &aKey);
     void       DetermineNextTx(TxSchedInfo &aSchedInfo);
     void       DetermineNextConnWindow(ListenSchedInfo &aSchedInfo, uint8_t aPriority);
+    bool       ProcessRxFrame(Mac::RxFrame::ParseInfo &aFrameInfo);
     void       UpdateTimer(void);
     void       HandleTimer(void);
 
