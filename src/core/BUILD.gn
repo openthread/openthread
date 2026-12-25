@@ -667,6 +667,8 @@ openthread_core_files = [
   "net/tcp6.hpp",
   "net/tcp6_ext.cpp",
   "net/tcp6_ext.hpp",
+  "net/tcp6_service.cpp",
+  "net/tcp6_service.hpp",
   "net/udp6.cpp",
   "net/udp6.hpp",
   "radio/ble_secure.cpp",
