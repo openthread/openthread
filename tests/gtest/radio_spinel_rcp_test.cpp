@@ -2399,6 +2399,95 @@ static void RecordSpinelExitHandler(uint8_t aExitCode, void *aContext)
     std::fflush(stderr);
 }
 
+static bool IsRcpTimestampResponse(const uint8_t *aFrame, uint16_t aLength)
+{
+    uint8_t      header;
+    unsigned int command;
+    unsigned int key;
+
+    return (spinel_datatype_unpack(aFrame, aLength, "Cii", &header, &command, &key) > 0) &&
+           (command == SPINEL_CMD_PROP_VALUE_IS) && (key == SPINEL_PROP_RCP_TIMESTAMP);
+}
+
+TEST(RadioSpinelTimeSync, recalcStartFollowsTimeSyncState)
+{
+    FakeCoprocessorPlatform platform(OT_RADIO_CAPS_NONE, /* aSoftwareReset */ false, /* aEnableRcpTimeSync */ true);
+    Spinel::RadioSpinel    &radioSpinel = platform.mRadioSpinel;
+    uint32_t                syncCount   = 0;
+
+    platform.mSpinelInterface.mFrameObserver = [&syncCount](const uint8_t *aFrame, uint16_t aLength) {
+        if (IsRcpTimestampResponse(aFrame, aLength))
+        {
+            syncCount++;
+        }
+    };
+
+    ASSERT_EQ(radioSpinel.Enable(FakePlatform::CurrentInstance()), kErrorNone);
+    EXPECT_EQ(radioSpinel.GetNextRadioTimeRecalcStart(), UINT64_MAX);
+    EXPECT_EQ(radioSpinel.GetNow(), UINT64_MAX);
+
+    // Turning on time sync requests an immediate sync.
+    radioSpinel.SetTimeSyncState(true);
+    EXPECT_EQ(radioSpinel.GetNextRadioTimeRecalcStart(), 0u);
+
+    radioSpinel.Process(nullptr);
+    EXPECT_EQ(syncCount, 1u);
+    EXPECT_EQ(radioSpinel.GetNextRadioTimeRecalcStart(),
+              platform.GetNow() + OPENTHREAD_SPINEL_CONFIG_RCP_TIME_SYNC_INTERVAL);
+    EXPECT_NE(radioSpinel.GetNow(), UINT64_MAX);
+
+    platform.GoInUs(OPENTHREAD_SPINEL_CONFIG_RCP_TIME_SYNC_INTERVAL);
+    radioSpinel.Process(nullptr);
+    EXPECT_EQ(syncCount, 2u);
+    EXPECT_EQ(radioSpinel.GetNextRadioTimeRecalcStart(),
+              platform.GetNow() + OPENTHREAD_SPINEL_CONFIG_RCP_TIME_SYNC_INTERVAL);
+
+    // Turning off time sync must not leave a stale recalculation start in the past, which would make the POSIX
+    // mainloop poll with a zero timeout. The last offset is kept so the radio time stays available (e.g. for diags).
+    radioSpinel.SetTimeSyncState(false);
+    EXPECT_EQ(radioSpinel.GetNextRadioTimeRecalcStart(), UINT64_MAX);
+    EXPECT_NE(radioSpinel.GetNow(), UINT64_MAX);
+
+    platform.GoInUs(OPENTHREAD_SPINEL_CONFIG_RCP_TIME_SYNC_INTERVAL + 1);
+    radioSpinel.Process(nullptr);
+    EXPECT_EQ(syncCount, 2u);
+    EXPECT_EQ(radioSpinel.GetNextRadioTimeRecalcStart(), UINT64_MAX);
+    EXPECT_NE(radioSpinel.GetNow(), UINT64_MAX);
+
+    // Turning time sync back on after the interval has passed re-syncs immediately.
+    radioSpinel.SetTimeSyncState(true);
+    EXPECT_LE(radioSpinel.GetNextRadioTimeRecalcStart(), platform.GetNow());
+
+    radioSpinel.Process(nullptr);
+    EXPECT_EQ(syncCount, 3u);
+    EXPECT_EQ(radioSpinel.GetNextRadioTimeRecalcStart(),
+              platform.GetNow() + OPENTHREAD_SPINEL_CONFIG_RCP_TIME_SYNC_INTERVAL);
+    EXPECT_NE(radioSpinel.GetNow(), UINT64_MAX);
+}
+
+TEST(RadioSpinelTimeSync, recalcStartStaysUnsetWhenRcpTimeSyncDisabled)
+{
+    FakeCoprocessorPlatform platform;
+    Spinel::RadioSpinel    &radioSpinel = platform.mRadioSpinel;
+    uint32_t                syncCount   = 0;
+
+    platform.mSpinelInterface.mFrameObserver = [&syncCount](const uint8_t *aFrame, uint16_t aLength) {
+        if (IsRcpTimestampResponse(aFrame, aLength))
+        {
+            syncCount++;
+        }
+    };
+
+    ASSERT_EQ(radioSpinel.Enable(FakePlatform::CurrentInstance()), kErrorNone);
+    radioSpinel.SetTimeSyncState(true);
+    EXPECT_EQ(radioSpinel.GetNextRadioTimeRecalcStart(), UINT64_MAX);
+
+    radioSpinel.Process(nullptr);
+    EXPECT_EQ(syncCount, 0u);
+    EXPECT_EQ(radioSpinel.GetNextRadioTimeRecalcStart(), UINT64_MAX);
+    EXPECT_EQ(radioSpinel.GetNow(), UINT64_MAX);
+}
+
 #if OPENTHREAD_SPINEL_CONFIG_RCP_RESTORATION_MAX_COUNT == 0
 static void ReentrantDieSpinelExitHandler(uint8_t aExitCode, void *aContext)
 {
