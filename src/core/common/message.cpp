@@ -478,7 +478,13 @@ exit:
 
 void Message::RemoveHeader(uint16_t aLength)
 {
+    uint16_t reserved;
+    Buffer  *firstNext;
+    Buffer  *target;
+
     OT_ASSERT(aLength <= GetMetadata().mLength);
+
+    VerifyOrExit(aLength > 0);
 
     GetMetadata().mReserved += aLength;
     GetMetadata().mLength -= aLength;
@@ -491,6 +497,40 @@ void Message::RemoveHeader(uint16_t aLength)
     {
         GetMetadata().mOffset = 0;
     }
+
+    if (GetLength() == 0)
+    {
+        SetReserved(0);
+        IgnoreError(ResizeMessage(0));
+        ExitNow();
+    }
+
+    reserved = GetReserved();
+    VerifyOrExit(reserved >= kBufferDataSize);
+
+    firstNext = GetNextBuffer();
+    target    = this;
+
+    do
+    {
+        target = target->GetNextBuffer();
+        OT_ASSERT(target != nullptr);
+        reserved -= kBufferDataSize;
+    } while (reserved >= kBufferDataSize);
+
+    if (reserved < kHeadBufferDataSize)
+    {
+        memcpy(mBuffer.mHead.mData + reserved, target->mBuffer.mHead.mData + reserved,
+               Min(static_cast<uint16_t>(kHeadBufferDataSize - reserved), GetLength()));
+    }
+
+    SetNextBuffer(target->GetNextBuffer());
+    target->SetNextBuffer(nullptr);
+    Get<MessagePool>().FreeBuffers(firstNext);
+    SetReserved(reserved);
+
+exit:
+    return;
 }
 
 void Message::RemoveHeader(uint16_t aOffset, uint16_t aLength)

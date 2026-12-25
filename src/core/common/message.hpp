@@ -691,10 +691,10 @@ public:
     }
 
     /**
-     * Removes header bytes from the message at start of message.
+     * Removes header bytes from the start of the message and reclaims any unused internal buffers.
      *
-     * The caller MUST ensure that message contains the bytes to be removed, i.e. `aOffset` is smaller than the message
-     * length.
+     * The caller MUST ensure that the message contains the bytes to be removed, i.e., @p aLength is not greater than
+     * the message length.
      *
      * @param[in]  aLength  Number of header bytes to remove from start of `Message`.
      */
