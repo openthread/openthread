@@ -331,9 +331,17 @@ public:
     /**
      * Returns the radio capabilities.
      *
+     * `OT_RADIO_CAPS_RX_ON_WHEN_IDLE` is always cleared, even if the RCP supports it. `RadioSpinel` tracks the radio
+     * state assuming it mirrors the RCP state, and puts the RCP to sleep explicitly in `Sleep()`. It does not emulate
+     * the rx-on-when-idle behaviors (e.g., the RCP going to sleep on its own after a TX), so the caller must keep
+     * calling `Sleep()` when idle.
+     *
      * @returns The radio capability bit vector.
      */
-    otRadioCaps GetRadioCaps(void) const { return sRadioCaps; }
+    otRadioCaps GetRadioCaps(void) const
+    {
+        return static_cast<otRadioCaps>(sRadioCaps & ~OT_RADIO_CAPS_RX_ON_WHEN_IDLE);
+    }
 
     /**
      * Gets the most recent RSSI measurement.

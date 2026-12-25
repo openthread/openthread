@@ -34,6 +34,7 @@
 #include <map>
 #include <vector>
 
+#include <openthread/link_raw.h>
 #include <openthread/platform/radio.h>
 
 #include "common/error.hpp"
@@ -295,6 +296,65 @@ TEST(RadioSpinelTransmit, shouldNotCauseSwitchingToRxAfterTxDoneIfNotRxOnWhenIdl
     ASSERT_EQ(platform.mRadioSpinel.Transmit(txFrame), kErrorNone);
     platform.GoInMs(1000);
     EXPECT_EQ(platform.GetReceiveChannel(), 11);
+}
+
+TEST(RadioSpinelRxOnWhenIdle, shouldNotReportRxOnWhenIdleCapability)
+{
+    FakeCoprocessorPlatform platform(OT_RADIO_CAPS_RX_ON_WHEN_IDLE | OT_RADIO_CAPS_SLEEP_TO_TX);
+    otRadioCaps             rcpCaps;
+
+    ASSERT_EQ(platform.mRadioSpinel.Enable(FakePlatform::CurrentInstance()), kErrorNone);
+
+    rcpCaps = otLinkRawGetCaps(FakePlatform::CurrentInstance());
+    ASSERT_NE(rcpCaps & OT_RADIO_CAPS_RX_ON_WHEN_IDLE, 0);
+    ASSERT_NE(rcpCaps & OT_RADIO_CAPS_SLEEP_TO_TX, 0);
+
+    EXPECT_EQ(platform.mRadioSpinel.GetRadioCaps(), rcpCaps & ~OT_RADIO_CAPS_RX_ON_WHEN_IDLE);
+}
+
+TEST(RadioSpinelRxOnWhenIdle, shouldSleepAndReceiveWhenRcpSupportsRxOnWhenIdle)
+{
+    class RadioStatePlatform : public FakeCoprocessorPlatform
+    {
+    public:
+        RadioStatePlatform(void)
+            : FakeCoprocessorPlatform(OT_RADIO_CAPS_RX_ON_WHEN_IDLE)
+        {
+        }
+
+        otError RadioSleep(void) override
+        {
+            mRadioState = OT_RADIO_STATE_SLEEP;
+            return OT_ERROR_NONE;
+        }
+
+        otError Receive(uint8_t aChannel) override
+        {
+            mRadioState = OT_RADIO_STATE_RECEIVE;
+            return FakeCoprocessorPlatform::Receive(aChannel);
+        }
+
+        otRadioState mRadioState = OT_RADIO_STATE_DISABLED;
+    };
+
+    constexpr uint8_t kChannel = 11;
+
+    RadioStatePlatform platform;
+
+    ASSERT_EQ(platform.mRadioSpinel.Enable(FakePlatform::CurrentInstance()), kErrorNone);
+
+    ASSERT_EQ(platform.mRadioSpinel.Receive(kChannel), kErrorNone);
+    EXPECT_EQ(platform.mRadioSpinel.GetState(), OT_RADIO_STATE_RECEIVE);
+    EXPECT_EQ(platform.mRadioState, OT_RADIO_STATE_RECEIVE);
+
+    ASSERT_EQ(platform.mRadioSpinel.Sleep(), kErrorNone);
+    EXPECT_EQ(platform.mRadioSpinel.GetState(), OT_RADIO_STATE_SLEEP);
+    EXPECT_EQ(platform.mRadioState, OT_RADIO_STATE_SLEEP);
+
+    ASSERT_EQ(platform.mRadioSpinel.Receive(kChannel), kErrorNone);
+    EXPECT_EQ(platform.mRadioSpinel.GetState(), OT_RADIO_STATE_RECEIVE);
+    EXPECT_EQ(platform.mRadioState, OT_RADIO_STATE_RECEIVE);
+    EXPECT_EQ(platform.GetReceiveChannel(), kChannel);
 }
 
 #if OPENTHREAD_SPINEL_CONFIG_RCP_IMM_ACK_FCS_COMPATIBILITY_WORKAROUND_ENABLE
