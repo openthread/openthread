@@ -682,8 +682,8 @@ otError otCoapOptionIteratorGetOptionValue(otCoapOptionIterator *aIterator, void
 /**
  * Creates a new CoAP message.
  *
- * @note If @p aSettings is 'NULL', the link layer security is enabled and the message priority is set to
- * OT_MESSAGE_PRIORITY_NORMAL by default.
+ * @note If @p aSettings is 'NULL', the message priority is set to OT_MESSAGE_PRIORITY_NORMAL and the link layer
+ * security is enabled unless otherwise set with otCoapSetLinkSecurityEnabled() before starting the CoAP instance.
  *
  * @param[in]  aInstance  A pointer to an OpenThread instance.
  * @param[in]  aSettings  A pointer to the message settings or NULL to set default settings.
@@ -759,6 +759,29 @@ otError otCoapStart(otInstance *aInstance, uint16_t aPort);
  * @retval OT_ERROR_NONE  Successfully stopped the CoAP server.
  */
 otError otCoapStop(otInstance *aInstance);
+
+/**
+ * Indicates whether or not link security is enabled.
+ *
+ * @param[in]  aInstance    A pointer to an OpenThread instance.
+ *
+ * @retval TRUE   If link security is enabled.
+ * @retval FALSE  If link security is not enabled.
+ */
+bool otCoapIsLinkSecurityEnabled(otInstance *aInstance);
+
+/**
+ * Enables or disables link security for CoAP communication.
+ *
+ * Link security is enabled by default. This function must be called while the CoAP agent is stopped.
+ *
+ * @param[in]  aInstance  A pointer to an OpenThread instance.
+ * @param[in]  aEnabled   TRUE to enable link security, FALSE to disable it.
+ *
+ * @retval OT_ERROR_NONE           Successfully updated the link security setting.
+ * @retval OT_ERROR_INVALID_STATE  The CoAP agent is already started.
+ */
+otError otCoapSetLinkSecurityEnabled(otInstance *aInstance, bool aEnabled);
 
 /**
  * Adds a resource to the CoAP server.

@@ -699,7 +699,7 @@ public:
      * @retval TRUE   If link security is enabled.
      * @retval FALSE  If link security is not enabled.
      */
-    bool IsLinkSecurityEnabled(void) const { return mLayerTwoSecurity; }
+    bool IsLinkSecurityEnabled(void) const { return mLinkSecurity; }
 
     /**
      * Enables or disables link security for the secure transport.
@@ -800,7 +800,7 @@ public:
 #endif
 
 protected:
-    SecureTransport(Instance &aInstance, LinkSecurityMode aLayerTwoSecurity, bool aDatagramTransport);
+    SecureTransport(Instance &aInstance, LinkSecurityMode aLinkSecurity, bool aDatagramTransport);
     ~SecureTransport(void) { Close(); }
 
 #if OPENTHREAD_CONFIG_TLS_API_ENABLE
@@ -888,7 +888,7 @@ private:
 
     static const int kCipherSuites[][2];
 
-    bool                            mLayerTwoSecurity : 1;
+    bool                            mLinkSecurity : 1;
     bool                            mDatagramTransport : 1;
     bool                            mIsOpen : 1;
     bool                            mIsClosing : 1;
@@ -934,10 +934,10 @@ public:
          * Initializes the `Dtls::Transport` object.
          *
          * @param[in]  aInstance            A reference to the OpenThread instance.
-         * @param[in]  aLayerTwoSecurity    Specifies whether to use layer two security or not.
+         * @param[in]  aLinkSecurity        Specifies whether to use link security or not.
          */
-        Transport(Instance &aInstance, LinkSecurityMode aLayerTwoSecurity)
-            : SecureTransport(aInstance, aLayerTwoSecurity, /* aDatagramTransport */ true)
+        Transport(Instance &aInstance, LinkSecurityMode aLinkSecurity)
+            : SecureTransport(aInstance, aLinkSecurity, /* aDatagramTransport */ true)
         {
         }
     };
@@ -988,11 +988,11 @@ public:
      * Initializes the `Tls` object.
      *
      * @param[in]  aInstance            A reference to the OpenThread instance.
-     * @param[in]  aLayerTwoSecurity    Specifies whether to use layer two security or not.
+     * @param[in]  aLinkSecurity        Specifies whether to use link security or not.
      * @param[in]  aExtension           An extension providing additional configuration methods.
      */
-    Tls(Instance &aInstance, LinkSecurityMode aLayerTwoSecurity, Extension &aExtension)
-        : SecureTransport(aInstance, aLayerTwoSecurity, /* aDatagramTransport */ false)
+    Tls(Instance &aInstance, LinkSecurityMode aLinkSecurity, Extension &aExtension)
+        : SecureTransport(aInstance, aLinkSecurity, /* aDatagramTransport */ false)
         , SecureSession(*static_cast<SecureTransport *>(this))
     {
         SetExtension(aExtension);

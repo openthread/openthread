@@ -157,7 +157,6 @@ private:
 
     otCoapTxParameters mRequestTxParameters;
     otCoapTxParameters mResponseTxParameters;
-    bool               mLinkSecurityEnabled;
     uint16_t           mPort;
 
 #if OPENTHREAD_CONFIG_COAP_BLOCKWISE_TRANSFER_ENABLE

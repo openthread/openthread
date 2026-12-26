@@ -48,7 +48,6 @@ Coap::Coap(otInstance *aInstance, OutputImplementer &aOutputImplementer)
     : Utils(aInstance, aOutputImplementer)
     , mUseDefaultRequestTxParameters(true)
     , mUseDefaultResponseTxParameters(true)
-    , mLinkSecurityEnabled(true)
     , mPort(OT_DEFAULT_COAP_PORT)
 #if OPENTHREAD_CONFIG_COAP_OBSERVE_API_ENABLE
     , mObserveSerial(0)
@@ -76,10 +75,9 @@ Coap::Coap(otInstance *aInstance, OutputImplementer &aOutputImplementer)
 #if OPENTHREAD_CONFIG_COAP_OBSERVE_API_ENABLE
 otError Coap::CancelResourceSubscription(bool aSendCancelMessage)
 {
-    otError           error   = OT_ERROR_NONE;
-    otMessage        *message = nullptr;
-    otMessageInfo     messageInfo;
-    otMessageSettings messageSettings = {mLinkSecurityEnabled, OT_MESSAGE_PRIORITY_NORMAL};
+    otError       error   = OT_ERROR_NONE;
+    otMessage    *message = nullptr;
+    otMessageInfo messageInfo;
 
     ClearAllBytes(messageInfo);
     messageInfo.mPeerAddr = mRequestAddr;
@@ -89,7 +87,7 @@ otError Coap::CancelResourceSubscription(bool aSendCancelMessage)
 
     if (aSendCancelMessage)
     {
-        message = otCoapNewMessage(GetInstancePtr(), &messageSettings);
+        message = otCoapNewMessage(GetInstancePtr(), nullptr);
         VerifyOrExit(message != nullptr, error = OT_ERROR_NO_BUFS);
 
         SuccessOrExit(error = otCoapMessageInit(message, OT_COAP_TYPE_CONFIRMABLE, OT_COAP_CODE_GET));
@@ -242,9 +240,8 @@ exit:
 template <> otError Coap::Process<Cmd("set")>(Arg aArgs[])
 {
 #if OPENTHREAD_CONFIG_COAP_OBSERVE_API_ENABLE
-    otMessage        *notificationMessage = nullptr;
-    otMessageInfo     messageInfo;
-    otMessageSettings messageSettings = {mLinkSecurityEnabled, OT_MESSAGE_PRIORITY_NORMAL};
+    otMessage    *notificationMessage = nullptr;
+    otMessageInfo messageInfo;
 #endif
     otError error = OT_ERROR_NONE;
 
@@ -269,7 +266,7 @@ template <> otError Coap::Process<Cmd("set")>(Arg aArgs[])
             OutputFormat("sending coap notification to ");
             OutputIp6AddressLine(mSubscriberSock.mAddress);
 
-            notificationMessage = otCoapNewMessage(GetInstancePtr(), &messageSettings);
+            notificationMessage = otCoapNewMessage(GetInstancePtr(), nullptr);
             VerifyOrExit(notificationMessage != nullptr, error = OT_ERROR_NO_BUFS);
 
             SuccessOrExit(
@@ -346,18 +343,17 @@ exit:
  */
 template <> otError Coap::Process<Cmd("start")>(Arg aArgs[])
 {
-    otError error = OT_ERROR_NONE;
+    otError  error = OT_ERROR_NONE;
+    uint16_t port  = OT_DEFAULT_COAP_PORT;
 
-    if (aArgs[0].IsEmpty())
+    if (!aArgs[0].IsEmpty())
     {
-        mPort = OT_DEFAULT_COAP_PORT;
-    }
-    else
-    {
-        SuccessOrExit(error = aArgs[0].ParseAsUint16(mPort));
+        SuccessOrExit(error = aArgs[0].ParseAsUint16(port));
+        VerifyOrExit(aArgs[1].IsEmpty(), error = OT_ERROR_INVALID_ARGS);
     }
 
-    SuccessOrExit(error = otCoapStart(GetInstancePtr(), mPort));
+    SuccessOrExit(error = otCoapStart(GetInstancePtr(), port));
+    mPort = port;
 
 exit:
     return error;
@@ -506,7 +502,7 @@ template <> otError Coap::Process<Cmd("linksecurity")>(Arg aArgs[])
      */
     if (aArgs[0].IsEmpty())
     {
-        OutputEnabledDisabledStatus(mLinkSecurityEnabled);
+        OutputEnabledDisabledStatus(otCoapIsLinkSecurityEnabled(GetInstancePtr()));
     }
     /**
      * @cli coap linksecurity (enable,disable)
@@ -523,7 +519,10 @@ template <> otError Coap::Process<Cmd("linksecurity")>(Arg aArgs[])
      */
     else
     {
-        SuccessOrExit(error = ParseEnableOrDisable(aArgs[0], mLinkSecurityEnabled));
+        bool linkSecurityEnabled;
+
+        SuccessOrExit(error = ParseEnableOrDisable(aArgs[0], linkSecurityEnabled));
+        SuccessOrExit(error = otCoapSetLinkSecurityEnabled(GetInstancePtr(), linkSecurityEnabled));
     }
 
 exit:
@@ -716,12 +715,11 @@ otError Coap::ProcessRequest(Arg aArgs[], otCoapCode aCoapCode, bool aCoapObserv
 otError Coap::ProcessRequest(Arg aArgs[], otCoapCode aCoapCode)
 #endif
 {
-    otError           error   = OT_ERROR_NONE;
-    otMessage        *message = nullptr;
-    otMessageInfo     messageInfo;
-    otMessageSettings messageSettings  = {mLinkSecurityEnabled, OT_MESSAGE_PRIORITY_NORMAL};
-    uint16_t          payloadLength    = 0;
-    char             *uriQueryStartPtr = nullptr;
+    otError       error   = OT_ERROR_NONE;
+    otMessage    *message = nullptr;
+    otMessageInfo messageInfo;
+    uint16_t      payloadLength    = 0;
+    char         *uriQueryStartPtr = nullptr;
 
     // Default parameters
     char         coapUri[kMaxUriLength] = "test";
@@ -808,7 +806,7 @@ otError Coap::ProcessRequest(Arg aArgs[], otCoapCode aCoapCode)
     }
 #endif
 
-    message = otCoapNewMessage(GetInstancePtr(), &messageSettings);
+    message = otCoapNewMessage(GetInstancePtr(), nullptr);
     VerifyOrExit(message != nullptr, error = OT_ERROR_NO_BUFS);
 
     SuccessOrExit(error = otCoapMessageInit(message, coapType, aCoapCode));
@@ -989,10 +987,9 @@ void Coap::HandleRequest(void *aContext, otMessage *aMessage, const otMessageInf
 
 void Coap::HandleRequest(otMessage *aMessage, const otMessageInfo *aMessageInfo)
 {
-    otError           error           = OT_ERROR_NONE;
-    otMessage        *responseMessage = nullptr;
-    otMessageSettings messageSettings = {mLinkSecurityEnabled, OT_MESSAGE_PRIORITY_NORMAL};
-    otCoapCode        responseCode    = OT_COAP_CODE_EMPTY;
+    otError    error           = OT_ERROR_NONE;
+    otMessage *responseMessage = nullptr;
+    otCoapCode responseCode    = OT_COAP_CODE_EMPTY;
 #if OPENTHREAD_CONFIG_COAP_OBSERVE_API_ENABLE
     uint64_t observe        = 0;
     bool     observePresent = false;
@@ -1138,7 +1135,7 @@ void Coap::HandleRequest(otMessage *aMessage, const otMessageInfo *aMessageInfo)
         responseCode = OT_COAP_CODE_CHANGED;
     }
 
-    responseMessage = otCoapNewMessage(GetInstancePtr(), &messageSettings);
+    responseMessage = otCoapNewMessage(GetInstancePtr(), nullptr);
     VerifyOrExit(responseMessage != nullptr, error = OT_ERROR_NO_BUFS);
 
     SuccessOrExit(error = otCoapMessageInitResponse(responseMessage, aMessage,

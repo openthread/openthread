@@ -363,6 +363,19 @@ public:
      *
      * @returns A pointer to the message or `nullptr` if failed to allocate message.
      */
+
+    /**
+     * Allocates and initializes a new CoAP Confirmable Post message with Network Control priority level.
+     *
+     * The CoAP header is initialized as `kTypeConfirmable` and `kCodePost` with a given URI path and a randomly
+     * generated token (of default length). This method also sets the payload marker (`AppendPayloadMarker()` on
+     * message. Even if message has no payload, calling `AppendPayloadMarker()` is harmless, since `SendMessage()` will
+     * check and remove the payload marker when there is no payload.
+     *
+     * @param[in] aUri      The URI.
+     *
+     * @returns A pointer to the message or `nullptr` if failed to allocate message.
+     */
     Message *AllocateAndInitPriorityConfirmablePostMessage(Uri aUri);
 
     /**
@@ -1023,6 +1036,10 @@ private:
 
 #endif // OPENTHREAD_CONFIG_COAP_BLOCKWISE_TRANSFER_ENABLE
 
+protected:
+    bool mLinkSecurity : 1;
+
+private:
     PendingRequests            mPendingRequests;
     ResponseCache              mResponseCache;
     LinkedList<Resource>       mResources;
@@ -1069,6 +1086,36 @@ public:
      * @retval kErrorFailed  Failed to stop CoAP agent.
      */
     Error Stop(void);
+
+    /**
+     * Creates a new CoAP message.
+     *
+     * If aSettings is `nullptr`, the normal priority level is used and the link layer security is
+     * enabled unless otherwise set with SetLinkSecurityEnabled() before starting the CoAP instance.
+     *
+     * @param[in]  aSettings  A pointer to the message settings or `nullptr` to set default settings.
+     *
+     * @returns A pointer to the message or `nullptr` if failed to allocate message.
+     */
+    Message *NewMessageWithSettings(const otMessageSettings *aSettings);
+
+    /**
+     * Indicates whether or not link security is enabled.
+     *
+     * @retval TRUE   If link security is enabled.
+     * @retval FALSE  If link security is not enabled.
+     */
+    bool IsLinkSecurityEnabled(void) const { return mLinkSecurity; }
+
+    /**
+     * Enables or disables link security for CoAP communication.
+     *
+     * @param[in] aEnabled  TRUE to enable link security, FALSE to disable it.
+     *
+     * @retval kErrorNone          Successfully updated the link security setting.
+     * @retval kErrorInvalidState  The CoAP agent is already started.
+     */
+    Error SetLinkSecurityEnabled(bool aEnabled);
 
 protected:
     void HandleUdpReceive(ot::Message &aMessage, const Ip6::MessageInfo &aMessageInfo);

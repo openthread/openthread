@@ -193,6 +193,36 @@ public:
     }
 
     /**
+     * Allocates a new message with given link security setting and default priority (`kPriorityNormal`) and
+     * the `kReservedHeader` reserved header size.
+     *
+     * @param[in] aLinkSecurity  Whether to enable link security.
+     *
+     * @returns A pointer to the message or `nullptr` if no buffers are available.
+     */
+    MessageType *NewMessage(bool aLinkSecurity)
+    {
+        return AsMessageType(GetMessagePool().Allocate(
+            kType, kReservedHeader,
+            Message::Settings(static_cast<LinkSecurityMode>(aLinkSecurity), Message::kPriorityNormal)));
+    }
+
+    /**
+     * Allocates a new message with given link security setting and `kPriorityNet` and the `kReservedHeader`
+     * reserved header size.
+     *
+     * @param[in] aLinkSecurity  Whether to enable link security.
+     *
+     * @returns A pointer to the message or `nullptr` if no buffers are available.
+     */
+    MessageType *NewNetPriorityMessage(bool aLinkSecurity)
+    {
+        return AsMessageType(GetMessagePool().Allocate(
+            kType, kReservedHeader,
+            Message::Settings(static_cast<LinkSecurityMode>(aLinkSecurity), Message::kPriorityNet)));
+    }
+
+    /**
      * Creates a copy of a given message.
      *
      * The new message will be allocated with the `kReservedHeader` reserved header size.

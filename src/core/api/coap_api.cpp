@@ -41,7 +41,7 @@ using namespace ot;
 
 otMessage *otCoapNewMessage(otInstance *aInstance, const otMessageSettings *aSettings)
 {
-    return AsCoreType(aInstance).Get<Coap::ApplicationCoap>().NewMessage(Message::Settings::From(aSettings));
+    return AsCoreType(aInstance).Get<Coap::ApplicationCoap>().NewMessageWithSettings(aSettings);
 }
 
 otError otCoapMessageInit(otMessage *aMessage, otCoapType aType, otCoapCode aCode)
@@ -281,6 +281,16 @@ otError otCoapStart(otInstance *aInstance, uint16_t aPort)
 }
 
 otError otCoapStop(otInstance *aInstance) { return AsCoreType(aInstance).Get<Coap::ApplicationCoap>().Stop(); }
+
+bool otCoapIsLinkSecurityEnabled(otInstance *aInstance)
+{
+    return AsCoreType(aInstance).Get<Coap::ApplicationCoap>().IsLinkSecurityEnabled();
+}
+
+otError otCoapSetLinkSecurityEnabled(otInstance *aInstance, bool aEnabled)
+{
+    return AsCoreType(aInstance).Get<Coap::ApplicationCoap>().SetLinkSecurityEnabled(aEnabled);
+}
 
 void otCoapAddResource(otInstance *aInstance, otCoapResource *aResource)
 {

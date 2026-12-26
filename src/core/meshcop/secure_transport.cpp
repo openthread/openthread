@@ -717,8 +717,8 @@ const int SecureTransport::kCipherSuites[][2] = {
 #endif
 };
 
-SecureTransport::SecureTransport(Instance &aInstance, LinkSecurityMode aLayerTwoSecurity, bool aDatagramTransport)
-    : mLayerTwoSecurity(aLayerTwoSecurity)
+SecureTransport::SecureTransport(Instance &aInstance, LinkSecurityMode aLinkSecurity, bool aDatagramTransport)
+    : mLinkSecurity(aLinkSecurity)
     , mDatagramTransport(aDatagramTransport)
     , mIsOpen(false)
     , mIsClosing(false)
@@ -792,13 +792,13 @@ exit:
     return error;
 }
 
-Error SecureTransport::SetLayerTwoSecurity(bool aLayerTwoSecurity)
+Error SecureTransport::SetLinkSecurityEnabled(bool aEnabled)
 {
     Error error = kErrorNone;
 
     VerifyOrExit(!mIsOpen, error = kErrorInvalidState);
 
-    mLayerTwoSecurity = aLayerTwoSecurity;
+    mLinkSecurity = aEnabled;
 
 exit:
     return error;
@@ -932,7 +932,7 @@ int SecureTransport::Transmit(const unsigned char    *aBuf,
 
     SuccessOrExit(error = mSocket.NewMessage(message));
     message->SetSubType(aMessageSubType);
-    message->SetLinkSecurityEnabled(mLayerTwoSecurity);
+    message->SetLinkSecurityEnabled(mLinkSecurity);
 
     SuccessOrExit(error = message->AppendBytes(aBuf, static_cast<uint16_t>(aLength)));
 

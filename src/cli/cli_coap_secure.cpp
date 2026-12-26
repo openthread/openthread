@@ -394,7 +394,7 @@ template <> otError CoapSecure::Process<Cmd("linksecurity")>(Arg aArgs[])
         bool enableLinkSecurity;
 
         SuccessOrExit(error = ParseEnableOrDisable(aArgs[0], enableLinkSecurity));
-        error = otCoapSecureSetLayerTwoSecurity(GetInstancePtr(), enableLinkSecurity);
+        error = otCoapSecureSetLinkSecurityEnabled(GetInstancePtr(), enableLinkSecurity);
     }
 
 exit:

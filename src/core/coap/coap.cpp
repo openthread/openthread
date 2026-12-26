@@ -120,6 +120,7 @@ void Msg::UpdateMessageId(uint16_t aMessageId)
 
 CoapBase::CoapBase(Instance &aInstance, Transmitter aTransmitter)
     : InstanceLocator(aInstance)
+    , mLinkSecurity(true)
     , mPendingRequests(aInstance, *this)
     , mResponseCache(aInstance)
     , mResourceHandler(nullptr)
@@ -147,41 +148,45 @@ void CoapBase::RemoveResource(Resource &aResource)
 
 Message *CoapBase::AllocateAndInitPriorityConfirmablePostMessage(Uri aUri)
 {
-    return InitMessage(NewNetPriorityMessage(), kTypeConfirmable, aUri);
+    return InitMessage(NewNetPriorityMessage(mLinkSecurity), kTypeConfirmable, aUri);
 }
 
 Message *CoapBase::AllocateAndInitConfirmablePostMessage(Uri aUri)
 {
-    return InitMessage(NewMessage(), kTypeConfirmable, aUri);
+    return InitMessage(NewMessage(mLinkSecurity), kTypeConfirmable, aUri);
 }
 
 Message *CoapBase::AllocateAndInitPriorityNonConfirmablePostMessage(Uri aUri)
 {
-    return InitMessage(NewNetPriorityMessage(), kTypeNonConfirmable, aUri);
+    return InitMessage(NewNetPriorityMessage(mLinkSecurity), kTypeNonConfirmable, aUri);
 }
 
 Message *CoapBase::AllocateAndInitNonConfirmablePostMessage(Uri aUri)
 {
-    return InitMessage(NewMessage(), kTypeNonConfirmable, aUri);
+    return InitMessage(NewMessage(mLinkSecurity), kTypeNonConfirmable, aUri);
 }
 
 Message *CoapBase::AllocateAndInitPostMessageTo(Uri aUri, const Ip6::Address &aDestination)
 {
-    return InitMessage(NewMessage(), aDestination.IsMulticast() ? kTypeNonConfirmable : kTypeConfirmable, aUri);
+    return InitMessage(NewMessage(mLinkSecurity), aDestination.IsMulticast() ? kTypeNonConfirmable : kTypeConfirmable,
+                       aUri);
 }
 
 Message *CoapBase::AllocateAndInitPriorityPostMessageTo(Uri aUri, const Ip6::Address &aDestination)
 {
-    return InitMessage(NewNetPriorityMessage(), aDestination.IsMulticast() ? kTypeNonConfirmable : kTypeConfirmable,
-                       aUri);
+    return InitMessage(NewNetPriorityMessage(mLinkSecurity),
+                       aDestination.IsMulticast() ? kTypeNonConfirmable : kTypeConfirmable, aUri);
 }
 
 Message *CoapBase::AllocateAndInitPriorityResponseFor(const Message &aRequest)
 {
-    return InitResponse(NewNetPriorityMessage(), aRequest);
+    return InitResponse(NewNetPriorityMessage(mLinkSecurity), aRequest);
 }
 
-Message *CoapBase::AllocateAndInitResponseFor(const Message &aRequest) { return InitResponse(NewMessage(), aRequest); }
+Message *CoapBase::AllocateAndInitResponseFor(const Message &aRequest)
+{
+    return InitResponse(NewMessage(mLinkSecurity), aRequest);
+}
 
 Message *CoapBase::InitMessage(Message *aMessage, Type aType, Uri aUri)
 {
@@ -444,7 +449,7 @@ Error CoapBase::SendEmptyMessage(Type aType, const Msg &aRxMsg)
         ExitNow(error = kErrorInvalidArgs);
     }
 
-    message.Reset(NewMessage());
+    message.Reset(NewMessage(mLinkSecurity));
     VerifyOrExit(message != nullptr, error = kErrorNoBufs);
 
     SuccessOrExit(error = message->Init(aType, kCodeEmpty, aRxMsg.GetMessageId()));
@@ -462,7 +467,7 @@ Error CoapBase::SendResponse(Message::Code aCode, const Msg &aRxMsg)
 
     VerifyOrExit(aRxMsg.IsRequest(), error = kErrorInvalidArgs);
 
-    message.Reset(NewMessage());
+    message.Reset(NewMessage(mLinkSecurity));
     VerifyOrExit(message != nullptr, error = kErrorNoBufs);
 
     switch (aRxMsg.GetType())
@@ -1121,7 +1126,7 @@ Error CoapBase::SendNextBlock1Request(Request &aRequest, Msg &aRxMsg)
 
     VerifyOrExit(blockSize <= msgBlockInfo.GetBlockSize(), error = kErrorInvalidArgs);
 
-    request.Reset(NewMessage());
+    request.Reset(NewMessage(mLinkSecurity));
     VerifyOrExit(request != nullptr, error = kErrorNoBufs);
 
     SuccessOrExit(error = PrepareNextBlockRequest(kOptionBlock1, aRequest, *request, requestBlockInfo));
@@ -1177,7 +1182,7 @@ Error CoapBase::SendNextBlock2Request(Request &aRequest, Msg &aRxMsg, uint32_t a
         ExitNow();
     }
 
-    request.Reset(NewMessage());
+    request.Reset(NewMessage(mLinkSecurity));
     VerifyOrExit(request != nullptr, error = kErrorNoBufs);
 
     requestBlockInfo = msgBlockInfo;
@@ -1265,7 +1270,7 @@ Error CoapBase::ProcessBlock1Request(Msg &aRxMsg, const ResourceBlockWise &aReso
     if (msgBlockInfo.mMoreBlocks)
     {
         // Set up next response
-        response.Reset(NewMessage());
+        response.Reset(NewMessage(mLinkSecurity));
         VerifyOrExit(response != nullptr, error = kErrorFailed);
         SuccessOrExit(error = response->Init(kTypeAck, kCodeContinue, aRxMsg.GetMessageId()));
         SuccessOrExit(error = response->WriteTokenFromMessage(aRxMsg.mMessage));
@@ -1315,7 +1320,7 @@ Error CoapBase::ProcessBlock2Request(Msg &aRxMsg, const ResourceBlockWise &aReso
 
     VerifyOrExit(mLastResponse != nullptr, error = kErrorNoFrameReceived);
 
-    response.Reset(NewMessage());
+    response.Reset(NewMessage(mLinkSecurity));
     VerifyOrExit(response != nullptr, error = kErrorNoBufs);
 
     SuccessOrExit(error = response->Init(kTypeAck, kCodeContent, aRxMsg.GetMessageId()));
@@ -2156,6 +2161,34 @@ Error Coap::Stop(void)
 
     SuccessOrExit(error = mSocket.Close());
     ClearAllRequestsAndResponses();
+
+exit:
+    return error;
+}
+
+Message *Coap::NewMessageWithSettings(const otMessageSettings *aSettings)
+{
+    Message *message;
+
+    if (aSettings == nullptr)
+    {
+        message = NewMessage(mLinkSecurity);
+    }
+    else
+    {
+        message = NewMessage(Message::Settings::From(aSettings));
+    }
+
+    return message;
+}
+
+Error Coap::SetLinkSecurityEnabled(bool aEnabled)
+{
+    Error error = kErrorNone;
+
+    VerifyOrExit(!mSocket.IsBound(), error = kErrorInvalidState);
+
+    mLinkSecurity = aEnabled;
 
 exit:
     return error;
