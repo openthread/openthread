@@ -432,7 +432,7 @@ void RoutingManager::ScheduleRoutingPolicyEvaluation(ScheduleMode aMode)
     uint32_t  delay    = 0;
     uint32_t  interval = 0;
     uint16_t  jitter   = 0;
-    TimeMilli evaluateTime;
+    uint32_t  timeSinceLastRaTx;
 
     VerifyOrExit(mIsRunning);
 
@@ -468,25 +468,32 @@ void RoutingManager::ScheduleRoutingPolicyEvaluation(ScheduleMode aMode)
 
     delay = Random::NonCrypto::AddJitter(interval, jitter);
 
-    // Ensure we wait a min delay after last RA tx
-    evaluateTime = Max(now + delay, mTxRaInfo.mLastTxTime + kMinDelayBetweenRas);
+    // Ensure we wait a min delay after last RA tx. We use the elapsed
+    // time since the last RA tx, instead of comparing `mLastTxTime`
+    // with `now`, since `mLastTxTime` can be from a long time ago
+    // (e.g., when Thread is started weeks after device boot). A time
+    // more than ~24.8 days in the past (half of `Time` range) would
+    // be treated as being in the future.
 
-    mRoutingPolicyTimer.FireAtIfEarlier(evaluateTime);
+    timeSinceLastRaTx = now - mTxRaInfo.mLastTxTime;
+
+    if (timeSinceLastRaTx < kMinDelayBetweenRas)
+    {
+        delay = Max(delay, kMinDelayBetweenRas - timeSinceLastRaTx);
+    }
+
+    mRoutingPolicyTimer.FireAtIfEarlier(now + delay);
 
 #if OT_SHOULD_LOG_AT(OT_LOG_LEVEL_INFO)
+    if (delay == 0)
     {
-        uint32_t duration = evaluateTime - now;
-
-        if (duration == 0)
-        {
-            LogInfo("Will evaluate routing policy immediately");
-        }
-        else
-        {
-            LogInfo("Will evaluate routing policy in %s (%lu msec)",
-                    UptimeToString(duration, kUptimeStringIncludeMsec | kUptimeStringSkipHoursIfZero).AsCString(),
-                    ToUlong(duration));
-        }
+        LogInfo("Will evaluate routing policy immediately");
+    }
+    else
+    {
+        LogInfo("Will evaluate routing policy in %s (%lu msec)",
+                UptimeToString(delay, kUptimeStringIncludeMsec | kUptimeStringSkipHoursIfZero).AsCString(),
+                ToUlong(delay));
     }
 #endif
 
