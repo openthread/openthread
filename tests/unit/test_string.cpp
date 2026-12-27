@@ -135,8 +135,26 @@ void TestUtf8(void)
     VerifyOrQuit(!IsValidUtf8String("\xef\x80"));
     VerifyOrQuit(!IsValidUtf8String("\xf7\x80\x80"));
     VerifyOrQuit(!IsValidUtf8String("\xff"));
-    VerifyOrQuit(!IsValidUtf8String("NUL\x00NUL", 7)); // UTF-8 NUL
-    VerifyOrQuit(!IsValidUtf8String("abcde\x11"));     // control character
+    VerifyOrQuit(!IsValidUtf8String("NUL\x00NUL", 7));    // UTF-8 NUL
+    VerifyOrQuit(!IsValidUtf8String("abcde\x11"));        // control character
+    VerifyOrQuit(IsValidUtf8String("\xc2\x80"));          // U+0080, smallest 2-byte
+    VerifyOrQuit(IsValidUtf8String("\xe0\xa0\x80"));      // U+0800, smallest 3-byte
+    VerifyOrQuit(IsValidUtf8String("\xf0\x90\x80\x80"));  // U+10000, smallest 4-byte
+    VerifyOrQuit(IsValidUtf8String("\xf4\x8f\xbf\xbf"));  // U+10FFFF, Unicode maximum
+    VerifyOrQuit(!IsValidUtf8String("\xc0\xaf"));         // overlong encoding of '/'
+    VerifyOrQuit(!IsValidUtf8String("\xc1\xbf"));         // overlong encoding
+    VerifyOrQuit(!IsValidUtf8String("\xe0\x80\xaf"));     // overlong 3-byte encoding
+    VerifyOrQuit(!IsValidUtf8String("\xed\xa0\x80"));     // UTF-16 surrogate U+D800
+    VerifyOrQuit(!IsValidUtf8String("\xed\xbf\xbf"));     // UTF-16 surrogate U+DFFF
+    VerifyOrQuit(!IsValidUtf8String("\xf0\x80\x80\xaf")); // overlong 4-byte encoding
+    VerifyOrQuit(!IsValidUtf8String("\xf4\x90\x80\x80")); // above U+10FFFF
+    VerifyOrQuit(!IsValidUtf8String("\xf5\x80\x80\x80")); // invalid lead byte
+    VerifyOrQuit(IsValidUtf8String("\xdf\xbf"));          // U+07FF, largest 2-byte
+    VerifyOrQuit(IsValidUtf8String("\xed\x9f\xbf"));      // U+D7FF, before surrogates
+    VerifyOrQuit(IsValidUtf8String("\xee\x80\x80"));      // U+E000, after surrogates
+    VerifyOrQuit(IsValidUtf8String("\xef\xbf\xbf"));      // U+FFFF, largest 3-byte
+    VerifyOrQuit(!IsValidUtf8String("\xe0\x9f\xbf"));     // overlong 3-byte U+07FF
+    VerifyOrQuit(!IsValidUtf8String("\xf0\x8f\xbf\xbf")); // overlong 4-byte U+FFFF
 
     printf(" -- PASS\n");
 }
