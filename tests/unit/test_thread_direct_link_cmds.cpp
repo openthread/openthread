@@ -45,6 +45,7 @@ static constexpr uint8_t kThreadMacCmdId       = 0x34;
 static constexpr uint8_t kLinkRequestSubCmdId  = 0x02;
 static constexpr uint8_t kLinkResponseSubCmdId = 0x03;
 static constexpr uint8_t kLinkAcceptSubCmdId   = 0x04;
+static constexpr uint8_t kLinkUpdateSubCmdId   = 0x05;
 
 static constexpr uint8_t kReqFlagRam           = (1 << 7);
 static constexpr uint8_t kReqFlagClockAccuracy = (1 << 6);
@@ -57,6 +58,12 @@ static constexpr uint8_t kRespFlagSupervisionInterval = (1 << 4);
 
 static constexpr uint8_t kAcceptFlagSlw                 = (1 << 7);
 static constexpr uint8_t kAcceptFlagSupervisionInterval = (1 << 6);
+
+static constexpr uint8_t kUpdateFlagRam                 = (1 << 7);
+static constexpr uint8_t kUpdateFlagSlw                 = (1 << 6);
+static constexpr uint8_t kUpdateFlagClockAccuracy       = (1 << 5);
+static constexpr uint8_t kUpdateFlagSupervisionInterval = (1 << 4);
+static constexpr uint8_t kUpdateFlagChannel             = (1 << 3);
 
 static constexpr uint16_t kMaxLinkCmdBufSize = 64;
 
@@ -1209,6 +1216,424 @@ void TestLinkAcceptCommand(void)
     printf("TestLinkAcceptCommand() passed\n");
 }
 
+//---------------------------------------------------------------------------------------------------------------------
+// LinkUpdateCommand tests
+
+static void PopulateDirtyLinkUpdate(LinkUpdateCommand::Info &aInfo)
+{
+    static const uint8_t kDirtyBitmap[] = {0xff, 0xff};
+
+    aInfo.mHasRam                 = true;
+    aInfo.mHasSlw                 = true;
+    aInfo.mHasClockAccuracy       = true;
+    aInfo.mHasSupervisionInterval = true;
+    aInfo.mHasChannel             = true;
+    aInfo.mSupervisionInterval    = 0xfe;
+    aInfo.mChannel                = 0xfd;
+    SuccessOrQuit(aInfo.mRadioAvailability.Init(12345, RadioAvailability::kSlotDuration1250Usec, 12, kDirtyBitmap));
+    SuccessOrQuit(aInfo.mListenSchedule.Init(12345, 77, 13, 3, 4));
+    aInfo.mClockAccuracy.SetClockAccuracy(0xcc);
+    aInfo.mClockAccuracy.SetUncertainty(0xdd);
+}
+
+static void VerifyLinkUpdateMatches(const LinkUpdateCommand::Info &aActual, const LinkUpdateCommand::Info &aExpected)
+{
+    VerifyOrQuit(aActual.mHasRam == aExpected.mHasRam);
+    VerifyOrQuit(aActual.mHasSlw == aExpected.mHasSlw);
+    VerifyOrQuit(aActual.mHasClockAccuracy == aExpected.mHasClockAccuracy);
+    VerifyOrQuit(aActual.mHasSupervisionInterval == aExpected.mHasSupervisionInterval);
+    VerifyOrQuit(aActual.mHasChannel == aExpected.mHasChannel);
+
+    if (aExpected.mHasRam)
+    {
+        VerifyRadioAvailabilityMatches(aActual.mRadioAvailability, aExpected.mRadioAvailability);
+    }
+
+    if (aExpected.mHasSlw)
+    {
+        VerifyListenScheduleMatches(aActual.mListenSchedule, aExpected.mListenSchedule);
+    }
+
+    if (aExpected.mHasClockAccuracy)
+    {
+        VerifyClockAccuracyMatches(aActual.mClockAccuracy, aExpected.mClockAccuracy);
+    }
+
+    if (aExpected.mHasSupervisionInterval)
+    {
+        VerifyOrQuit(aActual.mSupervisionInterval == aExpected.mSupervisionInterval);
+    }
+
+    if (aExpected.mHasChannel)
+    {
+        VerifyOrQuit(aActual.mChannel == aExpected.mChannel);
+    }
+}
+
+static void VerifyLinkUpdateEncodedBytes(const FrameBuilder            &aBuilder,
+                                         const LinkUpdateCommand::Info &aInfo,
+                                         Radio::Time64                  aFrameTimestamp)
+{
+    FrameData data;
+    uint8_t   cmdId;
+    uint8_t   subCmdId;
+    uint8_t   expectedFlags = 0;
+
+    data.Init(aBuilder.GetBytes(), aBuilder.GetLength());
+
+    SuccessOrQuit(data.ReadUint8(cmdId));
+    VerifyOrQuit(cmdId == kThreadMacCmdId);
+
+    SuccessOrQuit(data.ReadUint8(subCmdId));
+    VerifyOrQuit(subCmdId == kLinkUpdateSubCmdId);
+
+    expectedFlags |= (aInfo.mHasRam ? kUpdateFlagRam : 0);
+    expectedFlags |= (aInfo.mHasSlw ? kUpdateFlagSlw : 0);
+    expectedFlags |= (aInfo.mHasClockAccuracy ? kUpdateFlagClockAccuracy : 0);
+    expectedFlags |= (aInfo.mHasSupervisionInterval ? kUpdateFlagSupervisionInterval : 0);
+    expectedFlags |= (aInfo.mHasChannel ? kUpdateFlagChannel : 0);
+
+    if (expectedFlags == 0)
+    {
+        VerifyOrQuit(data.GetLength() == 0);
+        ExitNow();
+    }
+
+    {
+        uint8_t flags;
+
+        SuccessOrQuit(data.ReadUint8(flags));
+        VerifyOrQuit(flags == expectedFlags);
+    }
+
+    VerifySlotDefAndRamSlwBytes(data, aFrameTimestamp, aInfo.mHasRam ? &aInfo.mRadioAvailability : nullptr,
+                                aInfo.mHasSlw ? &aInfo.mListenSchedule : nullptr);
+
+    if (aInfo.mHasClockAccuracy)
+    {
+        uint8_t accuracy;
+        uint8_t uncertainty;
+
+        SuccessOrQuit(data.ReadUint8(accuracy));
+        SuccessOrQuit(data.ReadUint8(uncertainty));
+        VerifyOrQuit(accuracy == aInfo.mClockAccuracy.GetClockAccuracy());
+        VerifyOrQuit(uncertainty == aInfo.mClockAccuracy.GetUncertainty());
+    }
+
+    if (aInfo.mHasSupervisionInterval)
+    {
+        uint8_t supInterval;
+
+        SuccessOrQuit(data.ReadUint8(supInterval));
+        VerifyOrQuit(supInterval == aInfo.mSupervisionInterval);
+    }
+
+    if (aInfo.mHasChannel)
+    {
+        uint8_t channel;
+
+        SuccessOrQuit(data.ReadUint8(channel));
+        VerifyOrQuit(channel == aInfo.mChannel);
+    }
+
+    VerifyOrQuit(data.GetLength() == 0);
+
+exit:
+    return;
+}
+
+static void TestLinkUpdateCommand(void)
+{
+    static const uint8_t kBitmap[] = {0b10101100, 0b01010011};
+
+    printf("TestLinkUpdateCommand()\n");
+
+    // Exhaustive round-trip across all 32 combinations of the 5 optional flags.
+    {
+        for (uint8_t mask = 0; mask < (1 << 5); mask++)
+        {
+            LinkUpdateCommand::Info info;
+            LinkUpdateCommand::Info parsed;
+            FrameBuilder            builder;
+            FrameData               frameData;
+            uint8_t                 buffer[kMaxLinkCmdBufSize];
+            Radio::Time64           gridStart = kDefaultFrameTimestamp - 2 * SlotGrid::kStrideDuration + 1234;
+
+            info.Clear();
+
+            if (mask & (1 << 0))
+            {
+                info.mHasRam = true;
+                SuccessOrQuit(
+                    info.mRadioAvailability.Init(gridStart, RadioAvailability::kSlotDuration625Usec, 13, kBitmap));
+            }
+
+            if (mask & (1 << 1))
+            {
+                info.mHasSlw = true;
+                SuccessOrQuit(info.mListenSchedule.Init(gridStart, 320, 17, 2, 5));
+            }
+
+            if (mask & (1 << 2))
+            {
+                info.mHasClockAccuracy = true;
+                info.mClockAccuracy.SetClockAccuracy(35);
+                info.mClockAccuracy.SetUncertainty(6);
+            }
+
+            if (mask & (1 << 3))
+            {
+                info.mHasSupervisionInterval = true;
+                info.mSupervisionInterval    = 50;
+            }
+
+            if (mask & (1 << 4))
+            {
+                info.mHasChannel = true;
+                info.mChannel    = 20;
+            }
+
+            VerifyOrQuit(info.IsValid());
+
+            builder.Init(buffer, sizeof(buffer));
+            SuccessOrQuit(info.PrepareIn(builder, kDefaultFrameTimestamp));
+            VerifyLinkUpdateEncodedBytes(builder, info, kDefaultFrameTimestamp);
+
+            if (mask == 0)
+            {
+                // Empty Link Update omits the flags byte (only MAC Command ID + Sub-ID).
+                VerifyOrQuit(builder.GetLength() == 2);
+            }
+
+            frameData.Init(builder.GetBytes(), builder.GetLength());
+            PopulateDirtyLinkUpdate(parsed);
+            SuccessOrQuit(parsed.ParseFrom(frameData, kDefaultFrameTimestamp));
+            VerifyOrQuit(parsed.IsValid());
+            VerifyLinkUpdateMatches(parsed, info);
+
+            VerifyPrepareBufferFailures(info, kDefaultFrameTimestamp);
+            VerifyHeaderAndTruncationFailures<LinkUpdateCommand::Info>(
+                kLinkUpdateSubCmdId, 2, builder.GetBytes(), builder.GetLength(), 0x07, kDefaultFrameTimestamp);
+        }
+    }
+
+    // Unspecified RAM/SLW (`bitLength = 0` and/or `period = 0`) with `mHasRam` / `mHasSlw` set.
+    {
+        static const uint8_t kZeroRam[] = {
+            kThreadMacCmdId, kLinkUpdateSubCmdId, kUpdateFlagRam, 0x00, 0x00, 0x00,
+        };
+        static const uint8_t kZeroSlw[] = {
+            kThreadMacCmdId, kLinkUpdateSubCmdId, kUpdateFlagSlw, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        };
+
+        LinkUpdateCommand::Info parsed;
+        FrameData               frameData;
+
+        for (uint8_t specMask = 0; specMask < 4; specMask++)
+        {
+            LinkUpdateCommand::Info info;
+            FrameBuilder            builder;
+            uint8_t                 buffer[kMaxLinkCmdBufSize];
+            bool                    expectedValid = (specMask == 3);
+
+            info.Clear();
+            info.mHasRam = true;
+            info.mHasSlw = true;
+
+            if (specMask & 1)
+            {
+                SuccessOrQuit(info.mRadioAvailability.Init(kDefaultFrameTimestamp + 125,
+                                                           RadioAvailability::kSlotDuration625Usec, 8, kBitmap));
+            }
+
+            if (specMask & 2)
+            {
+                SuccessOrQuit(info.mListenSchedule.Init(kDefaultFrameTimestamp + 125, 65535, 12345,
+                                                        ListenSchedule::kMaxMinDuration,
+                                                        ListenSchedule::kMaxExtendedDuration));
+            }
+
+            VerifyOrQuit(info.IsValid() == expectedValid);
+
+            builder.Init(buffer, sizeof(buffer));
+
+            if (expectedValid)
+            {
+                SuccessOrQuit(info.PrepareIn(builder, kDefaultFrameTimestamp));
+                VerifyLinkUpdateEncodedBytes(builder, info, kDefaultFrameTimestamp);
+
+                frameData.Init(builder.GetBytes(), builder.GetLength());
+                PopulateDirtyLinkUpdate(parsed);
+                SuccessOrQuit(parsed.ParseFrom(frameData, kDefaultFrameTimestamp));
+                VerifyOrQuit(parsed.IsValid());
+                VerifyLinkUpdateMatches(parsed, info);
+            }
+            else
+            {
+                VerifyOrQuit(info.PrepareIn(builder, kDefaultFrameTimestamp) == kErrorInvalidArgs);
+            }
+        }
+
+        frameData.Init(kZeroRam, sizeof(kZeroRam));
+        VerifyOrQuit(parsed.ParseFrom(frameData, kDefaultFrameTimestamp) == kErrorParse);
+
+        frameData.Init(kZeroSlw, sizeof(kZeroSlw));
+        VerifyOrQuit(parsed.ParseFrom(frameData, kDefaultFrameTimestamp) == kErrorParse);
+    }
+
+    // Stride alignment between RAM and SLW (`IsValid()` and `PrepareIn()`).
+    {
+        LinkUpdateCommand::Info info;
+        LinkUpdateCommand::Info parsed;
+        FrameBuilder            builder;
+        FrameData               frameData;
+        uint8_t                 buffer[kMaxLinkCmdBufSize];
+
+        // Start times differing by 1 base slot (not stride-aligned).
+        info.Clear();
+        info.mHasRam = true;
+        info.mHasSlw = true;
+        SuccessOrQuit(
+            info.mRadioAvailability.Init(kDefaultFrameTimestamp, RadioAvailability::kSlotDuration625Usec, 8, kBitmap));
+        SuccessOrQuit(info.mListenSchedule.Init(kDefaultFrameTimestamp + SlotGrid::kSlotDuration, 10, 0, 1, 0));
+        VerifyOrQuit(!info.IsValid());
+
+        builder.Init(buffer, sizeof(buffer));
+        VerifyOrQuit(info.PrepareIn(builder, kDefaultFrameTimestamp) == kErrorInvalidArgs);
+
+        // Start times differing by 1 us (not stride-aligned).
+        info.Clear();
+        info.mHasRam = true;
+        info.mHasSlw = true;
+        SuccessOrQuit(
+            info.mRadioAvailability.Init(kDefaultFrameTimestamp, RadioAvailability::kSlotDuration625Usec, 8, kBitmap));
+        SuccessOrQuit(info.mListenSchedule.Init(kDefaultFrameTimestamp + 1, 10, 0, 1, 0));
+        VerifyOrQuit(!info.IsValid());
+
+        builder.Init(buffer, sizeof(buffer));
+        VerifyOrQuit(info.PrepareIn(builder, kDefaultFrameTimestamp) == kErrorInvalidArgs);
+
+        // Start times differing by an exact multiple of `kStrideDuration` (stride-aligned) must succeed and rebase
+        // to the same start time.
+        info.Clear();
+        info.mHasRam = true;
+        info.mHasSlw = true;
+        SuccessOrQuit(info.mRadioAvailability.Init(kDefaultFrameTimestamp + 200,
+                                                   RadioAvailability::kSlotDuration625Usec, 8, kBitmap));
+        SuccessOrQuit(
+            info.mListenSchedule.Init(kDefaultFrameTimestamp + 200 + 3 * SlotGrid::kStrideDuration, 100, 7, 2, 3));
+        VerifyOrQuit(info.IsValid());
+
+        builder.Init(buffer, sizeof(buffer));
+        SuccessOrQuit(info.PrepareIn(builder, kDefaultFrameTimestamp));
+        VerifyOrQuit(info.mRadioAvailability.GetStartTime() == info.mListenSchedule.GetStartTime());
+        VerifyLinkUpdateEncodedBytes(builder, info, kDefaultFrameTimestamp);
+
+        frameData.Init(builder.GetBytes(), builder.GetLength());
+        PopulateDirtyLinkUpdate(parsed);
+        SuccessOrQuit(parsed.ParseFrom(frameData, kDefaultFrameTimestamp));
+        VerifyOrQuit(parsed.IsValid());
+        VerifyLinkUpdateMatches(parsed, info);
+    }
+
+    // `IsValid()` checks for channel validity.
+    {
+        static const uint8_t kBadChannels[] = {0, Radio::kChannelMin - 1, Radio::kChannelMax + 1, 255};
+
+        LinkUpdateCommand::Info info;
+        LinkUpdateCommand::Info parsed;
+        FrameBuilder            builder;
+        FrameData               frameData;
+        uint8_t                 buffer[kMaxLinkCmdBufSize];
+
+        // Invalid channel is ignored when `mHasChannel` is false.
+        info.Clear();
+        info.mChannel = 0;
+        VerifyOrQuit(info.IsValid());
+
+        for (uint8_t badChannel : kBadChannels)
+        {
+            info.Clear();
+            info.mHasChannel = true;
+            info.mChannel    = badChannel;
+            VerifyOrQuit(!info.IsValid());
+
+            builder.Init(buffer, sizeof(buffer));
+            SuccessOrQuit(info.PrepareIn(builder, kDefaultFrameTimestamp));
+            frameData.Init(builder.GetBytes(), builder.GetLength());
+            SuccessOrQuit(parsed.ParseFrom(frameData, kDefaultFrameTimestamp));
+            VerifyOrQuit(parsed.mHasChannel);
+            VerifyOrQuit(parsed.mChannel == badChannel);
+            VerifyOrQuit(!parsed.IsValid());
+        }
+
+        for (uint8_t ch = Radio::kChannelMin; ch <= Radio::kChannelMax; ch++)
+        {
+            info.Clear();
+            info.mHasChannel = true;
+            info.mChannel    = ch;
+            VerifyOrQuit(info.IsValid());
+        }
+    }
+
+    // Forward compatibility: explicit 0x00 flags byte and unknown reserved flag bits (`0x07`) with trailing bytes.
+    {
+        static const uint8_t kExplicitZeroFlags[]        = {kThreadMacCmdId, kLinkUpdateSubCmdId, 0x00};
+        static const uint8_t kUnknownFlagsWithTrailing[] = {
+            kThreadMacCmdId,
+            kLinkUpdateSubCmdId,
+            static_cast<uint8_t>(kUpdateFlagSupervisionInterval | kUpdateFlagChannel | 0x07),
+            0xab,
+            15,
+            0xde,
+            0xad,
+        };
+
+        LinkUpdateCommand::Info parsed;
+        LinkUpdateCommand::Info expected;
+        FrameData               frameData;
+
+        expected.Clear();
+        PopulateDirtyLinkUpdate(parsed);
+        frameData.Init(kExplicitZeroFlags, sizeof(kExplicitZeroFlags));
+        SuccessOrQuit(parsed.ParseFrom(frameData, kDefaultFrameTimestamp));
+        VerifyOrQuit(parsed.IsValid());
+        VerifyLinkUpdateMatches(parsed, expected);
+
+        expected.Clear();
+        expected.mHasSupervisionInterval = true;
+        expected.mSupervisionInterval    = 0xab;
+        expected.mHasChannel             = true;
+        expected.mChannel                = 15;
+        PopulateDirtyLinkUpdate(parsed);
+        frameData.Init(kUnknownFlagsWithTrailing, sizeof(kUnknownFlagsWithTrailing));
+        SuccessOrQuit(parsed.ParseFrom(frameData, kDefaultFrameTimestamp));
+        VerifyOrQuit(parsed.IsValid());
+        VerifyLinkUpdateMatches(parsed, expected);
+    }
+
+    // Non-zero reserved SlotDefinition bits (`0b10`) and out-of-range offset (`10000`) fail with `kErrorParse`.
+    {
+        static const uint8_t kReservedSlotDef[] = {
+            kThreadMacCmdId, kLinkUpdateSubCmdId, kUpdateFlagSlw, 0x80, 0x05, 0x00, 0x10, 0x00, 0x01, 0x00,
+        };
+        static const uint8_t kOutOfRangeSlotDef[] = {
+            kThreadMacCmdId, kLinkUpdateSubCmdId, kUpdateFlagSlw, 0x27, 0x10, 0x00, 0x10, 0x00, 0x01, 0x00,
+        };
+
+        LinkUpdateCommand::Info info;
+        FrameData               data;
+
+        data.Init(kReservedSlotDef, sizeof(kReservedSlotDef));
+        VerifyOrQuit(info.ParseFrom(data, kDefaultFrameTimestamp) == kErrorParse);
+
+        data.Init(kOutOfRangeSlotDef, sizeof(kOutOfRangeSlotDef));
+        VerifyOrQuit(info.ParseFrom(data, kDefaultFrameTimestamp) == kErrorParse);
+    }
+
+    printf("TestLinkUpdateCommand() passed\n");
+}
+
 #endif // OT_CONFIG_THREAD_DIRECT_ENABLE
 
 } // namespace ThreadDirect
@@ -1220,6 +1645,7 @@ int main(void)
     ot::ThreadDirect::TestLinkRequestCommand();
     ot::ThreadDirect::TestLinkResponseCommand();
     ot::ThreadDirect::TestLinkAcceptCommand();
+    ot::ThreadDirect::TestLinkUpdateCommand();
 
     printf("All tests passed\n");
 #else

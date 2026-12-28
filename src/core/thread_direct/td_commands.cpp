@@ -731,6 +731,126 @@ exit:
     return error;
 }
 
+//---------------------------------------------------------------------------------------------------------------------
+// LinkUpdateCommand
+
+bool LinkUpdateCommand::Info::IsValid(void) const
+{
+    bool valid = false;
+
+    if (mHasRam)
+    {
+        VerifyOrExit(mRadioAvailability.IsSpecified());
+    }
+
+    if (mHasSlw)
+    {
+        VerifyOrExit(mListenSchedule.IsSpecified());
+    }
+
+    if (mHasRam && mHasSlw)
+    {
+        VerifyOrExit(mRadioAvailability.IsStrideAlignedWith(mListenSchedule));
+    }
+
+    if (mHasChannel)
+    {
+        VerifyOrExit(Radio::IsChannelValid(mChannel));
+    }
+
+    valid = true;
+
+exit:
+    return valid;
+}
+
+Error LinkUpdateCommand::Info::ParseFrom(const FrameData &aPayloadData, Radio::Time64 aFrameTimestamp)
+{
+    Error     error;
+    FrameData payloadData = aPayloadData;
+    uint8_t   flags;
+
+    Clear();
+
+    SuccessOrExit(error = ParseCommandHeader(kSubCmdLinkUpdate, payloadData));
+
+    if (payloadData.ReadUint8(flags) != kErrorNone)
+    {
+        // Omitted flags byte indicates all flags are zero.
+        ExitNow();
+    }
+
+    mHasRam = ((flags & kFlagRam) != 0);
+    mHasSlw = ((flags & kFlagSlw) != 0);
+
+    SuccessOrExit(error = ParseRamAndSlw(payloadData, aFrameTimestamp, mHasRam ? &mRadioAvailability : nullptr,
+                                         mHasSlw ? &mListenSchedule : nullptr));
+
+    if (flags & kFlagClockAccuracy)
+    {
+        SuccessOrExit(error = ParseClockAccuracy(payloadData, mClockAccuracy));
+        mHasClockAccuracy = true;
+    }
+
+    if (flags & kFlagSupervisionInterval)
+    {
+        SuccessOrExit(error = payloadData.ReadUint8(mSupervisionInterval));
+        mHasSupervisionInterval = true;
+    }
+
+    if (flags & kFlagChannel)
+    {
+        SuccessOrExit(error = payloadData.ReadUint8(mChannel));
+        mHasChannel = true;
+    }
+
+exit:
+    return error;
+}
+
+Error LinkUpdateCommand::Info::PrepareIn(FrameBuilder &aBuilder, Radio::Time64 aFrameTimestamp)
+{
+    Error   error;
+    uint8_t flags;
+
+    SuccessOrExit(error = AppendCommandHeader(kSubCmdLinkUpdate, aBuilder));
+
+    flags = 0;
+    flags |= (mHasRam ? kFlagRam : 0);
+    flags |= (mHasSlw ? kFlagSlw : 0);
+    flags |= (mHasClockAccuracy ? kFlagClockAccuracy : 0);
+    flags |= (mHasSupervisionInterval ? kFlagSupervisionInterval : 0);
+    flags |= (mHasChannel ? kFlagChannel : 0);
+
+    if (flags == 0)
+    {
+        ExitNow();
+    }
+
+    SuccessOrExit(error = aBuilder.AppendUint8(flags));
+
+    SuccessOrExit(error = AppendRamAndSlw(aBuilder, aFrameTimestamp, mHasRam ? &mRadioAvailability : nullptr,
+                                          mHasSlw ? &mListenSchedule : nullptr));
+
+    if (mHasClockAccuracy)
+    {
+        SuccessOrExit(error = AppendClockAccuracy(aBuilder, mClockAccuracy));
+    }
+
+    if (mHasSupervisionInterval)
+    {
+        SuccessOrExit(error = aBuilder.AppendUint8(mSupervisionInterval));
+    }
+
+    if (mHasChannel)
+    {
+        SuccessOrExit(error = aBuilder.AppendUint8(mChannel));
+    }
+
+exit:
+    return error;
+}
+
 } // namespace ThreadDirect
 } // namespace ot
 
