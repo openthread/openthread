@@ -28,10 +28,12 @@
 
 #include <cmath>
 #include <stdio.h>
+#include <string>
 #include <vector>
 
 #include <openthread/platform/radio.h>
 
+#include "common/numeric_limits.hpp"
 #include "platform/nexus_core.hpp"
 #include "platform/nexus_kpi.hpp"
 #include "platform/nexus_node.hpp"
@@ -956,13 +958,509 @@ static void TestTimedModeCollisionsAndHalfDuplex(void)
 }
 #endif // OPENTHREAD_CONFIG_RADIO_LINK_IEEE_802_15_4_ENABLE
 
+static void TestNodeCounterDeltaUnit(void)
+{
+    NodeCounterSnapshot                     before;
+    NodeCounterSnapshot                     after;
+    NodeCounterDelta                        delta;
+    NodeCounterDelta                        underflowDelta;
+    NodeCounterDelta                        satA;
+    NodeCounterDelta                        satB;
+    NodeCounterDelta                        sameNodeA;
+    NodeCounterDelta                        sameNodeB;
+    NodeCounterDelta                        diffNode;
+    std::map<uint32_t, NodeCounterSnapshot> beforeMap;
+    std::map<uint32_t, NodeCounterSnapshot> afterMap;
+    NodeCounterSummary                      summary;
+    NodeCounterSummary                      accumulated;
+    const NodeCounterDelta                 *nodeDelta;
+    std::string                             formatted;
+
+    printf("---------------------------------------------------------------------------------------\n");
+    printf("TestNodeCounterDeltaUnit\n");
+
+    before.mNodeId                                     = 7;
+    before.mBufferInfo.mTotalBuffers                   = 65;
+    before.mBufferInfo.mFreeBuffers                    = 60;
+    before.mBufferInfo.mMaxUsedBuffers                 = 5;
+    before.mIpCounters.mTxSuccess                      = 10;
+    before.mIpCounters.mRxSuccess                      = 20;
+    before.mIpCounters.mTxFailure                      = 1;
+    before.mIpCounters.mRxFailure                      = 2;
+    before.mMleCounters.mDisabledRole                  = 1;
+    before.mMleCounters.mDetachedRole                  = 2;
+    before.mMleCounters.mChildRole                     = 3;
+    before.mMleCounters.mRouterRole                    = 4;
+    before.mMleCounters.mLeaderRole                    = 5;
+    before.mMleCounters.mAttachAttempts                = 6;
+    before.mMleCounters.mPartitionIdChanges            = 7;
+    before.mMleCounters.mBetterPartitionAttachAttempts = 8;
+    before.mMleCounters.mBetterParentAttachAttempts    = 9;
+    before.mMleCounters.mDisabledTime                  = 100;
+    before.mMleCounters.mDetachedTime                  = 200;
+    before.mMleCounters.mChildTime                     = 300;
+    before.mMleCounters.mRouterTime                    = 400;
+    before.mMleCounters.mLeaderTime                    = 500;
+    before.mMleCounters.mTrackedTime                   = 1500;
+    before.mMleCounters.mParentChanges                 = 2;
+
+    after                                             = before;
+    after.mBufferInfo.mFreeBuffers                    = 52;
+    after.mBufferInfo.mMaxUsedBuffers                 = 19;
+    after.mIpCounters.mTxSuccess                      = 55;
+    after.mIpCounters.mRxSuccess                      = 80;
+    after.mIpCounters.mTxFailure                      = 4;
+    after.mIpCounters.mRxFailure                      = 7;
+    after.mMleCounters.mDisabledRole                  = 2;
+    after.mMleCounters.mDetachedRole                  = 5;
+    after.mMleCounters.mChildRole                     = 7;
+    after.mMleCounters.mRouterRole                    = 9;
+    after.mMleCounters.mLeaderRole                    = 11;
+    after.mMleCounters.mAttachAttempts                = 13;
+    after.mMleCounters.mPartitionIdChanges            = 15;
+    after.mMleCounters.mBetterPartitionAttachAttempts = 17;
+    after.mMleCounters.mBetterParentAttachAttempts    = 19;
+    after.mMleCounters.mDisabledTime                  = 150;
+    after.mMleCounters.mDetachedTime                  = 350;
+    after.mMleCounters.mChildTime                     = 550;
+    after.mMleCounters.mRouterTime                    = 750;
+    after.mMleCounters.mLeaderTime                    = 950;
+    after.mMleCounters.mTrackedTime                   = 2750;
+    after.mMleCounters.mParentChanges                 = 5;
+
+    delta = NodeCounterDelta::Compute(before, after);
+    VerifyOrQuit(delta.mNodeId == 7);
+    VerifyOrQuit(delta.mTotalBuffers == 65);
+    VerifyOrQuit(delta.mFreeBuffers == 52);
+    VerifyOrQuit(delta.mPeakUsedBuffers == 19);
+    VerifyOrQuit(delta.mIpCounters.mTxSuccess == 45);
+    VerifyOrQuit(delta.mIpCounters.mRxSuccess == 60);
+    VerifyOrQuit(delta.mIpCounters.mTxFailure == 3);
+    VerifyOrQuit(delta.mIpCounters.mRxFailure == 5);
+    VerifyOrQuit(delta.mMleCounters.mDisabledRole == 1);
+    VerifyOrQuit(delta.mMleCounters.mDetachedRole == 3);
+    VerifyOrQuit(delta.mMleCounters.mChildRole == 4);
+    VerifyOrQuit(delta.mMleCounters.mRouterRole == 5);
+    VerifyOrQuit(delta.mMleCounters.mLeaderRole == 6);
+    VerifyOrQuit(delta.mMleCounters.mAttachAttempts == 7);
+    VerifyOrQuit(delta.mMleCounters.mPartitionIdChanges == 8);
+    VerifyOrQuit(delta.mMleCounters.mBetterPartitionAttachAttempts == 9);
+    VerifyOrQuit(delta.mMleCounters.mBetterParentAttachAttempts == 10);
+    VerifyOrQuit(delta.mMleCounters.mDisabledTime == 50);
+    VerifyOrQuit(delta.mMleCounters.mDetachedTime == 150);
+    VerifyOrQuit(delta.mMleCounters.mChildTime == 250);
+    VerifyOrQuit(delta.mMleCounters.mRouterTime == 350);
+    VerifyOrQuit(delta.mMleCounters.mLeaderTime == 450);
+    VerifyOrQuit(delta.mMleCounters.mTrackedTime == 1250);
+    VerifyOrQuit(delta.mMleCounters.mParentChanges == 3);
+    VerifyOrQuit(delta.mMleRoleChanges == 19);
+
+    underflowDelta = NodeCounterDelta::Compute(after, before);
+    VerifyOrQuit(underflowDelta.mNodeId == 7);
+    VerifyOrQuit(underflowDelta.mTotalBuffers == 65);
+    VerifyOrQuit(underflowDelta.mFreeBuffers == 60);
+    VerifyOrQuit(underflowDelta.mPeakUsedBuffers == 5);
+    VerifyOrQuit(underflowDelta.mIpCounters.mTxSuccess == 0);
+    VerifyOrQuit(underflowDelta.mIpCounters.mRxSuccess == 0);
+    VerifyOrQuit(underflowDelta.mIpCounters.mTxFailure == 0);
+    VerifyOrQuit(underflowDelta.mIpCounters.mRxFailure == 0);
+    VerifyOrQuit(underflowDelta.mMleCounters.mDisabledRole == 0);
+    VerifyOrQuit(underflowDelta.mMleCounters.mDetachedRole == 0);
+    VerifyOrQuit(underflowDelta.mMleCounters.mChildRole == 0);
+    VerifyOrQuit(underflowDelta.mMleCounters.mRouterRole == 0);
+    VerifyOrQuit(underflowDelta.mMleCounters.mLeaderRole == 0);
+    VerifyOrQuit(underflowDelta.mMleCounters.mAttachAttempts == 0);
+    VerifyOrQuit(underflowDelta.mMleCounters.mPartitionIdChanges == 0);
+    VerifyOrQuit(underflowDelta.mMleCounters.mBetterPartitionAttachAttempts == 0);
+    VerifyOrQuit(underflowDelta.mMleCounters.mBetterParentAttachAttempts == 0);
+    VerifyOrQuit(underflowDelta.mMleCounters.mDisabledTime == 0);
+    VerifyOrQuit(underflowDelta.mMleCounters.mDetachedTime == 0);
+    VerifyOrQuit(underflowDelta.mMleCounters.mChildTime == 0);
+    VerifyOrQuit(underflowDelta.mMleCounters.mRouterTime == 0);
+    VerifyOrQuit(underflowDelta.mMleCounters.mLeaderTime == 0);
+    VerifyOrQuit(underflowDelta.mMleCounters.mTrackedTime == 0);
+    VerifyOrQuit(underflowDelta.mMleCounters.mParentChanges == 0);
+    VerifyOrQuit(underflowDelta.mMleRoleChanges == 0);
+
+    {
+        NodeCounterSnapshot otherNode = after;
+
+        otherNode.mNodeId = 8;
+        VerifyOrQuit(NodeCounterDelta::Compute(before, otherNode).mNodeId == kInvalidNodeId);
+    }
+
+    satA.mPeakUsedBuffers            = 12;
+    satA.mIpCounters.mTxSuccess      = NumericLimits<uint32_t>::kMax - 2;
+    satA.mIpCounters.mRxSuccess      = NumericLimits<uint32_t>::kMax - 1;
+    satA.mIpCounters.mTxFailure      = NumericLimits<uint32_t>::kMax;
+    satA.mIpCounters.mRxFailure      = 5;
+    satA.mMleCounters.mChildRole     = NumericLimits<uint16_t>::kMax - 1;
+    satA.mMleCounters.mParentChanges = NumericLimits<uint16_t>::kMax - 2;
+    satA.mMleCounters.mTrackedTime   = NumericLimits<uint64_t>::kMax - 3;
+    satA.mMleRoleChanges             = NumericLimits<uint64_t>::kMax - 4;
+
+    satB.mPeakUsedBuffers            = 25;
+    satB.mIpCounters.mTxSuccess      = 10;
+    satB.mIpCounters.mRxSuccess      = 10;
+    satB.mIpCounters.mTxFailure      = 10;
+    satB.mIpCounters.mRxFailure      = 7;
+    satB.mMleCounters.mChildRole     = 5;
+    satB.mMleCounters.mParentChanges = 5;
+    satB.mMleCounters.mTrackedTime   = 10;
+    satB.mMleRoleChanges             = 10;
+
+    satA.Accumulate(satB);
+    VerifyOrQuit(satA.mNodeId == kInvalidNodeId);
+    VerifyOrQuit(satA.mTotalBuffers == NodeCounterSnapshot::kUnknownBufferCount);
+    VerifyOrQuit(satA.mFreeBuffers == NodeCounterSnapshot::kUnknownBufferCount);
+    VerifyOrQuit(satA.mPeakUsedBuffers == 25);
+    VerifyOrQuit(satA.mIpCounters.mTxSuccess == NumericLimits<uint32_t>::kMax);
+    VerifyOrQuit(satA.mIpCounters.mRxSuccess == NumericLimits<uint32_t>::kMax);
+    VerifyOrQuit(satA.mIpCounters.mTxFailure == NumericLimits<uint32_t>::kMax);
+    VerifyOrQuit(satA.mIpCounters.mRxFailure == 12);
+    VerifyOrQuit(satA.mMleCounters.mChildRole == NumericLimits<uint16_t>::kMax);
+    VerifyOrQuit(satA.mMleCounters.mParentChanges == NumericLimits<uint16_t>::kMax);
+    VerifyOrQuit(satA.mMleCounters.mTrackedTime == NumericLimits<uint64_t>::kMax);
+    VerifyOrQuit(satA.mMleRoleChanges == NumericLimits<uint64_t>::kMax);
+
+    sameNodeA                  = delta;
+    sameNodeB                  = delta;
+    sameNodeB.mFreeBuffers     = 40;
+    sameNodeB.mPeakUsedBuffers = 11;
+    sameNodeA.Accumulate(sameNodeB);
+    VerifyOrQuit(sameNodeA.mNodeId == 7);
+    VerifyOrQuit(sameNodeA.mTotalBuffers == 65);
+    VerifyOrQuit(sameNodeA.mFreeBuffers == 40);
+    VerifyOrQuit(sameNodeA.mPeakUsedBuffers == 19);
+    VerifyOrQuit(sameNodeA.mIpCounters.mTxSuccess == 90);
+
+    diffNode         = delta;
+    diffNode.mNodeId = 9;
+    sameNodeA.Accumulate(diffNode);
+    VerifyOrQuit(sameNodeA.mNodeId == kInvalidNodeId);
+    VerifyOrQuit(sameNodeA.mTotalBuffers == NodeCounterSnapshot::kUnknownBufferCount);
+    VerifyOrQuit(sameNodeA.mFreeBuffers == NodeCounterSnapshot::kUnknownBufferCount);
+
+    formatted = delta.FormatSummary();
+    VerifyOrQuit(formatted.find("node=7: buf(peak=19 free=52/65)") == 0);
+    VerifyOrQuit(formatted.find("ip6(tx=45 rx=60 tx_fail=3 rx_fail=5)") != std::string::npos);
+    VerifyOrQuit(formatted.find("mle(role_chg=19 dis=1 det=3 child=4 rtr=5 ldr=6 parent_chg=3)") != std::string::npos);
+
+    formatted = sameNodeA.FormatSummary();
+    VerifyOrQuit(formatted.find("total: buf(peak=19) ") == 0);
+    VerifyOrQuit(formatted.find("free=") == std::string::npos);
+
+    formatted = delta.FormatSummary("bulk_1hop");
+    VerifyOrQuit(formatted.find("bulk_1hop: ") == 0);
+
+    beforeMap[7] = before;
+    afterMap[7]  = after;
+
+    {
+        NodeCounterSnapshot newNode;
+
+        newNode.mNodeId                     = 12;
+        newNode.mBufferInfo.mTotalBuffers   = NodeCounterSnapshot::kUnknownBufferCount;
+        newNode.mBufferInfo.mFreeBuffers    = NodeCounterSnapshot::kUnknownBufferCount;
+        newNode.mBufferInfo.mMaxUsedBuffers = 24;
+        newNode.mIpCounters.mTxSuccess      = 5;
+        newNode.mIpCounters.mRxSuccess      = 6;
+        newNode.mMleCounters.mChildRole     = 1;
+        newNode.mMleCounters.mParentChanges = 1;
+        afterMap[12]                        = newNode;
+    }
+
+    summary = NodeCounterSummary::Compute(beforeMap, afterMap);
+    VerifyOrQuit(summary.mNodes.size() == 2);
+    VerifyOrQuit(summary.GetNodeDelta(99) == nullptr);
+
+    nodeDelta = summary.GetNodeDelta(7);
+    VerifyOrQuit((nodeDelta != nullptr) && (nodeDelta->mIpCounters.mTxSuccess == 45));
+    nodeDelta = summary.GetNodeDelta(12);
+    VerifyOrQuit((nodeDelta != nullptr) && (nodeDelta->mIpCounters.mTxSuccess == 5) &&
+                 (nodeDelta->mPeakUsedBuffers == 24));
+
+    VerifyOrQuit(summary.mTotal.mNodeId == kInvalidNodeId);
+    VerifyOrQuit(summary.mTotal.mPeakUsedBuffers == 24);
+    VerifyOrQuit(summary.mTotal.mIpCounters.mTxSuccess == 50);
+    VerifyOrQuit(summary.mTotal.mIpCounters.mRxSuccess == 66);
+    VerifyOrQuit(summary.mTotal.mMleRoleChanges == 20);
+    VerifyOrQuit(summary.mTotal.mMleCounters.mParentChanges == 4);
+
+    accumulated.Accumulate(summary);
+    accumulated.Accumulate(summary);
+    VerifyOrQuit(accumulated.mNodes.size() == 2);
+    VerifyOrQuit(accumulated.GetNodeDelta(7)->mIpCounters.mTxSuccess == 90);
+    VerifyOrQuit(accumulated.GetNodeDelta(12)->mIpCounters.mTxSuccess == 10);
+    VerifyOrQuit(accumulated.mTotal.mIpCounters.mTxSuccess == 100);
+    VerifyOrQuit(accumulated.mTotal.mPeakUsedBuffers == 24);
+}
+
+static void TestNodeCounterSnapshotLive(void)
+{
+    static constexpr uint32_t kFormTime            = 13 * 1000;
+    static constexpr uint32_t kAttachToRouterTime  = 30 * 1000;
+    static constexpr uint32_t kAttachAsChildTime   = 10 * 1000;
+    static constexpr uint32_t kCoapCacheExpireTime = 260 * 1000;
+    static constexpr uint16_t kProbeCount          = 4;
+
+    Core nexus;
+
+    Log("---------------------------------------------------------------------------------------");
+    Log("TestNodeCounterSnapshotLive");
+
+    {
+        Node               &node = nexus.CreateNode();
+        MessageQueue        queue;
+        NodeCounterSnapshot snap0;
+        NodeCounterSnapshot snap1;
+        NodeCounterSnapshot snap2;
+        NodeCounterSnapshot snap3;
+        NodeCounterDelta    delta;
+
+        nexus.AdvanceTime(0);
+
+        VerifyOrQuit(NodeCounterSnapshot::HasDrainedBuffers(node, false));
+        VerifyOrQuit(NodeCounterSnapshot::GetCurrentUsedBuffers(node) == 0);
+
+        NodeCounterSnapshot::ResetPeakBuffers(node);
+        snap0 = NodeCounterSnapshot::Capture(node);
+        VerifyOrQuit(snap0.mNodeId == node.GetId());
+        VerifyOrQuit(snap0.GetPeakUsedBuffers() == 0);
+
+        for (uint16_t i = 0; i < kProbeCount; i++)
+        {
+            OwnedPtr<Message> message;
+
+            SuccessOrQuit(node.Get<MessagePool>().Allocate(Message::kTypeOther, message));
+            queue.Enqueue(*message.Release());
+        }
+
+        snap1 = NodeCounterSnapshot::Capture(node);
+        VerifyOrQuit(snap1.GetPeakUsedBuffers() == kProbeCount);
+
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+        VerifyOrQuit(snap1.mBufferInfo.mTotalBuffers == OPENTHREAD_CONFIG_NUM_MESSAGE_BUFFERS);
+        VerifyOrQuit(snap1.mBufferInfo.mFreeBuffers == snap1.mBufferInfo.mTotalBuffers - kProbeCount);
+        VerifyOrQuit(NodeCounterSnapshot::GetCurrentUsedBuffers(node) == kProbeCount);
+#endif
+
+        for (uint16_t i = 0; i < 2; i++)
+        {
+            Message *head = queue.GetHead();
+
+            VerifyOrQuit(head != nullptr);
+            queue.DequeueAndFree(*head);
+        }
+
+        snap2 = NodeCounterSnapshot::Capture(node);
+        VerifyOrQuit(snap2.GetPeakUsedBuffers() == kProbeCount);
+
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+        VerifyOrQuit(snap2.mBufferInfo.mFreeBuffers == snap2.mBufferInfo.mTotalBuffers - (kProbeCount - 2));
+        VerifyOrQuit(NodeCounterSnapshot::GetCurrentUsedBuffers(node) == kProbeCount - 2);
+        VerifyOrQuit(!NodeCounterSnapshot::HasDrainedBuffers(node, false));
+        VerifyOrQuit(NodeCounterSnapshot::Capture(node).GetPeakUsedBuffers() == kProbeCount);
+#endif
+
+        queue.DequeueAndFreeAll();
+
+        snap3 = NodeCounterSnapshot::Capture(node);
+        VerifyOrQuit(snap3.GetPeakUsedBuffers() == kProbeCount);
+
+        delta = NodeCounterDelta::Compute(snap0, snap3);
+        VerifyOrQuit(delta.mPeakUsedBuffers == kProbeCount);
+
+        VerifyOrQuit(NodeCounterSnapshot::HasDrainedBuffers(node, false));
+        VerifyOrQuit(NodeCounterSnapshot::GetCurrentUsedBuffers(node) == 0);
+
+        NodeCounterSnapshot::ResetPeakBuffers(node);
+        VerifyOrQuit(NodeCounterSnapshot::Capture(node).GetPeakUsedBuffers() == 0);
+
+        {
+            OwnedPtr<Message> message;
+
+            SuccessOrQuit(node.Get<MessagePool>().Allocate(Message::kTypeOther, message));
+            VerifyOrQuit(!NodeCounterSnapshot::HasDrainedBuffers(node, false));
+            VerifyOrQuit(NodeCounterSnapshot::GetCurrentUsedBuffers(node) == 1);
+            message.Free();
+        }
+
+        VerifyOrQuit(NodeCounterSnapshot::HasDrainedBuffers(node, false));
+        VerifyOrQuit(NodeCounterSnapshot::GetCurrentUsedBuffers(node) == 0);
+    }
+
+    nexus.Reset();
+
+    {
+        Node                                   &leader = nexus.CreateNode();
+        Node                                   &router = nexus.CreateNode();
+        Node                                   &child  = nexus.CreateNode();
+        std::vector<Node *>                     nodes  = {&leader, &router, &child};
+        std::map<uint32_t, NodeCounterSnapshot> beforeJoin;
+        std::map<uint32_t, NodeCounterSnapshot> afterJoin;
+        std::map<uint32_t, NodeCounterSnapshot> beforeTraffic;
+        std::map<uint32_t, NodeCounterSnapshot> afterTraffic;
+        NodeCounterSummary                      joinSummary;
+        NodeCounterSummary                      trafficSummary;
+        const NodeCounterDelta                 *leaderDelta;
+        const NodeCounterDelta                 *routerDelta;
+        const NodeCounterDelta                 *childDelta;
+
+        leader.SetPosition(0.0f, 0.0f, 0.0f);
+        router.SetPosition(20.0f, 0.0f, 0.0f);
+        child.SetPosition(40.0f, 0.0f, 0.0f);
+
+        EnableTrelMdnsIfNeeded(leader);
+        EnableTrelMdnsIfNeeded(router);
+        EnableTrelMdnsIfNeeded(child);
+
+#if OPENTHREAD_CONFIG_RADIO_LINK_IEEE_802_15_4_ENABLE
+        AllowLinkBetween(leader, router);
+        AllowLinkBetween(router, child);
+#endif
+
+        beforeJoin = NodeCounterSnapshot::Capture({&leader, nullptr, &router, &child});
+        VerifyOrQuit(beforeJoin.size() == 3);
+
+        nexus.AdvanceTime(0);
+
+        leader.Form();
+        nexus.AdvanceTime(kFormTime);
+        VerifyOrQuit(leader.Get<Mle::Mle>().IsLeader());
+
+        router.Get<Mle::Mle>().SetRouterSelectionJitter(1);
+        router.Join(leader, Node::kAsFtd);
+        nexus.AdvanceTime(kAttachToRouterTime);
+        VerifyOrQuit(router.Get<Mle::Mle>().IsRouter());
+
+        child.Join(leader, Node::kAsMed);
+        nexus.AdvanceTime(kAttachAsChildTime);
+        VerifyOrQuit(child.Get<Mle::Mle>().IsChild());
+
+        afterJoin   = NodeCounterSnapshot::Capture(nodes);
+        joinSummary = NodeCounterSummary::Compute(beforeJoin, afterJoin);
+
+        leaderDelta = joinSummary.GetNodeDelta(leader.GetId());
+        routerDelta = joinSummary.GetNodeDelta(router.GetId());
+        childDelta  = joinSummary.GetNodeDelta(child.GetId());
+        VerifyOrQuit((leaderDelta != nullptr) && (routerDelta != nullptr) && (childDelta != nullptr));
+
+        VerifyOrQuit(leaderDelta->mMleCounters.mDetachedRole >= 1);
+        VerifyOrQuit(leaderDelta->mMleCounters.mLeaderRole >= 1);
+        VerifyOrQuit(leaderDelta->mMleRoleChanges >= 2);
+        VerifyOrQuit(leaderDelta->mMleCounters.mTrackedTime > 0);
+
+        VerifyOrQuit(routerDelta->mMleCounters.mRouterRole >= 1);
+        VerifyOrQuit(routerDelta->mMleRoleChanges >= 2);
+
+        VerifyOrQuit(childDelta->mMleCounters.mChildRole >= 1);
+        VerifyOrQuit(childDelta->mMleRoleChanges >= 2);
+
+        VerifyOrQuit(joinSummary.mTotal.mMleRoleChanges ==
+                     leaderDelta->mMleRoleChanges + routerDelta->mMleRoleChanges + childDelta->mMleRoleChanges);
+        VerifyOrQuit(!joinSummary.mTotal.FormatSummary("join").empty());
+
+        nexus.SendAndVerifyEchoRequest(child, leader.Get<Mle::Mle>().GetMeshLocalEid(), 16, 64, 2000);
+        nexus.SendAndVerifyEchoRequest(leader, child.Get<Mle::Mle>().GetMeshLocalEid(), 16, 64, 2000);
+
+        NodeCounterSnapshot::ResetPeakBuffers(nodes);
+        beforeTraffic = NodeCounterSnapshot::Capture(nodes);
+
+        nexus.SendAndVerifyEchoRequest(child, leader.Get<Mle::Mle>().GetMeshLocalEid(), 32, 64, 2000);
+        nexus.SendAndVerifyEchoRequest(leader, child.Get<Mle::Mle>().GetMeshLocalEid(), 32, 64, 2000);
+
+        afterTraffic   = NodeCounterSnapshot::Capture(nodes);
+        trafficSummary = NodeCounterSummary::Compute(beforeTraffic, afterTraffic);
+
+        leaderDelta = trafficSummary.GetNodeDelta(leader.GetId());
+        childDelta  = trafficSummary.GetNodeDelta(child.GetId());
+        VerifyOrQuit((leaderDelta != nullptr) && (childDelta != nullptr));
+
+        VerifyOrQuit(leaderDelta->mIpCounters.mTxSuccess > 0);
+        VerifyOrQuit(leaderDelta->mIpCounters.mRxSuccess > 0);
+        VerifyOrQuit(leaderDelta->mIpCounters.mTxFailure == 0);
+        VerifyOrQuit(leaderDelta->mIpCounters.mRxFailure == 0);
+        VerifyOrQuit(childDelta->mIpCounters.mTxSuccess > 0);
+        VerifyOrQuit(childDelta->mIpCounters.mRxSuccess > 0);
+        VerifyOrQuit(childDelta->mIpCounters.mTxFailure == 0);
+        VerifyOrQuit(childDelta->mIpCounters.mRxFailure == 0);
+        VerifyOrQuit(trafficSummary.mTotal.mMleRoleChanges == 0);
+        VerifyOrQuit(trafficSummary.mTotal.mMleCounters.mParentChanges == 0);
+        VerifyOrQuit(trafficSummary.mTotal.mPeakUsedBuffers > 0);
+
+#if OPENTHREAD_CONFIG_RADIO_LINK_IEEE_802_15_4_ENABLE
+        {
+            NodeCounterSnapshot beforeParentChange;
+            NodeCounterSnapshot afterParentChange;
+            NodeCounterDelta    parentDelta;
+            NodeCounterSnapshot beforeTxFail;
+            NodeCounterSnapshot afterTxFail;
+            NodeCounterDelta    txFailDelta;
+
+            VerifyOrQuit(child.Get<Mle::Mle>().GetParent().GetRloc16() == router.Get<Mle::Mle>().GetRloc16());
+
+            beforeParentChange = NodeCounterSnapshot::Capture(child);
+            UnallowLinkBetween(child, router);
+            AllowLinkBetween(child, leader);
+            SuccessOrQuit(child.Get<Mle::Mle>().BecomeDetached());
+            nexus.AdvanceTime(kAttachAsChildTime);
+            VerifyOrQuit(child.Get<Mle::Mle>().IsChild());
+            VerifyOrQuit(child.Get<Mle::Mle>().GetParent().GetRloc16() == leader.Get<Mle::Mle>().GetRloc16());
+
+            afterParentChange = NodeCounterSnapshot::Capture(child);
+            parentDelta       = NodeCounterDelta::Compute(beforeParentChange, afterParentChange);
+            VerifyOrQuit(parentDelta.mMleCounters.mParentChanges >= 1);
+            VerifyOrQuit(parentDelta.mMleCounters.mDetachedRole >= 1);
+            VerifyOrQuit(parentDelta.mMleCounters.mChildRole >= 1);
+            VerifyOrQuit(parentDelta.mMleRoleChanges >= 2);
+
+            SuccessOrQuit(nexus.SetNodePowered(child.GetId(), false));
+            beforeTxFail = NodeCounterSnapshot::Capture(leader);
+            leader.SendEchoRequest(child.Get<Mle::Mle>().GetMeshLocalEid(), 0x1234, 16);
+            nexus.AdvanceTime(5 * 1000);
+            afterTxFail = NodeCounterSnapshot::Capture(leader);
+            txFailDelta = NodeCounterDelta::Compute(beforeTxFail, afterTxFail);
+            VerifyOrQuit(txFailDelta.mIpCounters.mTxFailure >= 1);
+        }
+#endif
+
+        {
+            NodeCounterSnapshot beforeReset = NodeCounterSnapshot::Capture(leader);
+            NodeCounterSnapshot afterReset;
+            NodeCounterDelta    resetDelta;
+
+            VerifyOrQuit(beforeReset.mIpCounters.mTxSuccess > 0);
+            VerifyOrQuit(beforeReset.mMleCounters.mLeaderRole > 0);
+
+            leader.Get<MeshForwarder>().ResetCounters();
+            leader.Get<Mle::Mle>().ResetCounters();
+
+            afterReset = NodeCounterSnapshot::Capture(leader);
+            resetDelta = NodeCounterDelta::Compute(beforeReset, afterReset);
+            VerifyOrQuit(resetDelta.mIpCounters.mTxSuccess == 0);
+            VerifyOrQuit(resetDelta.mIpCounters.mRxSuccess == 0);
+            VerifyOrQuit(resetDelta.mIpCounters.mTxFailure == 0);
+            VerifyOrQuit(resetDelta.mIpCounters.mRxFailure == 0);
+            VerifyOrQuit(resetDelta.mMleRoleChanges == 0);
+            VerifyOrQuit(resetDelta.mMleCounters.mLeaderRole == 0);
+            VerifyOrQuit(resetDelta.mMleCounters.mTrackedTime == 0);
+        }
+
+        nexus.AdvanceTime(kCoapCacheExpireTime);
+        VerifyOrQuit(NodeCounterSnapshot::HasDrainedBuffers(leader, false));
+    }
+}
+
 } // namespace Nexus
 } // namespace ot
 
 int main(void)
 {
     ot::Nexus::TestKpiTrackerUnit();
+    ot::Nexus::TestNodeCounterDeltaUnit();
     ot::Nexus::TestObserverLifecycleAndRoles();
+    ot::Nexus::TestNodeCounterSnapshotLive();
 #if OPENTHREAD_CONFIG_RADIO_LINK_IEEE_802_15_4_ENABLE
     ot::Nexus::TestInstantModeKpiAndObserver();
     ot::Nexus::TestTimedModeAckAndObserver();

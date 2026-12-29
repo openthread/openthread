@@ -98,6 +98,12 @@ struct BenchmarkResult
     uint64_t    mTxCcaFail        = 0;
     uint64_t    mRxFcsErr         = 0;
     double      mChannelUtilRatio = 0.0;
+    uint64_t    mIpTxSuccess      = 0;
+    uint64_t    mIpRxSuccess      = 0;
+    uint64_t    mIpTxFailure      = 0;
+    uint64_t    mIpRxFailure      = 0;
+    uint64_t    mMleRoleChanges   = 0;
+    uint64_t    mMleParentChanges = 0;
     uint64_t    mEcnMarkedPackets = 0;
     uint64_t    mQueueDrops       = 0;
     uint16_t    mPeakBuffers      = 0;
@@ -124,34 +130,6 @@ static std::vector<uint8_t> MakePayload(size_t aLength, uint8_t aSeed)
     }
 
     return data;
-}
-
-static uint16_t GetCurrentUsedBuffers(Node &aNode)
-{
-    Instance::BufferInfo bufferInfo;
-    uint16_t             used;
-
-#if OT_NEXUS_FIXED_MESSAGE_POOL
-    aNode.GetBufferInfo(bufferInfo);
-    VerifyOrQuit(bufferInfo.mTotalBuffers == OPENTHREAD_CONFIG_NUM_MESSAGE_BUFFERS);
-    VerifyOrQuit(bufferInfo.mFreeBuffers <= bufferInfo.mTotalBuffers);
-    used = bufferInfo.mTotalBuffers - bufferInfo.mFreeBuffers;
-#else
-    aNode.ResetBufferInfo();
-    aNode.GetBufferInfo(bufferInfo);
-    used = bufferInfo.mMaxUsedBuffers;
-#endif
-
-    return used;
-}
-
-static uint16_t GetPeakUsedBuffers(Node &aNode)
-{
-    Instance::BufferInfo bufferInfo;
-
-    aNode.GetBufferInfo(bufferInfo);
-
-    return bufferInfo.mMaxUsedBuffers;
 }
 
 static uint64_t CalcGoodputBps(uint64_t aBytes, uint64_t aElapsedUs)
@@ -198,6 +176,24 @@ static void PopulateWindowKpi(BenchmarkResult &aResult, const KpiSummary &aBefor
     uint64_t totalDurationUs = 0;
 
     AccumulateWindowKpi(aResult, aBefore, aAfter, totalAirtimeUs, totalDurationUs);
+}
+
+static void PopulateWindowCounters(BenchmarkResult &aResult, const NodeCounterSummary &aCounters)
+{
+    aResult.mIpTxSuccess      = aCounters.mTotal.mIpCounters.mTxSuccess;
+    aResult.mIpRxSuccess      = aCounters.mTotal.mIpCounters.mRxSuccess;
+    aResult.mIpTxFailure      = aCounters.mTotal.mIpCounters.mTxFailure;
+    aResult.mIpRxFailure      = aCounters.mTotal.mIpCounters.mRxFailure;
+    aResult.mMleRoleChanges   = aCounters.mTotal.mMleRoleChanges;
+    aResult.mMleParentChanges = aCounters.mTotal.mMleCounters.mParentChanges;
+    aResult.mPeakBuffers      = aCounters.mTotal.mPeakUsedBuffers;
+}
+
+static void VerifyZeroMleTransitions(const NodeCounterSummary &aCounters)
+{
+    VerifyOrQuit(aCounters.mTotal.mMleRoleChanges == 0);
+    VerifyOrQuit(aCounters.mTotal.mMleCounters.mParentChanges == 0);
+    VerifyOrQuit(aCounters.mTotal.mMleCounters.mPartitionIdChanges == 0);
 }
 
 static const NodeKpi *FindNodeKpi(const KpiSummary &aSummary, uint32_t aNodeId)
@@ -490,21 +486,6 @@ static void ResetForTimedRfScenario(Core &aNexus)
     aNexus.GetRadioModel().SetPreset(RadioModel::kMidisc);
 }
 
-static bool HasNodeDrainedBuffers(Node &aNode, bool aAllowCoapCache)
-{
-    Instance::BufferInfo info;
-    uint16_t             used = GetCurrentUsedBuffers(aNode);
-    uint16_t             expectedCoap;
-
-    aNode.GetBufferInfo(info);
-    expectedCoap = aAllowCoapCache ? info.mCoapQueue.mNumBuffers : 0;
-
-    return (info.m6loSendQueue.mNumBuffers == 0) && (info.m6loReassemblyQueue.mNumBuffers == 0) &&
-           (info.mIp6Queue.mNumBuffers == 0) && (info.mMplQueue.mNumBuffers == 0) &&
-           (info.mMleQueue.mNumBuffers == 0) && (info.mCoapSecureQueue.mNumBuffers == 0) &&
-           (info.mApplicationCoapQueue.mNumBuffers == 0) && (used == expectedCoap);
-}
-
 static void VerifyNoBufferLeaks(Core &aNexus, const std::vector<Node *> &aNodes, bool aAllowCoapCache)
 {
     WaitUntil(
@@ -514,7 +495,7 @@ static void VerifyNoBufferLeaks(Core &aNexus, const std::vector<Node *> &aNodes,
 
             for (Node *node : aNodes)
             {
-                if (!HasNodeDrainedBuffers(*node, aAllowCoapCache))
+                if (!NodeCounterSnapshot::HasDrainedBuffers(*node, aAllowCoapCache))
                 {
                     allClean = false;
                     break;
@@ -533,43 +514,31 @@ static void ResetBufferWatermarks(Core &aNexus, const std::vector<Node *> &aNode
         VerifyNoBufferLeaks(aNexus, aNodes, false);
     }
 
-    for (Node *node : aNodes)
-    {
-        node->ResetBufferInfo();
-    }
-}
-
-static uint16_t CollectMaxPeakBuffers(const std::vector<Node *> &aNodes)
-{
-    uint16_t peak = 0;
-
-    for (Node *node : aNodes)
-    {
-        peak = Max(peak, GetPeakUsedBuffers(*node));
-    }
-
-    return peak;
+    NodeCounterSnapshot::ResetPeakBuffers(aNodes);
 }
 
 static BenchmarkResult RunBulkTransferScenario(Core &aNexus, uint8_t aHops, size_t aTransferBytes, const char *aName)
 {
-    BenchmarkResult      result;
-    ScopedPcap           pcap(aNexus);
-    std::vector<Node *>  nodes;
-    Node                *server;
-    Node                *client;
-    TcpEndpointContext   serverCtx;
-    TcpEndpointContext   clientCtx;
-    TcpListenerContext   listenerCtx;
-    Ip6::SockAddr        listenAddr;
-    Ip6::SockAddr        serverAddr;
-    std::vector<uint8_t> payload;
-    otLinkedBuffer       sendBuf;
-    KpiSummary           kpiBefore;
-    KpiSummary           kpiAfter;
-    uint64_t             startUs;
-    uint64_t             endUs;
-    size_t               recvBufSize;
+    BenchmarkResult                         result;
+    ScopedPcap                              pcap(aNexus);
+    std::vector<Node *>                     nodes;
+    Node                                   *server;
+    Node                                   *client;
+    TcpEndpointContext                      serverCtx;
+    TcpEndpointContext                      clientCtx;
+    TcpListenerContext                      listenerCtx;
+    Ip6::SockAddr                           listenAddr;
+    Ip6::SockAddr                           serverAddr;
+    std::vector<uint8_t>                    payload;
+    otLinkedBuffer                          sendBuf;
+    KpiSummary                              kpiBefore;
+    KpiSummary                              kpiAfter;
+    std::map<uint32_t, NodeCounterSnapshot> countersBefore;
+    std::map<uint32_t, NodeCounterSnapshot> countersAfter;
+    NodeCounterSummary                      counterSummary;
+    uint64_t                                startUs;
+    uint64_t                                endUs;
+    size_t                                  recvBufSize;
 
     ResetForTimedRfScenario(aNexus);
     pcap.Start(aName);
@@ -668,8 +637,9 @@ static BenchmarkResult RunBulkTransferScenario(Core &aNexus, uint8_t aHops, size
     sendBuf.mData   = payload.data();
     sendBuf.mLength = payload.size();
 
-    kpiBefore = aNexus.GetKpiSummary();
-    startUs   = aNexus.GetNowMicro64();
+    kpiBefore      = aNexus.GetKpiSummary();
+    countersBefore = NodeCounterSnapshot::Capture(nodes);
+    startUs        = aNexus.GetNowMicro64();
 
     SuccessOrQuit(clientCtx.mEndpoint.SendByReference(sendBuf, 0));
 
@@ -682,21 +652,32 @@ static BenchmarkResult RunBulkTransferScenario(Core &aNexus, uint8_t aHops, size
         },
         kTransferTimeoutMs);
 
-    kpiAfter = aNexus.GetKpiSummary();
-    endUs    = Max(serverCtx.mReceiveCompleteUs, clientCtx.mSendDoneUs);
+    kpiAfter       = aNexus.GetKpiSummary();
+    countersAfter  = NodeCounterSnapshot::Capture(nodes);
+    counterSummary = NodeCounterSummary::Compute(countersBefore, countersAfter);
+    endUs          = Max(serverCtx.mReceiveCompleteUs, clientCtx.mSendDoneUs);
     VerifyOrQuit(endUs > startUs);
     VerifyOrQuit(serverCtx.mReceivedData == payload);
     VerifyZeroRoleChanges(kpiBefore, kpiAfter);
+    VerifyZeroMleTransitions(counterSummary);
 
-    result.mName        = aName;
-    result.mBytes       = aTransferBytes;
-    result.mElapsedUs   = endUs - startUs;
-    result.mGoodputBps  = CalcGoodputBps(result.mBytes, result.mElapsedUs);
-    result.mPeakBuffers = CollectMaxPeakBuffers(nodes);
+    result.mName       = aName;
+    result.mBytes      = aTransferBytes;
+    result.mElapsedUs  = endUs - startUs;
+    result.mGoodputBps = CalcGoodputBps(result.mBytes, result.mElapsedUs);
     PopulateWindowKpi(result, kpiBefore, kpiAfter);
+    PopulateWindowCounters(result, counterSummary);
 
     VerifyOrQuit(result.mGoodputBps > 0);
     VerifyOrQuit(result.mTxFrames > 0);
+    VerifyOrQuit(result.mIpTxSuccess > 0);
+    VerifyOrQuit(result.mIpRxSuccess > 0);
+    if (aHops == 1)
+    {
+        VerifyOrQuit(result.mIpTxFailure == 0);
+        VerifyOrQuit(result.mIpRxFailure == 0);
+    }
+    VerifyOrQuit(result.mPeakBuffers > 0);
     VerifyOrQuit(result.mChannelUtilRatio > 0.0);
 
     CloseAndDeinitPair(aNexus, clientCtx, serverCtx);
@@ -710,19 +691,22 @@ static BenchmarkResult RunBulkTransferScenario(Core &aNexus, uint8_t aHops, size
 
 static BenchmarkResult RunShortFlowScenario(Core &aNexus, bool aUseTfo, const char *aName, double &aOutMeanLatencyMs)
 {
-    BenchmarkResult      result;
-    ScopedPcap           pcap(aNexus);
-    Node                *server;
-    Node                *client;
-    std::vector<Node *>  nodes;
-    std::vector<uint8_t> reqPayload;
-    std::vector<uint8_t> rspPayload;
-    uint64_t             totalLatencyUs  = 0;
-    uint64_t             totalBytes      = 0;
-    uint64_t             totalAirtimeUs  = 0;
-    uint64_t             totalDurationUs = 0;
-    KpiSummary           kpiBefore;
-    KpiSummary           kpiAfter;
+    BenchmarkResult                         result;
+    ScopedPcap                              pcap(aNexus);
+    Node                                   *server;
+    Node                                   *client;
+    std::vector<Node *>                     nodes;
+    std::vector<uint8_t>                    reqPayload;
+    std::vector<uint8_t>                    rspPayload;
+    uint64_t                                totalLatencyUs  = 0;
+    uint64_t                                totalBytes      = 0;
+    uint64_t                                totalAirtimeUs  = 0;
+    uint64_t                                totalDurationUs = 0;
+    KpiSummary                              kpiBefore;
+    KpiSummary                              kpiAfter;
+    std::map<uint32_t, NodeCounterSnapshot> countersBefore;
+    std::map<uint32_t, NodeCounterSnapshot> countersAfter;
+    NodeCounterSummary                      counterSummary;
 
     ResetForTimedRfScenario(aNexus);
     pcap.Start(aName);
@@ -757,22 +741,25 @@ static BenchmarkResult RunShortFlowScenario(Core &aNexus, bool aUseTfo, const ch
     reqPayload = MakePayload(kShortFlowReqBytes, aUseTfo ? 0x21 : 0x31);
     rspPayload = MakePayload(kShortFlowRspBytes, aUseTfo ? 0x41 : 0x51);
 
-    kpiBefore = aNexus.GetKpiSummary();
+    kpiBefore      = aNexus.GetKpiSummary();
+    countersBefore = NodeCounterSnapshot::Capture(nodes);
 
     for (uint16_t iter = 0; iter < kShortFlowIterations; iter++)
     {
-        TcpEndpointContext serverCtx;
-        TcpEndpointContext clientCtx;
-        TcpListenerContext listenerCtx;
-        Ip6::SockAddr      listenAddr;
-        Ip6::SockAddr      serverAddr;
-        otLinkedBuffer     reqBuf;
-        otLinkedBuffer     rspBuf;
-        KpiSummary         iterKpiBefore;
-        KpiSummary         iterKpiAfter;
-        uint64_t           iterStartUs;
-        uint64_t           iterEndUs;
-        uint16_t           port = static_cast<uint16_t>(kTcpPort + iter);
+        TcpEndpointContext                      serverCtx;
+        TcpEndpointContext                      clientCtx;
+        TcpListenerContext                      listenerCtx;
+        Ip6::SockAddr                           listenAddr;
+        Ip6::SockAddr                           serverAddr;
+        otLinkedBuffer                          reqBuf;
+        otLinkedBuffer                          rspBuf;
+        KpiSummary                              iterKpiBefore;
+        KpiSummary                              iterKpiAfter;
+        std::map<uint32_t, NodeCounterSnapshot> iterCountersBefore;
+        std::map<uint32_t, NodeCounterSnapshot> iterCountersAfter;
+        uint64_t                                iterStartUs;
+        uint64_t                                iterEndUs;
+        uint16_t                                port = static_cast<uint16_t>(kTcpPort + iter);
 
         ClearAllBytes(reqBuf);
         reqBuf.mData   = reqPayload.data();
@@ -798,8 +785,9 @@ static BenchmarkResult RunShortFlowScenario(Core &aNexus, bool aUseTfo, const ch
         serverAddr.SetAddress(server->Get<Mle::Mle>().GetMeshLocalEid());
         serverAddr.SetPort(port);
 
-        iterKpiBefore = aNexus.GetKpiSummary();
-        iterStartUs   = aNexus.GetNowMicro64();
+        iterKpiBefore      = aNexus.GetKpiSummary();
+        iterCountersBefore = NodeCounterSnapshot::Capture(nodes);
+        iterStartUs        = aNexus.GetNowMicro64();
 
         if (aUseTfo)
         {
@@ -822,13 +810,15 @@ static BenchmarkResult RunShortFlowScenario(Core &aNexus, bool aUseTfo, const ch
             },
             kCloseTimeoutMs);
 
-        iterKpiAfter = aNexus.GetKpiSummary();
-        iterEndUs    = clientCtx.mReceiveCompleteUs;
+        iterKpiAfter      = aNexus.GetKpiSummary();
+        iterCountersAfter = NodeCounterSnapshot::Capture(nodes);
+        iterEndUs         = clientCtx.mReceiveCompleteUs;
         VerifyOrQuit(iterEndUs > iterStartUs);
         VerifyOrQuit(serverCtx.mReceivedData == reqPayload);
         VerifyOrQuit(clientCtx.mReceivedData == rspPayload);
 
         AccumulateWindowKpi(result, iterKpiBefore, iterKpiAfter, totalAirtimeUs, totalDurationUs);
+        counterSummary.Accumulate(NodeCounterSummary::Compute(iterCountersBefore, iterCountersAfter));
         totalLatencyUs += (iterEndUs - iterStartUs);
         totalBytes += (reqPayload.size() + rspPayload.size());
 
@@ -838,18 +828,25 @@ static BenchmarkResult RunShortFlowScenario(Core &aNexus, bool aUseTfo, const ch
         aNexus.AdvanceTime(200);
     }
 
-    kpiAfter = aNexus.GetKpiSummary();
+    kpiAfter      = aNexus.GetKpiSummary();
+    countersAfter = NodeCounterSnapshot::Capture(nodes);
     VerifyZeroRoleChanges(kpiBefore, kpiAfter);
+    VerifyZeroMleTransitions(NodeCounterSummary::Compute(countersBefore, countersAfter));
 
-    aOutMeanLatencyMs   = (static_cast<double>(totalLatencyUs) / static_cast<double>(kShortFlowIterations)) / 1000.0;
-    result.mName        = aName;
-    result.mBytes       = totalBytes;
-    result.mElapsedUs   = totalLatencyUs;
-    result.mGoodputBps  = CalcGoodputBps(result.mBytes, result.mElapsedUs);
-    result.mPeakBuffers = CollectMaxPeakBuffers(nodes);
+    aOutMeanLatencyMs  = (static_cast<double>(totalLatencyUs) / static_cast<double>(kShortFlowIterations)) / 1000.0;
+    result.mName       = aName;
+    result.mBytes      = totalBytes;
+    result.mElapsedUs  = totalLatencyUs;
+    result.mGoodputBps = CalcGoodputBps(result.mBytes, result.mElapsedUs);
+    PopulateWindowCounters(result, counterSummary);
 
     VerifyOrQuit(result.mGoodputBps > 0);
     VerifyOrQuit(result.mTxFrames > 0);
+    VerifyOrQuit(result.mIpTxSuccess > 0);
+    VerifyOrQuit(result.mIpRxSuccess > 0);
+    VerifyOrQuit(result.mIpTxFailure == 0);
+    VerifyOrQuit(result.mIpRxFailure == 0);
+    VerifyOrQuit(result.mPeakBuffers > 0);
     VerifyOrQuit(result.mChannelUtilRatio > 0.0);
 
     VerifyNoBufferLeaks(aNexus, nodes, false);
@@ -861,29 +858,32 @@ static BenchmarkResult RunSedTransferScenario(Core &aNexus, BenchmarkDetails &aD
 {
     static constexpr const char *kScenarioName = "sed_transfer";
 
-    BenchmarkResult      result;
-    ScopedPcap           pcap(aNexus);
-    Node                *leader;
-    Node                *sed;
-    std::vector<Node *>  nodes;
-    TcpEndpointContext   serverCtx;
-    TcpEndpointContext   clientCtx;
-    TcpListenerContext   listenerCtx;
-    Ip6::SockAddr        listenAddr;
-    Ip6::SockAddr        serverAddr;
-    std::vector<uint8_t> upPayload;
-    std::vector<uint8_t> downPayload;
-    otLinkedBuffer       upBuf;
-    otLinkedBuffer       downBuf;
-    KpiSummary           kpiBefore;
-    KpiSummary           kpiAfter;
-    const NodeKpi       *sedKpi;
-    uint64_t             upStartUs;
-    uint64_t             upEndUs;
-    uint64_t             downStartUs;
-    uint64_t             downEndUs;
-    uint64_t             sedCmdBefore = 0;
-    uint64_t             sedCmdAfter  = 0;
+    BenchmarkResult                         result;
+    ScopedPcap                              pcap(aNexus);
+    Node                                   *leader;
+    Node                                   *sed;
+    std::vector<Node *>                     nodes;
+    TcpEndpointContext                      serverCtx;
+    TcpEndpointContext                      clientCtx;
+    TcpListenerContext                      listenerCtx;
+    Ip6::SockAddr                           listenAddr;
+    Ip6::SockAddr                           serverAddr;
+    std::vector<uint8_t>                    upPayload;
+    std::vector<uint8_t>                    downPayload;
+    otLinkedBuffer                          upBuf;
+    otLinkedBuffer                          downBuf;
+    KpiSummary                              kpiBefore;
+    KpiSummary                              kpiAfter;
+    std::map<uint32_t, NodeCounterSnapshot> countersBefore;
+    std::map<uint32_t, NodeCounterSnapshot> countersAfter;
+    NodeCounterSummary                      counterSummary;
+    const NodeKpi                          *sedKpi;
+    uint64_t                                upStartUs;
+    uint64_t                                upEndUs;
+    uint64_t                                downStartUs;
+    uint64_t                                downEndUs;
+    uint64_t                                sedCmdBefore = 0;
+    uint64_t                                sedCmdAfter  = 0;
 
     ResetForTimedRfScenario(aNexus);
     pcap.Start(kScenarioName);
@@ -949,8 +949,9 @@ static BenchmarkResult RunSedTransferScenario(Core &aNexus, BenchmarkDetails &aD
     downBuf.mData   = downPayload.data();
     downBuf.mLength = downPayload.size();
 
-    kpiBefore = aNexus.GetKpiSummary();
-    sedKpi    = FindNodeKpi(kpiBefore, sed->GetId());
+    kpiBefore      = aNexus.GetKpiSummary();
+    countersBefore = NodeCounterSnapshot::Capture(nodes);
+    sedKpi         = FindNodeKpi(kpiBefore, sed->GetId());
     if (sedKpi != nullptr)
     {
         sedCmdBefore = sedKpi->mMacCmdFrames;
@@ -988,8 +989,11 @@ static BenchmarkResult RunSedTransferScenario(Core &aNexus, BenchmarkDetails &aD
     VerifyOrQuit(downEndUs > downStartUs);
     VerifyOrQuit(clientCtx.mReceivedData == downPayload);
 
-    kpiAfter = aNexus.GetKpiSummary();
+    kpiAfter       = aNexus.GetKpiSummary();
+    countersAfter  = NodeCounterSnapshot::Capture(nodes);
+    counterSummary = NodeCounterSummary::Compute(countersBefore, countersAfter);
     VerifyZeroRoleChanges(kpiBefore, kpiAfter);
+    VerifyZeroMleTransitions(counterSummary);
     VerifyOrQuit(leader->Get<Mle::Mle>().IsLeader());
     VerifyOrQuit(sed->Get<Mle::Mle>().IsChild());
 
@@ -1001,15 +1005,20 @@ static BenchmarkResult RunSedTransferScenario(Core &aNexus, BenchmarkDetails &aD
     aDetails.mSedToLeaderMs = static_cast<double>(upEndUs - upStartUs) / 1000.0;
     aDetails.mLeaderToSedMs = static_cast<double>(downEndUs - downStartUs) / 1000.0;
 
-    result.mName        = kScenarioName;
-    result.mBytes       = static_cast<uint64_t>(kSedTransferBytes) * 2;
-    result.mElapsedUs   = (upEndUs - upStartUs) + (downEndUs - downStartUs);
-    result.mGoodputBps  = CalcGoodputBps(result.mBytes, result.mElapsedUs);
-    result.mPeakBuffers = CollectMaxPeakBuffers(nodes);
+    result.mName       = kScenarioName;
+    result.mBytes      = static_cast<uint64_t>(kSedTransferBytes) * 2;
+    result.mElapsedUs  = (upEndUs - upStartUs) + (downEndUs - downStartUs);
+    result.mGoodputBps = CalcGoodputBps(result.mBytes, result.mElapsedUs);
     PopulateWindowKpi(result, kpiBefore, kpiAfter);
+    PopulateWindowCounters(result, counterSummary);
 
     VerifyOrQuit(result.mGoodputBps > 0);
     VerifyOrQuit(result.mTxFrames > 0);
+    VerifyOrQuit(result.mIpTxSuccess > 0);
+    VerifyOrQuit(result.mIpRxSuccess > 0);
+    VerifyOrQuit(result.mIpTxFailure == 0);
+    VerifyOrQuit(result.mIpRxFailure == 0);
+    VerifyOrQuit(result.mPeakBuffers > 0);
     VerifyOrQuit(result.mChannelUtilRatio > 0.0);
 
     CloseAndDeinitPair(aNexus, clientCtx, serverCtx);
@@ -1106,27 +1115,30 @@ static BenchmarkResult RunBrWanProfile(Core                    &aNexus,
                                        bool                     aExpectQueueDrop,
                                        bool                     aExpectEcnMarks)
 {
-    BenchmarkResult      result;
-    ScopedPcap           pcap(aNexus);
-    Node                *br      = nullptr;
-    Node                *ed      = nullptr;
-    Node                *wanHost = nullptr;
-    Ip6::Address         wanOmrAddr;
-    std::vector<Node *>  nodes;
-    TcpEndpointContext   serverCtx;
-    TcpEndpointContext   clientCtx;
-    TcpListenerContext   listenerCtx;
-    Ip6::SockAddr        listenAddr;
-    Ip6::SockAddr        serverAddr;
-    std::vector<uint8_t> downPayload;
-    std::vector<uint8_t> upPayload;
-    otLinkedBuffer       downBuf;
-    otLinkedBuffer       upBuf;
-    KpiSummary           kpiBefore;
-    KpiSummary           kpiAfter;
-    InfraIfLinkStats     wanStats;
-    uint64_t             startUs;
-    uint64_t             endUs = 0;
+    BenchmarkResult                         result;
+    ScopedPcap                              pcap(aNexus);
+    Node                                   *br      = nullptr;
+    Node                                   *ed      = nullptr;
+    Node                                   *wanHost = nullptr;
+    Ip6::Address                            wanOmrAddr;
+    std::vector<Node *>                     nodes;
+    TcpEndpointContext                      serverCtx;
+    TcpEndpointContext                      clientCtx;
+    TcpListenerContext                      listenerCtx;
+    Ip6::SockAddr                           listenAddr;
+    Ip6::SockAddr                           serverAddr;
+    std::vector<uint8_t>                    downPayload;
+    std::vector<uint8_t>                    upPayload;
+    otLinkedBuffer                          downBuf;
+    otLinkedBuffer                          upBuf;
+    KpiSummary                              kpiBefore;
+    KpiSummary                              kpiAfter;
+    std::map<uint32_t, NodeCounterSnapshot> countersBefore;
+    std::map<uint32_t, NodeCounterSnapshot> countersAfter;
+    NodeCounterSummary                      counterSummary;
+    InfraIfLinkStats                        wanStats;
+    uint64_t                                startUs;
+    uint64_t                                endUs = 0;
 
     ResetForTimedRfScenario(aNexus);
     pcap.Start(aName);
@@ -1171,7 +1183,8 @@ static BenchmarkResult RunBrWanProfile(Core                    &aNexus,
         [&]() { return clientCtx.mEstablished && serverCtx.mEstablished && (listenerCtx.mAcceptDoneCount == 1); },
         kCloseTimeoutMs);
 
-    kpiBefore = aNexus.GetKpiSummary();
+    kpiBefore      = aNexus.GetKpiSummary();
+    countersBefore = NodeCounterSnapshot::Capture(nodes);
     aNexus.GetInfraIfLinkModel().ResetStats();
     startUs = aNexus.GetNowMicro64();
 
@@ -1207,8 +1220,10 @@ static BenchmarkResult RunBrWanProfile(Core                    &aNexus,
         },
         kTransferTimeoutMs);
 
-    kpiAfter = aNexus.GetKpiSummary();
-    wanStats = aNexus.GetInfraIfLinkModel().GetStats();
+    kpiAfter       = aNexus.GetKpiSummary();
+    countersAfter  = NodeCounterSnapshot::Capture(nodes);
+    counterSummary = NodeCounterSummary::Compute(countersBefore, countersAfter);
+    wanStats       = aNexus.GetInfraIfLinkModel().GetStats();
 
     if (aDownBytes > 0)
     {
@@ -1224,6 +1239,7 @@ static BenchmarkResult RunBrWanProfile(Core                    &aNexus,
 
     VerifyOrQuit(endUs > startUs);
     VerifyZeroRoleChanges(kpiBefore, kpiAfter);
+    VerifyZeroMleTransitions(counterSummary);
     VerifyOrQuit(br->Get<Mle::Mle>().IsLeader());
     VerifyOrQuit(ed->Get<Mle::Mle>().IsChild());
 
@@ -1243,11 +1259,16 @@ static BenchmarkResult RunBrWanProfile(Core                    &aNexus,
     result.mGoodputBps       = CalcGoodputBps(result.mBytes, result.mElapsedUs);
     result.mEcnMarkedPackets = wanStats.mEcnMarkedPackets;
     result.mQueueDrops       = wanStats.mDroppedQueueFull;
-    result.mPeakBuffers      = CollectMaxPeakBuffers(nodes);
     PopulateWindowKpi(result, kpiBefore, kpiAfter);
+    PopulateWindowCounters(result, counterSummary);
 
     VerifyOrQuit(result.mGoodputBps > 0);
     VerifyOrQuit(result.mTxFrames > 0);
+    VerifyOrQuit(result.mIpTxSuccess > 0);
+    VerifyOrQuit(result.mIpRxSuccess > 0);
+    VerifyOrQuit(result.mIpTxFailure == 0);
+    VerifyOrQuit(result.mIpRxFailure == 0);
+    VerifyOrQuit(result.mPeakBuffers > 0);
     VerifyOrQuit(result.mChannelUtilRatio > 0.0);
 
     CloseAndDeinitPair(aNexus, clientCtx, serverCtx);
@@ -1291,6 +1312,11 @@ static BenchmarkResult RunBrStarStressScenario(Core &aNexus, uint16_t aNumClient
     Ip6::SockAddr                                    serverAddr;
     KpiSummary                                       kpiBefore;
     KpiSummary                                       kpiAfter;
+    std::map<uint32_t, NodeCounterSnapshot>          countersBefore;
+    std::map<uint32_t, NodeCounterSnapshot>          countersAfter;
+    NodeCounterSummary                               counterSummary;
+    const NodeCounterDelta                          *brDelta;
+    const NodeCounterDelta                          *wanDelta;
     uint64_t                                         startUs;
     uint64_t                                         endUs = 0;
 
@@ -1404,8 +1430,9 @@ static BenchmarkResult RunBrStarStressScenario(Core &aNexus, uint16_t aNumClient
     serverAddr.SetAddress(wanOmrAddr);
     serverAddr.SetPort(kTcpPort);
 
-    kpiBefore = aNexus.GetKpiSummary();
-    startUs   = aNexus.GetNowMicro64();
+    kpiBefore      = aNexus.GetKpiSummary();
+    countersBefore = NodeCounterSnapshot::Capture(allNodes);
+    startUs        = aNexus.GetNowMicro64();
 
     for (uint16_t i = 0; i < aNumClients; i++)
     {
@@ -1435,8 +1462,11 @@ static BenchmarkResult RunBrStarStressScenario(Core &aNexus, uint16_t aNumClient
         },
         kTransferTimeoutMs);
 
-    kpiAfter = aNexus.GetKpiSummary();
+    kpiAfter       = aNexus.GetKpiSummary();
+    countersAfter  = NodeCounterSnapshot::Capture(allNodes);
+    counterSummary = NodeCounterSummary::Compute(countersBefore, countersAfter);
     VerifyZeroRoleChanges(kpiBefore, kpiAfter);
+    VerifyZeroMleTransitions(counterSummary);
     VerifyOrQuit(br->Get<Mle::Mle>().IsLeader());
 
     {
@@ -1465,19 +1495,26 @@ static BenchmarkResult RunBrStarStressScenario(Core &aNexus, uint16_t aNumClient
 
     VerifyOrQuit(endUs > startUs);
 
-    aDetails.mStarClients          = aNumClients;
-    aDetails.mBrStarBrPeakBuffers  = GetPeakUsedBuffers(*br);
-    aDetails.mBrStarWanPeakBuffers = GetPeakUsedBuffers(*wanHost);
+    brDelta  = counterSummary.GetNodeDelta(br->GetId());
+    wanDelta = counterSummary.GetNodeDelta(wanHost->GetId());
+    VerifyOrQuit((brDelta != nullptr) && (wanDelta != nullptr));
 
-    result.mName        = scenarioName;
-    result.mBytes       = static_cast<uint64_t>(aNumClients) * kBrStarBytesPerClient;
-    result.mElapsedUs   = endUs - startUs;
-    result.mGoodputBps  = CalcGoodputBps(result.mBytes, result.mElapsedUs);
-    result.mPeakBuffers = CollectMaxPeakBuffers(allNodes);
+    aDetails.mStarClients          = aNumClients;
+    aDetails.mBrStarBrPeakBuffers  = brDelta->mPeakUsedBuffers;
+    aDetails.mBrStarWanPeakBuffers = wanDelta->mPeakUsedBuffers;
+
+    result.mName       = scenarioName;
+    result.mBytes      = static_cast<uint64_t>(aNumClients) * kBrStarBytesPerClient;
+    result.mElapsedUs  = endUs - startUs;
+    result.mGoodputBps = CalcGoodputBps(result.mBytes, result.mElapsedUs);
     PopulateWindowKpi(result, kpiBefore, kpiAfter);
+    PopulateWindowCounters(result, counterSummary);
 
     VerifyOrQuit(result.mGoodputBps > 0);
     VerifyOrQuit(result.mTxFrames > 0);
+    VerifyOrQuit(result.mIpTxSuccess > 0);
+    VerifyOrQuit(result.mIpRxSuccess > 0);
+    VerifyOrQuit(result.mPeakBuffers > 0);
     VerifyOrQuit(result.mChannelUtilRatio > 0.0);
 
     for (uint16_t i = 0; i < aNumClients; i++)
@@ -1525,10 +1562,13 @@ static void PrintSummaryTable(const std::vector<BenchmarkResult> &aResults,
                               const BenchmarkDetails             &aDetails,
                               uint64_t                            aSeed)
 {
+    uint64_t totalMleRoleChanges   = 0;
+    uint64_t totalMleParentChanges = 0;
+
     printf("\n");
     printf(
         "============================================================================================================"
-        "==================\n");
+        "======================================================================\n");
 #if OT_NEXUS_FIXED_MESSAGE_POOL
     printf("TCP Baseline Benchmark Summary (seed=%llu, star_clients=%u, message_pool=fixed(%u))\n",
            static_cast<unsigned long long>(aSeed), aDetails.mStarClients, OPENTHREAD_CONFIG_NUM_MESSAGE_BUFFERS);
@@ -1541,36 +1581,44 @@ static void PrintSummaryTable(const std::vector<BenchmarkResult> &aResults,
 #endif
     printf(
         "============================================================================================================"
-        "==================\n");
-    printf("%-20s %8s %11s %12s %10s %10s %12s %11s %10s %10s %7s %10s\n", "scenario", "bytes", "elapsed_ms",
-           "goodput_bps", "tx_frames", "tx_no_ack", "tx_cca_fail", "rx_fcs_err", "chan_util", "ecn_marks", "q_drop",
-           "peak_bufs");
+        "======================================================================\n");
+    printf("%-20s %8s %11s %12s %10s %10s %12s %11s %10s %8s %8s %8s %8s %10s %7s %10s\n", "scenario", "bytes",
+           "elapsed_ms", "goodput_bps", "tx_frames", "tx_no_ack", "tx_cca_fail", "rx_fcs_err", "chan_util", "ip6_tx",
+           "ip6_rx", "ip6_txf", "ip6_rxf", "ecn_marks", "q_drop", "peak_bufs");
     printf(
         "------------------------------------------------------------------------------------------------------------"
-        "------------------\n");
+        "----------------------------------------------------------------------\n");
 
     for (const BenchmarkResult &entry : aResults)
     {
-        printf("%-20s %8llu %11.2f %12llu %10llu %10llu %12llu %11llu %10.4f %10llu %7llu %10u\n", entry.mName.c_str(),
-               static_cast<unsigned long long>(entry.mBytes), static_cast<double>(entry.mElapsedUs) / 1000.0,
-               static_cast<unsigned long long>(entry.mGoodputBps), static_cast<unsigned long long>(entry.mTxFrames),
-               static_cast<unsigned long long>(entry.mTxNoAck), static_cast<unsigned long long>(entry.mTxCcaFail),
-               static_cast<unsigned long long>(entry.mRxFcsErr), entry.mChannelUtilRatio,
+        totalMleRoleChanges += entry.mMleRoleChanges;
+        totalMleParentChanges += entry.mMleParentChanges;
+
+        printf("%-20s %8llu %11.2f %12llu %10llu %10llu %12llu %11llu %10.4f %8llu %8llu %8llu %8llu %10llu %7llu "
+               "%10u\n",
+               entry.mName.c_str(), static_cast<unsigned long long>(entry.mBytes),
+               static_cast<double>(entry.mElapsedUs) / 1000.0, static_cast<unsigned long long>(entry.mGoodputBps),
+               static_cast<unsigned long long>(entry.mTxFrames), static_cast<unsigned long long>(entry.mTxNoAck),
+               static_cast<unsigned long long>(entry.mTxCcaFail), static_cast<unsigned long long>(entry.mRxFcsErr),
+               entry.mChannelUtilRatio, static_cast<unsigned long long>(entry.mIpTxSuccess),
+               static_cast<unsigned long long>(entry.mIpRxSuccess), static_cast<unsigned long long>(entry.mIpTxFailure),
+               static_cast<unsigned long long>(entry.mIpRxFailure),
                static_cast<unsigned long long>(entry.mEcnMarkedPackets),
                static_cast<unsigned long long>(entry.mQueueDrops), entry.mPeakBuffers);
     }
 
     printf(
         "------------------------------------------------------------------------------------------------------------"
-        "------------------\n");
+        "----------------------------------------------------------------------\n");
     printf("details: seed=%llu tfo_mean_ms=%.2f three_whs_mean_ms=%.2f sed_up_ms=%.2f sed_down_ms=%.2f "
-           "br_star_br_peak_bufs=%u br_star_wan_peak_bufs=%u\n",
+           "br_star_br_peak_bufs=%u br_star_wan_peak_bufs=%u mle_role_chg=%llu mle_parent_chg=%llu\n",
            static_cast<unsigned long long>(aSeed), aDetails.mTfoMeanLatencyMs, aDetails.mThreeWhsMeanLatencyMs,
            aDetails.mSedToLeaderMs, aDetails.mLeaderToSedMs, aDetails.mBrStarBrPeakBuffers,
-           aDetails.mBrStarWanPeakBuffers);
+           aDetails.mBrStarWanPeakBuffers, static_cast<unsigned long long>(totalMleRoleChanges),
+           static_cast<unsigned long long>(totalMleParentChanges));
     printf(
         "============================================================================================================"
-        "==================\n");
+        "======================================================================\n");
     fflush(stdout);
 }
 
