@@ -37,9 +37,18 @@ namespace Ncp {
 
 constexpr bool NcpBase::AreHandlerEntriesSorted(const HandlerEntry *aHandlerEntries, size_t aSize)
 {
-    return aSize < 2 ? true
-                     : ((aHandlerEntries[aSize - 1].mKey > aHandlerEntries[aSize - 2].mKey) &&
-                        AreHandlerEntriesSorted(aHandlerEntries, aSize - 1));
+    bool isSorted = true;
+
+    for (size_t i = 1; i < aSize; i++)
+    {
+        if (aHandlerEntries[i].mKey <= aHandlerEntries[i - 1].mKey)
+        {
+            isSorted = false;
+            break;
+        }
+    }
+
+    return isSorted;
 }
 
 NcpBase::PropertyHandler NcpBase::FindGetPropertyHandler(spinel_prop_key_t aKey)
