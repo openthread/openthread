@@ -341,8 +341,7 @@ void Mpl::AddBufferedMessage(Message &aMessage, uint16_t aSeedId, uint8_t aSeque
 #endif
 
     VerifyOrExit(DetermineMaxRetransmissions() > 0);
-    messageCopy.Reset(aMessage.Clone<kSameReservedHeader>());
-    VerifyOrExit(messageCopy != nullptr);
+    SuccessOrExit(aMessage.Clone<kSameReservedHeader>(messageCopy));
 
     if (aMessage.IsOriginThreadNetif())
     {
@@ -379,9 +378,9 @@ void Mpl::HandleRetransmissionTimer(void)
 
     for (Message &message : mBufferedMessageSet)
     {
-        Metadata metadata;
-        Message *messageCopy;
-        uint8_t  maxRetx;
+        Metadata          metadata;
+        OwnedPtr<Message> messageCopy;
+        uint8_t           maxRetx;
 
         metadata.ReadFrom(message);
 
@@ -413,7 +412,10 @@ void Mpl::HandleRetransmissionTimer(void)
 
             nextTime.UpdateIfEarlier(metadata.mTransmissionTime);
 
-            messageCopy = message.Clone<kSameReservedHeader>();
+            if (message.Clone<kSameReservedHeader>(messageCopy) != kErrorNone)
+            {
+                continue;
+            }
         }
         else
         {
@@ -421,35 +423,32 @@ void Mpl::HandleRetransmissionTimer(void)
             // `message` directly.
 
             mBufferedMessageSet.Dequeue(message);
-            messageCopy = &message;
+            messageCopy.Reset(&message);
         }
 
-        if (messageCopy != nullptr)
+        if (metadata.mTransmissionCount > 1)
         {
-            if (metadata.mTransmissionCount > 1)
-            {
-                // Mark all transmissions after the first one as "MPL
-                // retx". This is used to decide whether to send this
-                // message to the device's sleepy children.
+            // Mark all transmissions after the first one as "MPL
+            // retx". This is used to decide whether to send this
+            // message to the device's sleepy children.
 
-                messageCopy->SetSubType(Message::kSubTypeMplRetransmission);
-            }
-
-            metadata.RemoveFrom(*messageCopy);
-            messageCopy->SetLoopbackToHostAllowed(true);
-
-            // A message received over Thread radio is retransmitted
-            // as originating from this device. A message from the host
-            // keeps its origin, so a host-untrusted message is never
-            // retransmitted as trusted.
-
-            if (messageCopy->IsOriginThreadNetif())
-            {
-                messageCopy->SetOrigin(Message::kOriginHostTrusted);
-            }
-
-            Get<Ip6>().EnqueueDatagram(*messageCopy);
+            messageCopy->SetSubType(Message::kSubTypeMplRetransmission);
         }
+
+        metadata.RemoveFrom(*messageCopy);
+        messageCopy->SetLoopbackToHostAllowed(true);
+
+        // A message received over Thread radio is retransmitted
+        // as originating from this device. A message from the host
+        // keeps its origin, so a host-untrusted message is never
+        // retransmitted as trusted.
+
+        if (messageCopy->IsOriginThreadNetif())
+        {
+            messageCopy->SetOrigin(Message::kOriginHostTrusted);
+        }
+
+        Get<Ip6>().EnqueueDatagram(*messageCopy.Release());
     }
 
     mRetransmissionTimer.FireAt(nextTime);

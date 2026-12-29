@@ -1508,9 +1508,9 @@ Error CoapBase::PendingRequests::Add(const Msg           &aTxMsg,
                                      const SendCallbacks &aCallbacks,
                                      Request             &aRequest)
 {
-    Error             error = kErrorNone;
-    OwnedPtr<Message> message;
-    uint16_t          cloneLength;
+    Error                 error = kErrorNone;
+    OwnedPtr<ot::Message> message;
+    uint16_t              cloneLength;
 
     aRequest.mMetadata.Init(aTxMsg, aTxParams, aCallbacks);
 
@@ -1524,12 +1524,11 @@ Error CoapBase::PendingRequests::Add(const Msg           &aTxMsg,
 
     cloneLength = aTxMsg.IsConfirmable() ? aTxMsg.mMessage.GetLength() : aTxMsg.GetHeaderSize();
 
-    message.Reset(AsCoapMessagePtr(aTxMsg.mMessage.Clone<kNoReservedHeader>(cloneLength)));
-    VerifyOrExit(message != nullptr, error = kErrorNoBufs);
+    SuccessOrExit(error = aTxMsg.mMessage.Clone<kNoReservedHeader>(cloneLength, message));
 
     SuccessOrExit(error = aRequest.mMetadata.AppendTo(*message));
 
-    aRequest.mMessage = message.Release();
+    aRequest.mMessage = AsCoapMessagePtr(message.Release());
     mRequestMessages.Enqueue(*aRequest.mMessage);
 
     mTimer.FireAtIfEarlier(aRequest.GetTimerFireTime());
@@ -1846,22 +1845,21 @@ void CoapBase::ResponseCache::Add(const Msg &aTxMsg, uint32_t aExchangeLifetime)
     // Adds a clone of the `aTxMsg` to the cache if a matching
     // entry does not already exist.
 
-    OwnedPtr<Message> responseClone;
-    ResponseMetadata  metadata;
+    OwnedPtr<ot::Message> responseClone;
+    ResponseMetadata      metadata;
 
     VerifyOrExit(FindMatching(aTxMsg) == nullptr);
 
     MaintainCacheSize();
 
-    responseClone.Reset(AsCoapMessagePtr(aTxMsg.mMessage.Clone<kNoReservedHeader>()));
-    VerifyOrExit(responseClone != nullptr);
+    SuccessOrExit(aTxMsg.mMessage.Clone<kNoReservedHeader>(responseClone));
 
     metadata.mExpireTime  = TimerMilli::GetNow() + aExchangeLifetime;
     metadata.mMessageInfo = aTxMsg.mMessageInfo;
 
     SuccessOrExit(metadata.AppendTo(*responseClone));
 
-    mResponses.Enqueue(*responseClone.Release());
+    mResponses.Enqueue(AsCoapMessage(responseClone.Release()));
 
     mTimer.FireAtIfEarlier(metadata.mExpireTime);
 

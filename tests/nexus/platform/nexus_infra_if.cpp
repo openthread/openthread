@@ -455,11 +455,10 @@ void InfraIf::SendUdp(const Ip6::Address &aSrcAddress,
 
     if (aDestAddress.IsMulticast())
     {
-        Message *loopbackMessage = aPayload.Clone<kNoReservedHeader>();
+        OwnedPtr<Message> loopbackMessage;
 
-        VerifyOrQuit(loopbackMessage != nullptr);
+        SuccessOrQuit(aPayload.Clone<kNoReservedHeader>(loopbackMessage));
         Receive(*loopbackMessage);
-        loopbackMessage->Free();
     }
 
     EnqueueTxPacket(aPayload);
@@ -531,9 +530,9 @@ void InfraIf::Receive(Message &aMessage)
         if (headers.GetDestinationAddress().IsMulticast() || HasAddress(headers.GetDestinationAddress()))
         {
             Mdns::AddressInfo senderAddress;
-            Message          *payload = aMessage.Clone<kNoReservedHeader>();
+            OwnedPtr<Message> payload;
 
-            VerifyOrQuit(payload != nullptr);
+            SuccessOrQuit(aMessage.Clone<kNoReservedHeader>(payload));
             payload->RemoveHeader(sizeof(Ip6::Header) + sizeof(Ip6::UdpHeader));
 
             senderAddress.mAddress      = headers.GetSourceAddress();
@@ -541,7 +540,6 @@ void InfraIf::Receive(Message &aMessage)
             senderAddress.mInfraIfIndex = Mdns::kInfraIfIndex;
 
             Get<Mdns>().Receive(GetInstance(), *payload, !headers.GetDestinationAddress().IsMulticast(), senderAddress);
-            payload->Free();
         }
         ExitNow();
     }
@@ -631,8 +629,7 @@ void InfraIf::Receive(Message &aMessage)
         VerifyOrExit(updatedHeader.GetHopLimit() > 1);
         updatedHeader.SetHopLimit(updatedHeader.GetHopLimit() - 1);
 
-        messagePtr.Reset(aMessage.Clone<kNoReservedHeader>());
-        VerifyOrQuit(messagePtr != nullptr);
+        SuccessOrQuit(aMessage.Clone<kNoReservedHeader>(messagePtr));
 
         messagePtr->Write(0, updatedHeader);
         messagePtr->SetOrigin(Message::kOriginHostUntrusted);
