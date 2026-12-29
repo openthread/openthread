@@ -74,14 +74,15 @@ exit:
     return error;
 }
 
-Error Icmp::SendEchoRequest(OwnedPtr<Message> aMessage, const MessageInfo &aMessageInfo, uint16_t aIdentifier)
+Error Icmp::SendEchoRequest(OwnedPtr<Message> &&aMessage, const MessageInfo &aMessageInfo, uint16_t aIdentifier)
 {
-    Error error;
+    Error             error;
+    OwnedPtr<Message> message(aMessage.PassOwnership());
 
-    OT_ASSERT(aMessage != nullptr);
+    OT_ASSERT(message != nullptr);
 
-    SuccessOrExit(error = SendEchoRequest(*aMessage, aMessageInfo, aIdentifier));
-    aMessage.Release();
+    SuccessOrExit(error = SendEchoRequest(*message, aMessageInfo, aIdentifier));
+    message.Release();
 
 exit:
     return error;

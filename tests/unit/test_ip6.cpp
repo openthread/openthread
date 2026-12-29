@@ -36,6 +36,7 @@
 #include "common/message_allocator.hpp"
 #include "common/owned_ptr.hpp"
 #include "instance/instance.hpp"
+#include "net/checksum.hpp"
 #include "net/dns_types.hpp"
 #include "net/icmp6.hpp"
 #include "net/ip6.hpp"
@@ -274,6 +275,7 @@ public:
             Ip6::Icmp::Handler icmpHandler(HandleTestIcmpReceive, &icmpRxContext);
             OwnedPtr<Message>  message;
             Ip6::MessageInfo   messageInfo;
+            Ip6::Header        ip6Header;
             Ip6::UdpHeader     udpHeader;
 
             ClearAllBytes(netifAddress);
@@ -391,6 +393,80 @@ public:
             VerifyOrQuit(udpRxContext.mCount == 2);
             VerifyOrQuit(icmpRxContext.mRequestCount == 1);
             VerifyOrQuit(icmpRxContext.mReplyCount == 1);
+
+            SuccessOrQuit(instance->Get<Ip6::Ip6>().NewMessage(message));
+            message->SetOrigin(Message::kOriginThreadNetif);
+            VerifyOrQuit(instance->Get<Ip6::Ip6>().SendRaw(message.PassOwnership()) == kErrorInvalidArgs);
+            VerifyOrQuit(message == nullptr);
+
+            SuccessOrQuit(instance->Get<Ip6::Ip6>().NewMessage(message));
+            VerifyOrQuit(instance->Get<Ip6::Ip6>().SendRaw(message.PassOwnership()) == kErrorParse);
+            VerifyOrQuit(message == nullptr);
+
+            SuccessOrQuit(instance->Get<Ip6::Ip6>().NewMessage(message));
+            VerifyOrQuit(instance->Get<Ip6::Ip6>().HandleDatagram(message.PassOwnership(), /* aIsReassembled */ false,
+                                                                  /* aRecursionDepth */ 5) == kErrorDrop);
+            VerifyOrQuit(message == nullptr);
+
+            SuccessOrQuit(instance->Get<Ip6::Ip6>().NewMessage(message));
+            VerifyOrQuit(instance->Get<Ip6::Ip6>().HandleDatagram(message.PassOwnership()) == kErrorParse);
+            VerifyOrQuit(message == nullptr);
+
+#if OPENTHREAD_CONFIG_IP6_TESTING_API_ENABLE
+            SuccessOrQuit(instance->Get<Ip6::Ip6>().NewMessage(message));
+            VerifyOrQuit(instance->Get<Ip6::Ip6>().HandleDatagramWithoutRxHook(message.PassOwnership()) == kErrorParse);
+            VerifyOrQuit(message == nullptr);
+#endif
+
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+            VerifyOrQuit(instance->Get<MessagePool>().GetFreeBufferCount() == initialFreeBuffers);
+#endif
+
+            ip6Header.Clear();
+            ip6Header.InitVersionTrafficClassFlow();
+            ip6Header.SetPayloadLength(sizeof(udpHeader) + sizeof(kPayload));
+            ip6Header.SetNextHeader(Ip6::kProtoUdp);
+            ip6Header.SetHopLimit(64);
+            ip6Header.SetSource(AsCoreType(&netifAddress.mAddress));
+            ip6Header.SetDestination(AsCoreType(&netifAddress.mAddress));
+
+            SuccessOrQuit(instance->Get<Ip6::Ip6>().NewMessage(message));
+            SuccessOrQuit(message->Append(ip6Header));
+            SuccessOrQuit(message->Append(udpHeader));
+            SuccessOrQuit(message->Append(kPayload));
+            message->SetOffset(sizeof(ip6Header));
+            Checksum::UpdateMessageChecksum(*message, ip6Header.GetSource(), ip6Header.GetDestination(),
+                                            Ip6::kProtoUdp);
+            message->SetOffset(0);
+            SuccessOrQuit(instance->Get<Ip6::Ip6>().SendRaw(message.PassOwnership()));
+            VerifyOrQuit(message == nullptr);
+            VerifyOrQuit(udpRxContext.mCount == 3);
+
+            SuccessOrQuit(instance->Get<Ip6::Ip6>().NewMessage(message));
+            SuccessOrQuit(message->Append(ip6Header));
+            SuccessOrQuit(message->Append(udpHeader));
+            SuccessOrQuit(message->Append(kPayload));
+            message->SetOffset(sizeof(ip6Header));
+            Checksum::UpdateMessageChecksum(*message, ip6Header.GetSource(), ip6Header.GetDestination(),
+                                            Ip6::kProtoUdp);
+            message->SetOffset(0);
+            SuccessOrQuit(instance->Get<Ip6::Ip6>().HandleDatagram(message.PassOwnership()));
+            VerifyOrQuit(message == nullptr);
+            VerifyOrQuit(udpRxContext.mCount == 4);
+
+#if OPENTHREAD_CONFIG_IP6_TESTING_API_ENABLE
+            SuccessOrQuit(instance->Get<Ip6::Ip6>().NewMessage(message));
+            SuccessOrQuit(message->Append(ip6Header));
+            SuccessOrQuit(message->Append(udpHeader));
+            SuccessOrQuit(message->Append(kPayload));
+            message->SetOffset(sizeof(ip6Header));
+            Checksum::UpdateMessageChecksum(*message, ip6Header.GetSource(), ip6Header.GetDestination(),
+                                            Ip6::kProtoUdp);
+            message->SetOffset(0);
+            SuccessOrQuit(instance->Get<Ip6::Ip6>().HandleDatagramWithoutRxHook(message.PassOwnership()));
+            VerifyOrQuit(message == nullptr);
+            VerifyOrQuit(udpRxContext.mCount == 5);
+#endif
 
             SuccessOrQuit(instance->Get<Ip6::Icmp>().UnregisterHandler(icmpHandler));
             SuccessOrQuit(socket.Close());
