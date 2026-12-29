@@ -757,7 +757,16 @@ Client::Client(Instance &aInstance)
     : InstanceLocator(aInstance)
     , mSocket(aInstance, *this)
 #if OPENTHREAD_CONFIG_DNS_CLIENT_OVER_TCP_ENABLE
+#if OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE || OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE
+    , mTcpConnection(nullptr)
+    , mTcpIdleTime(0)
+    , mTcpRxLength(0)
+    , mTcpConnGen(0)
+    , mTcpConnected(false)
+    , mTcpIdleTimerActive(false)
+#else
     , mTcpState(kTcpUninitialized)
+#endif
 #endif
     , mTimer(aInstance)
     , mDefaultConfig(QueryConfig::kInitFromDefaults)
@@ -781,7 +790,8 @@ Client::Client(Instance &aInstance)
 #endif
     };
 
-#if OPENTHREAD_CONFIG_DNS_CLIENT_OVER_TCP_ENABLE
+#if OPENTHREAD_CONFIG_DNS_CLIENT_OVER_TCP_ENABLE && \
+    !(OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE || OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE)
     ClearAllBytes(mSendLink);
 #endif
 }
@@ -813,16 +823,22 @@ void Client::Stop(void)
 
     IgnoreError(mSocket.Close());
 #if OPENTHREAD_CONFIG_DNS_CLIENT_OVER_TCP_ENABLE
+#if OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE || OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE
+    CloseTcpConnection(/* aAbort */ true);
+#else
     if (mTcpState != kTcpUninitialized)
     {
         IgnoreError(mEndpoint.Deinitialize());
     }
 #endif
+#endif
 
+    mTimer.Stop();
     mLimitedQueryServers.Clear();
 }
 
-#if OPENTHREAD_CONFIG_DNS_CLIENT_OVER_TCP_ENABLE
+#if OPENTHREAD_CONFIG_DNS_CLIENT_OVER_TCP_ENABLE && \
+    !(OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE || OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE)
 Error Client::InitTcpSocket(void)
 {
     Error                       error;
@@ -845,7 +861,8 @@ Error Client::InitTcpSocket(void)
 exit:
     return error;
 }
-#endif
+#endif // OPENTHREAD_CONFIG_DNS_CLIENT_OVER_TCP_ENABLE &&
+       // !(OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE || OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE)
 
 void Client::SetDefaultConfig(const QueryConfig &aQueryConfig)
 {
@@ -1052,16 +1069,19 @@ Error Client::StartQuery(QueryInfo &aInfo, const char *aLabel, const char *aName
     mMainQueries.Enqueue(*query);
 
     error = SendQuery(*query, aInfo, /* aUpdateTimer */ true);
-    VerifyOrExit(error == kErrorNone, FreeQuery(*query));
+    if (error != kErrorNone)
+    {
+        mMainQueries.Dequeue(*query);
+        FreeQuery(*query);
+        ExitNow();
+    }
 
     if (aSecondType != kNoQuery)
     {
         Query *secondQuery;
 
-        aInfo.mQueryType         = aSecondType;
-        aInfo.mMessageId         = 0;
-        aInfo.mTransmissionCount = 0;
-        aInfo.mMainQuery         = query;
+        aInfo.ResetForNewQuery(aSecondType);
+        aInfo.mMainQuery = query;
 
         // We intentionally do not use `error` here so in the unlikely
         // case where we cannot allocate the second query we can proceed
@@ -1121,8 +1141,6 @@ void Client::FreeQuery(Query &aQuery)
     Query    &mainQuery = FindMainQuery(aQuery);
     QueryInfo info;
 
-    mMainQueries.Dequeue(mainQuery);
-
     for (Query *query = &mainQuery; query != nullptr; query = info.mNextQuery)
     {
         info.ReadFrom(*query);
@@ -1134,6 +1152,16 @@ void Client::FreeQuery(Query &aQuery)
 
         query->Free();
     }
+
+#if OPENTHREAD_CONFIG_DNS_CLIENT_OVER_TCP_ENABLE && \
+    (OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE || OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE)
+    if ((mTcpConnection != nullptr) && !mTcpIdleTimerActive && !HasPendingTcpQuery())
+    {
+        mTcpIdleTime        = TimerMilli::GetNow() + kTcpIdleTimeout;
+        mTcpIdleTimerActive = true;
+        mTimer.FireAtIfEarlier(mTcpIdleTime);
+    }
+#endif
 }
 
 Error Client::SendQuery(Query &aQuery, QueryInfo &aInfo, bool aUpdateTimer)
@@ -1185,7 +1213,18 @@ Error Client::SendQuery(Query &aQuery, QueryInfo &aInfo, bool aUpdateTimer)
     }
 #endif
 
-    SuccessOrExit(error = mSocket.NewMessage(message));
+#if OPENTHREAD_CONFIG_DNS_CLIENT_OVER_TCP_ENABLE && \
+    (OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE || OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE)
+    if (aInfo.mConfig.GetTransportProto() == QueryConfig::kDnsTransportTcp)
+    {
+        SuccessOrExit(error = Get<Ip6::TcpService>().NewMessage(message));
+        SuccessOrExit(error = message->Append<uint16_t>(0));
+    }
+    else
+#endif
+    {
+        SuccessOrExit(error = mSocket.NewMessage(message));
+    }
 
     SuccessOrExit(error = message->Append(header));
 
@@ -1207,6 +1246,9 @@ Error Client::SendQuery(Query &aQuery, QueryInfo &aInfo, bool aUpdateTimer)
     if (aInfo.mConfig.GetTransportProto() == QueryConfig::kDnsTransportTcp)
 #if OPENTHREAD_CONFIG_DNS_CLIENT_OVER_TCP_ENABLE
     {
+#if OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE || OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE
+        SuccessOrExit(error = SendTcpQuery(aQuery, aInfo, message.PassOwnership()));
+#else
         // Check if query will fit into tcp buffer if not return error.
         VerifyOrExit(length + sizeof(uint16_t) + mSendLink.mLength <=
                          OPENTHREAD_CONFIG_DNS_CLIENT_OVER_TCP_QUERY_MAX_SIZE,
@@ -1243,6 +1285,7 @@ Error Client::SendQuery(Query &aQuery, QueryInfo &aInfo, bool aUpdateTimer)
             IgnoreError(mEndpoint.SendByExtension(length + sizeof(uint16_t), /* aFlags */ 0));
             break;
         }
+#endif // OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE || OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE
     }
 #else
     {
@@ -1349,7 +1392,9 @@ void Client::FinalizeQuery(Response &aResponse, Error aError)
     QueryType type;
     Callback  callback;
     void     *context;
+    Query    &mainQuery = FindMainQuery(*aResponse.mQuery);
 
+    mMainQueries.Dequeue(mainQuery);
     GetQueryTypeAndCallback(*aResponse.mQuery, type, callback, context);
 
     switch (type)
@@ -1435,12 +1480,12 @@ void Client::HandleUdpReceive(Message &aMessage, const Ip6::MessageInfo &aMsgInf
     ProcessResponse(aMessage, &aMsgInfo);
 }
 
-void Client::ProcessResponse(const Message &aResponseMessage, const Ip6::MessageInfo *aMessageInfo)
+void Client::ProcessResponse(const Message &aResponseMessage, const Ip6::MessageInfo *aMessageInfo, uint8_t aTcpConnGen)
 {
     Error  responseError;
     Query *query;
 
-    SuccessOrExit(ParseResponse(aResponseMessage, aMessageInfo, query, responseError));
+    SuccessOrExit(ParseResponse(aResponseMessage, aMessageInfo, aTcpConnGen, query, responseError));
 
 #if OPENTHREAD_CONFIG_DNS_CLIENT_NAT64_ENABLE
     if (ReplaceWithIp4Query(*query, aResponseMessage) == kErrorNone)
@@ -1485,9 +1530,14 @@ exit:
 
 Error Client::ParseResponse(const Message          &aResponseMessage,
                             const Ip6::MessageInfo *aMessageInfo,
+                            uint8_t                 aTcpConnGen,
                             Query                 *&aQuery,
                             Error                  &aResponseError)
 {
+#if !OPENTHREAD_CONFIG_DNS_CLIENT_OVER_TCP_ENABLE || \
+    !(OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE || OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE)
+    OT_UNUSED_VARIABLE(aTcpConnGen);
+#endif
     Error     error  = kErrorNone;
     uint16_t  offset = aResponseMessage.GetOffset();
     uint16_t  questionCount;
@@ -1522,6 +1572,10 @@ Error Client::ParseResponse(const Message          &aResponseMessage,
     else
     {
         VerifyOrExit(info.mConfig.GetTransportProto() == QueryConfig::kDnsTransportTcp, error = kErrorDrop);
+#if OPENTHREAD_CONFIG_DNS_CLIENT_OVER_TCP_ENABLE && \
+    (OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE || OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE)
+        VerifyOrExit(info.mTcpConnGen == aTcpConnGen, error = kErrorDrop);
+#endif
     }
 
     queryName.SetFromMessage(*aQuery, kNameOffsetInQuery);
@@ -1698,7 +1752,12 @@ void Client::HandleTimer(void)
     NextFireTime nextTime;
     QueryInfo    info;
 #if OPENTHREAD_CONFIG_DNS_CLIENT_OVER_TCP_ENABLE
+#if OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE || OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE
+    bool    tcpQueryTimedOut = false;
+    uint8_t timedOutConnGen  = 0;
+#else
     bool hasTcpQuery = false;
+#endif
 #endif
 
     for (Query &mainQuery : mMainQueries)
@@ -1716,6 +1775,14 @@ void Client::HandleTimer(void)
             {
                 if (info.mTransmissionCount >= info.mConfig.GetMaxTxAttempts())
                 {
+#if OPENTHREAD_CONFIG_DNS_CLIENT_OVER_TCP_ENABLE && \
+    (OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE || OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE)
+                    if (info.mConfig.GetTransportProto() == QueryConfig::kDnsTransportTcp)
+                    {
+                        tcpQueryTimedOut = true;
+                        timedOutConnGen  = info.mTcpConnGen;
+                    }
+#endif
                     FinalizeQuery(*query, kErrorResponseTimeout);
                     break;
                 }
@@ -1735,7 +1802,8 @@ void Client::HandleTimer(void)
 
             nextTime.UpdateIfEarlier(info.mRetransmissionTime);
 
-#if OPENTHREAD_CONFIG_DNS_CLIENT_OVER_TCP_ENABLE
+#if OPENTHREAD_CONFIG_DNS_CLIENT_OVER_TCP_ENABLE && \
+    !(OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE || OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE)
             if (info.mConfig.GetTransportProto() == QueryConfig::kDnsTransportTcp)
             {
                 hasTcpQuery = true;
@@ -1744,14 +1812,36 @@ void Client::HandleTimer(void)
         }
     }
 
+#if OPENTHREAD_CONFIG_DNS_CLIENT_OVER_TCP_ENABLE
+#if OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE || OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE
+    if ((mTcpConnection != nullptr) && !HasPendingTcpQuery())
+    {
+        if (tcpQueryTimedOut && (mTcpConnGen == timedOutConnGen))
+        {
+            CloseTcpConnection(/* aAbort */ !mTcpConnected);
+        }
+        else if (nextTime.GetNow() >= mTcpIdleTime)
+        {
+            CloseTcpConnection(/* aAbort */ false);
+        }
+        else
+        {
+            nextTime.UpdateIfEarlier(mTcpIdleTime);
+        }
+    }
+
+    mTimer.FireAtIfEarlier(nextTime);
+#else
     mTimer.FireAtIfEarlier(nextTime);
 
-#if OPENTHREAD_CONFIG_DNS_CLIENT_OVER_TCP_ENABLE
     if (!hasTcpQuery && mTcpState != kTcpUninitialized)
     {
         IgnoreError(mEndpoint.SendEndOfStream());
     }
-#endif
+#endif // OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE || OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE
+#else
+    mTimer.FireAtIfEarlier(nextTime);
+#endif // OPENTHREAD_CONFIG_DNS_CLIENT_OVER_TCP_ENABLE
 }
 
 #if OPENTHREAD_CONFIG_DNS_CLIENT_NAT64_ENABLE
@@ -1801,9 +1891,7 @@ Error Client::ReplaceWithIp4Query(Query &aQuery, const Message &aResponseMessage
     // message ID, so the existing message ID for this query will
     // not be reused.
 
-    info.mQueryType         = kIp4AddressQuery;
-    info.mMessageId         = 0;
-    info.mTransmissionCount = 0;
+    info.ResetForNewQuery(kIp4AddressQuery);
 
     IgnoreError(SendQuery(aQuery, info, /* aUpdateTimer */ true));
     error = kErrorNone;
@@ -1885,17 +1973,13 @@ Error Client::ReplaceWithSeparateSrvTxtQueries(Query &aQuery)
 
     SuccessOrExit(mSocket.CloneMessage(aQuery, secondQuery));
 
-    info.mQueryType         = kServiceQuerySrv;
-    info.mMessageId         = 0;
-    info.mTransmissionCount = 0;
-    info.mNextQuery         = secondQuery.Get();
+    info.ResetForNewQuery(kServiceQuerySrv);
+    info.mNextQuery = secondQuery.Get();
     IgnoreError(SendQuery(aQuery, info, /* aUpdateTimer */ true));
 
-    info.mQueryType         = kServiceQueryTxt;
-    info.mMessageId         = 0;
-    info.mTransmissionCount = 0;
-    info.mMainQuery         = &aQuery;
-    info.mNextQuery         = nullptr;
+    info.ResetForNewQuery(kServiceQueryTxt);
+    info.mMainQuery = &aQuery;
+    info.mNextQuery = nullptr;
     IgnoreError(SendQuery(*secondQuery.Release(), info, /* aUpdateTimer */ true));
     error = kErrorNone;
 
@@ -1928,11 +2012,9 @@ void Client::ResolveHostAddressIfNeeded(Query &aQuery, const Message &aResponseM
     {
         Query *newQuery;
 
-        info.mQueryType         = kIp6AddressQuery;
-        info.mMessageId         = 0;
-        info.mTransmissionCount = 0;
-        info.mMainQuery         = &FindMainQuery(aQuery);
-        info.mSavedResponse     = nullptr;
+        info.ResetForNewQuery(kIp6AddressQuery);
+        info.mMainQuery     = &FindMainQuery(aQuery);
+        info.mSavedResponse = nullptr;
 
         SuccessOrExit(AllocateQuery(info, nullptr, hostName, newQuery));
         IgnoreError(SendQuery(*newQuery, info, /* aUpdateTimer */ true));
@@ -1952,6 +2034,327 @@ exit:
 #endif // OPENTHREAD_CONFIG_DNS_CLIENT_SERVICE_DISCOVERY_ENABLE
 
 #if OPENTHREAD_CONFIG_DNS_CLIENT_OVER_TCP_ENABLE
+#if OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE || OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE
+
+Error Client::SendTcpQuery(Query &aQuery, QueryInfo &aInfo, OwnedPtr<Message> &&aMessage)
+{
+    Error                error = kErrorNone;
+    OwnedPtr<Message>    message(aMessage.PassOwnership());
+    const Ip6::SockAddr &serverSockAddr = aInfo.mConfig.GetServerSockAddr();
+    uint16_t             dnsLength;
+
+    if (mTcpConnection != nullptr)
+    {
+        Ip6::TcpService::ConnectionInfo connInfo;
+
+        SuccessOrExit(error = mTcpConnection->GetInfo(connInfo));
+
+        if (connInfo.GetPeerAddr() != serverSockAddr)
+        {
+            VerifyOrExit(!HasPendingTcpQuery(&aQuery), error = kErrorFailed);
+            CloseTcpConnection(/* aAbort */ false);
+        }
+    }
+
+    if (mTcpConnection == nullptr)
+    {
+        Ip6::TcpService::ConnectConfig connectConfig;
+
+        connectConfig.Clear();
+        connectConfig.GetPeerAddr() = serverSockAddr;
+        connectConfig.mCallback     = HandleTcpEvent;
+        connectConfig.mContext      = this;
+        connectConfig.mNoDelay      = true;
+
+        SuccessOrExit(error = Get<Ip6::TcpService>().ConnectInternal(connectConfig, mTcpConnection));
+        mTcpConnected = false;
+
+        if (++mTcpConnGen == 0)
+        {
+            mTcpConnGen = 1;
+        }
+    }
+    else if (!mTcpConnected && (aInfo.mTcpConnGen == mTcpConnGen))
+    {
+        // Query is already queued on this pending connection; wait for establishment.
+        ExitNow();
+    }
+
+    mTcpIdleTimerActive = false;
+    aInfo.mTcpConnGen   = mTcpConnGen;
+
+    // Prefix the DNS message with its 2-byte big-endian length per RFC 1035 Section 4.2.2.
+    dnsLength = message->GetLength() - sizeof(uint16_t);
+    message->Write<uint16_t>(0, BigEndian::HostSwap16(dnsLength));
+
+    mTcpTxQueue.Enqueue(*message.Release());
+
+    if (mTcpConnected)
+    {
+        FlushTcpTxQueue();
+    }
+
+exit:
+    return error;
+}
+
+void Client::FlushTcpTxQueue(void)
+{
+    Message *message;
+
+    VerifyOrExit((mTcpConnection != nullptr) && mTcpConnected);
+
+    while ((message = mTcpTxQueue.GetHead()) != nullptr)
+    {
+        uint32_t flags = (message->GetNext() != nullptr) ? Ip6::TcpService::kSendMore : 0;
+        Error    error;
+
+        mTcpTxQueue.Dequeue(*message);
+        error = mTcpConnection->SendMessage(*message, flags);
+
+        if (error == kErrorNone)
+        {
+            VerifyOrExit((mTcpConnection != nullptr) && mTcpConnected);
+            continue;
+        }
+
+        if (error == kErrorNoBufs)
+        {
+            mTcpTxQueue.Enqueue(*message, MessageQueue::kQueuePositionHead);
+        }
+        else
+        {
+            message->Free();
+        }
+
+        break;
+    }
+
+exit:
+    return;
+}
+
+void Client::HandleTcpEvent(Ip6::TcpService::Connection *aConn, Ip6::TcpService::Event aEvent, void *aContext)
+{
+    static_cast<Client *>(aContext)->HandleTcpEvent(*aConn, aEvent);
+}
+
+void Client::HandleTcpEvent(Ip6::TcpService::Connection &aConn, Ip6::TcpService::Event aEvent)
+{
+    VerifyOrExit(mTcpConnection == &aConn);
+
+    switch (aEvent)
+    {
+    case Ip6::TcpService::kEventConnected:
+        mTcpConnected = true;
+        FlushTcpTxQueue();
+        break;
+
+    case Ip6::TcpService::kEventReceive:
+        HandleTcpReceive(aConn);
+        break;
+
+    case Ip6::TcpService::kEventSendReady:
+        FlushTcpTxQueue();
+        break;
+
+    case Ip6::TcpService::kEventPeerClosed:
+        HandleTcpDisconnect(aConn, /* aCloseConn */ true);
+        break;
+
+    case Ip6::TcpService::kEventDisconnected:
+        HandleTcpDisconnect(aConn, /* aCloseConn */ false);
+        break;
+    }
+
+exit:
+    return;
+}
+
+void Client::HandleTcpReceive(Ip6::TcpService::Connection &aConn)
+{
+    if (!DrainTcpRx(aConn, mTcpConnGen, mTcpRxMessage, mTcpRxLength, /* aStopIfConnChanged */ true))
+    {
+        if (mTcpConnection == &aConn)
+        {
+            uint8_t connGen = mTcpConnGen;
+
+            CloseTcpConnection(/* aAbort */ true);
+            AbortTcpQueries(connGen);
+        }
+    }
+}
+
+void Client::HandleTcpDisconnect(Ip6::TcpService::Connection &aConn, bool aCloseConn)
+{
+    uint8_t           connGen = mTcpConnGen;
+    OwnedPtr<Message> rxMessage(mTcpRxMessage.PassOwnership());
+    uint16_t          rxLength = mTcpRxLength;
+
+    ResetTcpState();
+
+    // Drain any complete buffered responses before detaching/aborting remaining queries so
+    // reentrant user callbacks can safely open a new connection without colliding with `aConn`.
+    IgnoreReturnValue(DrainTcpRx(aConn, connGen, rxMessage, rxLength, /* aStopIfConnChanged */ false));
+
+    if (aCloseConn)
+    {
+        aConn.Close();
+    }
+
+    rxMessage.Free();
+
+    AbortTcpQueries(connGen);
+
+    if (mMainQueries.IsEmpty() && (mTcpConnection == nullptr))
+    {
+        mTimer.Stop();
+    }
+}
+
+bool Client::DrainTcpRx(Ip6::TcpService::Connection &aConn,
+                        uint8_t                      aConnGen,
+                        OwnedPtr<Message>           &aRxMessage,
+                        uint16_t                    &aRxLength,
+                        bool                         aStopIfConnChanged)
+{
+    bool ok = true;
+
+    while (aStopIfConnChanged ? (mTcpConnection == &aConn)
+                              : (FindPendingTcpMainQuery(/* aExcludeQuery */ nullptr, &aConnGen) != nullptr))
+    {
+        const Message *rxMessage = aConn.GetRxMessage();
+        uint16_t       rxOffset  = 0;
+        uint16_t       available;
+        uint16_t       remaining;
+        uint16_t       chunkLength;
+
+        VerifyOrExit(rxMessage != nullptr);
+
+        if (aRxLength == 0)
+        {
+            uint16_t dnsLength;
+
+            VerifyOrExit(rxMessage->GetLength() >= sizeof(uint16_t));
+            IgnoreError(rxMessage->Read(/* aOffset */ 0, dnsLength));
+            dnsLength = BigEndian::HostSwap16(dnsLength);
+            rxOffset  = sizeof(uint16_t);
+
+            if (dnsLength == 0)
+            {
+                IgnoreError(aConn.ConsumeRx(rxOffset));
+                ExitNow(ok = false);
+            }
+
+            aRxLength = dnsLength;
+
+            if (rxMessage->GetLength() == rxOffset)
+            {
+                IgnoreError(aConn.ConsumeRx(rxOffset));
+                ExitNow();
+            }
+        }
+
+        if (aRxMessage == nullptr)
+        {
+            VerifyOrExit(Get<MessagePool>().Allocate(Message::kTypeOther, aRxMessage) == kErrorNone, ok = false);
+        }
+
+        available   = rxMessage->GetLength() - rxOffset;
+        remaining   = aRxLength - aRxMessage->GetLength();
+        chunkLength = Min(remaining, available);
+
+        VerifyOrExit(aRxMessage->AppendBytesFromMessage(*rxMessage, rxOffset, chunkLength) == kErrorNone, ok = false);
+        IgnoreError(aConn.ConsumeRx(rxOffset + chunkLength));
+
+        if (aRxMessage->GetLength() == aRxLength)
+        {
+            OwnedPtr<Message> response(aRxMessage.PassOwnership());
+
+            aRxLength = 0;
+            ProcessResponse(*response, nullptr, aConnGen);
+        }
+    }
+
+exit:
+    return ok;
+}
+
+void Client::ResetTcpState(void)
+{
+    mTcpConnection      = nullptr;
+    mTcpConnected       = false;
+    mTcpIdleTimerActive = false;
+    mTcpRxLength        = 0;
+    mTcpRxMessage.Free();
+    mTcpTxQueue.DequeueAndFreeAll();
+}
+
+void Client::CloseTcpConnection(bool aAbort)
+{
+    Ip6::TcpService::Connection *conn = mTcpConnection;
+
+    ResetTcpState();
+
+    if (conn != nullptr)
+    {
+        if (aAbort)
+        {
+            conn->Abort();
+        }
+        else
+        {
+            conn->Close();
+        }
+    }
+
+    if (mMainQueries.IsEmpty())
+    {
+        mTimer.Stop();
+    }
+}
+
+void Client::AbortTcpQueries(uint8_t aConnGen)
+{
+    Query *query;
+
+    while ((query = FindPendingTcpMainQuery(/* aExcludeQuery */ nullptr, &aConnGen)) != nullptr)
+    {
+        FinalizeQuery(*query, kErrorAbort);
+    }
+}
+
+Client::Query *Client::FindPendingTcpMainQuery(const Query *aExcludeQuery, const uint8_t *aConnGen)
+{
+    Query *matched = nullptr;
+
+    for (Query &mainQuery : mMainQueries)
+    {
+        QueryInfo info;
+
+        for (Query *query = &mainQuery; query != nullptr; query = info.mNextQuery)
+        {
+            info.ReadFrom(*query);
+
+            if (query == aExcludeQuery)
+            {
+                continue;
+            }
+
+            if ((info.mConfig.GetTransportProto() == QueryConfig::kDnsTransportTcp) &&
+                (info.mSavedResponse == nullptr) && ((aConnGen == nullptr) || (info.mTcpConnGen == *aConnGen)))
+            {
+                ExitNow(matched = &mainQuery);
+            }
+        }
+    }
+
+exit:
+    return matched;
+}
+
+#else // OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE || OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE
+
 void Client::PrepareTcpMessage(Message &aMessage)
 {
     uint16_t length = aMessage.DetermineLengthAfterOffset();
@@ -2122,6 +2525,7 @@ void Client::HandleTcpDisconnectedCallback(otTcpEndpoint *aEndpoint, otTcpDiscon
     static_cast<Client *>(otTcpEndpointGetContext(aEndpoint))->HandleTcpDisconnected(aEndpoint, aReason);
 }
 
+#endif // OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE || OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE
 #endif // OPENTHREAD_CONFIG_DNS_CLIENT_OVER_TCP_ENABLE
 
 } // namespace Dns
