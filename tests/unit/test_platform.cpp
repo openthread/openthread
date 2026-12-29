@@ -960,7 +960,9 @@ otError otPlatBleGattMtuGet(otInstance *aInstance, uint16_t *aMtu)
     return OT_ERROR_NONE;
 }
 
-otError otPlatBleGattServerIndicate(otInstance *aInstance, uint16_t aHandle, const otBleRadioPacket *aPacket)
+OT_TOOL_WEAK otError otPlatBleGattServerIndicate(otInstance             *aInstance,
+                                                 uint16_t                aHandle,
+                                                 const otBleRadioPacket *aPacket)
 {
     OT_UNUSED_VARIABLE(aInstance);
     OT_UNUSED_VARIABLE(aHandle);

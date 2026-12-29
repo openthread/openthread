@@ -206,22 +206,43 @@ struct TestLink
 {
     MessageQueue mClientToServer;
     MessageQueue mServerToClient;
-    uint32_t     mServerTxCount = 0;
+    uint32_t     mServerTxCount           = 0;
+    Error        mClientTransmitError     = kErrorNone;
+    uint32_t     mClientTransmitDropCount = 0;
 };
 
-static Error HandleClientTransmit(void *aContext, Message &aMessage, const Ip6::MessageInfo &aMessageInfo)
+static Error HandleClientTransmit(void *aContext, OwnedPtr<Message> &&aMessage, const Ip6::MessageInfo &aMessageInfo)
 {
     OT_UNUSED_VARIABLE(aMessageInfo);
-    static_cast<TestLink *>(aContext)->mClientToServer.Enqueue(aMessage);
-    return kErrorNone;
+
+    TestLink         *link = static_cast<TestLink *>(aContext);
+    OwnedPtr<Message> message(aMessage.PassOwnership());
+    Error             error = link->mClientTransmitError;
+
+    VerifyOrQuit(message != nullptr);
+
+    if (error == kErrorNone)
+    {
+        link->mClientToServer.Enqueue(*message.Release());
+    }
+    else
+    {
+        link->mClientTransmitDropCount++;
+    }
+
+    return error;
 }
 
-static Error HandleServerTransmit(void *aContext, Message &aMessage, const Ip6::MessageInfo &aMessageInfo)
+static Error HandleServerTransmit(void *aContext, OwnedPtr<Message> &&aMessage, const Ip6::MessageInfo &aMessageInfo)
 {
     OT_UNUSED_VARIABLE(aMessageInfo);
-    TestLink *link = static_cast<TestLink *>(aContext);
+
+    TestLink         *link = static_cast<TestLink *>(aContext);
+    OwnedPtr<Message> message(aMessage.PassOwnership());
+
+    VerifyOrQuit(message != nullptr);
     link->mServerTxCount++;
-    link->mServerToClient.Enqueue(aMessage);
+    link->mServerToClient.Enqueue(*message.Release());
     return kErrorNone;
 }
 
@@ -373,8 +394,68 @@ void TestCoapSecureSendOwnedPtrConnected(void)
         VerifyOrQuit(context.mBase.mLastResponseCode == Coap::kCodeChanged);
         VerifyOrQuit(context.mBase.mFreedCount == prevFreedCount + 2);
 
-        client.Disconnect();
-        PumpExchange(*instance, client, server, link, clientPeerInfo, serverPeerInfo);
+        {
+            static const uint8_t kSamplePayload[] = {0xde, 0xad, 0xbe, 0xef};
+#if !OPENTHREAD_CONFIG_TLS_API_ENABLE
+            static constexpr uint16_t kOversizedPayloadLength = 1152 + 1;
+#else
+            static constexpr uint16_t kOversizedPayloadLength = OPENTHREAD_CONFIG_DTLS_APPLICATION_DATA_MAX_LENGTH + 1;
+#endif
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+            uint16_t prevFreeBuffers = instance->Get<MessagePool>().GetFreeBufferCount();
+#endif
+            OwnedPtr<Message> rawMessage;
+
+            prevFreedCount = context.mBase.mFreedCount;
+            SuccessOrQuit(instance->Get<MessagePool>().Allocate(Message::kTypeOther, rawMessage));
+            SuccessOrQuit(rawMessage->SetLength(kOversizedPayloadLength));
+            rawMessage->RegisterTxCallback(HandleMessageFreed, &context.mBase);
+            VerifyOrQuit(client.Send(rawMessage.PassOwnership()) == kErrorNoBufs);
+            VerifyOrQuit(rawMessage == nullptr);
+            VerifyOrQuit(context.mBase.mFreedCount == prevFreedCount + 1);
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+            VerifyOrQuit(instance->Get<MessagePool>().GetFreeBufferCount() == prevFreeBuffers);
+#endif
+
+            link.mClientTransmitError = kErrorNoBufs;
+            prevFreedCount            = context.mBase.mFreedCount;
+            SuccessOrQuit(instance->Get<MessagePool>().Allocate(Message::kTypeOther, rawMessage));
+            SuccessOrQuit(rawMessage->AppendBytes(kSamplePayload, sizeof(kSamplePayload)));
+            rawMessage->RegisterTxCallback(HandleMessageFreed, &context.mBase);
+            VerifyOrQuit(client.Send(rawMessage.PassOwnership()) == kErrorNoBufs);
+            VerifyOrQuit(rawMessage == nullptr);
+            VerifyOrQuit(context.mBase.mFreedCount == prevFreedCount + 1);
+            VerifyOrQuit(link.mClientTransmitDropCount == 1);
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+            VerifyOrQuit(instance->Get<MessagePool>().GetFreeBufferCount() == prevFreeBuffers);
+#endif
+
+            link.mClientTransmitError = kErrorFailed;
+            prevFreedCount            = context.mBase.mFreedCount;
+            SuccessOrQuit(instance->Get<MessagePool>().Allocate(Message::kTypeOther, rawMessage));
+            SuccessOrQuit(rawMessage->AppendBytes(kSamplePayload, sizeof(kSamplePayload)));
+            rawMessage->RegisterTxCallback(HandleMessageFreed, &context.mBase);
+            VerifyOrQuit(client.Send(rawMessage.PassOwnership()) == kErrorFailed);
+            VerifyOrQuit(rawMessage == nullptr);
+            VerifyOrQuit(context.mBase.mFreedCount == prevFreedCount + 1);
+            VerifyOrQuit(link.mClientTransmitDropCount == 2);
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+            VerifyOrQuit(instance->Get<MessagePool>().GetFreeBufferCount() == prevFreeBuffers);
+#endif
+
+            link.mClientTransmitError = kErrorNone;
+
+            client.Disconnect();
+            PumpExchange(*instance, client, server, link, clientPeerInfo, serverPeerInfo);
+
+            prevFreedCount = context.mBase.mFreedCount;
+            SuccessOrQuit(instance->Get<MessagePool>().Allocate(Message::kTypeOther, rawMessage));
+            SuccessOrQuit(rawMessage->AppendBytes(kSamplePayload, sizeof(kSamplePayload)));
+            rawMessage->RegisterTxCallback(HandleMessageFreed, &context.mBase);
+            VerifyOrQuit(client.Send(rawMessage.PassOwnership()) != kErrorNone);
+            VerifyOrQuit(rawMessage == nullptr);
+            VerifyOrQuit(context.mBase.mFreedCount == prevFreedCount + 1);
+        }
 
         client.Cleanup();
         server.Cleanup();

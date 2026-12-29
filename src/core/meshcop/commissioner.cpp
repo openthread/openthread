@@ -967,19 +967,24 @@ exit:
     return;
 }
 
-Error Commissioner::SendRelayTransmit(void *aContext, Message &aMessage, const Ip6::MessageInfo &aMessageInfo)
+Error Commissioner::SendRelayTransmit(void                   *aContext,
+                                      OwnedPtr<Message>     &&aMessage,
+                                      const Ip6::MessageInfo &aMessageInfo)
 {
-    return static_cast<Commissioner *>(aContext)->SendRelayTransmit(aMessage, aMessageInfo);
+    return static_cast<Commissioner *>(aContext)->SendRelayTransmit(aMessage.PassOwnership(), aMessageInfo);
 }
 
-Error Commissioner::SendRelayTransmit(Message &aMessage, const Ip6::MessageInfo &aMessageInfo)
+Error Commissioner::SendRelayTransmit(OwnedPtr<Message> &&aMessage, const Ip6::MessageInfo &aMessageInfo)
 {
     OT_UNUSED_VARIABLE(aMessageInfo);
 
-    Error                   error   = kErrorNone;
+    Error                   error = kErrorNone;
+    OwnedPtr<Message>       dtlsMessage(aMessage.PassOwnership());
     OwnedPtr<Coap::Message> message = Get<Tmf::Agent>().AllocateAndInitPriorityNonConfirmablePostMessage(kUriRelayTx);
     OffsetRange             offsetRange;
     Kek                     kek;
+
+    OT_ASSERT(dtlsMessage != nullptr);
 
     VerifyOrExit(message != nullptr, error = kErrorNoBufs);
 
@@ -989,18 +994,16 @@ Error Commissioner::SendRelayTransmit(Message &aMessage, const Ip6::MessageInfo 
     SuccessOrExit(error = Tlv::Append<JoinerIidTlv>(*message, mJoinerIid));
     SuccessOrExit(error = Tlv::Append<JoinerRouterLocatorTlv>(*message, mJoinerRloc));
 
-    if (aMessage.GetSubType() == Message::kSubTypeJoinerFinalizeResponse)
+    if (dtlsMessage->GetSubType() == Message::kSubTypeJoinerFinalizeResponse)
     {
         SuccessOrExit(error = Tlv::Append<JoinerRouterKekTlv>(*message, kek));
     }
 
-    offsetRange.InitFromMessageFullLength(aMessage);
+    offsetRange.InitFromMessageFullLength(*dtlsMessage);
     SuccessOrExit(
-        error = Tlv::AppendTlvWithValueFromMessage(*message, Tlv::kJoinerDtlsEncapsulation, aMessage, offsetRange));
+        error = Tlv::AppendTlvWithValueFromMessage(*message, Tlv::kJoinerDtlsEncapsulation, *dtlsMessage, offsetRange));
 
-    SuccessOrExit(error = Get<Tmf::Agent>().SendMessageToRloc(message.PassOwnership(), mJoinerRloc));
-
-    aMessage.Free();
+    error = Get<Tmf::Agent>().SendMessageToRloc(message.PassOwnership(), mJoinerRloc);
 
 exit:
     return error;

@@ -47,6 +47,7 @@
 #include "common/locator.hpp"
 #include "common/log.hpp"
 #include "common/non_copyable.hpp"
+#include "common/owned_ptr.hpp"
 #include "common/timer.hpp"
 #include "mac/mac_types.hpp"
 #include "meshcop/secure_transport.hpp"
@@ -447,8 +448,8 @@ private:
 
     void SendJoinFinalizeResponse(const Coap::Message &aRequest, StateTlv::State aState);
 
-    static Error SendRelayTransmit(void *aContext, Message &aMessage, const Ip6::MessageInfo &aMessageInfo);
-    Error        SendRelayTransmit(Message &aMessage, const Ip6::MessageInfo &aMessageInfo);
+    static Error SendRelayTransmit(void *aContext, OwnedPtr<Message> &&aMessage, const Ip6::MessageInfo &aMessageInfo);
+    Error        SendRelayTransmit(OwnedPtr<Message> &&aMessage, const Ip6::MessageInfo &aMessageInfo);
 
     void  ComputeBloomFilter(SteeringData &aSteeringData) const;
     void  SendCommissionerSet(void);

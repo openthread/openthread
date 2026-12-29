@@ -343,8 +343,11 @@ void TestDtlsSingleSession(void)
         for (uint16_t iter = 0; iter < 20; iter++)
         {
             OwnedPtr<Message> msg(PrepareMessage(node0));
+            OwnedPtr<Message> clone(msg->Clone<kNoReservedHeader>());
 
-            SuccessOrQuit(dtls0.Send(*msg->Clone<kNoReservedHeader>()));
+            VerifyOrQuit(clone != nullptr);
+            SuccessOrQuit(dtls0.Send(clone.PassOwnership()));
+            VerifyOrQuit(clone == nullptr);
             nexus.AdvanceTime(1 * Time::kOneSecondInMsec);
 
             VerifyOrQuit(sDtlsLastReceive[node1.GetId()].GetLength() == msg->GetLength());
@@ -357,8 +360,11 @@ void TestDtlsSingleSession(void)
         for (uint16_t iter = 0; iter < 20; iter++)
         {
             OwnedPtr<Message> msg(PrepareMessage(node1));
+            OwnedPtr<Message> clone(msg->Clone<kNoReservedHeader>());
 
-            SuccessOrQuit(dtls1.Send(*msg->Clone<kNoReservedHeader>()));
+            VerifyOrQuit(clone != nullptr);
+            SuccessOrQuit(dtls1.Send(clone.PassOwnership()));
+            VerifyOrQuit(clone == nullptr);
             nexus.AdvanceTime(1 * Time::kOneSecondInMsec);
 
             VerifyOrQuit(sDtlsLastReceive[node0.GetId()].GetLength() == msg->GetLength());
@@ -372,6 +378,7 @@ void TestDtlsSingleSession(void)
         for (uint16_t length : kTestLengths)
         {
             OwnedPtr<Message> msg(node1.Get<MessagePool>().Allocate(Message::kTypeOther));
+            OwnedPtr<Message> clone;
             uint32_t          receiveCount = sDtlsReceiveCount[node0.GetId()];
 
             VerifyOrQuit(msg != nullptr);
@@ -381,7 +388,10 @@ void TestDtlsSingleSession(void)
                 SuccessOrQuit(msg->Append(static_cast<uint8_t>(index)));
             }
 
-            SuccessOrQuit(dtls1.Send(*msg->Clone<kNoReservedHeader>()));
+            clone.Reset(msg->Clone<kNoReservedHeader>());
+            VerifyOrQuit(clone != nullptr);
+            SuccessOrQuit(dtls1.Send(clone.PassOwnership()));
+            VerifyOrQuit(clone == nullptr);
             nexus.AdvanceTime(1 * Time::kOneSecondInMsec);
 
             VerifyOrQuit(sDtlsReceiveCount[node0.GetId()] == receiveCount + 1);
