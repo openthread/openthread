@@ -135,16 +135,16 @@ public:
 
 private:
 #if OPENTHREAD_CONFIG_PLATFORM_POWER_CALIBRATION_ENABLE
-    static const char kKeyCalibratedPower[];
+    static constexpr char kKeyCalibratedPower[] = "calibrated_power";
 #endif
-    static const char         kKeyTargetPower[];
-    static const char         kKeyRegionDomainMapping[];
-    static const char         kKeySupportedChannelMask[];
-    static const char         kKeyPreferredChannelMask[];
-    static const char         kCommaDelimiter[];
-    static constexpr uint16_t kMaxValueSize        = 512;
-    static constexpr uint16_t kRegionCodeWorldWide = 0x5757;    // Region Code: "WW"
-    static constexpr uint32_t kDefaultChannelMask  = 0x7fff800; // Channel 11 ~ 26
+    static constexpr char     kKeyTargetPower[]          = "target_power";
+    static constexpr char     kKeyRegionDomainMapping[]  = "region_domain_mapping";
+    static constexpr char     kKeySupportedChannelMask[] = "supported_channel_mask";
+    static constexpr char     kKeyPreferredChannelMask[] = "preferred_channel_mask";
+    static constexpr char     kCommaDelimiter[]          = ",";
+    static constexpr uint16_t kMaxValueSize              = 512;
+    static constexpr uint16_t kRegionCodeWorldWide       = 0x5757;    // Region Code: "WW"
+    static constexpr uint32_t kDefaultChannelMask        = 0x7fff800; // Channel 11 ~ 26
 
     uint16_t StringToRegionCode(const char *aString) const
     {
