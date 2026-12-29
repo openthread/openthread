@@ -75,6 +75,7 @@
 #include "common/string.hpp"
 #include "common/tasklet.hpp"
 #include "common/timer.hpp"
+#include "common/uptime.hpp"
 #include "crypto/sha256.hpp"
 #include "net/ip6.hpp"
 #include "net/nat64_translator.hpp"
@@ -952,8 +953,8 @@ private:
     {
         // Tracks info about emitted RA messages:
         //
+        // - Earliest uptime at which the next RA can be sent
         // - Number of RAs sent
-        // - Last RA TX time
         // - Hashes of last TX RAs (to tell if a received RA is from
         //   `RoutingManager` itself).
 
@@ -962,8 +963,8 @@ private:
         static constexpr uint16_t kNumHashEntries = 5;
 
         TxRaInfo(void)
-            : mTxCount(0)
-            , mLastTxTime(TimerMilli::GetNow() - kMinDelayBetweenRas)
+            : mNextAllowedTxTime(0)
+            , mTxCount(0)
             , mLastHashIndex(0)
         {
         }
@@ -972,10 +973,10 @@ private:
         bool        IsRaFromManager(const RouterAdvert::RxMessage &aRaMessage) const;
         static void CalculateHash(const RouterAdvert::RxMessage &aRaMessage, Hash &aHash);
 
-        uint32_t  mTxCount;
-        TimeMilli mLastTxTime;
-        Hash      mHashes[kNumHashEntries];
-        uint16_t  mLastHashIndex;
+        UptimeMsec mNextAllowedTxTime;
+        uint32_t   mTxCount;
+        Hash       mHashes[kNumHashEntries];
+        uint16_t   mLastHashIndex;
     };
 
     //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
