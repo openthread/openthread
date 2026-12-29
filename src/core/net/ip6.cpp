@@ -1051,8 +1051,13 @@ OwnedPtr<Message> Ip6::TakeOrCopyMessagePtr(OwnedPtr<Message> &aMessagePtr, Mess
         break;
 
     case kCopyMessageToUse:
-        message = aMessagePtr->Clone<kNoReservedHeader>();
+    {
+        OwnedPtr<Message> clone;
+
+        IgnoreError(aMessagePtr->Clone<kNoReservedHeader>(clone));
+        message = clone.Release();
         break;
+    }
     }
 
     return OwnedPtr<Message>(message);

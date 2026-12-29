@@ -343,9 +343,9 @@ void TestDtlsSingleSession(void)
         for (uint16_t iter = 0; iter < 20; iter++)
         {
             OwnedPtr<Message> msg(PrepareMessage(node0));
-            OwnedPtr<Message> clone(msg->Clone<kNoReservedHeader>());
+            OwnedPtr<Message> clone;
 
-            VerifyOrQuit(clone != nullptr);
+            SuccessOrQuit(msg->Clone<kNoReservedHeader>(clone));
             SuccessOrQuit(dtls0.Send(clone.PassOwnership()));
             VerifyOrQuit(clone == nullptr);
             nexus.AdvanceTime(1 * Time::kOneSecondInMsec);
@@ -360,9 +360,9 @@ void TestDtlsSingleSession(void)
         for (uint16_t iter = 0; iter < 20; iter++)
         {
             OwnedPtr<Message> msg(PrepareMessage(node1));
-            OwnedPtr<Message> clone(msg->Clone<kNoReservedHeader>());
+            OwnedPtr<Message> clone;
 
-            VerifyOrQuit(clone != nullptr);
+            SuccessOrQuit(msg->Clone<kNoReservedHeader>(clone));
             SuccessOrQuit(dtls1.Send(clone.PassOwnership()));
             VerifyOrQuit(clone == nullptr);
             nexus.AdvanceTime(1 * Time::kOneSecondInMsec);
@@ -388,8 +388,7 @@ void TestDtlsSingleSession(void)
                 SuccessOrQuit(msg->Append(static_cast<uint8_t>(index)));
             }
 
-            clone.Reset(msg->Clone<kNoReservedHeader>());
-            VerifyOrQuit(clone != nullptr);
+            SuccessOrQuit(msg->Clone<kNoReservedHeader>(clone));
             SuccessOrQuit(dtls1.Send(clone.PassOwnership()));
             VerifyOrQuit(clone == nullptr);
             nexus.AdvanceTime(1 * Time::kOneSecondInMsec);

@@ -104,12 +104,12 @@ UpstreamDns::UpstreamDns(Instance &aInstance)
 
 void UpstreamDns::StartUpstreamQuery(UpstreamQueryTransaction &aTxn, const Message &aQuery)
 {
-    Error           error = kErrorNone;
-    Node           &node  = AsNode(&GetInstance());
-    Ip6::Address    serverAddress;
-    ot::Dns::Header dnsHeader;
-    PendingQuery   *pendingQuery;
-    Message        *message = nullptr;
+    Error             error = kErrorNone;
+    Node             &node  = AsNode(&GetInstance());
+    Ip6::Address      serverAddress;
+    ot::Dns::Header   dnsHeader;
+    PendingQuery     *pendingQuery;
+    OwnedPtr<Message> message;
 
     // We use kDnsPort (53) as both source and destination port for upstream queries to simplify interception
     // and response matching in this simulation environment.
@@ -118,8 +118,7 @@ void UpstreamDns::StartUpstreamQuery(UpstreamQueryTransaction &aTxn, const Messa
 
     SuccessOrExit(error = aQuery.Read(0, dnsHeader));
 
-    message = aQuery.Clone<kSameReservedHeader>();
-    VerifyOrExit(message != nullptr, error = kErrorNoBufs);
+    SuccessOrExit(error = aQuery.Clone<kSameReservedHeader>(message));
 
     pendingQuery = PendingQuery::Allocate();
     VerifyOrExit(pendingQuery != nullptr, error = kErrorNoBufs);
@@ -130,16 +129,11 @@ void UpstreamDns::StartUpstreamQuery(UpstreamQueryTransaction &aTxn, const Messa
     mPendingQueries.Push(*pendingQuery);
 
     node.mInfraIf.SendUdp(node.mInfraIf.SelectSourceAddress(serverAddress), serverAddress, kDnsPort, kDnsPort,
-                          *message);
-    message = nullptr;
+                          *message.Release());
 
 exit:
     if (error != kErrorNone)
     {
-        if (message != nullptr)
-        {
-            message->Free();
-        }
         otPlatDnsUpstreamQueryDone(&GetInstance(), &aTxn, nullptr);
     }
 }

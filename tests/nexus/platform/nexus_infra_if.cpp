@@ -482,11 +482,11 @@ void InfraIf::Receive(Message &aMessage)
 
     if (mDhcp6PdListening && headers.IsUdp() && headers.GetDestinationPort() == Dhcp6::kDhcpClientPort)
     {
-        Message *payload = aMessage.Clone<kNoReservedHeader>();
+        OwnedPtr<Message> payload;
 
-        VerifyOrQuit(payload != nullptr);
+        SuccessOrQuit(aMessage.Clone<kNoReservedHeader>(payload));
         payload->RemoveHeader(sizeof(Ip6::Header) + sizeof(Ip6::UdpHeader));
-        otPlatInfraIfDhcp6PdClientHandleReceived(&GetInstance(), payload, mIfIndex);
+        otPlatInfraIfDhcp6PdClientHandleReceived(&GetInstance(), payload.Release(), mIfIndex);
         ExitNow();
     }
 
