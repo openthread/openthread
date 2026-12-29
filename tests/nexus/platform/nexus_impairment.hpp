@@ -39,6 +39,8 @@
 #include "nexus_scheduler.hpp"
 #include "nexus_utils.hpp"
 #include "common/callback.hpp"
+#include "common/message.hpp"
+#include "thread/thread_link_info.hpp"
 
 namespace ot {
 namespace Nexus {
@@ -120,6 +122,31 @@ using RadioImpairmentHook = void (*)(const RadioPacketInfo &aInfo,
                                      void                  *aContext);
 
 /**
+ * Provides metadata for an inbound Thread-netif IPv6 datagram passed to `ThreadIp6ImpairmentHook`.
+ */
+struct ThreadIp6PacketInfo
+{
+    uint32_t mRxNodeId = kInvalidNodeId; ///< Receiving node ID.
+};
+
+/**
+ * Callback invoked on each inbound Thread-netif IPv6 datagram before `Ip6::Ip6::HandleDatagram()` processes it.
+ *
+ * The hook may inspect or mutate @p aPacket in-place and configure @p aAction to drop, delay, reorder, or duplicate
+ * delivery. If @p aAction.mDrop is `true`, or if @p aPacket is resized to empty or exceeds `65535` bytes, the datagram
+ * is dropped and no duplicate is scheduled.
+ *
+ * @param[in]     aInfo     Packet receiving node metadata.
+ * @param[in,out] aPacket   Raw IPv6 datagram bytes, which may be mutated in-place.
+ * @param[in,out] aAction   Impairment action initialized to pass-through defaults.
+ * @param[in]     aContext  Opaque user context registered with the hook.
+ */
+using ThreadIp6ImpairmentHook = void (*)(const ThreadIp6PacketInfo &aInfo,
+                                         std::vector<uint8_t>      &aPacket,
+                                         PacketAction              &aAction,
+                                         void                      *aContext);
+
+/**
  * Manages opt-in packet impairment hooks and scheduled delayed or duplicated deliveries.
  */
 class PacketImpairment
@@ -153,6 +180,23 @@ public:
     };
 
     /**
+     * Holds a deferred inbound Thread-netif IPv6 datagram delivery.
+     */
+    struct ThreadIp6Delivery
+    {
+        uint32_t          mRxNodeId            = kInvalidNodeId;           ///< Target receiving node ID.
+        bool              mLinkSecurityEnabled = true;                     ///< Preserved link security flag.
+        bool              mMulticastLoop       = false;                    ///< Preserved multicast loop flag.
+        Message::Priority mPriority            = Message::kPriorityNormal; ///< Preserved message priority.
+        bool              mHasLinkInfo         = false;                    ///< Whether `mLinkInfo` is valid.
+        ThreadLinkInfo    mLinkInfo{};                                     ///< Preserved Thread link metadata.
+#if OPENTHREAD_CONFIG_MULTI_RADIO
+        bool mIsRadioTypeSet = false; ///< Whether message radio type is set.
+#endif
+        std::vector<uint8_t> mPacket; ///< Raw IPv6 datagram bytes.
+    };
+
+    /**
      * Initializes the impairment manager with no hooks installed.
      */
     PacketImpairment(void) = default;
@@ -174,6 +218,17 @@ public:
     void SetRadioHook(RadioImpairmentHook aHook, void *aContext = nullptr) { mRadioHook.Set(aHook, aContext); }
 
     /**
+     * Sets or clears the inbound Thread-netif IPv6 datagram impairment hook.
+     *
+     * @param[in] aHook     The hook callback, or `nullptr` to disable.
+     * @param[in] aContext  Opaque user context passed to @p aHook.
+     */
+    void SetThreadIp6Hook(ThreadIp6ImpairmentHook aHook, void *aContext = nullptr)
+    {
+        mThreadIp6Hook.Set(aHook, aContext);
+    }
+
+    /**
      * Indicates whether an infrastructure-interface impairment hook is installed.
      *
      * @retval TRUE   An infrastructure-interface impairment hook is installed.
@@ -188,6 +243,14 @@ public:
      * @retval FALSE  No radio impairment hook is installed.
      */
     bool HasRadioHook(void) const { return mRadioHook.IsSet(); }
+
+    /**
+     * Indicates whether an inbound Thread-netif IPv6 impairment hook is installed.
+     *
+     * @retval TRUE   A Thread IPv6 impairment hook is installed.
+     * @retval FALSE  No Thread IPv6 impairment hook is installed.
+     */
+    bool HasThreadIp6Hook(void) const { return mThreadIp6Hook.IsSet(); }
 
     /**
      * Invokes the installed infrastructure-interface impairment hook.
@@ -206,6 +269,17 @@ public:
      * @param[in,out] aAction  Impairment action populated by the hook.
      */
     void InvokeRadioHook(const RadioPacketInfo &aInfo, std::vector<uint8_t> &aPsdu, PacketAction &aAction) const;
+
+    /**
+     * Invokes the installed Thread-netif IPv6 impairment hook.
+     *
+     * @param[in]     aInfo    Packet metadata.
+     * @param[in,out] aPacket  Raw IPv6 datagram bytes.
+     * @param[in,out] aAction  Impairment action populated by the hook.
+     */
+    void InvokeThreadIp6Hook(const ThreadIp6PacketInfo &aInfo,
+                             std::vector<uint8_t>      &aPacket,
+                             PacketAction              &aAction) const;
 
     /**
      * Schedules a deferred infrastructure-interface packet delivery on @p aScheduler.
@@ -234,6 +308,15 @@ public:
     void ScheduleRadioRxDelivery(Scheduler &aScheduler, uint64_t aDeliveryTimeUs, RadioRxDelivery aDelivery);
 
     /**
+     * Schedules a deferred inbound Thread-netif IPv6 datagram delivery on @p aScheduler.
+     *
+     * @param[in] aScheduler       The discrete-event scheduler.
+     * @param[in] aDeliveryTimeUs  Target delivery timestamp in microseconds.
+     * @param[in] aDelivery        Thread IPv6 delivery metadata and raw IPv6 bytes.
+     */
+    void ScheduleThreadIp6Delivery(Scheduler &aScheduler, uint64_t aDeliveryTimeUs, ThreadIp6Delivery aDelivery);
+
+    /**
      * Cancels all pending deferred infrastructure-interface deliveries targeting @p aNodeId.
      *
      * For unicast infrastructure-interface deliveries targeting @p aNodeId, the scheduled events are canceled and
@@ -248,9 +331,10 @@ public:
     /**
      * Cancels all pending deferred deliveries targeting @p aNodeId.
      *
-     * For unicast infrastructure-interface deliveries and radio RX deliveries targeting @p aNodeId, the scheduled
-     * events are canceled and removed immediately. For pending broadcast infrastructure-interface deliveries,
-     * @p aNodeId is excluded so it does not receive stale packets even if powered back on before delivery.
+     * For unicast infrastructure-interface deliveries, radio RX deliveries, and Thread IPv6 deliveries targeting
+     * @p aNodeId, the scheduled events are canceled and removed immediately. For pending broadcast
+     * infrastructure-interface deliveries, @p aNodeId is excluded so it does not receive stale packets even if powered
+     * back on before delivery.
      *
      * @param[in] aScheduler  The discrete-event scheduler.
      * @param[in] aNodeId     The node ID being removed, reset, or powered off.
@@ -296,16 +380,27 @@ private:
         RadioRxDelivery    mDelivery;
     };
 
+    struct PendingThreadIp6Event
+    {
+        PacketImpairment  *mOwner   = nullptr;
+        Scheduler::EventId mEventId = Scheduler::kInvalidEventId;
+        ThreadIp6Delivery  mDelivery;
+    };
+
     static void HandleInfraIfEvent(void *aContext);
     static void HandleRadioRxEvent(void *aContext);
+    static void HandleThreadIp6Event(void *aContext);
 
     void HandleInfraIfEvent(PendingInfraIfEvent *aEvent);
     void HandleRadioRxEvent(PendingRadioRxEvent *aEvent);
+    void HandleThreadIp6Event(PendingThreadIp6Event *aEvent);
 
-    Callback<InfraIfImpairmentHook>                                                 mInfraIfHook;
-    Callback<RadioImpairmentHook>                                                   mRadioHook;
-    std::unordered_map<PendingInfraIfEvent *, std::unique_ptr<PendingInfraIfEvent>> mPendingInfraIfEvents;
-    std::unordered_map<PendingRadioRxEvent *, std::unique_ptr<PendingRadioRxEvent>> mPendingRadioRxEvents;
+    Callback<InfraIfImpairmentHook>                                                     mInfraIfHook;
+    Callback<RadioImpairmentHook>                                                       mRadioHook;
+    Callback<ThreadIp6ImpairmentHook>                                                   mThreadIp6Hook;
+    std::unordered_map<PendingInfraIfEvent *, std::unique_ptr<PendingInfraIfEvent>>     mPendingInfraIfEvents;
+    std::unordered_map<PendingRadioRxEvent *, std::unique_ptr<PendingRadioRxEvent>>     mPendingRadioRxEvents;
+    std::unordered_map<PendingThreadIp6Event *, std::unique_ptr<PendingThreadIp6Event>> mPendingThreadIp6Events;
 };
 
 } // namespace Nexus

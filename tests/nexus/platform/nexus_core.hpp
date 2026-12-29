@@ -398,6 +398,18 @@ public:
     void SetRadioImpairmentHook(RadioImpairmentHook aHook, void *aContext = nullptr);
 
     /**
+     * Sets or clears the opt-in inbound Thread-netif IPv6 datagram impairment hook.
+     *
+     * The hook intercepts plaintext IPv6 datagrams arriving from the Thread mesh at `Ip6::Ip6::HandleDatagram()`,
+     * after 6LoWPAN reassembly and before upper-layer (TCP/UDP/ICMPv6) processing or IPv6 forwarding. The hook is
+     * cleared automatically on `Reset()`.
+     *
+     * @param[in] aHook     The impairment hook callback, or `nullptr` to disable.
+     * @param[in] aContext  Opaque user context passed to @p aHook.
+     */
+    void SetThreadIp6ImpairmentHook(ThreadIp6ImpairmentHook aHook, void *aContext = nullptr);
+
+    /**
      * Returns the configurable infrastructure interface WAN link model owned by the simulation core.
      *
      * @returns A reference to the `InfraIfLinkModel` instance.
@@ -694,6 +706,7 @@ public:
     void MarkPendingAction(Node &aNode);
     void ClearPendingAction(Node &aNode);
     void CancelImpairmentEventsForNode(uint32_t aNodeId);
+    void SyncThreadIp6RxHook(Node &aNode);
     void NotifyNodeStateChanged(Node &aNode);
     void NotifyObserversNodeStateChanged(Node &aNode);
     void NotifyLogOutput(uint32_t aNodeId, otLogLevel aLogLevel, const char *aLogLine);
@@ -765,6 +778,13 @@ private:
         bool                 mHasCustomPsdu         = false;
         std::vector<uint8_t> mPsdu;
         PacketAction         mAction;
+    };
+
+    struct PendingThreadIp6Rx
+    {
+        uint64_t                            mRxInstanceToken = 0;
+        uint64_t                            mRxResetCount    = 0;
+        PacketImpairment::ThreadIp6Delivery mDelivery;
     };
 
     struct IcmpEchoResponseContext
@@ -873,6 +893,9 @@ private:
 
     void  ProcessPendingActions(void);
     void  ProcessPendingActions(Node &aNode);
+    void  ProcessPendingThreadIp6Rx(void);
+    Error HandleThreadIp6Rx(Node &aRxNode, Message &aMessage);
+    void  DeliverThreadIp6Packet(const PacketImpairment::ThreadIp6Delivery &aDelivery);
     bool  IsRadioTxContextValid(uint32_t      aTxNodeId,
                                 uint64_t      aTxResetCount,
                                 uint64_t      aTxRadioDisableCount,
@@ -971,6 +994,7 @@ private:
     static void          HandleInfraIfDelivery(void *aContext);
     static void          HandleExternalInstantTx(void *aContext);
     static void          HandleExternalEnergyScanDone(void *aContext);
+    static Error         HandleThreadIp6Rx(Message &aMessage, void *aContext);
 
     static AckPriority DetermineAckPriority(const Node &aTxNode, const Node &aRxNode, const Neighbor *aDstNeighbor);
 
@@ -1000,11 +1024,13 @@ private:
     std::map<uint64_t, ScheduledInfraIfDelivery> mPendingInfraIfDeliveries;
     std::deque<Node *>                           mPendingActionNodes;
     std::deque<uint32_t>                         mPendingExternalInfraIfNodes;
+    std::deque<PendingThreadIp6Rx>               mPendingThreadIp6Rx;
     Array<NetworkKey, 16>                        mNetworkKeys;
     Array<TestVar, 128>                          mTestVars;
     Ip6::Prefix                                  mLowpanContexts[16];
     uint32_t                                     mCurNodeId;
     uint64_t                                     mResetCount;
+    uint64_t                                     mNextNodeInstanceToken;
     uint64_t                                     mNextExternalInstanceToken;
     uint64_t                                     mNextExternalTxToken;
     uint32_t                                     mNextKeyRefIndex;

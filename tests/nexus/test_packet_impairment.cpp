@@ -32,6 +32,7 @@
 #include <vector>
 
 #include "common/encoding.hpp"
+#include "common/serial_number.hpp"
 #include "net/ip6_headers.hpp"
 #include "net/tcp6.hpp"
 #include "platform/nexus_core.hpp"
@@ -144,7 +145,7 @@ struct EndpointContext
 
     Ip6::Tcp::Endpoint      mEndpoint;
     uint8_t                 mReceiveBuffer[OT_TCP_RECEIVE_BUFFER_SIZE_FEW_HOPS];
-    uint8_t                 mReceivedData[256];
+    uint8_t                 mReceivedData[2048];
     size_t                  mReceivedLength;
     bool                    mEstablished;
     bool                    mSendDone;
@@ -2278,6 +2279,846 @@ static void TestTcpWirePacketUtils(void)
     }
 }
 
+//----------------------------------------------------------------------------------------------------------------------
+// Test 7: Thread-Netif IPv6 Impairment Hook (selective TCP drop, reorder/delay, duplicate, ECN CE, lifecycle)
+
+static void SetupTwoNodeThreadMesh(Core &aNexus, Node *&aLeader, Node *&aClient)
+{
+    aLeader = &aNexus.CreateNode();
+    aClient = &aNexus.CreateNode();
+
+    aLeader->SetName("LEADER");
+    aClient->SetName("CLIENT");
+    aLeader->SetPosition(0.0f, 0.0f, 0.0f);
+    aClient->SetPosition(5.0f, 0.0f, 0.0f);
+    EnableTrelMdnsIfNeeded(*aLeader);
+    EnableTrelMdnsIfNeeded(*aClient);
+#if OPENTHREAD_CONFIG_RADIO_LINK_IEEE_802_15_4_ENABLE
+    AllowLinkBetween(*aLeader, *aClient);
+#endif
+
+    aNexus.AdvanceTime(0);
+
+    aLeader->Form();
+    aNexus.AdvanceTime(kFormTime);
+    VerifyOrQuit(aLeader->Get<Mle::Mle>().IsLeader());
+
+    aClient->Join(*aLeader, Node::kAsMed);
+    aNexus.AdvanceTime(kAttachAsChildTime);
+    VerifyOrQuit(aClient->Get<Mle::Mle>().IsChild());
+}
+
+static bool IsIcmpEchoRequestPacket(const std::vector<uint8_t> &aPacket, uint16_t aExpectedId)
+{
+    bool             match = false;
+    Ip6::Header      header;
+    Ip6::Icmp6Header icmp;
+
+    VerifyOrExit(aPacket.size() >= sizeof(Ip6::Header) + sizeof(Ip6::Icmp6Header));
+    memcpy(&header, aPacket.data(), sizeof(header));
+    VerifyOrExit(header.IsVersion6() && (header.GetNextHeader() == Ip6::kProtoIcmp6));
+    memcpy(&icmp, aPacket.data() + sizeof(Ip6::Header), sizeof(icmp));
+    VerifyOrExit((icmp.GetType() == Ip6::Icmp6Header::kTypeEchoRequest) && (icmp.GetId() == aExpectedId));
+    match = true;
+
+exit:
+    return match;
+}
+
+static void TestThreadIp6Impairment(void)
+{
+    static constexpr uint16_t kServerPort  = 16200;
+    static constexpr size_t   kMssPayload  = 462;
+    static constexpr size_t   kTwoSegBytes = kMssPayload * 2;
+
+    Core            nexus;
+    Node           *serverNode;
+    Node           *clientNode;
+    EndpointContext serverCtx;
+    EndpointContext clientCtx;
+    ListenerContext listenerCtx;
+    Ip6::SockAddr   listenSockAddr;
+    Ip6::SockAddr   serverSockAddr;
+    otLinkedBuffer  sendBuffer;
+    uint8_t         txBuf[kTwoSegBytes];
+
+    Log("---------------------------------------------------------------------------------------");
+    Log("TestThreadIp6Impairment");
+
+    for (size_t i = 0; i < sizeof(txBuf); i++)
+    {
+        txBuf[i] = static_cast<uint8_t>((i * 37u + 13u) & 0xffu);
+    }
+
+    SetupTwoNodeThreadMesh(nexus, serverNode, clientNode);
+
+    serverCtx.Initialize(*serverNode);
+    listenerCtx.Initialize(*serverNode, serverCtx);
+    listenSockAddr.Clear();
+    listenSockAddr.SetPort(kServerPort);
+    SuccessOrQuit(listenerCtx.mListener.Listen(listenSockAddr));
+
+    clientCtx.Initialize(*clientNode);
+    serverSockAddr.Clear();
+    serverSockAddr.SetAddress(serverNode->Get<Mle::Mle>().GetMeshLocalEid());
+    serverSockAddr.SetPort(kServerPort);
+
+    // 1. Observe SYN / SYN-ACK options and selectively drop 1st multi-fragment Thread TCP data segment
+    {
+        struct SelectiveDropCtx
+        {
+            uint32_t mServerId;
+            uint32_t mClientId;
+            bool     mSynObserved;
+            bool     mSynAckObserved;
+            uint32_t mDataSegsSeen;
+            uint32_t mDropped;
+        } ctx = {serverNode->GetId(), clientNode->GetId(), false, false, 0, 0};
+
+        nexus.SetThreadIp6ImpairmentHook(
+            [](const ThreadIp6PacketInfo &aInfo, std::vector<uint8_t> &aPacket, PacketAction &aAction, void *aContext) {
+                auto           *c = static_cast<SelectiveDropCtx *>(aContext);
+                ParsedTcpPacket parsed;
+
+                VerifyOrExit(ParseTcpPacket(aPacket, parsed));
+                VerifyOrQuit(parsed.mChecksumValid);
+                VerifyOrQuit(parsed.mOptionsValid);
+
+                if ((aInfo.mRxNodeId == c->mServerId) && (parsed.mDstPort == kServerPort))
+                {
+                    if (((parsed.mFlags & kTcpFlagSyn) != 0) && ((parsed.mFlags & kTcpFlagAck) == 0))
+                    {
+                        VerifyOrQuit(parsed.mOptions.mHasMss);
+                        VerifyOrQuit((parsed.mFlags & (kTcpFlagEce | kTcpFlagCwr)) == (kTcpFlagEce | kTcpFlagCwr));
+                        c->mSynObserved = true;
+                    }
+                    else if (parsed.mPayload.size() == kMssPayload)
+                    {
+                        c->mDataSegsSeen++;
+                        if (c->mDataSegsSeen == 1)
+                        {
+                            c->mDropped   = 1;
+                            aAction.mDrop = true;
+                        }
+                    }
+                }
+                else if ((aInfo.mRxNodeId == c->mClientId) && (parsed.mSrcPort == kServerPort) &&
+                         ((parsed.mFlags & (kTcpFlagSyn | kTcpFlagAck)) == (kTcpFlagSyn | kTcpFlagAck)))
+                {
+                    VerifyOrQuit(parsed.mOptions.mHasMss);
+                    VerifyOrQuit((parsed.mFlags & kTcpFlagEce) != 0);
+                    c->mSynAckObserved = true;
+                }
+
+            exit:
+                return;
+            },
+            &ctx);
+
+        SuccessOrQuit(clientCtx.mEndpoint.Connect(serverSockAddr, OT_TCP_CONNECT_NO_FAST_OPEN));
+        nexus.AdvanceTime(500);
+        VerifyOrQuit(ctx.mSynObserved);
+        VerifyOrQuit(ctx.mSynAckObserved);
+        VerifyOrQuit(listenerCtx.mAcceptDone);
+        VerifyOrQuit(serverCtx.mEstablished);
+        VerifyOrQuit(clientCtx.mEstablished);
+
+        ClearAllBytes(sendBuffer);
+        sendBuffer.mData   = txBuf;
+        sendBuffer.mLength = kMssPayload;
+        SuccessOrQuit(clientCtx.mEndpoint.SendByReference(sendBuffer, 0));
+
+        nexus.AdvanceTime(150);
+        VerifyOrQuit(ctx.mDataSegsSeen == 1);
+        VerifyOrQuit(ctx.mDropped == 1);
+        VerifyOrQuit(serverCtx.mReceivedLength == 0);
+        VerifyOrQuit(!clientCtx.mSendDone);
+
+        nexus.AdvanceTime(5000);
+        VerifyOrQuit(ctx.mDataSegsSeen >= 2);
+        VerifyOrQuit(clientCtx.mSendDone);
+        VerifyOrQuit(serverCtx.mReceivedLength == kMssPayload);
+        VerifyOrQuit(memcmp(serverCtx.mReceivedData, txBuf, kMssPayload) == 0);
+    }
+
+    // 2. Reorder and delay specific Thread-to-Thread TCP segments (2 full MSS segments back-to-back)
+    {
+        struct ReorderCtx
+        {
+            uint32_t mServerId;
+            uint32_t mClientId;
+            uint32_t mDataSegsSeen;
+            uint32_t mFirstSeq;
+            uint32_t mSecondSeq;
+            bool     mSackObserved;
+        } ctx = {serverNode->GetId(), clientNode->GetId(), 0, 0, 0, false};
+
+        serverCtx.mReceivedLength = 0;
+        clientCtx.mSendDone       = false;
+
+        nexus.SetThreadIp6ImpairmentHook(
+            [](const ThreadIp6PacketInfo &aInfo, std::vector<uint8_t> &aPacket, PacketAction &aAction, void *aContext) {
+                auto           *c = static_cast<ReorderCtx *>(aContext);
+                ParsedTcpPacket parsed;
+
+                VerifyOrExit(ParseTcpPacket(aPacket, parsed));
+
+                if ((aInfo.mRxNodeId == c->mServerId) && (parsed.mDstPort == kServerPort) && !parsed.mPayload.empty())
+                {
+                    c->mDataSegsSeen++;
+                    if (c->mDataSegsSeen == 1)
+                    {
+                        c->mFirstSeq     = parsed.mSeq;
+                        aAction.mDelayUs = 60000;
+                    }
+                    else if (c->mDataSegsSeen == 2)
+                    {
+                        c->mSecondSeq = parsed.mSeq;
+                    }
+                }
+                else if ((aInfo.mRxNodeId == c->mClientId) && (parsed.mSrcPort == kServerPort) &&
+                         !parsed.mOptions.mSackBlocks.empty())
+                {
+                    c->mSackObserved = true;
+                }
+
+            exit:
+                return;
+            },
+            &ctx);
+
+        ClearAllBytes(sendBuffer);
+        sendBuffer.mData   = txBuf;
+        sendBuffer.mLength = kTwoSegBytes;
+        SuccessOrQuit(clientCtx.mEndpoint.SendByReference(sendBuffer, 0));
+
+        nexus.AdvanceTime(30);
+        VerifyOrQuit(ctx.mDataSegsSeen == 2);
+        VerifyOrQuit(SerialNumber::IsGreater(ctx.mSecondSeq, ctx.mFirstSeq));
+        VerifyOrQuit(serverCtx.mReceivedLength == 0);
+        VerifyOrQuit(ctx.mSackObserved);
+
+        nexus.AdvanceTime(70);
+        VerifyOrQuit(ctx.mDataSegsSeen == 2);
+        VerifyOrQuit(clientCtx.mSendDone);
+        VerifyOrQuit(serverCtx.mReceivedLength == kTwoSegBytes);
+        VerifyOrQuit(memcmp(serverCtx.mReceivedData, txBuf, kTwoSegBytes) == 0);
+    }
+
+    // 3. Duplicate a Thread-to-Thread TCP segment (verify no recursion and duplicate delivery at scheduled time)
+    {
+        static const char kDupPayload[] = "thread-ip6-dup-segment";
+
+        struct DupTcpCtx
+        {
+            Core                 *mCore;
+            uint32_t              mServerId;
+            uint32_t              mClientId;
+            uint32_t              mDataSegsSeen;
+            std::vector<uint64_t> mAckTimesUs;
+        } ctx = {&nexus, serverNode->GetId(), clientNode->GetId(), 0, {}};
+
+        serverCtx.mReceivedLength = 0;
+        clientCtx.mSendDone       = false;
+
+        nexus.SetThreadIp6ImpairmentHook(
+            [](const ThreadIp6PacketInfo &aInfo, std::vector<uint8_t> &aPacket, PacketAction &aAction, void *aContext) {
+                auto           *c = static_cast<DupTcpCtx *>(aContext);
+                ParsedTcpPacket parsed;
+
+                VerifyOrExit(ParseTcpPacket(aPacket, parsed));
+
+                if ((aInfo.mRxNodeId == c->mServerId) && (parsed.mDstPort == kServerPort) && !parsed.mPayload.empty())
+                {
+                    c->mDataSegsSeen++;
+                    aAction.mDelayUs          = 0;
+                    aAction.mDuplicate        = true;
+                    aAction.mDuplicateDelayUs = 150000;
+                }
+                else if ((aInfo.mRxNodeId == c->mClientId) && (parsed.mSrcPort == kServerPort) &&
+                         ((parsed.mFlags & kTcpFlagAck) != 0) && parsed.mPayload.empty())
+                {
+                    c->mAckTimesUs.push_back(c->mCore->GetNowMicro64());
+                }
+
+            exit:
+                return;
+            },
+            &ctx);
+
+        {
+            uint64_t tStart = nexus.GetNowMicro64();
+
+            ClearAllBytes(sendBuffer);
+            sendBuffer.mData   = reinterpret_cast<const uint8_t *>(kDupPayload);
+            sendBuffer.mLength = sizeof(kDupPayload) - 1;
+            SuccessOrQuit(clientCtx.mEndpoint.SendByReference(sendBuffer, 0));
+
+            // Primary segment delivers and triggers delayed ACK (~100 ms) before the 150 ms duplicate arrives.
+            nexus.AdvanceTime(120);
+            VerifyOrQuit(ctx.mDataSegsSeen == 1);
+            VerifyOrQuit(clientCtx.mSendDone);
+            VerifyOrQuit(serverCtx.mReceivedLength == sizeof(kDupPayload) - 1);
+            VerifyOrQuit(memcmp(serverCtx.mReceivedData, kDupPayload, sizeof(kDupPayload) - 1) == 0);
+            VerifyOrQuit(ctx.mAckTimesUs.size() == 1);
+
+            nexus.AdvanceTime(100);
+            VerifyOrQuit(ctx.mDataSegsSeen == 1);
+            VerifyOrQuit(serverCtx.mReceivedLength == sizeof(kDupPayload) - 1);
+            VerifyOrQuit(ctx.mAckTimesUs.size() >= 2);
+            VerifyOrQuit(ctx.mAckTimesUs[1] >= tStart + 150000);
+        }
+    }
+
+    // 4. In-place IPv6 ECN CE (0b11) marking on Thread-to-Thread TCP -> server echoes ECE -> client sets CWR
+    {
+        static const char kEcnMsg1[] = "ecn-ce-trigger";
+        static const char kEcnMsg2[] = "ecn-cwr-follow";
+
+        struct EcnCtx
+        {
+            uint32_t mServerId;
+            uint32_t mClientId;
+            bool     mMarkedCe;
+            bool     mEceObserved;
+            bool     mCwrObserved;
+        } ctx = {serverNode->GetId(), clientNode->GetId(), false, false, false};
+
+        serverCtx.mReceivedLength = 0;
+        clientCtx.mSendDone       = false;
+
+        nexus.SetThreadIp6ImpairmentHook(
+            [](const ThreadIp6PacketInfo &aInfo, std::vector<uint8_t> &aPacket, PacketAction &aAction, void *aContext) {
+                OT_UNUSED_VARIABLE(aAction);
+
+                auto           *c = static_cast<EcnCtx *>(aContext);
+                ParsedTcpPacket parsed;
+
+                VerifyOrExit(ParseTcpPacket(aPacket, parsed));
+
+                if ((aInfo.mRxNodeId == c->mServerId) && (parsed.mDstPort == kServerPort) && !parsed.mPayload.empty())
+                {
+                    if (!c->mMarkedCe)
+                    {
+                        VerifyOrQuit(parsed.mEcn == Ip6::kEcnCapable0);
+                        VerifyOrQuit(SetIp6Ecn(aPacket, Ip6::kEcnMarked));
+                        c->mMarkedCe = true;
+                    }
+                    else if ((parsed.mFlags & kTcpFlagCwr) != 0)
+                    {
+                        c->mCwrObserved = true;
+                    }
+                }
+                else if ((aInfo.mRxNodeId == c->mClientId) && (parsed.mSrcPort == kServerPort) &&
+                         ((parsed.mFlags & kTcpFlagEce) != 0))
+                {
+                    c->mEceObserved = true;
+                }
+
+            exit:
+                return;
+            },
+            &ctx);
+
+        ClearAllBytes(sendBuffer);
+        sendBuffer.mData   = reinterpret_cast<const uint8_t *>(kEcnMsg1);
+        sendBuffer.mLength = sizeof(kEcnMsg1) - 1;
+        SuccessOrQuit(clientCtx.mEndpoint.SendByReference(sendBuffer, 0));
+
+        nexus.AdvanceTime(500);
+        VerifyOrQuit(ctx.mMarkedCe);
+        VerifyOrQuit(ctx.mEceObserved);
+        VerifyOrQuit(clientCtx.mSendDone);
+        VerifyOrQuit(serverCtx.mReceivedLength == sizeof(kEcnMsg1) - 1);
+        VerifyOrQuit(memcmp(serverCtx.mReceivedData, kEcnMsg1, sizeof(kEcnMsg1) - 1) == 0);
+
+        serverCtx.mReceivedLength = 0;
+        clientCtx.mSendDone       = false;
+
+        ClearAllBytes(sendBuffer);
+        sendBuffer.mData   = reinterpret_cast<const uint8_t *>(kEcnMsg2);
+        sendBuffer.mLength = sizeof(kEcnMsg2) - 1;
+        SuccessOrQuit(clientCtx.mEndpoint.SendByReference(sendBuffer, 0));
+
+        nexus.AdvanceTime(500);
+        VerifyOrQuit(ctx.mCwrObserved);
+        VerifyOrQuit(clientCtx.mSendDone);
+        VerifyOrQuit(serverCtx.mReceivedLength == sizeof(kEcnMsg2) - 1);
+        VerifyOrQuit(memcmp(serverCtx.mReceivedData, kEcnMsg2, sizeof(kEcnMsg2) - 1) == 0);
+    }
+
+    // 5. Empty/oversized mutations drop cleanly, mDrop suppresses mDuplicate, deferred/dup deliveries do not recurse
+    {
+        struct MutationAndDupCtx
+        {
+            uint32_t mServerId;
+            uint16_t mEchoId;
+            uint32_t mMode;
+            uint32_t mHookHits;
+        } ctx = {serverNode->GetId(), 0x5101, 0, 0};
+
+        struct EchoRxTracker
+        {
+            Core                 *mCore;
+            uint16_t              mEchoId;
+            std::vector<uint64_t> mRxTimesUs;
+        } tracker = {&nexus, 0x5101, {}};
+
+        Ip6::Icmp::Handler icmpHandler(
+            [](void *aContext, otMessage *aMessage, const otMessageInfo *aMessageInfo,
+               const otIcmp6Header *aIcmpHeader) {
+                OT_UNUSED_VARIABLE(aMessage);
+                OT_UNUSED_VARIABLE(aMessageInfo);
+
+                auto *t = static_cast<EchoRxTracker *>(aContext);
+
+                if ((aIcmpHeader->mType == OT_ICMP6_TYPE_ECHO_REQUEST) &&
+                    (BigEndian::HostSwap16(aIcmpHeader->mData.m16[0]) == t->mEchoId))
+                {
+                    t->mRxTimesUs.push_back(t->mCore->GetNowMicro64());
+                }
+            },
+            &tracker);
+
+        uint64_t tStart;
+
+        SuccessOrQuit(serverNode->Get<Ip6::Icmp>().RegisterHandler(icmpHandler));
+
+        nexus.SetThreadIp6ImpairmentHook(
+            [](const ThreadIp6PacketInfo &aInfo, std::vector<uint8_t> &aPacket, PacketAction &aAction, void *aContext) {
+                auto *c = static_cast<MutationAndDupCtx *>(aContext);
+
+                if ((aInfo.mRxNodeId == c->mServerId) && IsIcmpEchoRequestPacket(aPacket, c->mEchoId))
+                {
+                    c->mHookHits++;
+
+                    switch (c->mMode)
+                    {
+                    case 0:
+                        aPacket.clear();
+                        break;
+                    case 1:
+                        aPacket.resize(65536, 0xaa);
+                        break;
+                    case 2:
+                        aAction.mDrop             = true;
+                        aAction.mDuplicate        = true;
+                        aAction.mDuplicateDelayUs = 10000;
+                        break;
+                    case 3:
+                        aAction.mDelayUs          = 25000;
+                        aAction.mDuplicate        = true;
+                        aAction.mDuplicateDelayUs = 15000;
+                        break;
+                    case 4:
+                        aAction.mDelayUs          = 0;
+                        aAction.mDuplicate        = true;
+                        aAction.mDuplicateDelayUs = 0;
+                        break;
+                    default:
+                        break;
+                    }
+                }
+            },
+            &ctx);
+
+        clientNode->SendEchoRequest(serverNode->Get<Mle::Mle>().GetMeshLocalEid(), ctx.mEchoId);
+        nexus.AdvanceTime(50);
+        VerifyOrQuit(ctx.mHookHits == 1);
+        VerifyOrQuit(tracker.mRxTimesUs.empty());
+
+        ctx.mMode     = 1;
+        ctx.mHookHits = 0;
+        clientNode->SendEchoRequest(serverNode->Get<Mle::Mle>().GetMeshLocalEid(), ctx.mEchoId);
+        nexus.AdvanceTime(50);
+        VerifyOrQuit(ctx.mHookHits == 1);
+        VerifyOrQuit(tracker.mRxTimesUs.empty());
+
+        ctx.mMode     = 2;
+        ctx.mHookHits = 0;
+        clientNode->SendEchoRequest(serverNode->Get<Mle::Mle>().GetMeshLocalEid(), ctx.mEchoId);
+        nexus.AdvanceTime(50);
+        VerifyOrQuit(ctx.mHookHits == 1);
+        VerifyOrQuit(tracker.mRxTimesUs.empty());
+
+        ctx.mMode     = 3;
+        ctx.mHookHits = 0;
+        tStart        = nexus.GetNowMicro64();
+        clientNode->SendEchoRequest(serverNode->Get<Mle::Mle>().GetMeshLocalEid(), ctx.mEchoId);
+        nexus.AdvanceTime(60);
+        VerifyOrQuit(ctx.mHookHits == 1);
+        VerifyOrQuit(tracker.mRxTimesUs.size() == 2);
+        VerifyOrQuit(tracker.mRxTimesUs[0] >= tStart + 25000);
+        VerifyOrQuit(tracker.mRxTimesUs[1] == tracker.mRxTimesUs[0] + 15000);
+
+        ctx.mMode     = 4;
+        ctx.mHookHits = 0;
+        tracker.mRxTimesUs.clear();
+        clientNode->SendEchoRequest(serverNode->Get<Mle::Mle>().GetMeshLocalEid(), ctx.mEchoId);
+        nexus.AdvanceTime(20);
+        VerifyOrQuit(ctx.mHookHits == 1);
+        VerifyOrQuit(tracker.mRxTimesUs.size() == 2);
+        VerifyOrQuit(tracker.mRxTimesUs[1] == tracker.mRxTimesUs[0]);
+
+        SuccessOrQuit(serverNode->Get<Ip6::Icmp>().UnregisterHandler(icmpHandler));
+    }
+
+    nexus.SetThreadIp6ImpairmentHook(nullptr);
+    SuccessOrQuit(serverCtx.mEndpoint.Deinitialize());
+    SuccessOrQuit(clientCtx.mEndpoint.Deinitialize());
+    SuccessOrQuit(listenerCtx.mListener.Deinitialize());
+}
+
+static void TestThreadIp6ImpairmentLifecycle(void)
+{
+    static constexpr uint16_t kEchoId = 0x6101;
+
+    Core  nexus;
+    Node *leader;
+    Node *client;
+
+    Log("---------------------------------------------------------------------------------------");
+    Log("TestThreadIp6ImpairmentLifecycle");
+
+    // 1. External cancellation: SetNodePowered(false), Node::Reset(), RemoveNode(), Core::Reset()
+    {
+        struct DelayEchoCtx
+        {
+            uint32_t mRxId;
+            uint32_t mScheduled;
+        } delayCtx = {kInvalidNodeId, 0};
+
+        struct CountRxCtx
+        {
+            uint32_t mCount;
+        } rxCtx = {0};
+
+        Ip6::Icmp::Handler countHandler(
+            [](void *aContext, otMessage *aMessage, const otMessageInfo *aMessageInfo,
+               const otIcmp6Header *aIcmpHeader) {
+                OT_UNUSED_VARIABLE(aMessage);
+                OT_UNUSED_VARIABLE(aMessageInfo);
+
+                if ((aIcmpHeader->mType == OT_ICMP6_TYPE_ECHO_REQUEST) &&
+                    (BigEndian::HostSwap16(aIcmpHeader->mData.m16[0]) == kEchoId))
+                {
+                    static_cast<CountRxCtx *>(aContext)->mCount++;
+                }
+            },
+            &rxCtx);
+
+        SetupTwoNodeThreadMesh(nexus, leader, client);
+        delayCtx.mRxId = client->GetId();
+
+        nexus.SetThreadIp6ImpairmentHook(
+            [](const ThreadIp6PacketInfo &aInfo, std::vector<uint8_t> &aPacket, PacketAction &aAction, void *aContext) {
+                auto *c = static_cast<DelayEchoCtx *>(aContext);
+
+                if ((aInfo.mRxNodeId == c->mRxId) && IsIcmpEchoRequestPacket(aPacket, kEchoId))
+                {
+                    c->mScheduled++;
+                    aAction.mDelayUs          = 60000;
+                    aAction.mDuplicate        = true;
+                    aAction.mDuplicateDelayUs = 10000;
+                }
+            },
+            &delayCtx);
+
+        // 1a. External SetNodePowered(false) + power back on before delivery cancels primary and duplicate.
+        SuccessOrQuit(client->Get<Ip6::Icmp>().RegisterHandler(countHandler));
+        leader->SendEchoRequest(client->Get<Mle::Mle>().GetMeshLocalEid(), kEchoId);
+        nexus.AdvanceTime(10);
+        VerifyOrQuit(delayCtx.mScheduled == 1);
+        VerifyOrQuit(rxCtx.mCount == 0);
+
+        SuccessOrQuit(nexus.SetNodePowered(client->GetId(), false));
+        SuccessOrQuit(nexus.SetNodePowered(client->GetId(), true));
+        EnableTrelMdnsIfNeeded(*client);
+        SuccessOrQuit(client->Get<Ip6::Icmp>().RegisterHandler(countHandler));
+        nexus.AdvanceTime(100);
+        VerifyOrQuit(rxCtx.mCount == 0);
+
+        client->Get<ThreadNetif>().Up();
+        SuccessOrQuit(client->Get<Mle::Mle>().Start());
+        nexus.AdvanceTime(kAttachAsChildTime);
+        VerifyOrQuit(client->Get<Mle::Mle>().IsChild());
+
+        // 1b. External Node::Reset() while delayed Thread IPv6 packet is in flight.
+        delayCtx.mScheduled = 0;
+        leader->SendEchoRequest(client->Get<Mle::Mle>().GetMeshLocalEid(), kEchoId);
+        nexus.AdvanceTime(10);
+        VerifyOrQuit(delayCtx.mScheduled == 1);
+
+        client->Reset();
+        EnableTrelMdnsIfNeeded(*client);
+        SuccessOrQuit(client->Get<Ip6::Icmp>().RegisterHandler(countHandler));
+        nexus.AdvanceTime(100);
+        VerifyOrQuit(rxCtx.mCount == 0);
+
+        client->Get<ThreadNetif>().Up();
+        SuccessOrQuit(client->Get<Mle::Mle>().Start());
+        nexus.AdvanceTime(kAttachAsChildTime);
+        VerifyOrQuit(client->Get<Mle::Mle>().IsChild());
+
+        // 1c. External RemoveNode() while delayed Thread IPv6 packet is in flight.
+        delayCtx.mScheduled = 0;
+        leader->SendEchoRequest(client->Get<Mle::Mle>().GetMeshLocalEid(), kEchoId);
+        nexus.AdvanceTime(10);
+        VerifyOrQuit(delayCtx.mScheduled == 1);
+
+        SuccessOrQuit(nexus.RemoveNode(client->GetId()));
+        nexus.AdvanceTime(100);
+
+        // 1d. External Core::Reset() while delayed Thread IPv6 packet is in flight cancels events and clears hook.
+        {
+            Node    *client2 = &nexus.CreateNode();
+            uint64_t nextEventUs;
+
+            client2->SetPosition(5.0f, 0.0f, 0.0f);
+            EnableTrelMdnsIfNeeded(*client2);
+#if OPENTHREAD_CONFIG_RADIO_LINK_IEEE_802_15_4_ENABLE
+            AllowLinkBetween(*leader, *client2);
+#endif
+            client2->Join(*leader, Node::kAsMed);
+            nexus.AdvanceTime(kAttachAsChildTime);
+            VerifyOrQuit(client2->Get<Mle::Mle>().IsChild());
+
+            delayCtx.mRxId      = client2->GetId();
+            delayCtx.mScheduled = 0;
+            leader->SendEchoRequest(client2->Get<Mle::Mle>().GetMeshLocalEid(), kEchoId);
+            nexus.AdvanceTime(10);
+            VerifyOrQuit(delayCtx.mScheduled == 1);
+            VerifyOrQuit(nexus.GetScheduler().GetNextEventTimeUs(nextEventUs));
+
+            nexus.Reset();
+            VerifyOrQuit(!nexus.GetScheduler().GetNextEventTimeUs(nextEventUs));
+            nexus.AdvanceTime(100);
+        }
+    }
+
+    // 2. Reentrant lifecycle mutations from inside ThreadIp6ImpairmentHook:
+    //    SetNodePowered(false), power-cycle, Node::Reset(), RemoveNode()+recreate, Core::Reset()
+    {
+        enum ReentrantMode : uint8_t
+        {
+            kModePowerOff,
+            kModePowerCycle,
+            kModeNodeReset,
+            kModeRemoveAndRecreate,
+            kModeCoreReset,
+        };
+
+        struct ReentrantCtx
+        {
+            Core         *mCore;
+            uint32_t      mRxId;
+            ReentrantMode mMode;
+            uint64_t      mActionDelayUs;
+            bool          mTriggered;
+            uint32_t      mRxCount;
+        };
+
+        for (uint8_t modeIdx = 0; modeIdx <= kModeCoreReset; modeIdx++)
+        {
+            for (uint64_t delayUs : {uint64_t{0}, uint64_t{20000}})
+            {
+                ReentrantCtx ctx{&nexus, kInvalidNodeId, static_cast<ReentrantMode>(modeIdx), delayUs, false, 0};
+
+                Ip6::Icmp::Handler countHandler(
+                    [](void *aContext, otMessage *aMessage, const otMessageInfo *aMessageInfo,
+                       const otIcmp6Header *aIcmpHeader) {
+                        OT_UNUSED_VARIABLE(aMessage);
+                        OT_UNUSED_VARIABLE(aMessageInfo);
+
+                        if ((aIcmpHeader->mType == OT_ICMP6_TYPE_ECHO_REQUEST) &&
+                            (BigEndian::HostSwap16(aIcmpHeader->mData.m16[0]) == kEchoId))
+                        {
+                            static_cast<ReentrantCtx *>(aContext)->mRxCount++;
+                        }
+                    },
+                    &ctx);
+
+                uint64_t resetBefore;
+
+                nexus.Reset();
+                SetupTwoNodeThreadMesh(nexus, leader, client);
+                ctx.mRxId   = client->GetId();
+                resetBefore = client->GetResetCount();
+                SuccessOrQuit(client->Get<Ip6::Icmp>().RegisterHandler(countHandler));
+
+                nexus.SetThreadIp6ImpairmentHook(
+                    [](const ThreadIp6PacketInfo &aInfo, std::vector<uint8_t> &aPacket, PacketAction &aAction,
+                       void *aContext) {
+                        auto *c = static_cast<ReentrantCtx *>(aContext);
+
+                        if (!c->mTriggered && (aInfo.mRxNodeId == c->mRxId) &&
+                            IsIcmpEchoRequestPacket(aPacket, kEchoId))
+                        {
+                            c->mTriggered             = true;
+                            aAction.mDelayUs          = c->mActionDelayUs;
+                            aAction.mDuplicate        = true;
+                            aAction.mDuplicateDelayUs = 10000;
+
+                            switch (c->mMode)
+                            {
+                            case kModePowerOff:
+                                SuccessOrQuit(c->mCore->SetNodePowered(c->mRxId, false));
+                                break;
+
+                            case kModePowerCycle:
+                                SuccessOrQuit(c->mCore->SetNodePowered(c->mRxId, false));
+                                SuccessOrQuit(c->mCore->SetNodePowered(c->mRxId, true));
+                                break;
+
+                            case kModeNodeReset:
+                            {
+                                Node *rx = c->mCore->FindNodeById(c->mRxId);
+
+                                VerifyOrQuit(rx != nullptr);
+                                rx->Reset();
+                                break;
+                            }
+
+                            case kModeRemoveAndRecreate:
+                            {
+                                Node *recreated = nullptr;
+
+                                SuccessOrQuit(c->mCore->RemoveNode(c->mRxId));
+                                SuccessOrQuit(c->mCore->CreateNodeWithId(c->mRxId, recreated));
+                                VerifyOrQuit(recreated != nullptr);
+                                break;
+                            }
+
+                            case kModeCoreReset:
+                                c->mCore->Reset();
+                                break;
+                            }
+                        }
+                    },
+                    &ctx);
+
+                leader->SendEchoRequest(client->Get<Mle::Mle>().GetMeshLocalEid(), kEchoId);
+                nexus.AdvanceTime(50);
+
+                VerifyOrQuit(ctx.mTriggered);
+                VerifyOrQuit(ctx.mRxCount == 0);
+
+                switch (ctx.mMode)
+                {
+                case kModePowerOff:
+                    VerifyOrQuit(!client->IsPowered());
+                    VerifyOrQuit(client->GetResetCount() == resetBefore + 1);
+                    SuccessOrQuit(nexus.SetNodePowered(ctx.mRxId, true));
+                    SuccessOrQuit(client->Get<Ip6::Icmp>().RegisterHandler(countHandler));
+                    nexus.AdvanceTime(50);
+                    VerifyOrQuit(ctx.mRxCount == 0);
+                    SuccessOrQuit(client->Get<Ip6::Icmp>().UnregisterHandler(countHandler));
+                    break;
+
+                case kModePowerCycle:
+                    VerifyOrQuit(client->IsPowered());
+                    VerifyOrQuit(client->GetResetCount() == resetBefore + 2);
+                    SuccessOrQuit(client->Get<Ip6::Icmp>().RegisterHandler(countHandler));
+                    nexus.AdvanceTime(50);
+                    VerifyOrQuit(ctx.mRxCount == 0);
+                    SuccessOrQuit(client->Get<Ip6::Icmp>().UnregisterHandler(countHandler));
+                    break;
+
+                case kModeNodeReset:
+                    VerifyOrQuit(client->IsPowered());
+                    VerifyOrQuit(client->GetResetCount() == resetBefore + 1);
+                    SuccessOrQuit(client->Get<Ip6::Icmp>().RegisterHandler(countHandler));
+                    nexus.AdvanceTime(50);
+                    VerifyOrQuit(ctx.mRxCount == 0);
+                    SuccessOrQuit(client->Get<Ip6::Icmp>().UnregisterHandler(countHandler));
+                    break;
+
+                case kModeRemoveAndRecreate:
+                {
+                    Node *recreated = nexus.FindNodeById(ctx.mRxId);
+
+                    VerifyOrQuit(recreated != nullptr);
+                    SuccessOrQuit(recreated->Get<Ip6::Icmp>().RegisterHandler(countHandler));
+                    nexus.AdvanceTime(50);
+                    VerifyOrQuit(ctx.mRxCount == 0);
+                    SuccessOrQuit(recreated->Get<Ip6::Icmp>().UnregisterHandler(countHandler));
+                    break;
+                }
+
+                case kModeCoreReset:
+                {
+                    uint64_t nextEventUs;
+
+                    VerifyOrQuit(nexus.GetNowMicro64() == 0);
+                    VerifyOrQuit(!nexus.GetScheduler().GetNextEventTimeUs(nextEventUs));
+                    VerifyOrQuit(nexus.GetNodes().IsEmpty());
+                    break;
+                }
+                }
+            }
+        }
+    }
+
+    // 3. Reentrant power-off during immediate primary delivery cancels the scheduled delayed duplicate
+    {
+        struct PowerOffOnPrimaryCtx
+        {
+            Core    *mCore;
+            uint32_t mRxId;
+            uint32_t mRxCount;
+        } ctx = {&nexus, kInvalidNodeId, 0};
+
+        Ip6::Icmp::Handler powerOffHandler(
+            [](void *aContext, otMessage *aMessage, const otMessageInfo *aMessageInfo,
+               const otIcmp6Header *aIcmpHeader) {
+                OT_UNUSED_VARIABLE(aMessage);
+                OT_UNUSED_VARIABLE(aMessageInfo);
+
+                auto *c = static_cast<PowerOffOnPrimaryCtx *>(aContext);
+
+                if ((aIcmpHeader->mType == OT_ICMP6_TYPE_ECHO_REQUEST) &&
+                    (BigEndian::HostSwap16(aIcmpHeader->mData.m16[0]) == kEchoId))
+                {
+                    c->mRxCount++;
+                    if (c->mRxCount == 1)
+                    {
+                        SuccessOrQuit(c->mCore->SetNodePowered(c->mRxId, false));
+                    }
+                }
+            },
+            &ctx);
+
+        nexus.Reset();
+        SetupTwoNodeThreadMesh(nexus, leader, client);
+        ctx.mRxId = client->GetId();
+        SuccessOrQuit(client->Get<Ip6::Icmp>().RegisterHandler(powerOffHandler));
+
+        nexus.SetThreadIp6ImpairmentHook(
+            [](const ThreadIp6PacketInfo &aInfo, std::vector<uint8_t> &aPacket, PacketAction &aAction, void *aContext) {
+                auto *c = static_cast<PowerOffOnPrimaryCtx *>(aContext);
+
+                if ((aInfo.mRxNodeId == c->mRxId) && IsIcmpEchoRequestPacket(aPacket, kEchoId))
+                {
+                    aAction.mDelayUs          = 0;
+                    aAction.mDuplicate        = true;
+                    aAction.mDuplicateDelayUs = 20000;
+                }
+            },
+            &ctx);
+
+        leader->SendEchoRequest(client->Get<Mle::Mle>().GetMeshLocalEid(), kEchoId);
+        nexus.AdvanceTime(5);
+        VerifyOrQuit(ctx.mRxCount == 1);
+        VerifyOrQuit(!client->IsPowered());
+
+        SuccessOrQuit(nexus.SetNodePowered(ctx.mRxId, true));
+        SuccessOrQuit(client->Get<Ip6::Icmp>().RegisterHandler(powerOffHandler));
+        nexus.AdvanceTime(50);
+        VerifyOrQuit(ctx.mRxCount == 1);
+        SuccessOrQuit(client->Get<Ip6::Icmp>().UnregisterHandler(powerOffHandler));
+    }
+}
+
 } // namespace Nexus
 } // namespace ot
 
@@ -2287,6 +3128,8 @@ int main(void)
     ot::Nexus::TestInfraIfImpairment();
     ot::Nexus::TestRawIp6TapAndInject();
     ot::Nexus::TestTcpOverInfraIfDropAndReorder();
+    ot::Nexus::TestThreadIp6Impairment();
+    ot::Nexus::TestThreadIp6ImpairmentLifecycle();
 #if OPENTHREAD_CONFIG_RADIO_LINK_IEEE_802_15_4_ENABLE
     ot::Nexus::TestRadioImpairment(ot::Nexus::RadioModel::kInstantDefault);
     ot::Nexus::TestRadioImpairment(ot::Nexus::RadioModel::kMutualInterference);

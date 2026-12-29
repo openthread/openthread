@@ -56,6 +56,15 @@ void PacketImpairment::InvokeRadioHook(const RadioPacketInfo &aInfo,
     hook.InvokeIfSet(aInfo, aPsdu, aAction);
 }
 
+void PacketImpairment::InvokeThreadIp6Hook(const ThreadIp6PacketInfo &aInfo,
+                                           std::vector<uint8_t>      &aPacket,
+                                           PacketAction              &aAction) const
+{
+    Callback<ThreadIp6ImpairmentHook> hook = mThreadIp6Hook;
+
+    hook.InvokeIfSet(aInfo, aPacket, aAction);
+}
+
 uint64_t PacketImpairment::AddDelayUs(uint64_t aBaseUs, uint64_t aDelayUs)
 {
     uint64_t maxVal = std::numeric_limits<uint64_t>::max();
@@ -97,6 +106,21 @@ void PacketImpairment::ScheduleRadioRxDelivery(Scheduler      &aScheduler,
 
     VerifyOrQuit(event->mEventId != Scheduler::kInvalidEventId);
     mPendingRadioRxEvents.emplace(eventPtr, std::move(event));
+}
+
+void PacketImpairment::ScheduleThreadIp6Delivery(Scheduler        &aScheduler,
+                                                 uint64_t          aDeliveryTimeUs,
+                                                 ThreadIp6Delivery aDelivery)
+{
+    std::unique_ptr<PendingThreadIp6Event> event(new PendingThreadIp6Event());
+    PendingThreadIp6Event                 *eventPtr = event.get();
+
+    event->mOwner    = this;
+    event->mDelivery = std::move(aDelivery);
+    event->mEventId  = aScheduler.ScheduleAt(aDeliveryTimeUs, HandleThreadIp6Event, eventPtr);
+
+    VerifyOrQuit(event->mEventId != Scheduler::kInvalidEventId);
+    mPendingThreadIp6Events.emplace(eventPtr, std::move(event));
 }
 
 void PacketImpairment::CancelInfraIfForNode(Scheduler &aScheduler, uint32_t aNodeId)
@@ -145,6 +169,21 @@ void PacketImpairment::CancelForNode(Scheduler &aScheduler, uint32_t aNodeId)
             ++it;
         }
     }
+
+    for (auto it = mPendingThreadIp6Events.begin(); it != mPendingThreadIp6Events.end();)
+    {
+        PendingThreadIp6Event &event = *it->second;
+
+        if (event.mDelivery.mRxNodeId == aNodeId)
+        {
+            aScheduler.Cancel(event.mEventId);
+            it = mPendingThreadIp6Events.erase(it);
+        }
+        else
+        {
+            ++it;
+        }
+    }
 }
 
 void PacketImpairment::CancelAll(Scheduler &aScheduler)
@@ -162,12 +201,20 @@ void PacketImpairment::CancelAll(Scheduler &aScheduler)
     }
 
     mPendingRadioRxEvents.clear();
+
+    for (const auto &entry : mPendingThreadIp6Events)
+    {
+        aScheduler.Cancel(entry.second->mEventId);
+    }
+
+    mPendingThreadIp6Events.clear();
 }
 
 void PacketImpairment::Reset(Scheduler &aScheduler)
 {
     mInfraIfHook.Set(nullptr, nullptr);
     mRadioHook.Set(nullptr, nullptr);
+    mThreadIp6Hook.Set(nullptr, nullptr);
     CancelAll(aScheduler);
 }
 
@@ -212,6 +259,29 @@ void PacketImpairment::HandleRadioRxEvent(PendingRadioRxEvent *aEvent)
     mPendingRadioRxEvents.erase(it);
 
     Core::Get().DeliverDeferredRadioRx(ownedEvent->mDelivery);
+
+exit:
+    return;
+}
+
+void PacketImpairment::HandleThreadIp6Event(void *aContext)
+{
+    PendingThreadIp6Event *event = static_cast<PendingThreadIp6Event *>(aContext);
+
+    event->mOwner->HandleThreadIp6Event(event);
+}
+
+void PacketImpairment::HandleThreadIp6Event(PendingThreadIp6Event *aEvent)
+{
+    std::unique_ptr<PendingThreadIp6Event> ownedEvent;
+    auto                                   it = mPendingThreadIp6Events.find(aEvent);
+
+    VerifyOrExit(it != mPendingThreadIp6Events.end());
+
+    ownedEvent = std::move(it->second);
+    mPendingThreadIp6Events.erase(it);
+
+    Core::Get().DeliverThreadIp6Packet(ownedEvent->mDelivery);
 
 exit:
     return;
