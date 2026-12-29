@@ -1504,6 +1504,190 @@ TEST(RadioSpinelTransmit, shouldRejectReceiveDuringPendingTransmit)
     EXPECT_EQ(lastStatuses[kTxTid], std::vector<unsigned int>{SPINEL_STATUS_OK});
 }
 
+TEST(RadioSpinelTransmit, shouldRejectStreamRawDuringPendingTransmit)
+{
+    class PendingTxPlatform : public FakeCoprocessorPlatform
+    {
+    public:
+        otError Transmit(otRadioFrame *aFrame) override
+        {
+            mTransmitCount++;
+            mTxFrame      = aFrame;
+            mTransmitting = true;
+            mTxPsdu.assign(aFrame->mPsdu, aFrame->mPsdu + aFrame->mLength);
+            otPlatRadioTxStarted(FakePlatform::CurrentInstance(), aFrame);
+            return OT_ERROR_NONE;
+        }
+
+        // The radio cannot sleep while a frame is on air.
+        otError RadioSleep(void) override { return mTransmitting ? OT_ERROR_BUSY : OT_ERROR_NONE; }
+
+        void CompleteTransmit(void)
+        {
+            mTransmitting = false;
+            otPlatRadioTxDone(FakePlatform::CurrentInstance(), mTxFrame, nullptr, OT_ERROR_NONE);
+        }
+
+        std::vector<uint8_t> GetInFlightPsdu(void) const
+        {
+            return std::vector<uint8_t>(mTxFrame->mPsdu, mTxFrame->mPsdu + mTxFrame->mLength);
+        }
+
+        uint32_t             mTransmitCount = 0;
+        bool                 mTransmitting  = false;
+        otRadioFrame        *mTxFrame       = nullptr;
+        std::vector<uint8_t> mTxPsdu;
+    };
+
+    PendingTxPlatform                                 platform;
+    uint8_t                                           frameBuffer[OT_RADIO_FRAME_MAX_SIZE];
+    Mac::TxFrame                                      txFrame{};
+    Mac::TxFrame::ParseInfo                           frameInfo;
+    std::vector<uint8_t>                              firstPsdu;
+    std::vector<uint8_t>                              secondPsdu;
+    std::map<spinel_tid_t, std::vector<unsigned int>> lastStatuses;
+
+    constexpr spinel_tid_t kFirstTid       = 1;
+    constexpr spinel_tid_t kDelayedTid     = 2;
+    constexpr spinel_tid_t kOnAirTid       = 3;
+    constexpr spinel_tid_t kSecondTid      = 4;
+    constexpr spinel_tid_t kNoResponseTid  = 0;
+    constexpr spinel_tid_t kAfterTid0Tid   = 5;
+    constexpr spinel_tid_t kToggledTid     = 6;
+    constexpr spinel_tid_t kPhyOffTid      = 7;
+    constexpr spinel_tid_t kPhyOnTid       = 8;
+    constexpr spinel_tid_t kAfterPhyTid    = 9;
+    constexpr uint8_t      kChannel        = 11;
+    constexpr uint8_t      kFirstSequence  = 0x10;
+    constexpr uint8_t      kSecondSequence = 0x20;
+
+    auto sendStreamRaw = [&platform](spinel_tid_t aTid, const std::vector<uint8_t> &aPsdu, uint32_t aTxDelay) {
+        return SendCommand(
+            platform, SPINEL_CMD_PROP_VALUE_SET, SPINEL_PROP_STREAM_RAW, aTid,
+            SPINEL_DATATYPE_DATA_WLEN_S SPINEL_DATATYPE_UINT8_S SPINEL_DATATYPE_UINT8_S SPINEL_DATATYPE_UINT8_S
+                SPINEL_DATATYPE_BOOL_S SPINEL_DATATYPE_BOOL_S SPINEL_DATATYPE_BOOL_S SPINEL_DATATYPE_BOOL_S
+                    SPINEL_DATATYPE_UINT32_S SPINEL_DATATYPE_UINT32_S,
+            aPsdu.data(), static_cast<uint16_t>(aPsdu.size()), kChannel, /* aMaxCsmaBackoffs */ 0,
+            /* aMaxFrameRetries */ 0, /* aCsmaCaEnabled */ false, /* aIsHeaderUpdated */ false, /* aIsARetx */ false,
+            /* aIsSecurityProcessed */ false, aTxDelay, static_cast<uint32_t>(platform.GetNow()));
+    };
+
+    txFrame.mPsdu = frameBuffer;
+
+    {
+        Mac::TxFrame::BuildInfo buildInfo;
+        constexpr uint8_t       kDstAddr[] = {0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88};
+
+        buildInfo.mType    = Mac::Frame::kTypeData;
+        buildInfo.mVersion = Mac::Frame::kVersion2006;
+        buildInfo.mAddrs.mSource.SetShort(0xac00);
+        buildInfo.mAddrs.mDestination.SetExtended(kDstAddr);
+        buildInfo.mPanIds.SetSource(0x1234);
+        buildInfo.mPanIds.SetDestination(0x4321);
+        buildInfo.mSecurityLevel = Mac::Frame::kSecurityNone;
+
+        txFrame.PrepareHeadersWithEmptyPayload(buildInfo);
+    }
+
+    ASSERT_EQ(frameInfo.ParseFrom(txFrame, Mac::Frame::kParseAddrFields), kErrorNone);
+    frameInfo.WriteSequenceNum(kFirstSequence);
+    firstPsdu.assign(txFrame.mPsdu, txFrame.mPsdu + txFrame.mLength);
+    frameInfo.WriteSequenceNum(kSecondSequence);
+    secondPsdu.assign(txFrame.mPsdu, txFrame.mPsdu + txFrame.mLength);
+
+    ASSERT_EQ(platform.mRadioSpinel.Enable(FakePlatform::CurrentInstance()), kErrorNone);
+
+    platform.mSpinelInterface.mFrameObserver = [&lastStatuses](const uint8_t *aFrame, uint16_t aLength) {
+        uint8_t      header;
+        unsigned int command;
+        unsigned int key;
+        unsigned int status;
+
+        if ((spinel_datatype_unpack(aFrame, aLength,
+                                    SPINEL_DATATYPE_UINT8_S SPINEL_DATATYPE_UINT_PACKED_S SPINEL_DATATYPE_UINT_PACKED_S
+                                        SPINEL_DATATYPE_UINT_PACKED_S,
+                                    &header, &command, &key, &status) > 0) &&
+            (key == SPINEL_PROP_LAST_STATUS))
+        {
+            lastStatuses[SPINEL_HEADER_GET_TID(header)].push_back(status);
+        }
+    };
+
+    // The first frame waits in `SubMac` for its target TX time, 5 ms from now.
+    ASSERT_EQ(sendStreamRaw(kFirstTid, firstPsdu, /* aTxDelay */ 5000), kErrorNone);
+    platform.GoInUs(1000);
+    EXPECT_EQ(platform.mTransmitCount, 0u);
+
+    // A second frame is rejected and does not replace the waiting frame.
+    ASSERT_EQ(sendStreamRaw(kDelayedTid, secondPsdu, /* aTxDelay */ 0), kErrorNone);
+    platform.GoInUs(1);
+    EXPECT_EQ(lastStatuses[kDelayedTid], std::vector<unsigned int>{SPINEL_STATUS_INVALID_STATE});
+    EXPECT_EQ(platform.mTransmitCount, 0u);
+
+    platform.GoInMs(10);
+    ASSERT_EQ(platform.mTransmitCount, 1u);
+    EXPECT_EQ(platform.mTxPsdu, firstPsdu);
+
+    // While the first frame is on air, a second frame is rejected and does not modify the frame in use.
+    ASSERT_EQ(sendStreamRaw(kOnAirTid, secondPsdu, /* aTxDelay */ 0), kErrorNone);
+    platform.GoInUs(1);
+    EXPECT_EQ(lastStatuses[kOnAirTid], std::vector<unsigned int>{SPINEL_STATUS_INVALID_STATE});
+    EXPECT_EQ(platform.mTransmitCount, 1u);
+    EXPECT_EQ(platform.GetInFlightPsdu(), firstPsdu);
+
+    platform.CompleteTransmit();
+    platform.GoInUs(1);
+    EXPECT_EQ(lastStatuses[kFirstTid], std::vector<unsigned int>{SPINEL_STATUS_OK});
+
+    // Once the first transmission is done, the second frame is accepted.
+    ASSERT_EQ(sendStreamRaw(kSecondTid, secondPsdu, /* aTxDelay */ 0), kErrorNone);
+    platform.GoInUs(1);
+    ASSERT_EQ(platform.mTransmitCount, 2u);
+    EXPECT_EQ(platform.mTxPsdu, secondPsdu);
+
+    platform.CompleteTransmit();
+    platform.GoInUs(1);
+    EXPECT_EQ(lastStatuses[kSecondTid], std::vector<unsigned int>{SPINEL_STATUS_OK});
+
+    // A first frame sent with TID 0 gets no TX done, but a second frame is still rejected while it is on air.
+    ASSERT_EQ(sendStreamRaw(kNoResponseTid, firstPsdu, /* aTxDelay */ 0), kErrorNone);
+    platform.GoInUs(1);
+    ASSERT_EQ(platform.mTransmitCount, 3u);
+
+    ASSERT_EQ(sendStreamRaw(kAfterTid0Tid, secondPsdu, /* aTxDelay */ 0), kErrorNone);
+    platform.GoInUs(1);
+    EXPECT_EQ(lastStatuses[kAfterTid0Tid], std::vector<unsigned int>{SPINEL_STATUS_INVALID_STATE});
+    EXPECT_EQ(platform.mTransmitCount, 3u);
+    EXPECT_EQ(platform.GetInFlightPsdu(), firstPsdu);
+
+    platform.CompleteTransmit();
+    platform.GoInUs(1);
+
+    // Disabling the PHY while a frame is on air fails to put the radio to sleep, so the transmission continues. After
+    // re-enabling the PHY, a second frame is still rejected and does not modify the frame in use.
+    ASSERT_EQ(sendStreamRaw(kToggledTid, firstPsdu, /* aTxDelay */ 0), kErrorNone);
+    platform.GoInUs(1);
+    ASSERT_EQ(platform.mTransmitCount, 4u);
+
+    ASSERT_EQ(SendCommand(platform, SPINEL_CMD_PROP_VALUE_SET, SPINEL_PROP_PHY_ENABLED, kPhyOffTid,
+                          SPINEL_DATATYPE_BOOL_S, false),
+              kErrorNone);
+    platform.GoInUs(1);
+    ASSERT_EQ(SendCommand(platform, SPINEL_CMD_PROP_VALUE_SET, SPINEL_PROP_PHY_ENABLED, kPhyOnTid,
+                          SPINEL_DATATYPE_BOOL_S, true),
+              kErrorNone);
+    platform.GoInUs(1);
+
+    ASSERT_EQ(sendStreamRaw(kAfterPhyTid, secondPsdu, /* aTxDelay */ 0), kErrorNone);
+    platform.GoInUs(1);
+    EXPECT_EQ(lastStatuses[kAfterPhyTid], std::vector<unsigned int>{SPINEL_STATUS_INVALID_STATE});
+    EXPECT_EQ(platform.mTransmitCount, 4u);
+    EXPECT_EQ(platform.GetInFlightPsdu(), firstPsdu);
+
+    platform.CompleteTransmit();
+    platform.GoInUs(1);
+}
+
 #if OPENTHREAD_SPINEL_CONFIG_RCP_RESTORATION_MAX_COUNT > 0
 TEST(RadioSpinelTransmit, shouldAbortTxOnTimeoutWhenRcpRestorationDisabled)
 {

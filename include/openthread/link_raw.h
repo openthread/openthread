@@ -89,6 +89,20 @@ otError otLinkRawSetReceiveDone(otInstance *aInstance, otLinkRawReceiveDone aCal
 bool otLinkRawIsEnabled(otInstance *aInstance);
 
 /**
+ * Indicates whether or not the raw link-layer is busy transmitting or scanning.
+ *
+ * A transmission is considered ongoing from otLinkRawTransmit() until its done callback, including while it waits in
+ * CSMA backoff, for its target TX time, or before a retransmission. An energy scan is considered ongoing from
+ * otLinkRawEnergyScan() until its done callback.
+ *
+ * @param[in] aInstance     A pointer to an OpenThread instance.
+ *
+ * @retval true     The raw link-layer is enabled and a transmission or energy scan is ongoing.
+ * @retval false    The raw link-layer is disabled, or no transmission or energy scan is ongoing.
+ */
+bool otLinkRawIsTransmittingOrScanning(otInstance *aInstance);
+
+/**
  * Gets the status of promiscuous mode.
  *
  * @param[in] aInstance  A pointer to an OpenThread instance.
