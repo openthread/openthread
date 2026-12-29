@@ -729,6 +729,8 @@ public:
             MessagePool      &messagePool = instance->Get<MessagePool>();
             OwnedPtr<Message> message;
             Message::Settings settings(kNoLinkSecurity, Message::kPriorityHigh);
+            Message::Settings invalidSettings(kWithLinkSecurity,
+                                              static_cast<Message::Priority>(Message::kNumPriorities));
 
             SuccessOrQuit(messagePool.Allocate(Message::kTypeOther, message));
             VerifyOrQuit(message != nullptr);
@@ -743,6 +745,10 @@ public:
             VerifyOrQuit(message->GetReserved() == kReserveHeader);
             VerifyOrQuit(message->GetPriority() == Message::kPriorityNormal);
             VerifyOrQuit(message->IsLinkSecurityEnabled());
+
+            VerifyOrQuit(messagePool.Allocate(Message::kTypeIp6, kReserveHeader, invalidSettings, message) ==
+                         kErrorInvalidArgs);
+            VerifyOrQuit(message == nullptr);
 
             SuccessOrQuit(messagePool.Allocate(Message::kTypeIp6, kReserveHeader, settings, message));
             VerifyOrQuit(message != nullptr);
@@ -797,6 +803,10 @@ public:
 
                 VerifyOrQuit(messagePool.Allocate(Message::kTypeIp6, kReserveHeader, settings, message) ==
                              kErrorNoBufs);
+                VerifyOrQuit(message == nullptr);
+
+                VerifyOrQuit(messagePool.Allocate(Message::kTypeIp6, kReserveHeader, invalidSettings, message) ==
+                             kErrorInvalidArgs);
                 VerifyOrQuit(message == nullptr);
 
                 poolExhaustionQueue.DequeueAndFreeAll();

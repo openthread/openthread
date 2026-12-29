@@ -62,12 +62,21 @@ MessagePool::MessagePool(Instance &aInstance)
 MessagePool::~MessagePool(void) { otPlatMessagePoolDeinit(&GetInstance()); }
 #endif
 
-Message *MessagePool::Allocate(Message::Type aType, uint16_t aReserveHeader, const Message::Settings &aSettings)
+Error MessagePool::Allocate(Message::Type            aType,
+                            uint16_t                 aReserveHeader,
+                            const Message::Settings &aSettings,
+                            OwnedPtr<Message>       &aMessage)
 {
     Error    error = kErrorNone;
     Message *message;
 
-    VerifyOrExit((message = static_cast<Message *>(NewBuffer(aSettings.GetPriority()))) != nullptr);
+    // Free first so any held buffers return to `MessagePool` before allocating.
+    aMessage.Free();
+
+    VerifyOrExit(aSettings.GetPriority() < Message::kNumPriorities, error = kErrorInvalidArgs);
+
+    VerifyOrExit((message = static_cast<Message *>(NewBuffer(aSettings.GetPriority()))) != nullptr,
+                 error = kErrorNoBufs);
 
     ClearAllBytes(*message);
 
@@ -81,29 +90,18 @@ Message *MessagePool::Allocate(Message::Type aType, uint16_t aReserveHeader, con
     message->SetOrigin(Message::kOriginHostTrusted);
     message->MarkAsNotInAQueue();
 
-    SuccessOrExit(error = message->SetPriority(aSettings.GetPriority()));
+    aMessage.Reset(message);
+
+    IgnoreError(message->SetPriority(aSettings.GetPriority()));
     SuccessOrExit(error = message->SetLength(0));
 
 exit:
     if (error != kErrorNone)
     {
-        Free(message);
-        message = nullptr;
+        aMessage.Free();
     }
 
-    return message;
-}
-
-Error MessagePool::Allocate(Message::Type            aType,
-                            uint16_t                 aReserveHeader,
-                            const Message::Settings &aSettings,
-                            OwnedPtr<Message>       &aMessage)
-{
-    // Free first so any held buffers return to `MessagePool` before allocating.
-    aMessage.Free();
-    aMessage.Reset(Allocate(aType, aReserveHeader, aSettings));
-
-    return (aMessage != nullptr) ? kErrorNone : kErrorNoBufs;
+    return error;
 }
 
 Error MessagePool::Allocate(Message::Type aType, OwnedPtr<Message> &aMessage)
