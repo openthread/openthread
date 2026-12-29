@@ -806,6 +806,8 @@ openthread_core_files = [
   "thread_direct/td_initiator.hpp",
   "thread_direct/td_key_manager.cpp",
   "thread_direct/td_key_manager.hpp",
+  "thread_direct/td_link.cpp",
+  "thread_direct/td_link.hpp",
   "thread_direct/td_listener.cpp",
   "thread_direct/td_listener.hpp",
   "thread_direct/td_local_radio_avail.cpp",
