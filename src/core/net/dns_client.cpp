@@ -1636,13 +1636,16 @@ exit:
 
 void Client::SaveQueryResponse(Query &aQuery, const Message &aResponseMessage)
 {
-    QueryInfo info;
+    QueryInfo         info;
+    OwnedPtr<Message> savedResponse;
 
     info.ReadFrom(aQuery);
     VerifyOrExit(info.mSavedResponse == nullptr);
 
     // If clone fails we let retry or timeout handle the error.
-    info.mSavedResponse = aResponseMessage.Clone<kNoReservedHeader>();
+    SuccessOrExit(aResponseMessage.Clone<kNoReservedHeader>(savedResponse));
+
+    info.mSavedResponse = savedResponse.Release();
 
     UpdateQuery(aQuery, info);
 

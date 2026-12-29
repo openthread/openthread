@@ -338,7 +338,7 @@ bool HandleResource(void *aContext, Uri aUri, Coap::Msg &aMsg)
     bool                     didHandle = false;
     ReceiveContext          *recvContext;
     AdmitterInfo            *info;
-    Message                 *msgClone;
+    OwnedPtr<Message>        msgClone;
     uint16_t                 joinerPort;
     Ip6::InterfaceIdentifier joinerIid;
 
@@ -361,16 +361,14 @@ bool HandleResource(void *aContext, Uri aUri, Coap::Msg &aMsg)
         SuccessOrQuit(Tlv::Find<MeshCoP::JoinerIidTlv>(aMsg.mMessage, joinerIid));
         Log("  Received `RelayRx` from joiner - port:%u iid:%s", joinerPort, joinerIid.ToString().AsCString());
 
-        msgClone = aMsg.mMessage.Clone<kNoReservedHeader>();
-        VerifyOrQuit(msgClone != nullptr);
-        recvContext->mRelayRxMsgs.Enqueue(*msgClone);
+        SuccessOrQuit(aMsg.mMessage.Clone<kNoReservedHeader>(msgClone));
+        recvContext->mRelayRxMsgs.Enqueue(*msgClone.Release());
         break;
 
     case kUriProxyRx:
         Log("  Received `ProxyRx`");
-        msgClone = aMsg.mMessage.Clone<kNoReservedHeader>();
-        VerifyOrQuit(msgClone != nullptr);
-        recvContext->mProxyRxMsgs.Enqueue(*msgClone);
+        SuccessOrQuit(aMsg.mMessage.Clone<kNoReservedHeader>(msgClone));
+        recvContext->mProxyRxMsgs.Enqueue(*msgClone.Release());
         break;
     default:
         Log("  Received unexpected URI %u", aUri);

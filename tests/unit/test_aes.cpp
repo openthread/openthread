@@ -227,7 +227,7 @@ void TestAesCcmMessageProcessing(void)
     Instance         *instance = testInitInstance();
     uint16_t          payloadOffset;
     OwnedPtr<Message> message;
-    Message          *messageClone;
+    OwnedPtr<Message> messageClone;
     uint8_t           buffer[kMaxBufferSize];
     Crypto::AesCcm    aesCcm;
 
@@ -256,8 +256,7 @@ void TestAesCcmMessageProcessing(void)
             SuccessOrQuit(message->Append<uint8_t>(static_cast<uint8_t>(i & 0xff) ^ static_cast<uint8_t>(i >> 8)));
         }
 
-        messageClone = message->Clone<kNoReservedHeader>();
-        VerifyOrQuit(messageClone != nullptr);
+        SuccessOrQuit(message->Clone<kNoReservedHeader>(messageClone));
         VerifyOrQuit(messageClone->GetLength() == msgLength);
 
         SuccessOrQuit(message->Read(0, buffer, msgLength));
@@ -280,12 +279,12 @@ void TestAesCcmMessageProcessing(void)
 
         for (uint16_t iter = 0; iter < kNumIters; iter++)
         {
-            Message *corruptedMsg = message->Clone<kNoReservedHeader>();
-            uint16_t offset;
-            uint8_t  byte;
-            uint8_t  randomByte;
+            OwnedPtr<Message> corruptedMsg;
+            uint16_t          offset;
+            uint8_t           byte;
+            uint8_t           randomByte;
 
-            VerifyOrQuit(corruptedMsg != nullptr);
+            SuccessOrQuit(message->Clone<kNoReservedHeader>(corruptedMsg));
             VerifyOrQuit(corruptedMsg->GetLength() == message->GetLength());
 
             switch (iter)
@@ -317,8 +316,6 @@ void TestAesCcmMessageProcessing(void)
                    randomByte);
 
             VerifyOrQuit(aesCcm.Process(Crypto::AesCcm::kDecrypt, *corruptedMsg, payloadOffset) == kErrorSecurity);
-
-            corruptedMsg->Free();
         }
 
         printf("\n\nDecrypt `message`");
@@ -334,7 +331,7 @@ void TestAesCcmMessageProcessing(void)
         printf("\nCheck that decrypted message is the same as original (cloned) message");
         VerifyOrQuit(message->CompareBytes(0, *messageClone, 0, msgLength));
 
-        messageClone->Free();
+        messageClone.Free();
     }
 
     message.Free();

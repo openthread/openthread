@@ -223,13 +223,12 @@ bool Udp::HandleReceive(const Message &aMessage, const Ip6::Headers &aHeaders)
         messageInfo.SetIsHostInterface(!isThreadSource);
 
         {
-            Message *payload = aMessage.Clone<kNoReservedHeader>();
+            OwnedPtr<Message> payload;
 
-            VerifyOrExit(payload != nullptr);
+            SuccessOrExit(aMessage.Clone<kNoReservedHeader>(payload));
             payload->RemoveHeader(sizeof(Ip6::Header) + sizeof(Ip6::UdpHeader));
 
-            socket.mHandler(socket.mContext, payload, &messageInfo);
-            payload->Free();
+            socket.mHandler(socket.mContext, payload.Get(), &messageInfo);
         }
 
         handled = true;

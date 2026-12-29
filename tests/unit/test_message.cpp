@@ -350,8 +350,6 @@ public:
 
         Instance    *instance;
         MessagePool *messagePool;
-        Message     *message;
-        Message     *clone;
         uint8_t      buffer[kLength];
 #if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
         uint16_t initialFreeBuffers;
@@ -367,159 +365,114 @@ public:
         initialFreeBuffers = messagePool->GetFreeBufferCount();
 #endif
 
-        // Create a message with specific properties
         {
-            OwnedPtr<Message> msgPtr;
+            OwnedPtr<Message> message;
+            OwnedPtr<Message> clone;
+            otMessage        *rawClone;
 
-            SuccessOrQuit(messagePool->Allocate(Message::kTypeIp6, /* aReserveHeader */ 60, msgPtr));
-            message = msgPtr.Release();
-        }
+            SuccessOrQuit(messagePool->Allocate(Message::kTypeIp6, /* aReserveHeader */ 60, message));
 
-        Random::NonCrypto::FillBuffer(buffer, sizeof(buffer));
-        SuccessOrQuit(message->Append(buffer));
+            Random::NonCrypto::FillBuffer(buffer, sizeof(buffer));
+            SuccessOrQuit(message->Append(buffer));
 
-        VerifyOrQuit(message->GetLength() == kLength);
-        VerifyOrQuit(message->GetType() == Message::kTypeIp6);
-        VerifyOrQuit(message->GetReserved() == 60);
+            VerifyOrQuit(message->GetLength() == kLength);
+            VerifyOrQuit(message->GetType() == Message::kTypeIp6);
+            VerifyOrQuit(message->GetReserved() == 60);
 
-        SuccessOrQuit(message->SetPriority(Message::kPriorityHigh));
-        message->SetOffset(10);
-        message->SetSubType(Message::kSubTypeMle);
-        message->SetLinkSecurityEnabled(true);
-        message->SetLoopbackToHostAllowed(true);
-        message->SetOrigin(Message::kOriginHostUntrusted);
+            SuccessOrQuit(message->SetPriority(Message::kPriorityHigh));
+            message->SetOffset(10);
+            message->SetSubType(Message::kSubTypeMle);
+            message->SetLinkSecurityEnabled(true);
+            message->SetLoopbackToHostAllowed(true);
+            message->SetOrigin(Message::kOriginHostUntrusted);
 
-        // Test 1: Default cloning
-        clone = message->Clone<kSameReservedHeader>();
-        VerifyOrQuit(clone != nullptr);
+            SuccessOrQuit(message->Clone<kSameReservedHeader>(clone));
+            VerifyOrQuit(clone != nullptr);
+            VerifyOrQuit(clone->GetLength() == message->GetLength());
+            VerifyOrQuit(clone->GetPriority() == message->GetPriority());
+            VerifyOrQuit(clone->GetReserved() == message->GetReserved());
+            VerifyOrQuit(clone->GetOffset() == message->GetOffset());
+            VerifyOrQuit(clone->GetType() == message->GetType());
+            VerifyOrQuit(clone->GetSubType() == message->GetSubType());
+            VerifyOrQuit(clone->IsLinkSecurityEnabled() == message->IsLinkSecurityEnabled());
+            VerifyOrQuit(clone->IsLoopbackToHostAllowed() == message->IsLoopbackToHostAllowed());
+            VerifyOrQuit(clone->GetOrigin() == message->GetOrigin());
+            VerifyOrQuit(clone->Compare(0, buffer));
+            VerifyOrQuit(clone->CompareBytes(0, buffer, kLength));
 
-        VerifyOrQuit(clone->GetLength() == message->GetLength());
-        VerifyOrQuit(clone->GetPriority() == message->GetPriority());
-        VerifyOrQuit(clone->GetReserved() == message->GetReserved());
-        VerifyOrQuit(clone->GetOffset() == message->GetOffset());
-        VerifyOrQuit(clone->GetType() == message->GetType());
-        VerifyOrQuit(clone->GetSubType() == message->GetSubType());
-        VerifyOrQuit(clone->IsLinkSecurityEnabled() == message->IsLinkSecurityEnabled());
-        VerifyOrQuit(clone->IsLoopbackToHostAllowed() == message->IsLoopbackToHostAllowed());
-        VerifyOrQuit(clone->GetOrigin() == message->GetOrigin());
-        VerifyOrQuit(clone->Compare(0, buffer));
-        VerifyOrQuit(clone->CompareBytes(0, buffer, kLength));
+            SuccessOrQuit(message->Clone<kNoReservedHeader>(clone));
+            VerifyOrQuit(clone != nullptr);
+            VerifyOrQuit(clone->GetLength() == message->GetLength());
+            VerifyOrQuit(clone->GetPriority() == message->GetPriority());
+            VerifyOrQuit(clone->GetReserved() == 0);
+            VerifyOrQuit(clone->GetOffset() == message->GetOffset());
+            VerifyOrQuit(clone->Compare(0, buffer));
 
-        clone->Free();
+            SuccessOrQuit(message->Clone<kSameReservedHeader>(kLength / 2, clone));
+            VerifyOrQuit(clone != nullptr);
+            VerifyOrQuit(clone->GetLength() == kLength / 2);
+            VerifyOrQuit(clone->GetPriority() == message->GetPriority());
+            VerifyOrQuit(clone->GetReserved() == message->GetReserved());
+            VerifyOrQuit(clone->GetOffset() == 10);
+            VerifyOrQuit(clone->CompareBytes(0, buffer, kLength / 2));
 
-        // Test 2: Cloning with shorter length
-        clone = message->Clone<kSameReservedHeader>(kLength / 2);
-        VerifyOrQuit(clone != nullptr);
+            message->SetOffset(80);
 
-        VerifyOrQuit(clone->GetLength() == kLength / 2);
-        VerifyOrQuit(clone->GetPriority() == message->GetPriority());
-        VerifyOrQuit(clone->GetReserved() == message->GetReserved());
-        VerifyOrQuit(clone->GetOffset() == 10); // Offset should be preserved if < new length
-        VerifyOrQuit(clone->CompareBytes(0, buffer, kLength / 2));
+            SuccessOrQuit(message->Clone<kSameReservedHeader>(kLength / 2, clone));
+            VerifyOrQuit(clone != nullptr);
+            VerifyOrQuit(clone->GetLength() == kLength / 2);
+            VerifyOrQuit(clone->GetPriority() == message->GetPriority());
+            VerifyOrQuit(clone->GetReserved() == message->GetReserved());
+            VerifyOrQuit(clone->GetOffset() == kLength / 2);
+            VerifyOrQuit(clone->CompareBytes(0, buffer, kLength / 2));
 
-        clone->Free();
+            SuccessOrQuit(message->Clone<kNoReservedHeader>(kLength / 2, clone));
+            VerifyOrQuit(clone != nullptr);
+            VerifyOrQuit(clone->GetLength() == kLength / 2);
+            VerifyOrQuit(clone->GetPriority() == message->GetPriority());
+            VerifyOrQuit(clone->GetReserved() == 0);
+            VerifyOrQuit(clone->GetOffset() == kLength / 2);
+            VerifyOrQuit(clone->CompareBytes(0, buffer, kLength / 2));
 
-        // Test 3: Cloning with shorter length, offset change
-        message->SetOffset(80);
+            SuccessOrQuit(message->Clone(message->GetLength(), 0, clone));
+            VerifyOrQuit(clone != nullptr);
+            VerifyOrQuit(clone->GetLength() == message->GetLength());
+            VerifyOrQuit(clone->GetPriority() == message->GetPriority());
+            VerifyOrQuit(clone->GetReserved() == 0);
+            VerifyOrQuit(clone->GetOffset() == 80);
+            VerifyOrQuit(clone->Compare(0, buffer));
 
-        clone = message->Clone<kNoReservedHeader>(kLength / 2);
-        VerifyOrQuit(clone != nullptr);
+            SuccessOrQuit(message->Clone(kLength / 4, 40, clone));
+            VerifyOrQuit(clone != nullptr);
+            VerifyOrQuit(clone->GetLength() == kLength / 4);
+            VerifyOrQuit(clone->GetReserved() == 40);
+            VerifyOrQuit(clone->GetOffset() == kLength / 4);
+            VerifyOrQuit(clone->CompareBytes(0, buffer, kLength / 4));
 
-        VerifyOrQuit(clone->GetLength() == kLength / 2);
-        VerifyOrQuit(clone->GetPriority() == message->GetPriority());
-        VerifyOrQuit(clone->GetReserved() == 0);
-        VerifyOrQuit(clone->GetOffset() == 50); // Offset should be updated
-        VerifyOrQuit(clone->CompareBytes(0, buffer, kLength / 2));
-
-        clone->Free();
-
-        // Test 4: Cloning with overridden reserved header size
-        clone = message->Clone(message->GetLength(), 0);
-        VerifyOrQuit(clone != nullptr);
-
-        VerifyOrQuit(clone->GetLength() == message->GetLength());
-        VerifyOrQuit(clone->GetPriority() == message->GetPriority());
-        VerifyOrQuit(clone->GetReserved() == 0);
-        VerifyOrQuit(clone->Compare(0, buffer));
-
-        clone->Free();
-
-        // Test 5: Cloning with all shorter length and different reserved header size
-        clone = message->Clone(kLength / 4, 40);
-        VerifyOrQuit(clone != nullptr);
-
-        VerifyOrQuit(clone->GetLength() == kLength / 4);
-        VerifyOrQuit(clone->GetReserved() == 40);
-        VerifyOrQuit(clone->CompareBytes(0, buffer, kLength / 4));
-
-        clone->Free();
-
-        // OwnedPtr<Message> Clone overloads
-        {
-            OwnedPtr<Message> ownedMessage(message);
-            OwnedPtr<Message> ownedClone;
-
-            message = nullptr;
-
-            SuccessOrQuit(ownedMessage->Clone<kSameReservedHeader>(ownedClone));
-            VerifyOrQuit(ownedClone != nullptr);
-            VerifyOrQuit(ownedClone->GetLength() == ownedMessage->GetLength());
-            VerifyOrQuit(ownedClone->GetPriority() == ownedMessage->GetPriority());
-            VerifyOrQuit(ownedClone->GetReserved() == ownedMessage->GetReserved());
-            VerifyOrQuit(ownedClone->GetOffset() == ownedMessage->GetOffset());
-            VerifyOrQuit(ownedClone->GetType() == ownedMessage->GetType());
-            VerifyOrQuit(ownedClone->GetSubType() == ownedMessage->GetSubType());
-            VerifyOrQuit(ownedClone->IsLinkSecurityEnabled() == ownedMessage->IsLinkSecurityEnabled());
-            VerifyOrQuit(ownedClone->IsLoopbackToHostAllowed() == ownedMessage->IsLoopbackToHostAllowed());
-            VerifyOrQuit(ownedClone->GetOrigin() == ownedMessage->GetOrigin());
-            VerifyOrQuit(ownedClone->Compare(0, buffer));
-
-            SuccessOrQuit(ownedMessage->Clone<kNoReservedHeader>(ownedClone));
-            VerifyOrQuit(ownedClone != nullptr);
-            VerifyOrQuit(ownedClone->GetLength() == ownedMessage->GetLength());
-            VerifyOrQuit(ownedClone->GetPriority() == ownedMessage->GetPriority());
-            VerifyOrQuit(ownedClone->GetReserved() == 0);
-            VerifyOrQuit(ownedClone->GetOffset() == ownedMessage->GetOffset());
-            VerifyOrQuit(ownedClone->Compare(0, buffer));
-
-            SuccessOrQuit(ownedMessage->Clone<kSameReservedHeader>(kLength / 2, ownedClone));
-            VerifyOrQuit(ownedClone != nullptr);
-            VerifyOrQuit(ownedClone->GetLength() == kLength / 2);
-            VerifyOrQuit(ownedClone->GetPriority() == ownedMessage->GetPriority());
-            VerifyOrQuit(ownedClone->GetReserved() == ownedMessage->GetReserved());
-            VerifyOrQuit(ownedClone->GetOffset() == kLength / 2);
-            VerifyOrQuit(ownedClone->CompareBytes(0, buffer, kLength / 2));
-
-            SuccessOrQuit(ownedMessage->Clone<kNoReservedHeader>(kLength / 2, ownedClone));
-            VerifyOrQuit(ownedClone != nullptr);
-            VerifyOrQuit(ownedClone->GetLength() == kLength / 2);
-            VerifyOrQuit(ownedClone->GetPriority() == ownedMessage->GetPriority());
-            VerifyOrQuit(ownedClone->GetReserved() == 0);
-            VerifyOrQuit(ownedClone->GetOffset() == kLength / 2);
-            VerifyOrQuit(ownedClone->CompareBytes(0, buffer, kLength / 2));
-
-            SuccessOrQuit(ownedMessage->Clone(kLength / 4, 40, ownedClone));
-            VerifyOrQuit(ownedClone != nullptr);
-            VerifyOrQuit(ownedClone->GetLength() == kLength / 4);
-            VerifyOrQuit(ownedClone->GetReserved() == 40);
-            VerifyOrQuit(ownedClone->GetOffset() == kLength / 4);
-            VerifyOrQuit(ownedClone->CompareBytes(0, buffer, kLength / 4));
+            rawClone = otMessageClone(message.Get());
+            VerifyOrQuit(rawClone != nullptr);
+            VerifyOrQuit(AsCoreType(rawClone).GetLength() == message->GetLength());
+            VerifyOrQuit(AsCoreType(rawClone).GetPriority() == message->GetPriority());
+            VerifyOrQuit(AsCoreType(rawClone).GetReserved() == 0);
+            VerifyOrQuit(AsCoreType(rawClone).GetOffset() == message->GetOffset());
+            VerifyOrQuit(AsCoreType(rawClone).Compare(0, buffer));
+            otMessageFree(rawClone);
 
             // Self-cloning
-            SuccessOrQuit(ownedMessage->Clone<kSameReservedHeader>(ownedMessage));
-            VerifyOrQuit(ownedMessage != nullptr);
-            VerifyOrQuit(ownedMessage->GetLength() == kLength);
-            VerifyOrQuit(ownedMessage->GetReserved() == 60);
-            VerifyOrQuit(ownedMessage->GetPriority() == Message::kPriorityHigh);
-            VerifyOrQuit(ownedMessage->GetOffset() == 80);
-            VerifyOrQuit(ownedMessage->Compare(0, buffer));
+            SuccessOrQuit(message->Clone<kSameReservedHeader>(message));
+            VerifyOrQuit(message != nullptr);
+            VerifyOrQuit(message->GetLength() == kLength);
+            VerifyOrQuit(message->GetReserved() == 60);
+            VerifyOrQuit(message->GetPriority() == Message::kPriorityHigh);
+            VerifyOrQuit(message->GetOffset() == 80);
+            VerifyOrQuit(message->Compare(0, buffer));
 
-            SuccessOrQuit(ownedMessage->Clone<kNoReservedHeader>(kLength / 4, ownedMessage));
-            VerifyOrQuit(ownedMessage != nullptr);
-            VerifyOrQuit(ownedMessage->GetLength() == kLength / 4);
-            VerifyOrQuit(ownedMessage->GetReserved() == 0);
-            VerifyOrQuit(ownedMessage->GetOffset() == kLength / 4);
-            VerifyOrQuit(ownedMessage->CompareBytes(0, buffer, kLength / 4));
+            SuccessOrQuit(message->Clone<kNoReservedHeader>(kLength / 4, message));
+            VerifyOrQuit(message != nullptr);
+            VerifyOrQuit(message->GetLength() == kLength / 4);
+            VerifyOrQuit(message->GetReserved() == 0);
+            VerifyOrQuit(message->GetOffset() == kLength / 4);
+            VerifyOrQuit(message->CompareBytes(0, buffer, kLength / 4));
 
 #if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
             {
@@ -530,43 +483,45 @@ public:
                 SuccessOrQuit(largeMessage->SetLength(Buffer::kSize * 2));
                 VerifyOrQuit(largeMessage->GetBufferCount() > 1);
 
-                SuccessOrQuit(ownedMessage->Clone<kNoReservedHeader>(ownedClone));
-                VerifyOrQuit(ownedMessage->GetBufferCount() == 1);
-                VerifyOrQuit(ownedClone->GetBufferCount() == 1);
+                SuccessOrQuit(message->Clone<kNoReservedHeader>(clone));
+                VerifyOrQuit(message->GetBufferCount() == 1);
+                VerifyOrQuit(clone->GetBufferCount() == 1);
 
                 ExhaustMessagePool(*instance, poolExhaustionQueue);
 
                 // Non-aliased cloning frees held buffers before allocating.
-                SuccessOrQuit(ownedMessage->Clone<kNoReservedHeader>(ownedClone));
-                VerifyOrQuit(ownedClone != nullptr);
-                VerifyOrQuit(ownedClone->GetLength() == kLength / 4);
-                VerifyOrQuit(ownedClone->CompareBytes(0, buffer, kLength / 4));
+                SuccessOrQuit(message->Clone<kNoReservedHeader>(clone));
+                VerifyOrQuit(clone != nullptr);
+                VerifyOrQuit(clone->GetLength() == kLength / 4);
+                VerifyOrQuit(clone->CompareBytes(0, buffer, kLength / 4));
 
                 // Non-aliased OOM clears previously non-null target and releases partial buffers.
-                VerifyOrQuit(largeMessage->Clone<kNoReservedHeader>(ownedClone) == kErrorNoBufs);
-                VerifyOrQuit(ownedClone == nullptr);
+                VerifyOrQuit(largeMessage->Clone<kNoReservedHeader>(clone) == kErrorNoBufs);
+                VerifyOrQuit(clone == nullptr);
                 VerifyOrQuit(messagePool->GetFreeBufferCount() == 1);
 
                 ExhaustMessagePool(*instance, poolExhaustionQueue);
 
-                VerifyOrQuit(ownedMessage->Clone<kSameReservedHeader>(ownedClone) == kErrorNoBufs);
-                VerifyOrQuit(ownedClone == nullptr);
+                VerifyOrQuit(message->Clone<kSameReservedHeader>(clone) == kErrorNoBufs);
+                VerifyOrQuit(clone == nullptr);
 
-                VerifyOrQuit(ownedMessage->Clone<kNoReservedHeader>(ownedClone) == kErrorNoBufs);
-                VerifyOrQuit(ownedClone == nullptr);
+                VerifyOrQuit(message->Clone<kNoReservedHeader>(clone) == kErrorNoBufs);
+                VerifyOrQuit(clone == nullptr);
 
-                VerifyOrQuit(ownedMessage->Clone<kSameReservedHeader>(kLength / 4, ownedClone) == kErrorNoBufs);
-                VerifyOrQuit(ownedClone == nullptr);
+                VerifyOrQuit(message->Clone<kSameReservedHeader>(kLength / 4, clone) == kErrorNoBufs);
+                VerifyOrQuit(clone == nullptr);
 
-                VerifyOrQuit(ownedMessage->Clone<kNoReservedHeader>(kLength / 4, ownedClone) == kErrorNoBufs);
-                VerifyOrQuit(ownedClone == nullptr);
+                VerifyOrQuit(message->Clone<kNoReservedHeader>(kLength / 4, clone) == kErrorNoBufs);
+                VerifyOrQuit(clone == nullptr);
 
-                VerifyOrQuit(ownedMessage->Clone(kLength / 4, 40, ownedClone) == kErrorNoBufs);
-                VerifyOrQuit(ownedClone == nullptr);
+                VerifyOrQuit(message->Clone(kLength / 4, 40, clone) == kErrorNoBufs);
+                VerifyOrQuit(clone == nullptr);
+
+                VerifyOrQuit(otMessageClone(message.Get()) == nullptr);
 
                 // Self-aliased cloning on OOM frees the existing message and sets the pointer to null.
-                VerifyOrQuit(ownedMessage->Clone<kSameReservedHeader>(ownedMessage) == kErrorNoBufs);
-                VerifyOrQuit(ownedMessage == nullptr);
+                VerifyOrQuit(message->Clone<kSameReservedHeader>(message) == kErrorNoBufs);
+                VerifyOrQuit(message == nullptr);
                 VerifyOrQuit(messagePool->GetFreeBufferCount() == 1);
 
                 // Self-aliased cloning failing mid-copy (1 free buffer, needs >1) frees both without leaking.

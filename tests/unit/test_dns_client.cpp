@@ -2052,10 +2052,10 @@ static void InjectDnsUdpResponse(const Message      &aResponse,
                                  const Ip6::Address &aSockAddr,
                                  uint16_t            aSockPort)
 {
-    Message         *message = aResponse.Clone<kNoReservedHeader>();
-    Ip6::MessageInfo msgInfo;
+    OwnedPtr<Message> message;
+    Ip6::MessageInfo  msgInfo;
 
-    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(aResponse.Clone<kNoReservedHeader>(message));
 
     msgInfo.SetPeerAddr(aPeerAddr);
     msgInfo.SetPeerPort(aPeerPort);
@@ -2063,7 +2063,6 @@ static void InjectDnsUdpResponse(const Message      &aResponse,
     msgInfo.SetSockPort(aSockPort);
 
     sInstance->Get<Ip6::Udp>().HandlePayload(*message, msgInfo);
-    message->Free();
 }
 
 void TestDnsClientResponseValidation(void)

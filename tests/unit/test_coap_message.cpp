@@ -436,11 +436,20 @@ public:
 #endif
 
         {
+            static const uint8_t kPayload[] = {0x01, 0x02, 0x03, 0x04};
+
+            struct Footer
+            {
+                uint32_t mValue;
+            };
+
             Coap::CoapBase         &coap = instance->Get<Tmf::Agent>();
             OwnedPtr<Coap::Message> message;
+            OwnedPtr<Coap::Message> clone;
             Message::Settings       settings(kNoLinkSecurity, Message::kPriorityHigh);
             Message::Settings       invalidSettings(kWithLinkSecurity,
                                                     static_cast<Message::Priority>(Message::kNumPriorities));
+            Footer                  footer{0x12345678};
 
             SuccessOrQuit(coap.NewMessage(message));
             VerifyOrQuit(message != nullptr);
@@ -463,9 +472,57 @@ public:
             VerifyOrQuit(message->GetPriority() == Message::kPriorityNet);
             VerifyOrQuit(message->IsLinkSecurityEnabled());
 
+            SuccessOrQuit(message->Append(kPayload));
+            SuccessOrQuit(message->Append(footer));
+
+            SuccessOrQuit(coap.CloneMessage(*message, clone));
+            VerifyOrQuit(clone != nullptr);
+            VerifyOrQuit(clone->GetReserved() == ReservedHeaderSize::kCoapMessage);
+            VerifyOrQuit(clone->GetLength() == sizeof(kPayload) + sizeof(footer));
+            VerifyOrQuit(clone->Compare(0, kPayload));
+
+            SuccessOrQuit(coap.CloneMessageWithoutFooter(*message, sizeof(footer), clone));
+            VerifyOrQuit(clone != nullptr);
+            VerifyOrQuit(clone->GetReserved() == ReservedHeaderSize::kCoapMessage);
+            VerifyOrQuit(clone->GetLength() == sizeof(kPayload));
+            VerifyOrQuit(clone->Compare(0, kPayload));
+
+            SuccessOrQuit(coap.CloneMessageWithout<Footer>(*message, clone));
+            VerifyOrQuit(clone != nullptr);
+            VerifyOrQuit(clone->GetReserved() == ReservedHeaderSize::kCoapMessage);
+            VerifyOrQuit(clone->GetLength() == sizeof(kPayload));
+            VerifyOrQuit(clone->Compare(0, kPayload));
+
+            SuccessOrQuit(clone->Append(footer));
+            SuccessOrQuit(coap.CloneMessageWithout<Footer>(*clone, clone));
+            VerifyOrQuit(clone != nullptr);
+            VerifyOrQuit(clone->GetLength() == sizeof(kPayload));
+            VerifyOrQuit(clone->Compare(0, kPayload));
+
 #if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
             {
                 MessageQueue poolExhaustionQueue;
+
+                SuccessOrQuit(coap.CloneMessage(*message, clone));
+
+                ExhaustMessagePool(*instance, poolExhaustionQueue);
+
+                SuccessOrQuit(coap.CloneMessage(*message, clone));
+                VerifyOrQuit(clone != nullptr);
+                VerifyOrQuit(clone->GetLength() == sizeof(kPayload) + sizeof(footer));
+                VerifyOrQuit(clone->Compare(0, kPayload));
+
+                clone.Free();
+                ExhaustMessagePool(*instance, poolExhaustionQueue);
+
+                VerifyOrQuit(coap.CloneMessage(*message, clone) == kErrorNoBufs);
+                VerifyOrQuit(clone == nullptr);
+
+                VerifyOrQuit(coap.CloneMessageWithoutFooter(*message, sizeof(footer), clone) == kErrorNoBufs);
+                VerifyOrQuit(clone == nullptr);
+
+                VerifyOrQuit(coap.CloneMessageWithout<Footer>(*message, clone) == kErrorNoBufs);
+                VerifyOrQuit(clone == nullptr);
 
                 SuccessOrQuit(message->Init(Coap::kTypeConfirmable, Coap::kCodeGet));
                 ExhaustMessagePool(*instance, poolExhaustionQueue);
@@ -495,7 +552,11 @@ public:
                 VerifyOrQuit(message->GetPriority() == Message::kPriorityNet);
                 VerifyOrQuit(message->IsLinkSecurityEnabled());
 
-                message.Free();
+                ExhaustMessagePool(*instance, poolExhaustionQueue);
+
+                VerifyOrQuit(coap.CloneMessage(*message, message) == kErrorNoBufs);
+                VerifyOrQuit(message == nullptr);
+
                 ExhaustMessagePool(*instance, poolExhaustionQueue);
 
                 VerifyOrQuit(coap.NewMessage(message) == kErrorNoBufs);

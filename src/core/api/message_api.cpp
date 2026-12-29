@@ -122,7 +122,14 @@ int otMessageWrite(otMessage *aMessage, uint16_t aOffset, const void *aBuf, uint
     return aLength;
 }
 
-otMessage *otMessageClone(const otMessage *aMessage) { return AsCoreType(aMessage).Clone<kNoReservedHeader>(); }
+otMessage *otMessageClone(const otMessage *aMessage)
+{
+    OwnedPtr<Message> clone;
+
+    IgnoreError(AsCoreType(aMessage).Clone<kNoReservedHeader>(clone));
+
+    return clone.Release();
+}
 
 void otMessageQueueInit(otMessageQueue *aQueue) { AsCoreType(aQueue).Clear(); }
 

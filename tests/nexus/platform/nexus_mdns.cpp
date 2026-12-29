@@ -130,7 +130,7 @@ void Mdns::SignalIfAddresses(Instance &aInstance)
 
 void Mdns::Receive(Instance &aInstance, Message &aMessage, bool aIsUnicast, const AddressInfo &aSenderAddress)
 {
-    Message *message;
+    OwnedPtr<Message> message;
 
     VerifyOrExit(mEnabled);
 
@@ -140,10 +140,9 @@ void Mdns::Receive(Instance &aInstance, Message &aMessage, bool aIsUnicast, cons
         VerifyOrExit(aSenderAddress.mPort == kUdpPort);
     }
 
-    message = aMessage.Clone<kNoReservedHeader>();
-    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(aMessage.Clone<kNoReservedHeader>(message));
 
-    otPlatMdnsHandleReceive(&aInstance, message, aIsUnicast, &aSenderAddress);
+    otPlatMdnsHandleReceive(&aInstance, message.Release(), aIsUnicast, &aSenderAddress);
 
 exit:
     return;

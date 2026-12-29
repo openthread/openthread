@@ -36,6 +36,7 @@
 
 #include "openthread-core-config.h"
 
+#include "common/code_utils.hpp"
 #include "common/debug.hpp"
 #include "common/message.hpp"
 #include "common/owned_ptr.hpp"
@@ -254,13 +255,33 @@ private:
 
     static Error CloneInto(OwnedPtr<MessageType> &aClone, const MessageType &aMessage, uint16_t aLength)
     {
-        // Free first (when not self-cloning) so held buffers return to `MessagePool` before allocating.
-        if (aClone != &aMessage)
+        Error error;
+
+        if constexpr (TypeTraits::IsSame<MessageType, Message>::kValue)
         {
-            aClone.Free();
+            error = aMessage.Clone(aLength, kReservedHeader, aClone);
+        }
+        else
+        {
+            Message *clonePtr;
+
+            // Free first (when not self-cloning) so held buffers return to `MessagePool` before allocating.
+            if (aClone != &aMessage)
+            {
+                aClone.Free();
+            }
+
+            {
+                OwnedPtr<Message> clone;
+
+                IgnoreError(aMessage.Clone(aLength, kReservedHeader, clone));
+                clonePtr = clone.Release();
+            }
+
+            error = SetOwnedPtr(aClone, clonePtr);
         }
 
-        return SetOwnedPtr(aClone, aMessage.Clone(aLength, kReservedHeader));
+        return error;
     }
 };
 
