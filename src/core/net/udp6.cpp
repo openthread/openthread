@@ -106,14 +106,15 @@ Error Udp::Socket::SendTo(Message &aMessage, const MessageInfo &aMessageInfo)
     return Get<Udp>().SendTo(*this, aMessage, aMessageInfo);
 }
 
-Error Udp::Socket::SendTo(OwnedPtr<Message> aMessage, const MessageInfo &aMessageInfo)
+Error Udp::Socket::SendTo(OwnedPtr<Message> &&aMessage, const MessageInfo &aMessageInfo)
 {
-    Error error;
+    Error             error;
+    OwnedPtr<Message> message(aMessage.PassOwnership());
 
-    OT_ASSERT(aMessage != nullptr);
+    OT_ASSERT(message != nullptr);
 
-    SuccessOrExit(error = SendTo(*aMessage, aMessageInfo));
-    aMessage.Release();
+    SuccessOrExit(error = SendTo(*message, aMessageInfo));
+    message.Release();
 
 exit:
     return error;
@@ -469,14 +470,15 @@ exit:
     return error;
 }
 
-Error Udp::SendDatagram(OwnedPtr<Message> aMessage, MessageInfo &aMessageInfo)
+Error Udp::SendDatagram(OwnedPtr<Message> &&aMessage, MessageInfo &aMessageInfo)
 {
-    Error error;
+    Error             error;
+    OwnedPtr<Message> message(aMessage.PassOwnership());
 
-    OT_ASSERT(aMessage != nullptr);
+    OT_ASSERT(message != nullptr);
 
-    SuccessOrExit(error = SendDatagram(*aMessage, aMessageInfo));
-    aMessage.Release();
+    SuccessOrExit(error = SendDatagram(*message, aMessageInfo));
+    message.Release();
 
 exit:
     return error;

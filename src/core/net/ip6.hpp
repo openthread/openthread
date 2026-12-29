@@ -165,10 +165,10 @@ public:
     /**
      * Sends an IPv6 datagram.
      *
-     * This flavor of `SendDatagram()` accepts an `OwnedPtr<Message>` and therefore takes ownership of the passed-in
-     * message.
+     * This flavor of `SendDatagram()` accepts an `OwnedPtr<Message>` rvalue reference and always takes ownership of
+     * the passed-in message (freeing it on error).
      *
-     * @param[in]  aMessage      An `OwnedPtr` to the message to send.
+     * @param[in]  aMessage      An `OwnedPtr` rvalue reference to the message to send (always takes ownership).
      * @param[in]  aMessageInfo  A reference to the message info associated with @p aMessage.
      * @param[in]  aIpProto      The Internet Protocol value.
      *
@@ -177,12 +177,12 @@ public:
      * @retval kErrorDrop     The message is a disallowed ICMPv6 message, an mDNS message, or a TMF message from an
      *                        untrusted origin and was not sent.
      */
-    Error SendDatagram(OwnedPtr<Message> aMessage, MessageInfo &aMessageInfo, uint8_t aIpProto);
+    Error SendDatagram(OwnedPtr<Message> &&aMessage, MessageInfo &aMessageInfo, uint8_t aIpProto);
 
     /**
      * Sends a raw IPv6 datagram with a fully formed IPv6 header.
      *
-     * @param[in]  aMessage   An owned pointer to a message (ownership is transferred to the method).
+     * @param[in]  aMessagePtr   An `OwnedPtr` rvalue reference to a message (always takes ownership).
      *
      * @retval kErrorNone          Successfully processed the message.
      * @retval kErrorDrop          Message was well-formed but not fully processed due to packet processing rules.
@@ -191,12 +191,14 @@ public:
      * @retval kErrorNoRoute       No route to host.
      * @retval kErrorParse         Encountered a malformed header when processing the message.
      */
-    Error SendRaw(OwnedPtr<Message> aMessage);
+    Error SendRaw(OwnedPtr<Message> &&aMessagePtr);
 
     /**
      * Processes a received IPv6 datagram.
      *
-     * @param[in]  aMessage          An owned pointer to a message.
+     * @param[in]  aMessagePtr       An `OwnedPtr` rvalue reference to a message (always takes ownership).
+     * @param[in]  aIsReassembled    Indicates whether the datagram was reassembled from IPv6 fragments.
+     * @param[in]  aRecursionDepth   The IP-in-IP encapsulation recursion depth.
      *
      * @retval kErrorNone     Successfully processed the message.
      * @retval kErrorDrop     Message was well-formed but not fully processed due to packet processing rules.
@@ -204,7 +206,7 @@ public:
      * @retval kErrorNoRoute  No route to host.
      * @retval kErrorParse    Encountered a malformed header when processing the message.
      */
-    Error HandleDatagram(OwnedPtr<Message> aMessagePtr, bool aIsReassembled = false, uint8_t aRecursionDepth = 0);
+    Error HandleDatagram(OwnedPtr<Message> &&aMessagePtr, bool aIsReassembled = false, uint8_t aRecursionDepth = 0);
 
     /**
      * Sets the callback to provide received raw IPv6 datagrams.
@@ -386,7 +388,7 @@ public:
      *
      * This is intended for testing only (for example, re-injecting a previously intercepted datagram).
      *
-     * @param[in] aMessagePtr  An owned pointer to a message.
+     * @param[in] aMessagePtr  An `OwnedPtr` rvalue reference to a message (always takes ownership).
      *
      * @retval kErrorNone     Successfully processed the message.
      * @retval kErrorDrop     Message was well-formed but not fully processed due to packet processing rules.
@@ -394,7 +396,7 @@ public:
      * @retval kErrorNoRoute  No route to host.
      * @retval kErrorParse    Encountered a malformed header when processing the message.
      */
-    Error HandleDatagramWithoutRxHook(OwnedPtr<Message> aMessagePtr);
+    Error HandleDatagramWithoutRxHook(OwnedPtr<Message> &&aMessagePtr);
 
 #endif // OPENTHREAD_CONFIG_IP6_TESTING_API_ENABLE
 
@@ -456,10 +458,10 @@ private:
     void UpdateBorderRoutingCounters(const Header &aHeader, uint16_t aMessageLength, bool aIsInbound);
 #endif
 #if OPENTHREAD_CONFIG_IP6_TESTING_API_ENABLE
-    Error HandleDatagram(OwnedPtr<Message> aMessagePtr,
-                         bool              aIsReassembled,
-                         uint8_t           aRecursionDepth,
-                         bool              aAllowRxHook);
+    Error HandleDatagram(OwnedPtr<Message> &&aMessagePtr,
+                         bool                aIsReassembled,
+                         uint8_t             aRecursionDepth,
+                         bool                aAllowRxHook);
 #endif
 
     static constexpr uint8_t kAllowedIcmpTypes[] = {

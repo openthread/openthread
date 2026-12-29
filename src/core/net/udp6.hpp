@@ -289,17 +289,17 @@ public:
         /**
          * Sends a UDP message.
          *
-         * This flavor of `SendTo()` accepts an `OwnedPtr<Message>` and therefore takes ownership of the passed-in
-         * message.
+         * This flavor of `SendTo()` accepts an `OwnedPtr<Message>` rvalue reference and always takes ownership of the
+         * passed-in message (freeing it on error).
          *
-         * @param[in]  aMessage      An `OwnedPtr` to the message to send.
+         * @param[in]  aMessage      An `OwnedPtr` rvalue reference to the message to send (always takes ownership).
          * @param[in]  aMessageInfo  The message info associated with @p aMessage.
          *
          * @retval kErrorNone         Successfully sent the UDP message.
          * @retval kErrorInvalidArgs  If no peer is specified in @p aMessageInfo or by Connect().
          * @retval kErrorNoBufs       Insufficient available buffer to add the UDP and IPv6 headers.
          */
-        Error SendTo(OwnedPtr<Message> aMessage, const MessageInfo &aMessageInfo);
+        Error SendTo(OwnedPtr<Message> &&aMessage, const MessageInfo &aMessageInfo);
 
 #if OPENTHREAD_CONFIG_BACKBONE_ROUTER_ENABLE
         /**
@@ -498,16 +498,16 @@ public:
     /**
      * Sends an IPv6 datagram.
      *
-     * This flavor of `SendDatagram()` accepts an `OwnedPtr<Message>` and therefore takes ownership of the passed-in
-     * message.
+     * This flavor of `SendDatagram()` accepts an `OwnedPtr<Message>` rvalue reference and always takes ownership of
+     * the passed-in message (freeing it on error).
      *
-     * @param[in]  aMessage      An `OwnedPtr` to the message to send.
+     * @param[in]  aMessage      An `OwnedPtr` rvalue reference to the message to send (always takes ownership).
      * @param[in]  aMessageInfo  A reference to the message info associated with @p aMessage.
      *
      * @retval kErrorNone    Successfully enqueued the message into an output interface.
      * @retval kErrorNoBufs  Insufficient available buffer to add the IPv6 headers.
      */
-    Error SendDatagram(OwnedPtr<Message> aMessage, MessageInfo &aMessageInfo);
+    Error SendDatagram(OwnedPtr<Message> &&aMessage, MessageInfo &aMessageInfo);
 
     /**
      * Handles a received UDP message.

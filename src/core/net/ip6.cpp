@@ -450,14 +450,15 @@ exit:
     return error;
 }
 
-Error Ip6::SendDatagram(OwnedPtr<Message> aMessage, MessageInfo &aMessageInfo, uint8_t aIpProto)
+Error Ip6::SendDatagram(OwnedPtr<Message> &&aMessage, MessageInfo &aMessageInfo, uint8_t aIpProto)
 {
-    Error error;
+    Error             error;
+    OwnedPtr<Message> message(aMessage.PassOwnership());
 
-    OT_ASSERT(aMessage != nullptr);
+    OT_ASSERT(message != nullptr);
 
-    SuccessOrExit(error = SendDatagram(*aMessage, aMessageInfo, aIpProto));
-    aMessage.Release();
+    SuccessOrExit(error = SendDatagram(*message, aMessageInfo, aIpProto));
+    message.Release();
 
 exit:
     return error;
@@ -1249,19 +1250,20 @@ exit:
     return error;
 }
 
-Error Ip6::SendRaw(OwnedPtr<Message> aMessagePtr)
+Error Ip6::SendRaw(OwnedPtr<Message> &&aMessagePtr)
 {
-    Error  error = kErrorNone;
-    Header header;
+    Error             error = kErrorNone;
+    OwnedPtr<Message> messagePtr(aMessagePtr.PassOwnership());
+    Header            header;
 
-    VerifyOrExit(!aMessagePtr->IsOriginThreadNetif(), error = kErrorInvalidArgs);
-    SuccessOrExit(error = header.ParseFrom(*aMessagePtr));
+    VerifyOrExit(!messagePtr->IsOriginThreadNetif(), error = kErrorInvalidArgs);
+    SuccessOrExit(error = header.ParseFrom(*messagePtr));
     VerifyOrExit(header.IsValid(), error = kErrorParse);
     VerifyOrExit(!header.GetSource().IsMulticast(), error = kErrorInvalidSourceAddress);
 
-    aMessagePtr->SetOffset(sizeof(header));
+    messagePtr->SetOffset(sizeof(header));
 
-    if (aMessagePtr->IsOriginHostUntrusted() && HasIp6InIpTunnel(*aMessagePtr, header.GetNextHeader()))
+    if (messagePtr->IsOriginHostUntrusted() && HasIp6InIpTunnel(*messagePtr, header.GetNextHeader()))
     {
         LogInfo("Dropping host-untrusted IP-in-IP packet");
         ExitNow(error = kErrorDrop);
@@ -1286,14 +1288,14 @@ Error Ip6::SendRaw(OwnedPtr<Message> aMessagePtr)
 
     if (header.GetDestination().IsMulticast())
     {
-        SuccessOrExit(error = InsertMplOption(*aMessagePtr, header));
+        SuccessOrExit(error = InsertMplOption(*messagePtr, header));
     }
 
 #if OPENTHREAD_CONFIG_IP6_BR_COUNTERS_ENABLE
-    UpdateBorderRoutingCounters(header, aMessagePtr->GetLength(), /* aIsInbound */ true);
+    UpdateBorderRoutingCounters(header, messagePtr->GetLength(), /* aIsInbound */ true);
 #endif
 
-    error = HandleDatagram(aMessagePtr.PassOwnership());
+    error = HandleDatagram(messagePtr.PassOwnership());
 
 exit:
     return error;
@@ -1441,56 +1443,57 @@ exit:
 }
 
 #if OPENTHREAD_CONFIG_IP6_TESTING_API_ENABLE
-Error Ip6::HandleDatagram(OwnedPtr<Message> aMessagePtr, bool aIsReassembled, uint8_t aRecursionDepth)
+Error Ip6::HandleDatagram(OwnedPtr<Message> &&aMessagePtr, bool aIsReassembled, uint8_t aRecursionDepth)
 {
     return HandleDatagram(aMessagePtr.PassOwnership(), aIsReassembled, aRecursionDepth, /* aAllowRxHook */ true);
 }
 
-Error Ip6::HandleDatagramWithoutRxHook(OwnedPtr<Message> aMessagePtr)
+Error Ip6::HandleDatagramWithoutRxHook(OwnedPtr<Message> &&aMessagePtr)
 {
     return HandleDatagram(aMessagePtr.PassOwnership(), /* aIsReassembled */ false, /* aRecursionDepth */ 0,
                           /* aAllowRxHook */ false);
 }
 
-Error Ip6::HandleDatagram(OwnedPtr<Message> aMessagePtr,
-                          bool              aIsReassembled,
-                          uint8_t           aRecursionDepth,
-                          bool              aAllowRxHook)
+Error Ip6::HandleDatagram(OwnedPtr<Message> &&aMessagePtr,
+                          bool                aIsReassembled,
+                          uint8_t             aRecursionDepth,
+                          bool                aAllowRxHook)
 #else
-Error Ip6::HandleDatagram(OwnedPtr<Message> aMessagePtr, bool aIsReassembled, uint8_t aRecursionDepth)
+Error Ip6::HandleDatagram(OwnedPtr<Message> &&aMessagePtr, bool aIsReassembled, uint8_t aRecursionDepth)
 #endif
 {
-    Error   error;
-    Header  header;
-    bool    receive;
-    bool    forwardThread;
-    bool    forwardHost;
-    uint8_t nextHeader;
+    Error             error;
+    OwnedPtr<Message> message(aMessagePtr.PassOwnership());
+    Header            header;
+    bool              receive;
+    bool              forwardThread;
+    bool              forwardHost;
+    uint8_t           nextHeader;
 
     VerifyOrExit(aRecursionDepth <= kMaxRecursionDepth, error = kErrorDrop);
 
 #if OPENTHREAD_CONFIG_IP6_TESTING_API_ENABLE
-    if (aAllowRxHook && aMessagePtr->IsOriginThreadNetif() && !aIsReassembled && (aRecursionDepth == 0) &&
+    if (aAllowRxHook && message->IsOriginThreadNetif() && !aIsReassembled && (aRecursionDepth == 0) &&
         mThreadNetifRxHook.IsSet())
     {
-        aMessagePtr->SetOffset(0);
-        SuccessOrExit(error = mThreadNetifRxHook.Invoke(*aMessagePtr));
+        message->SetOffset(0);
+        SuccessOrExit(error = mThreadNetifRxHook.Invoke(*message));
     }
 #endif
 
-    SuccessOrExit(error = header.ParseFrom(*aMessagePtr));
+    SuccessOrExit(error = header.ParseFrom(*message));
 
     if (aRecursionDepth > 0)
     {
         VerifyOrExit(header.IsValid(), error = kErrorParse);
     }
 
-    if (!aMessagePtr->IsOriginHostTrusted())
+    if (!message->IsOriginHostTrusted())
     {
         VerifyOrExit(!header.GetSource().IsLoopback() && !header.GetDestination().IsLoopback(), error = kErrorDrop);
     }
 
-    DetermineAction(*aMessagePtr, header, forwardThread, forwardHost, receive);
+    DetermineAction(*message, header, forwardThread, forwardHost, receive);
 
     if (aIsReassembled && header.GetDestination().IsMulticast())
     {
@@ -1498,29 +1501,29 @@ Error Ip6::HandleDatagram(OwnedPtr<Message> aMessagePtr, bool aIsReassembled, ui
         forwardHost   = false;
     }
 
-    aMessagePtr->SetOffset(sizeof(header));
+    message->SetOffset(sizeof(header));
 
     // Drop disallowed ICMPv6, mDNS, and untrusted TMF messages before
     // processing extension headers, where an MPL option would buffer a
     // copy for retransmission, and before passing to the host.
 
-    SuccessOrExit(error = ApplyUpperLayerFilters(*aMessagePtr, header.GetNextHeader()));
+    SuccessOrExit(error = ApplyUpperLayerFilters(*message, header.GetNextHeader()));
 
     // Process IPv6 Extension Headers
     nextHeader = header.GetNextHeader();
-    SuccessOrExit(error = HandleExtensionHeaders(aMessagePtr, header, nextHeader, receive, forwardHost));
+    SuccessOrExit(error = HandleExtensionHeaders(message, header, nextHeader, receive, forwardHost));
 
     if (receive && (nextHeader == kProtoIp6))
     {
         // Process the embedded IPv6 message in an IPv6 tunnel message.
         // If we need to `forwardThread` we create a copy by cloning
-        // the message, otherwise we take ownership of `aMessage`
+        // the message, otherwise we take ownership of `message`
         // itself and use it directly. The encapsulating header is
         // then removed before processing the embedded message.
 
-        bool              multicastLoop = aMessagePtr->GetMulticastLoop();
+        bool              multicastLoop = message->GetMulticastLoop();
         OwnedPtr<Message> messagePtr =
-            TakeOrCopyMessagePtr(aMessagePtr, forwardThread ? kCopyMessageToUse : kTakeMessageCustody);
+            TakeOrCopyMessagePtr(message, forwardThread ? kCopyMessageToUse : kTakeMessageCustody);
 
         VerifyOrExit(messagePtr != nullptr, error = kErrorNoBufs);
         messagePtr->SetMulticastLoop(multicastLoop);
@@ -1536,18 +1539,18 @@ Error Ip6::HandleDatagram(OwnedPtr<Message> aMessagePtr, bool aIsReassembled, ui
 
     if ((forwardHost || receive) && !aIsReassembled)
     {
-        error = PassToHost(aMessagePtr, header, nextHeader, receive,
+        error = PassToHost(message, header, nextHeader, receive,
                            (receive || forwardThread) ? kCopyMessageToUse : kTakeMessageCustody);
     }
 
     if (receive)
     {
-        error = Receive(header, aMessagePtr, nextHeader, forwardThread ? kCopyMessageToUse : kTakeMessageCustody);
+        error = Receive(header, message, nextHeader, forwardThread ? kCopyMessageToUse : kTakeMessageCustody);
     }
 
     if (forwardThread)
     {
-        if (aMessagePtr->IsOriginThreadNetif())
+        if (message->IsOriginThreadNetif())
         {
             VerifyOrExit(Get<Mle::Mle>().IsRouterOrLeader());
             header.SetHopLimit(header.GetHopLimit() - 1);
@@ -1560,19 +1563,19 @@ Error Ip6::HandleDatagram(OwnedPtr<Message> aMessagePtr, bool aIsReassembled, ui
             // the next hop). A locally originated message keeps its
             // radio type, which may be intentionally set (e.g., MLE
             // Discovery Response).
-            aMessagePtr->ClearRadioType();
+            message->ClearRadioType();
 #endif
         }
 
         VerifyOrExit(header.GetHopLimit() > 0, error = kErrorDrop);
 
-        aMessagePtr->Write<uint8_t>(Header::kHopLimitFieldOffset, header.GetHopLimit());
+        message->Write<uint8_t>(Header::kHopLimitFieldOffset, header.GetHopLimit());
 
         // The message is forwarded, so the result of passing it to
         // the host or receiving it locally is not reported.
         error = kErrorNone;
 
-        Get<MeshForwarder>().SendMessage(aMessagePtr.PassOwnership());
+        Get<MeshForwarder>().SendMessage(message.PassOwnership());
     }
 
 exit:

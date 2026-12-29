@@ -141,7 +141,7 @@ exit:
     return;
 }
 
-void MeshForwarder::SendMessage(OwnedPtr<Message> aMessagePtr)
+void MeshForwarder::SendMessage(OwnedPtr<Message> &&aMessagePtr)
 {
     Message &message = *aMessagePtr.Release();
 
@@ -1618,7 +1618,7 @@ exit:
     }
 }
 
-Error MeshForwarder::HandleDatagram(OwnedPtr<Message> aMessage, const Mac::Address &aMacSource)
+Error MeshForwarder::HandleDatagram(OwnedPtr<Message> &&aMessage, const Mac::Address &aMacSource)
 {
 #if OPENTHREAD_CONFIG_HISTORY_TRACKER_ENABLE
     Get<HistoryTracker::Local>().RecordRxMessage(*aMessage, aMacSource);
