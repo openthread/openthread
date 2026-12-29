@@ -542,11 +542,11 @@ static void VerifyKeepAliveExchange(Connection &aClientConn,
 #if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
 static void ExhaustMessagePool(Instance &aInstance, MessageQueue &aQueue)
 {
-    Message *message;
+    OwnedPtr<Message> message;
 
-    while ((message = aInstance.Get<MessagePool>().Allocate(Message::kTypeOther)) != nullptr)
+    while (aInstance.Get<MessagePool>().Allocate(Message::kTypeOther, message) == kErrorNone)
     {
-        aQueue.Enqueue(*message);
+        aQueue.Enqueue(*message.Release());
     }
 
     VerifyOrQuit(aInstance.Get<MessagePool>().GetFreeBufferCount() == 0);

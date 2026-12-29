@@ -39,6 +39,7 @@ public:
     static void TestCoapMessage(void)
     {
         Instance                          *instance;
+        OwnedPtr<Message>                  rawMessage;
         Coap::Message                     *message;
         Coap::HeaderInfo                   headerInfo;
         Coap::Token                        readToken;
@@ -54,8 +55,8 @@ public:
         instance = static_cast<Instance *>(testInitInstance());
         VerifyOrQuit(instance != nullptr);
 
-        message = AsCoapMessagePtr(instance->Get<MessagePool>().Allocate(Message::kTypeOther));
-        VerifyOrQuit(message != nullptr);
+        SuccessOrQuit(instance->Get<MessagePool>().Allocate(Message::kTypeOther, rawMessage));
+        message = AsCoapMessagePtr(rawMessage.Get());
 
         //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 
@@ -414,7 +415,7 @@ public:
             VerifyOrQuit(message->ReadMessageId() == 0xabcd);
         }
 
-        message->Free();
+        rawMessage.Free();
         testFreeInstance(instance);
     }
 
@@ -995,11 +996,11 @@ private:
 #if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
     static void ExhaustMessagePool(Instance &aInstance, MessageQueue &aQueue)
     {
-        Message *message;
+        OwnedPtr<Message> message;
 
-        while ((message = aInstance.Get<MessagePool>().Allocate(Message::kTypeOther)) != nullptr)
+        while (aInstance.Get<MessagePool>().Allocate(Message::kTypeOther, message) == kErrorNone)
         {
-            aQueue.Enqueue(*message);
+            aQueue.Enqueue(*message.Release());
         }
 
         VerifyOrQuit(aInstance.Get<MessagePool>().GetFreeBufferCount() == 0);

@@ -99,17 +99,16 @@ void Trel::Disable(void) { mEnabled = false; }
 
 void Trel::Send(const uint8_t *aUdpPayload, uint16_t aUdpPayloadLen, const Ip6::SockAddr &aDestSockAddr)
 {
-    Message *message;
+    OwnedPtr<Message> message;
 
     VerifyOrQuit(mNode != nullptr);
     VerifyOrExit(mEnabled && mNode->IsPowered());
 
-    message = mNode->Get<MessagePool>().Allocate(Message::kTypeIp6);
-    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(mNode->Get<MessagePool>().Allocate(Message::kTypeIp6, message));
     SuccessOrQuit(message->AppendBytes(aUdpPayload, aUdpPayloadLen));
 
     mNode->mInfraIf.SendUdp(mNode->mInfraIf.GetLinkLocalAddress(), aDestSockAddr.GetAddress(), mUdpPort,
-                            aDestSockAddr.GetPort(), *message);
+                            aDestSockAddr.GetPort(), *message.Release());
 
     mCounters.mTxPackets++;
     mCounters.mTxBytes += aUdpPayloadLen;

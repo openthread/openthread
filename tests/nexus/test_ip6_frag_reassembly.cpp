@@ -171,11 +171,11 @@ static uint16_t IcmpChecksum(const Ip6::Address &aSrc,
     return static_cast<uint16_t>(~sum);
 }
 
-static Message *NewIp6Message(Node &aNode)
+static OwnedPtr<Message> NewIp6Message(Node &aNode)
 {
-    Message *message = aNode.Get<MessagePool>().Allocate(Message::kTypeIp6);
+    OwnedPtr<Message> message;
 
-    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(aNode.Get<MessagePool>().Allocate(Message::kTypeIp6, message));
     SuccessOrQuit(message->SetPriority(Message::kPriorityNormal));
 
     return message;
@@ -273,7 +273,7 @@ static void BuildAndSendFragments(Node               &aSender,
     // M flag set, payload = icmp[kPay1]
 
     {
-        Message            *message = NewIp6Message(aSender);
+        OwnedPtr<Message>   message = NewIp6Message(aSender);
         Ip6::Header         ip6Header;
         Ip6::FragmentHeader fragmentHeader;
 
@@ -294,7 +294,7 @@ static void BuildAndSendFragments(Node               &aSender,
 
         SuccessOrQuit(message->AppendBytes(icmp, kPay1));
 
-        SuccessOrQuit(aSender.Get<Ip6::Ip6>().SendRaw(OwnedPtr<Message>(message)));
+        SuccessOrQuit(aSender.Get<Ip6::Ip6>().SendRaw(message.PassOwnership()));
     }
 
     aNexus.AdvanceTime(400);
@@ -310,7 +310,7 @@ static void BuildAndSendFragments(Node               &aSender,
     // unfragmentable part
 
     {
-        Message            *message = NewIp6Message(aSender);
+        OwnedPtr<Message>   message = NewIp6Message(aSender);
         Ip6::Header         ip6Header;
         Ip6::FragmentHeader fragmentHeader;
         uint16_t            extLength = aWithHole ? kExtLength : 0;
@@ -337,7 +337,7 @@ static void BuildAndSendFragments(Node               &aSender,
 
         SuccessOrQuit(message->AppendBytes(tail, kPay2));
 
-        SuccessOrQuit(aSender.Get<Ip6::Ip6>().SendRaw(OwnedPtr<Message>(message)));
+        SuccessOrQuit(aSender.Get<Ip6::Ip6>().SendRaw(message.PassOwnership()));
     }
 }
 
@@ -372,7 +372,7 @@ static void BuildAndSendFragmentsWithExtHeader(Node               &aSender,
     // ---- fragment 1: Hop-by-Hop extension header precedes the Fragment Header.
     // Unfragmentable extension headers are processed per-fragment and not carried into reassembly.
     {
-        Message            *message = NewIp6Message(aSender);
+        OwnedPtr<Message>   message = NewIp6Message(aSender);
         Ip6::Header         ip6Header;
         Ip6::FragmentHeader fragmentHeader;
 
@@ -395,14 +395,14 @@ static void BuildAndSendFragmentsWithExtHeader(Node               &aSender,
 
         SuccessOrQuit(message->AppendBytes(icmp, kPay1));
 
-        SuccessOrQuit(aSender.Get<Ip6::Ip6>().SendRaw(OwnedPtr<Message>(message)));
+        SuccessOrQuit(aSender.Get<Ip6::Ip6>().SendRaw(message.PassOwnership()));
     }
 
     aNexus.AdvanceTime(400);
 
     // ---- fragment 2 (final): optionally carries the same HBH extension header.
     {
-        Message            *message = NewIp6Message(aSender);
+        OwnedPtr<Message>   message = NewIp6Message(aSender);
         Ip6::Header         ip6Header;
         Ip6::FragmentHeader fragmentHeader;
         uint16_t            extLength = aFrag2WithExt ? kExtLength : 0;
@@ -429,7 +429,7 @@ static void BuildAndSendFragmentsWithExtHeader(Node               &aSender,
 
         SuccessOrQuit(message->AppendBytes(tail, kPay2));
 
-        SuccessOrQuit(aSender.Get<Ip6::Ip6>().SendRaw(OwnedPtr<Message>(message)));
+        SuccessOrQuit(aSender.Get<Ip6::Ip6>().SendRaw(message.PassOwnership()));
     }
 }
 

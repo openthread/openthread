@@ -65,7 +65,7 @@ void TestDnsName(void)
 
     Instance              *instance;
     MessagePool           *messagePool;
-    Message               *message;
+    OwnedPtr<Message>      message;
     uint8_t                buffer[kMaxSize];
     uint16_t               len;
     uint16_t               offset;
@@ -176,7 +176,7 @@ void TestDnsName(void)
     VerifyOrQuit(instance != nullptr, "Null OpenThread instance");
 
     messagePool = &instance->Get<MessagePool>();
-    VerifyOrQuit((message = messagePool->Allocate(Message::kTypeIp6)) != nullptr);
+    SuccessOrQuit(messagePool->Allocate(Message::kTypeIp6, message));
 
     message->SetOffset(0);
 
@@ -650,7 +650,7 @@ void TestDnsName(void)
         VerifyOrQuit(Dns::Name::ReadLabel(*message, offset, label, labelLength) == kErrorParse);
     }
 
-    message->Free();
+    message.Free();
     testFreeInstance(instance);
 }
 
@@ -691,23 +691,23 @@ void TestDnsCompressedName(void)
 
     static const char kBadName[] = "bad.name";
 
-    Instance    *instance;
-    MessagePool *messagePool;
-    Message     *message;
-    Message     *message2;
-    uint16_t     offset;
-    uint16_t     name1Offset;
-    uint16_t     name2Offset;
-    uint16_t     name3Offset;
-    uint16_t     name4Offset;
-    uint8_t      buffer[kMaxBufferSize];
-    char         label[kLabelSize];
-    uint8_t      labelLength;
-    char         name[kNameSize];
-    Dns::Name    dnsName1;
-    Dns::Name    dnsName2;
-    Dns::Name    dnsName3;
-    Dns::Name    dnsName4;
+    Instance         *instance;
+    MessagePool      *messagePool;
+    OwnedPtr<Message> message;
+    OwnedPtr<Message> message2;
+    uint16_t          offset;
+    uint16_t          name1Offset;
+    uint16_t          name2Offset;
+    uint16_t          name3Offset;
+    uint16_t          name4Offset;
+    uint8_t           buffer[kMaxBufferSize];
+    char              label[kLabelSize];
+    uint8_t           labelLength;
+    char              name[kNameSize];
+    Dns::Name         dnsName1;
+    Dns::Name         dnsName2;
+    Dns::Name         dnsName3;
+    Dns::Name         dnsName4;
 
     printf("================================================================\n");
     printf("TestDnsCompressedName()\n");
@@ -716,7 +716,7 @@ void TestDnsCompressedName(void)
     VerifyOrQuit(instance != nullptr, "Null OpenThread instance");
 
     messagePool = &instance->Get<MessagePool>();
-    VerifyOrQuit((message = messagePool->Allocate(Message::kTypeIp6)) != nullptr);
+    SuccessOrQuit(messagePool->Allocate(Message::kTypeIp6, message));
 
     // Append name1 "F.ISI.ARPA"
 
@@ -1052,7 +1052,7 @@ void TestDnsCompressedName(void)
     printf("----------------------------------------------------------------\n");
     printf("Append names from one message to another\n");
 
-    VerifyOrQuit((message2 = messagePool->Allocate(Message::kTypeIp6)) != nullptr);
+    SuccessOrQuit(messagePool->Allocate(Message::kTypeIp6, message2));
 
     dnsName1.SetFromMessage(*message, name1Offset);
     dnsName2.SetFromMessage(*message, name2Offset);
@@ -1164,8 +1164,8 @@ void TestDnsCompressedName(void)
         printf("Read name =\"%s\"\n", name);
     }
 
-    message->Free();
-    message2->Free();
+    message.Free();
+    message2.Free();
     testFreeInstance(instance);
 }
 
@@ -1199,7 +1199,7 @@ void TestHeaderAndResourceRecords(void)
 
     Instance                   *instance;
     MessagePool                *messagePool;
-    Message                    *message;
+    OwnedPtr<Message>           message;
     Dns::Header                 header;
     uint16_t                    messageId;
     uint16_t                    headerOffset;
@@ -1233,7 +1233,7 @@ void TestHeaderAndResourceRecords(void)
     VerifyOrQuit(instance != nullptr, "Null OpenThread instance");
 
     messagePool = &instance->Get<MessagePool>();
-    VerifyOrQuit((message = messagePool->Allocate(Message::kTypeIp6)) != nullptr);
+    SuccessOrQuit(messagePool->Allocate(Message::kTypeIp6, message));
 
     printf("----------------------------------------------------------------\n");
     printf("Preparing the message\n");
@@ -1640,7 +1640,7 @@ void TestHeaderAndResourceRecords(void)
     VerifyOrQuit(Dns::ResourceRecord::FindRecord(*message, offset, kAdditionalCount, index, Dns::Name(), record) ==
                  kErrorNotFound);
 
-    message->Free();
+    message.Free();
     testFreeInstance(instance);
 }
 
@@ -1723,7 +1723,7 @@ void TestDnsTxtEntry(void)
 
     Instance                      *instance;
     MessagePool                   *messagePool;
-    Message                       *message;
+    OwnedPtr<Message>              message;
     uint8_t                        txtData[kMaxTxtDataSize];
     uint16_t                       txtDataLength;
     uint8_t                        index;
@@ -1739,7 +1739,7 @@ void TestDnsTxtEntry(void)
     VerifyOrQuit(instance != nullptr);
 
     messagePool = &instance->Get<MessagePool>();
-    VerifyOrQuit((message = messagePool->Allocate(Message::kTypeIp6)) != nullptr);
+    SuccessOrQuit(messagePool->Allocate(Message::kTypeIp6, message));
 
     data.Init(txtData, sizeof(txtData));
     SuccessOrQuit(Dns::TxtEntry::AppendEntries(kTxtEntries, GetArrayLength(kTxtEntries), data));
@@ -1867,7 +1867,7 @@ void TestDnsTxtEntry(void)
 
     VerifyOrQuit(iterator.GetNextEntry(txtEntry) == kErrorNotFound, "GetNextEntry() returned extra entry");
 
-    message->Free();
+    message.Free();
     testFreeInstance(instance);
 }
 
@@ -1927,10 +1927,10 @@ void TestTranslatedRecordData(void)
         {".", ".", false},
     };
 
-    Instance    *instance;
-    MessagePool *messagePool;
-    Message     *message;
-    Message     *rdataMsg;
+    Instance         *instance;
+    MessagePool      *messagePool;
+    OwnedPtr<Message> message;
+    OwnedPtr<Message> rdataMsg;
 
     printf("================================================================\n");
     printf("TestTranslatedRecordData()\n");
@@ -1939,8 +1939,8 @@ void TestTranslatedRecordData(void)
     VerifyOrQuit(instance != nullptr);
 
     messagePool = &instance->Get<MessagePool>();
-    VerifyOrQuit((message = messagePool->Allocate(Message::kTypeIp6)) != nullptr);
-    VerifyOrQuit((rdataMsg = messagePool->Allocate(Message::kTypeOther)) != nullptr);
+    SuccessOrQuit(messagePool->Allocate(Message::kTypeIp6, message));
+    SuccessOrQuit(messagePool->Allocate(Message::kTypeOther, rdataMsg));
 
     for (const RecipeTest &recipe : kRecipeTests)
     {
@@ -2103,8 +2103,8 @@ void TestTranslatedRecordData(void)
         }
     }
 
-    rdataMsg->Free();
-    message->Free();
+    rdataMsg.Free();
+    message.Free();
     testFreeInstance(instance);
 }
 

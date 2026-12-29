@@ -169,11 +169,10 @@ void ReadAndVerifyContent(Spinel::Buffer &aNcpBuffer, const uint8_t *aContentBuf
 
 void WriteTestFrame1(Spinel::Buffer &aNcpBuffer, Spinel::Buffer::Priority aPriority)
 {
-    Message        *message;
-    CallbackContext oldContext;
+    OwnedPtr<Message> message;
+    CallbackContext   oldContext;
 
-    message = sMessagePool->Allocate(Message::kTypeIp6);
-    VerifyOrQuit(message != nullptr, "Null Message");
+    SuccessOrQuit(sMessagePool->Allocate(Message::kTypeIp6, message), "Null Message");
     SuccessOrQuit(message->SetLength(sizeof(sMottoText)));
     message->Write(0, sMottoText);
 
@@ -181,7 +180,7 @@ void WriteTestFrame1(Spinel::Buffer &aNcpBuffer, Spinel::Buffer::Priority aPrior
     aNcpBuffer.InFrameBegin(aPriority);
     SuccessOrQuit(aNcpBuffer.InFrameFeedData(sMottoText, sizeof(sMottoText)));
     SuccessOrQuit(aNcpBuffer.InFrameFeedData(sMysteryText, sizeof(sMysteryText)));
-    SuccessOrQuit(aNcpBuffer.InFrameFeedMessage(message));
+    SuccessOrQuit(aNcpBuffer.InFrameFeedMessage(message.Release()));
     SuccessOrQuit(aNcpBuffer.InFrameFeedData(sHelloText, sizeof(sHelloText)));
     SuccessOrQuit(aNcpBuffer.InFrameEnd());
     VerifyOrQuit(oldContext.mFrameAddedCount + 1 == sContext.mFrameAddedCount, "FrameAddedCallback failed.");
@@ -212,24 +211,22 @@ void VerifyAndRemoveFrame1(Spinel::Buffer &aNcpBuffer)
 
 void WriteTestFrame2(Spinel::Buffer &aNcpBuffer, Spinel::Buffer::Priority aPriority)
 {
-    Message        *message1;
-    Message        *message2;
-    CallbackContext oldContext = sContext;
+    OwnedPtr<Message> message1;
+    OwnedPtr<Message> message2;
+    CallbackContext   oldContext = sContext;
 
-    message1 = sMessagePool->Allocate(Message::kTypeIp6);
-    VerifyOrQuit(message1 != nullptr, "Null Message");
+    SuccessOrQuit(sMessagePool->Allocate(Message::kTypeIp6, message1), "Null Message");
     SuccessOrQuit(message1->SetLength(sizeof(sMysteryText)));
     message1->Write(0, sMysteryText);
 
-    message2 = sMessagePool->Allocate(Message::kTypeIp6);
-    VerifyOrQuit(message2 != nullptr, "Null Message");
+    SuccessOrQuit(sMessagePool->Allocate(Message::kTypeIp6, message2), "Null Message");
     SuccessOrQuit(message2->SetLength(sizeof(sHelloText)));
     message2->Write(0, sHelloText);
 
     aNcpBuffer.InFrameBegin(aPriority);
-    SuccessOrQuit(aNcpBuffer.InFrameFeedMessage(message1));
+    SuccessOrQuit(aNcpBuffer.InFrameFeedMessage(message1.Release()));
     SuccessOrQuit(aNcpBuffer.InFrameFeedData(sOpenThreadText, sizeof(sOpenThreadText)));
-    SuccessOrQuit(aNcpBuffer.InFrameFeedMessage(message2));
+    SuccessOrQuit(aNcpBuffer.InFrameFeedMessage(message2.Release()));
     SuccessOrQuit(aNcpBuffer.InFrameEnd());
 
     VerifyOrQuit(oldContext.mFrameAddedCount + 1 == sContext.mFrameAddedCount, "FrameAddedCallback failed.");
@@ -258,17 +255,16 @@ void VerifyAndRemoveFrame2(Spinel::Buffer &aNcpBuffer)
 
 void WriteTestFrame3(Spinel::Buffer &aNcpBuffer, Spinel::Buffer::Priority aPriority)
 {
-    Message        *message1;
-    CallbackContext oldContext = sContext;
+    OwnedPtr<Message> message1;
+    CallbackContext   oldContext = sContext;
 
-    message1 = sMessagePool->Allocate(Message::kTypeIp6);
-    VerifyOrQuit(message1 != nullptr, "Null Message");
+    SuccessOrQuit(sMessagePool->Allocate(Message::kTypeIp6, message1), "Null Message");
 
     // An empty message with no content.
     SuccessOrQuit(message1->SetLength(0));
 
     aNcpBuffer.InFrameBegin(aPriority);
-    SuccessOrQuit(aNcpBuffer.InFrameFeedMessage(message1));
+    SuccessOrQuit(aNcpBuffer.InFrameFeedMessage(message1.Release()));
     SuccessOrQuit(aNcpBuffer.InFrameFeedData(sMysteryText, sizeof(sMysteryText)));
     SuccessOrQuit(aNcpBuffer.InFrameEnd());
 
@@ -331,7 +327,7 @@ void TestBuffer(void)
     uint8_t        buffer[kTestBufferSize];
     Spinel::Buffer ncpBuffer(buffer, kTestBufferSize);
 
-    Message                      *message;
+    OwnedPtr<Message>             message;
     uint8_t                       readBuffer[16];
     uint16_t                      readLen, readOffset;
     Spinel::Buffer::WritePosition pos1, pos2;
@@ -522,19 +518,18 @@ void TestBuffer(void)
         ncpBuffer.InFrameBegin((j % 2) == 0 ? Spinel::Buffer::kPriorityHigh : Spinel::Buffer::kPriorityLow);
         SuccessOrQuit(ncpBuffer.InFrameFeedData(sHelloText, sizeof(sHelloText)));
 
-        message = sMessagePool->Allocate(Message::kTypeIp6);
-        VerifyOrQuit(message != nullptr, "Null Message");
+        SuccessOrQuit(sMessagePool->Allocate(Message::kTypeIp6, message), "Null Message");
         SuccessOrQuit(message->SetLength(sizeof(sMysteryText)));
         message->Write(0, sMysteryText);
 
-        SuccessOrQuit(ncpBuffer.InFrameFeedMessage(message));
+        SuccessOrQuit(ncpBuffer.InFrameFeedMessage(message.Get()));
 
         // Start writing a new frame in middle of an unfinished frame. Ensure the first one is discarded.
         WriteTestFrame1(ncpBuffer, frame1IsHighPriority ? Spinel::Buffer::kPriorityHigh : Spinel::Buffer::kPriorityLow);
 
         // Note that message will not be freed by the NCP buffer since the frame associated with it was discarded and
         // not yet finished/ended.
-        otMessageFree(message);
+        message.Free();
 
         VerifyAndRemoveFrame3(ncpBuffer);
 
@@ -727,12 +722,11 @@ void TestBuffer(void)
     VerifyOrQuit(ncpBuffer.InFrameFeedData(sOpenThreadText, 0) == OT_ERROR_INVALID_STATE);
     VerifyOrQuit(ncpBuffer.InFrameFeedData(sOpenThreadText, 0) == OT_ERROR_INVALID_STATE);
     VerifyOrQuit(ncpBuffer.InFrameEnd() == OT_ERROR_INVALID_STATE);
-    message = sMessagePool->Allocate(Message::kTypeIp6);
-    VerifyOrQuit(message != nullptr, "Null Message");
+    SuccessOrQuit(sMessagePool->Allocate(Message::kTypeIp6, message), "Null Message");
     SuccessOrQuit(message->SetLength(sizeof(sMysteryText)));
     message->Write(0, sMysteryText);
-    VerifyOrQuit(ncpBuffer.InFrameFeedMessage(message) == OT_ERROR_INVALID_STATE);
-    message->Free();
+    VerifyOrQuit(ncpBuffer.InFrameFeedMessage(message.Get()) == OT_ERROR_INVALID_STATE);
+    message.Free();
     VerifyOrQuit(ncpBuffer.InFrameEnd() == OT_ERROR_INVALID_STATE);
     VerifyAndRemoveFrame2(ncpBuffer);
     VerifyAndRemoveFrame1(ncpBuffer);
