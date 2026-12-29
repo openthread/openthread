@@ -123,6 +123,7 @@ void Initiator::Init(Instance &aInstance, const Config &aConfig, Radio::Time64 a
     mIsUnicast      = aConfig.mIsUnicast;
     mIncludePanId   = aConfig.mIncludePanId;
     mHasConnParams  = aConfig.mHasConnParams;
+    mExpireTime     = DetermineExpireTime();
 }
 
 void Initiator::Stop(void) { Get<InitiatorManager>().Stop(*this); }
@@ -146,10 +147,30 @@ uint32_t Initiator::DetermineRetryIntervalInUsec(void) const
 
 uint8_t Initiator::DetermineLinkChannel(void) const { return (mLinkChannel != 0) ? mLinkChannel : mWakeChannel; }
 
+uint32_t Initiator::DetermineMaxWakeCount(void) const { return (mWakeDuration - 1) / mWakeInterval + 1; }
+
+Radio::Time64 Initiator::DetermineExpireTime(void) const
+{
+    // Determines the `Radio::Time64` when this initiator finishes and can be
+    // freed. This is calculated as the end of the final Connection Window
+    // (after the last possible Wake frame and all of its retry windows) plus
+    // `kCompletionGracePeriod` (to allow any Link Request received near the
+    // end of the last window to finish reception and be processed).
+
+    Radio::Time64 expireTime = mWakeStartTime;
+
+    expireTime += static_cast<uint64_t>(DetermineMaxWakeCount() - 1) * mWakeInterval;
+    expireTime += DetermineRendezvousTimeInUsec();
+    expireTime += mRetryCount * DetermineRetryIntervalInUsec();
+    expireTime += kConnWindowDuration + kCompletionGracePeriod;
+
+    return expireTime;
+}
+
 Error Initiator::DetermineConnWindow(ConnWindowSearchMode aMode, Radio::Time64 aTime, TimedRx &aTimedRx) const
 {
     Error    error         = kErrorNotFound;
-    uint32_t wakeCount     = (mWakeDuration - 1) / mWakeInterval + 1;
+    uint32_t wakeCount     = DetermineMaxWakeCount();
     uint32_t retryInterval = DetermineRetryIntervalInUsec();
     TimedRx  firstWindow;
 
@@ -367,6 +388,7 @@ Initiator *InitiatorManager::Iterator::GetNext(void)
 
 InitiatorManager::InitiatorManager(Instance &aInstance)
     : InstanceLocator(aInstance)
+    , mTimer(aInstance)
 {
 }
 
@@ -405,6 +427,8 @@ Initiator *InitiatorManager::AllocateInitiator(void)
 void InitiatorManager::FreeInitiator(Initiator &aInitiator)
 {
     Get<Mac::SubMac>().mTxScheduler.CancelRequestBy(&aInitiator);
+    Get<Mac::SubMac>().mListenScheduler.UpdateOnTdInitiatorChange();
+    UpdateTimer();
 
 #if OPENTHREAD_CONFIG_TD_WAKE_INITIATOR_USE_HEAP_ENABLE
     aInitiator.Free();
@@ -431,6 +455,8 @@ Initiator *InitiatorManager::Start(const Initiator::Config &aConfig)
     initiator->Init(GetInstance(), aConfig, now);
     mInitiators.Push(*initiator);
     Get<Mac::SubMac>().mTxScheduler.Update();
+    Get<Mac::SubMac>().mListenScheduler.UpdateOnTdInitiatorChange();
+    UpdateTimer();
 
 exit:
     return initiator;
@@ -456,12 +482,74 @@ void InitiatorManager::HandleKeyUnregistered(Key &aKey)
     }
 }
 
-void InitiatorManager::DetermineNextTx(SchedInfo &aSchedInfo)
+void InitiatorManager::DetermineNextTx(TxSchedInfo &aSchedInfo)
 {
     for (Initiator &initiator : mInitiators)
     {
         initiator.DetermineNextTx(aSchedInfo);
     }
+}
+
+void InitiatorManager::DetermineNextConnWindow(ListenSchedInfo &aSchedInfo, uint8_t aPriority)
+{
+    Radio::Time64 now = aSchedInfo.GetNow().GetAsTime64();
+
+    for (const Initiator &initiator : mInitiators)
+    {
+        Initiator::TimedRx timedRx;
+
+        if (initiator.DetermineConnWindow(Initiator::kNextConnWindowAtOrAfter, now, timedRx) == kErrorNone)
+        {
+            timedRx.ApplyTimeAhead();
+            aSchedInfo.Update(timedRx, aPriority);
+        }
+    }
+}
+
+void InitiatorManager::UpdateTimer(void)
+{
+    Radio::Time64 now;
+    Radio::Time64 earliestExpireTime = NumericLimits<Radio::Time64>::kMax;
+    uint32_t      delay;
+
+    VerifyOrExit(!mInitiators.IsEmpty(), mTimer.Stop());
+
+    now = Get<Radio::Radio>().GetNow();
+
+    for (const Initiator &initiator : mInitiators)
+    {
+        earliestExpireTime = Min(earliestExpireTime, initiator.mExpireTime);
+    }
+
+    if (earliestExpireTime <= now)
+    {
+        delay = 0;
+    }
+    else
+    {
+        uint64_t delayMs = DivideAndRoundUp<uint64_t>(earliestExpireTime - now, Time::kOneMsecInUsec);
+
+        delay = static_cast<uint32_t>(Min<uint64_t>(delayMs, TimerMilli::kMaxDelay));
+    }
+
+    mTimer.Start(delay);
+
+exit:
+    return;
+}
+
+void InitiatorManager::HandleTimer(void)
+{
+    Radio::Time64 now = Get<Radio::Radio>().GetNow();
+    Initiator    *initiator;
+
+    while ((initiator = mInitiators.RemoveMatching(now)) != nullptr)
+    {
+        initiator->mDoneCallback.InvokeIfSet(initiator, kErrorNone);
+        FreeInitiator(*initiator);
+    }
+
+    UpdateTimer();
 }
 
 } // namespace ThreadDirect
