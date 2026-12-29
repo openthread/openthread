@@ -1686,7 +1686,10 @@ void HandleTxtCallback(otInstance *aInstance, const Dns::Multicast::Core::TxtRes
     VerifyOrQuit(outcome != nullptr);
 
     VerifyOrQuit(aResult->mTxtDataLength < kMaxTxtDataSize);
-    memcpy(outcome->mTxtData, aResult->mTxtData, aResult->mTxtDataLength);
+    if (aResult->mTxtDataLength > 0)
+    {
+        memcpy(outcome->mTxtData, aResult->mTxtData, aResult->mTxtDataLength);
+    }
     outcome->mTxtDataLength = aResult->mTxtDataLength;
     outcome->mTtl           = aResult->mTtl;
 }
@@ -2541,6 +2544,8 @@ void TestBorderAgentServiceRegistrationRename(void)
     }
 
     VerifyOrQuit(foundService);
+
+    node0.Get<Dns::Multicast::Core>().FreeIterator(*iterator);
 
     // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
     Log("Enable BorderAgent on node1");

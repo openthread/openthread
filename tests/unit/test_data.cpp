@@ -55,6 +55,9 @@ template <DataLengthType kDataLengthType> void TestData(void)
     VerifyOrQuit(data == data2);
     VerifyOrQuit(data.StartsWith(data));
     VerifyOrQuit(data2.StartsWith(data));
+    VerifyOrQuit(data.MatchesBytesIn(nullptr));
+    VerifyOrQuit(data.MatchesBytesIn(nullptr, nullptr));
+    data.CopyBytesTo(nullptr);
 
     data.Init(kData, sizeof(kData));
     VerifyOrQuit(data.GetLength() == sizeof(kData));
@@ -136,10 +139,18 @@ template <DataLengthType kDataLengthType> void TestMutableData(void)
     mutableData.Clear();
     VerifyOrQuit(mutableData.GetLength() == 0);
     VerifyOrQuit(mutableData.GetBytes() == nullptr);
+    mutableData.ClearBytes();
+    SuccessOrQuit(mutableData.CopyBytesFrom(nullptr, 0));
+    VerifyOrQuit(mutableData.GetLength() == 0);
+    VerifyOrQuit(mutableData.CopyBytesFrom(kData, sizeof(kData)) == kErrorNoBufs);
+    VerifyOrQuit(mutableData.GetLength() == 0);
 
     mutableData.Init(buffer, sizeof(buffer));
     VerifyOrQuit(mutableData.GetLength() == sizeof(buffer));
     VerifyOrQuit(mutableData.GetBytes() == &buffer[0]);
+    SuccessOrQuit(mutableData.CopyBytesFrom(nullptr, 0));
+    VerifyOrQuit(mutableData.GetLength() == 0);
+    mutableData.Init(buffer, sizeof(buffer));
 
     SuccessOrQuit(mutableData.CopyBytesFrom(kData, sizeof(kData)));
     VerifyOrQuit(mutableData.GetLength() == sizeof(kData));

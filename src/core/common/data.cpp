@@ -42,6 +42,8 @@ bool DataUtils::MatchBytes(const uint8_t *aFirstBuffer,
 {
     bool matches = true;
 
+    VerifyOrExit(aLength > 0);
+
     if (aMatcher == nullptr)
     {
         matches = (memcmp(aFirstBuffer, aSecondBuffer, aLength) == 0);
