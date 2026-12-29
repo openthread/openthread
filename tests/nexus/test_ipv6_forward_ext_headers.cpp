@@ -79,7 +79,8 @@
  *  case 31 (control): ICMPv6 errors and Echo Request/Reply are forwarded to Thread (including larger-scope
  *           multicast with MPL buffering) and passed to the host;
  *  case 32: Truncated ICMPv6 header (< sizeof(Icmp6Header)) and headerless first fragment -> parse error without
- *           host delivery or MPL buffering.
+ *           host delivery or MPL buffering;
+ *  case 33: Repeated Fragment headers -> dropped without host delivery.
  */
 
 #include <stdio.h>
@@ -1093,6 +1094,24 @@ void TestIp6ForwardExtHeaders(void)
 
         VerifyOrQuit(sNumHostRx == 0);
         VerifyOrQuit(GetMplBufferedMessageCount() == numMplBuffered);
+    }
+
+    Log("--- Case 33: Repeated Fragment headers -> dropped without host delivery");
+    {
+        Message &message =
+            NewForwardedMessage(sSource, Ip6::kProtoFragment, 2 * sizeof(Ip6::FragmentHeader) + sizeof(Ip6::UdpHeader));
+
+        AppendFragmentHeader(message, Ip6::kProtoFragment, /* aOffset */ 0);
+        AppendFragmentHeader(message, Ip6::kProtoUdp, /* aOffset */ 0);
+        message.SetOffset(message.GetLength());
+        AppendUdpHeader(message, kNonTmfPort);
+        Checksum::UpdateMessageChecksum(message, sSource, sSource, Ip6::kProtoUdp);
+        message.SetOffset(0);
+
+        sNumHostRx = 0;
+        error      = HandleFromThreadNetif(message);
+        VerifyOrQuit(error == kErrorDrop);
+        VerifyOrQuit(sNumHostRx == 0);
     }
 
     node.Get<Ip6::Ip6>().SetReceiveCallback(Node::HandleIp6Receive, &node);
