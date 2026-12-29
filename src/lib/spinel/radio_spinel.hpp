@@ -156,13 +156,11 @@ public:
      * @param[in]  aSpinelDriver               A pointer to the spinel driver instance that this object depends on.
      * @param[in]  aRequiredRadioCaps          The required radio capabilities. RadioSpinel will check if RCP has
      *                                         the required capabilities during initialization.
-     * @param[in]  aEnableRcpTimeSync          TRUE to enable RCP time sync, FALSE to not enable.
      */
     void Init(bool          aSkipRcpVersionCheck,
               bool          aSoftwareReset,
               SpinelDriver *aSpinelDriver,
-              otRadioCaps   aRequiredRadioCaps,
-              bool          aEnableRcpTimeSync);
+              otRadioCaps   aRequiredRadioCaps);
 
     /**
      * This method sets the notification callbacks.
@@ -1077,7 +1075,7 @@ public:
         if (mTimeSyncOn != aOn)
         {
             mTimeSyncOn           = aOn;
-            mRadioTimeRecalcStart = (mTimeSyncEnabled && mTimeSyncOn) ? 0 : UINT64_MAX;
+            mRadioTimeRecalcStart = mTimeSyncOn ? 0 : UINT64_MAX;
         }
     }
 
@@ -1392,7 +1390,6 @@ private:
     void                                   *mCompatibilityErrorContext;
 #endif
 
-    bool mTimeSyncEnabled : 1;
     bool mTimeSyncOn : 1;
     bool mSupportsTargetPower : 1;
 
