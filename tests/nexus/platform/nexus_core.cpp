@@ -694,7 +694,7 @@ exit:
 bool Core::IsInstantTxContextValid(const InstantTxGuard &aGuard) const
 {
     return aGuard.mIsExternal
-               ? IsExternalTxContextValid(aGuard.mNodeId, aGuard.mToken)
+               ? IsExternalTxContextValid(aGuard.mNodeId, aGuard.mToken, ExternalNode::kTxInstantActive)
                : IsRadioTxContextValid(aGuard.mNodeId, aGuard.mToken, aGuard.mRadioDisableCount, aGuard.mTxType);
 }
 
@@ -1828,6 +1828,12 @@ void Core::AbortPendingAcksFrom(uint32_t aAckNodeId, Radio &aAckRadio)
         }
     }
 
+    if (!mExternalNodes.empty())
+    {
+        AbortExternalPendingAcksFrom(aAckNodeId, /* aAckIsExternal */ false, /* aExtInstanceToken */ 0,
+                                     aAckRadio.mPendingAckCount, aAckRadio.mAckOnAirCount);
+    }
+
     VerifyOrQuit(!aAckRadio.IsAckTxBusy());
 
 exit:
@@ -2249,6 +2255,7 @@ void Core::DeliverRadioRxFrame(Node &aRxNode, Radio::Frame &aRxFrame, const Pack
     {
         if (aAction.mDuplicate && (aAction.mDuplicateDelayUs == 0))
         {
+            uint64_t     resetCount          = mResetCount;
             uint32_t     rxNodeId            = aRxNode.GetId();
             uint64_t     rxResetCount        = aRxNode.GetResetCount();
             uint64_t     rxRadioDisableCount = aRxNode.mRadio.mDisableCount;
@@ -2260,6 +2267,8 @@ void Core::DeliverRadioRxFrame(Node &aRxNode, Radio::Frame &aRxFrame, const Pack
             mKpiTracker.RecordRxOutcome(rxNodeId, aRxFrame.GetLength(), true);
             UpdateActiveInstance(&aRxNode.GetInstance());
             otPlatRadioReceiveDone(&aRxNode.GetInstance(), &aRxFrame, kErrorNone);
+
+            VerifyOrExit(mResetCount == resetCount);
 
             rxNode = FindNodeById(rxNodeId);
 
@@ -2298,6 +2307,9 @@ void Core::DeliverRadioRxFrame(Node &aRxNode, Radio::Frame &aRxFrame, const Pack
             ScheduleRadioRxDelivery(aRxNode.GetId(), aRxFrame, dupTimeUs);
         }
     }
+
+exit:
+    return;
 }
 
 void Core::ScheduleRadioRxDelivery(uint32_t aRxNodeId, const Radio::Frame &aRxFrame, uint64_t aDeliveryTimeUs)
