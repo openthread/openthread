@@ -59,10 +59,11 @@ Ip6::Ip6(Instance &aInstance)
 #endif
 }
 
-Message *Ip6::NewMessageFromData(const uint8_t *aData, uint16_t aDataLength, const Message::Settings &aSettings)
+OwnedPtr<Message> Ip6::NewMessageFromData(const uint8_t           *aData,
+                                          uint16_t                 aDataLength,
+                                          const Message::Settings &aSettings)
 {
     OwnedPtr<Message> message;
-    Message          *result   = nullptr;
     Message::Settings settings = aSettings;
     const Header     *header;
 
@@ -76,11 +77,10 @@ Message *Ip6::NewMessageFromData(const uint8_t *aData, uint16_t aDataLength, con
 
     SuccessOrExit(Get<MessagePool>().Allocate(Message::kTypeIp6, /* aReserveHeader */ 0, settings, message));
 
-    SuccessOrExit(message->AppendBytes(aData, aDataLength));
-    result = message.Release();
+    VerifyOrExit(message->AppendBytes(aData, aDataLength) == kErrorNone, message.Free());
 
 exit:
-    return result;
+    return message;
 }
 
 Message::Priority Ip6::DscpToPriority(uint8_t aDscp)
@@ -173,11 +173,11 @@ Error Ip6::PrepareMulticastToLargerThanRealmLocal(Message &aMessage, const Heade
     if (aHeader.GetDestination().IsMulticastLargerThanRealmLocal() &&
         Get<ChildTable>().HasSleepyChildWithAddress(aHeader.GetDestination()))
     {
-        Message *messageCopy = aMessage.Clone<kSameReservedHeader>();
+        OwnedPtr<Message> messageCopy;
 
-        if (messageCopy != nullptr)
+        if (aMessage.Clone<kSameReservedHeader>(messageCopy) == kErrorNone)
         {
-            EnqueueDatagram(*messageCopy);
+            EnqueueDatagram(*messageCopy.Release());
         }
         else
         {
