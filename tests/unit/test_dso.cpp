@@ -546,7 +546,7 @@ static void ExhaustMessagePool(Instance &aInstance, MessageQueue &aQueue)
 
     while (aInstance.Get<MessagePool>().Allocate(Message::kTypeOther, message) == kErrorNone)
     {
-        aQueue.Enqueue(*message.Release());
+        aQueue.Enqueue(message.PassOwnership());
     }
 
     VerifyOrQuit(aInstance.Get<MessagePool>().GetFreeBufferCount() == 0);

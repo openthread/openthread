@@ -362,13 +362,13 @@ bool HandleResource(void *aContext, Uri aUri, Coap::Msg &aMsg)
         Log("  Received `RelayRx` from joiner - port:%u iid:%s", joinerPort, joinerIid.ToString().AsCString());
 
         SuccessOrQuit(aMsg.mMessage.Clone<kNoReservedHeader>(msgClone));
-        recvContext->mRelayRxMsgs.Enqueue(*msgClone.Release());
+        recvContext->mRelayRxMsgs.Enqueue(msgClone.PassOwnership());
         break;
 
     case kUriProxyRx:
         Log("  Received `ProxyRx`");
         SuccessOrQuit(aMsg.mMessage.Clone<kNoReservedHeader>(msgClone));
-        recvContext->mProxyRxMsgs.Enqueue(*msgClone.Release());
+        recvContext->mProxyRxMsgs.Enqueue(msgClone.PassOwnership());
         break;
     default:
         Log("  Received unexpected URI %u", aUri);

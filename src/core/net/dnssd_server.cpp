@@ -1216,10 +1216,10 @@ void Server::ResolveByProxy(Response &aResponse, const Ip6::MessageInfo &aMessag
     // Take over the ownership of `aResponse.mMessage` and add it as a
     // `ProxyQuery` in `mProxyQueries` list.
 
-    query = aResponse.mMessage.Release();
+    aResponse.mMessage->Write(0, aResponse.mHeader);
 
-    query->Write(0, aResponse.mHeader);
-    mProxyQueries.Enqueue(*query);
+    query = aResponse.mMessage.Get();
+    mProxyQueries.Enqueue(aResponse.mMessage.PassOwnership());
 
     mTimer.FireAtIfEarlier(info.mExpireTime);
 

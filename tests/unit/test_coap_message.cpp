@@ -583,6 +583,107 @@ public:
         testFreeInstance(instance);
     }
 
+    static void TestCoapMessageQueueOwnedPtr(void)
+    {
+        Instance *instance;
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+        uint16_t initialFreeBuffers;
+#endif
+
+        printf("TestCoapMessageQueueOwnedPtr()\n");
+
+        instance = static_cast<Instance *>(testInitInstance());
+        VerifyOrQuit(instance != nullptr);
+
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+        initialFreeBuffers = instance->Get<MessagePool>().GetFreeBufferCount();
+#endif
+
+        {
+            Coap::CoapBase         &coap = instance->Get<Tmf::Agent>();
+            Coap::MessageQueue      queue;
+            OwnedPtr<Coap::Message> msg0;
+            OwnedPtr<Coap::Message> msg1;
+            OwnedPtr<Coap::Message> msg2;
+            OwnedPtr<Coap::Message> msg3;
+            Coap::Message          *ptr0;
+            Coap::Message          *ptr1;
+            Coap::Message          *ptr2;
+            Coap::Message          *ptr3;
+            Coap::Message          *expected[4];
+            uint8_t                 index = 0;
+
+            SuccessOrQuit(coap.NewMessage(msg0));
+            SuccessOrQuit(coap.NewMessage(msg1));
+            SuccessOrQuit(coap.NewMessage(msg2));
+            SuccessOrQuit(coap.NewMessage(msg3));
+
+            ptr0 = msg0.Get();
+            ptr1 = msg1.Get();
+            ptr2 = msg2.Get();
+            ptr3 = msg3.Get();
+
+            queue.Enqueue(msg0.PassOwnership());
+            VerifyOrQuit(msg0 == nullptr);
+            VerifyOrQuit(queue.GetHead() == ptr0);
+            VerifyOrQuit(ptr0->GetNext() == nullptr);
+
+            queue.Enqueue(msg1.PassOwnership(), Coap::MessageQueue::kQueuePositionTail);
+            VerifyOrQuit(msg1 == nullptr);
+            VerifyOrQuit(queue.GetHead() == ptr0);
+            VerifyOrQuit(ptr0->GetNext() == ptr1);
+            VerifyOrQuit(ptr1->GetNext() == nullptr);
+
+            queue.Enqueue(msg2.PassOwnership(), Coap::MessageQueue::kQueuePositionHead);
+            VerifyOrQuit(msg2 == nullptr);
+            VerifyOrQuit(queue.GetHead() == ptr2);
+            VerifyOrQuit(ptr2->GetNext() == ptr0);
+            VerifyOrQuit(ptr0->GetNext() == ptr1);
+            VerifyOrQuit(ptr1->GetNext() == nullptr);
+
+            queue.Enqueue(msg3.PassOwnership());
+            VerifyOrQuit(msg3 == nullptr);
+
+            expected[0] = ptr2;
+            expected[1] = ptr0;
+            expected[2] = ptr1;
+            expected[3] = ptr3;
+
+            for (Coap::Message &message : queue)
+            {
+                VerifyOrQuit(index < GetArrayLength(expected));
+                VerifyOrQuit(&message == expected[index++]);
+            }
+
+            VerifyOrQuit(index == GetArrayLength(expected));
+
+            queue.DequeueAndFreeAll();
+            VerifyOrQuit(queue.IsEmpty());
+            VerifyOrQuit(queue.GetHead() == nullptr);
+
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+            VerifyOrQuit(instance->Get<MessagePool>().GetFreeBufferCount() == initialFreeBuffers);
+#endif
+
+            SuccessOrQuit(coap.NewMessage(msg0));
+            ptr0 = msg0.Get();
+
+            queue.Enqueue(msg0.PassOwnership(), Coap::MessageQueue::kQueuePositionHead);
+            VerifyOrQuit(msg0 == nullptr);
+            VerifyOrQuit(queue.GetHead() == ptr0);
+            VerifyOrQuit(ptr0->GetNext() == nullptr);
+
+            queue.DequeueAndFreeAll();
+            VerifyOrQuit(queue.IsEmpty());
+        }
+
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+        VerifyOrQuit(instance->Get<MessagePool>().GetFreeBufferCount() == initialFreeBuffers);
+#endif
+
+        testFreeInstance(instance);
+    }
+
     static void TestCoapMessageErrorCleanup(void)
     {
         Instance               *instance;
@@ -1069,7 +1170,7 @@ private:
 
         while (aInstance.Get<MessagePool>().Allocate(Message::kTypeOther, message) == kErrorNone)
         {
-            aQueue.Enqueue(*message.Release());
+            aQueue.Enqueue(message.PassOwnership());
         }
 
         VerifyOrQuit(aInstance.Get<MessagePool>().GetFreeBufferCount() == 0);
@@ -1083,6 +1184,7 @@ int main(void)
 {
     ot::UnitTester::TestCoapMessage();
     ot::UnitTester::TestCoapMessageOwnedPtr();
+    ot::UnitTester::TestCoapMessageQueueOwnedPtr();
     ot::UnitTester::TestCoapMessageErrorCleanup();
     ot::UnitTester::TestCoapSendOwnedPtr();
 #if OPENTHREAD_CONFIG_COAP_API_ENABLE

@@ -332,7 +332,7 @@ Error PlatTcp::Connection::Send(OwnedPtr<Message> &&aMessage)
     message->SetOffset(0);
 
     shouldNotify = mTxQueue.IsEmpty();
-    mTxQueue.Enqueue(*message.Release());
+    mTxQueue.Enqueue(message.PassOwnership());
 
     if (shouldNotify)
     {

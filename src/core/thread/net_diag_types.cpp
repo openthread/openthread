@@ -83,21 +83,20 @@ Error AnswerBuilder::Finish(void) { return AppendAnswerTlv(AnswerTlvValue::kIsLa
 Error AnswerBuilder::Allocate(void)
 {
     Error error = kErrorNone;
-    Uri   uri   = kUriDiagnosticGetAnswer;
-
 #if OPENTHREAD_CONFIG_HISTORY_TRACKER_ENABLE && OPENTHREAD_CONFIG_HISTORY_TRACKER_SERVER_ENABLE
-    if (mType == kAnswerTypeHistoryTracker)
-    {
-        uri = kUriHistoryAnswer;
-    }
+    Uri uri = (mType == kAnswerTypeHistoryTracker) ? kUriHistoryAnswer : kUriDiagnosticGetAnswer;
+#else
+    Uri uri = kUriDiagnosticGetAnswer;
 #endif
+    OwnedPtr<Coap::Message> answer = Get<Tmf::Agent>().AllocateAndInitConfirmablePostMessage(uri);
 
-    mAnswer = Get<Tmf::Agent>().AllocateAndInitConfirmablePostMessage(uri).Release();
-    VerifyOrExit(mAnswer != nullptr, error = kErrorNoBufs);
+    mAnswer = nullptr;
+    VerifyOrExit(answer != nullptr, error = kErrorNoBufs);
 
-    IgnoreError(mAnswer->SetPriority(mPriority));
+    IgnoreError(answer->SetPriority(mPriority));
 
-    mAnswers.Enqueue(*mAnswer);
+    mAnswer = answer.Get();
+    mAnswers.Enqueue(answer.PassOwnership());
 
     VerifyOrExit(mHasQueryId);
 

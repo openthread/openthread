@@ -200,7 +200,7 @@ void JoinerRouter::DelaySendingJoinerEntrust(const Ip6::MessageInfo &aMessageInf
 
     SuccessOrExit(error = metadata.AppendTo(*message));
 
-    mDelayedJoinEnts.Enqueue(*message.Release());
+    mDelayedJoinEnts.Enqueue(message.PassOwnership());
 
     if (!mTimer.IsRunning())
     {

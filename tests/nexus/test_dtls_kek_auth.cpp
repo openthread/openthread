@@ -404,7 +404,7 @@ static Error RelayClientToServer(void *aContext, OwnedPtr<Message> &&aMessage, c
     OwnedPtr<Message> message(aMessage.PassOwnership());
 
     VerifyOrQuit(message != nullptr);
-    ctx->mToServer.Enqueue(*message.Release());
+    ctx->mToServer.Enqueue(message.PassOwnership());
     return kErrorNone;
 }
 
@@ -419,7 +419,7 @@ static Error RelayServerToClient(void *aContext, OwnedPtr<Message> &&aMessage, c
 
     if (!ctx->mDropAfterExport)
     {
-        ctx->mToClient.Enqueue(*message.Release());
+        ctx->mToClient.Enqueue(message.PassOwnership());
     }
 
     return kErrorNone;
@@ -795,11 +795,11 @@ void TestMultiSessionIsolation(void)
 
             if (aInfo.GetPeerAddr() == m->mPeerA.GetPeerAddr())
             {
-                m->mToCliA.Enqueue(*message.Release());
+                m->mToCliA.Enqueue(message.PassOwnership());
             }
             else if (aInfo.GetPeerAddr() == m->mPeerB.GetPeerAddr())
             {
-                m->mToCliB.Enqueue(*message.Release());
+                m->mToCliB.Enqueue(message.PassOwnership());
             }
 
             return kErrorNone;
@@ -809,7 +809,7 @@ void TestMultiSessionIsolation(void)
             OwnedPtr<Message> message(aMsg.PassOwnership());
 
             VerifyOrQuit(message != nullptr);
-            m->mToSrvA.Enqueue(*message.Release());
+            m->mToSrvA.Enqueue(message.PassOwnership());
             return kErrorNone;
         };
         auto cliBTx = [](void *aCtx, OwnedPtr<Message> &&aMsg, const Ip6::MessageInfo &) -> Error {
@@ -817,7 +817,7 @@ void TestMultiSessionIsolation(void)
             OwnedPtr<Message> message(aMsg.PassOwnership());
 
             VerifyOrQuit(message != nullptr);
-            m->mToSrvB.Enqueue(*message.Release());
+            m->mToSrvB.Enqueue(message.PassOwnership());
             return kErrorNone;
         };
 

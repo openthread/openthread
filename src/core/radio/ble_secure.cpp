@@ -375,12 +375,12 @@ Error BleSecure::Flush(void)
 
         // Should never fail since we are decreasing the length of the message
         IgnoreError(mSendMessage->SetLength(length));
-        mTransmitQueue.Enqueue(*message.Release());
+        mTransmitQueue.Enqueue(message.PassOwnership());
         mTransmitTask.Post();
     }
 
     VerifyOrExit(length != 0, error = kErrorNone);
-    mTransmitQueue.Enqueue(*mSendMessage.Release());
+    mTransmitQueue.Enqueue(mSendMessage.PassOwnership());
     mTransmitTask.Post();
 
 exit:
