@@ -45,7 +45,7 @@ namespace Posix {
 class Tcp : public Mainloop::Source, public Logger<Tcp>, private NonCopyable
 {
 public:
-    static const char kLogModuleName[];
+    static constexpr char kLogModuleName[] = "Tcp";
 
     static Tcp &Get(void);
 

@@ -64,8 +64,6 @@
 namespace ot {
 namespace Posix {
 
-const char SpiInterface::kLogModuleName[] = "SpiIntface";
-
 SpiInterface::SpiInterface(const Url::Url &aRadioUrl)
     : mReceiveFrameCallback(nullptr)
     , mReceiveFrameContext(nullptr)

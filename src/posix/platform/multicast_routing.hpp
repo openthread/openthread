@@ -56,7 +56,7 @@ namespace Posix {
 class MulticastRoutingManager : public Mainloop::Source, public Logger<MulticastRoutingManager>, private NonCopyable
 {
 public:
-    static const char kLogModuleName[];
+    static constexpr char kLogModuleName[] = "McastRtMgr";
 
     explicit MulticastRoutingManager();
 

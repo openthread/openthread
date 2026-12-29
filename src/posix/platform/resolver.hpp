@@ -46,7 +46,7 @@ namespace Posix {
 class Resolver : public Logger<Resolver>
 {
 public:
-    static const char kLogModuleName[]; ///< Module name used for logging.
+    static constexpr char kLogModuleName[] = "Resolver"; ///< Module name used for logging.
 
     static constexpr ssize_t kMaxDnsMessageSize           = 512;
     static constexpr ssize_t kMaxUpstreamTransactionCount = 16;

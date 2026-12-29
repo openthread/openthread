@@ -69,8 +69,6 @@ namespace Posix {
 
 using namespace ot::Posix::Ip6Utils;
 
-const char Dhcp6PdSocket::kLogModuleName[] = "Dhcp6PdSocket";
-
 void Dhcp6PdSocket::Init(void)
 {
     mEnabled         = false;

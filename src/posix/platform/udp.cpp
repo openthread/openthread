@@ -575,8 +575,6 @@ exit:
 namespace ot {
 namespace Posix {
 
-const char Udp::kLogModuleName[] = "Udp";
-
 void Udp::Update(Mainloop::Context &aContext)
 {
     VerifyOrExit(gNetifIndex != 0);

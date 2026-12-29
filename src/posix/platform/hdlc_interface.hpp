@@ -51,7 +51,7 @@ namespace Posix {
 class HdlcInterface : public ot::Spinel::SpinelInterface, public Logger<HdlcInterface>
 {
 public:
-    static const char kLogModuleName[]; ///< Module name used for logging.
+    static constexpr char kLogModuleName[] = "HdlcIntface"; ///< Module name used for logging.
 
     /**
      * Initializes the object.

@@ -39,7 +39,7 @@ namespace Posix {
 class Udp : public Mainloop::Source, public Logger<Udp>, private NonCopyable
 {
 public:
-    static const char kLogModuleName[];
+    static constexpr char kLogModuleName[] = "Udp";
 
     static Udp &Get(void);
 

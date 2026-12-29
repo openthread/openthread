@@ -54,7 +54,7 @@ namespace Posix {
 class SpiInterface : public ot::Spinel::SpinelInterface, public Logger<SpiInterface>
 {
 public:
-    static const char kLogModuleName[]; ///< Module name used for logging.
+    static constexpr char kLogModuleName[] = "SpiIntface"; ///< Module name used for logging.
 
     /**
      * Initializes the object.

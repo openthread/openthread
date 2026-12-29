@@ -43,8 +43,6 @@
 namespace ot {
 namespace Posix {
 
-const char Configuration::kLogModuleName[] = "Config";
-
 #if OPENTHREAD_CONFIG_PLATFORM_POWER_CALIBRATION_ENABLE
 const char Configuration::kKeyCalibratedPower[] = "calibrated_power";
 #endif

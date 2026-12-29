@@ -54,8 +54,6 @@
 namespace ot {
 namespace Posix {
 
-const char MulticastRoutingManager::kLogModuleName[] = "McastRtMgr";
-
 #define LogResult(aError, ...)                                                                                \
     do                                                                                                        \
     {                                                                                                         \

@@ -62,7 +62,7 @@ namespace Posix {
 class InfraNetif : public Mainloop::Source, public Logger<InfraNetif>, private NonCopyable
 {
 public:
-    static const char kLogModuleName[]; ///< Module name used for logging.
+    static constexpr char kLogModuleName[] = "InfraNetif"; ///< Module name used for logging.
 
     /**
      * Updates the fd_set and timeout for mainloop.

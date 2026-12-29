@@ -44,7 +44,7 @@ namespace Posix {
 /**
  * Provides logging methods for a specific POSIX module.
  *
- * The `Type` class MUST provide a `static const char kLogModuleName[]` which specifies the POSIX log module name to
+ * The `Type` class MUST provide a `static constexpr char kLogModuleName[]` which specifies the POSIX log module name to
  * include in the platform logs (using `otLogPlatArgs()`).
  *
  * Users of this class should follow CRTP-style inheritance, i.e., the `Type` class itself should inherit from
