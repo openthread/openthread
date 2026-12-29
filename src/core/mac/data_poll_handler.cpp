@@ -247,7 +247,7 @@ void DataPollHandler::HandleFrameTxDone(const Mac::TxFrame::ParseInfo &aFrameInf
             ExitNow();
         }
 
-        aChild.ResetIndirectTxAttempts();
+        ResetTxAttempts(aChild);
         break;
 
     default:
