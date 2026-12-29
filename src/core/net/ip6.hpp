@@ -126,18 +126,18 @@ public:
      * Allocates a new message buffer from the buffer pool and writes the IPv6 datagram to the message.
      *
      * The message priority is always determined from IPv6 message itself (@p aData) and the priority included in
-     * @p aSetting is ignored.
+     * @p aSettings is ignored.
      *
      * @param[in]  aData        A pointer to the IPv6 datagram buffer.
-     * @param[in]  aDataLength  The size of the IPV6 datagram buffer pointed by @p aData.
+     * @param[in]  aDataLength  The size of the IPv6 datagram buffer pointed by @p aData.
      * @param[in]  aSettings    The message settings.
      *
-     * @returns A pointer to the message or `nullptr` if malformed IPv6 header or insufficient message buffers are
-     *          available.
+     * @returns An `OwnedPtr<Message>` to the newly allocated message, or null if @p aData is null or malformed, or
+     *          insufficient message buffers are available.
      */
-    [[nodiscard]] Message *NewMessageFromData(const uint8_t           *aData,
-                                              uint16_t                 aDataLength,
-                                              const Message::Settings &aSettings);
+    [[nodiscard]] OwnedPtr<Message> NewMessageFromData(const uint8_t           *aData,
+                                                       uint16_t                 aDataLength,
+                                                       const Message::Settings &aSettings);
 
     /**
      * Converts the IPv6 DSCP value to message priority level.

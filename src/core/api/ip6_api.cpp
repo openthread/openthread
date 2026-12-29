@@ -153,8 +153,10 @@ otMessage *otIp6NewMessageFromBuffer(otInstance              *aInstance,
                                      uint16_t                 aDataLength,
                                      const otMessageSettings *aSettings)
 {
-    return AsCoreType(aInstance).Get<Ip6::Ip6>().NewMessageFromData(aData, aDataLength,
-                                                                    Message::Settings::From(aSettings));
+    return AsCoreType(aInstance)
+        .Get<Ip6::Ip6>()
+        .NewMessageFromData(aData, aDataLength, Message::Settings::From(aSettings))
+        .Release();
 }
 
 otError otIp6AddUnsecurePort(otInstance *aInstance, uint16_t aPort)

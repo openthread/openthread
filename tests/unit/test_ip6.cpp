@@ -474,12 +474,242 @@ private:
     }
 };
 
+void TestNewMessageFromData(void)
+{
+    static const uint8_t kPayload[] = {0x10, 0x20, 0x30, 0x40, 0x50, 0x60, 0x70, 0x80};
+
+    struct Datagram
+    {
+        Ip6::Header mHeader;
+        uint8_t     mPayload[sizeof(kPayload)];
+    };
+
+    static_assert(sizeof(Datagram) == sizeof(Ip6::Header) + sizeof(kPayload), "Datagram must have no padding");
+
+    Instance *instance;
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+    uint16_t initialFreeBuffers;
+#endif
+
+    printf("TestNewMessageFromData()\n");
+
+    instance = static_cast<Instance *>(testInitInstance());
+    VerifyOrQuit(instance != nullptr);
+
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+    initialFreeBuffers = instance->Get<MessagePool>().GetFreeBufferCount();
+#endif
+
+    {
+        Datagram          datagram;
+        OwnedPtr<Message> message;
+        const uint8_t    *datagramBytes = reinterpret_cast<const uint8_t *>(&datagram);
+        otMessage        *rawMessage;
+        otMessageSettings otSettings;
+
+        ClearAllBytes(datagram);
+        datagram.mHeader.InitVersionTrafficClassFlow();
+        datagram.mHeader.SetPayloadLength(sizeof(kPayload));
+        datagram.mHeader.SetNextHeader(Ip6::kProtoNone);
+        datagram.mHeader.SetHopLimit(Ip6::kDefaultHopLimit);
+        SuccessOrQuit(datagram.mHeader.GetSource().FromString("2001:db8::1"));
+        SuccessOrQuit(datagram.mHeader.GetDestination().FromString("2001:db8::2"));
+
+        memcpy(datagram.mPayload, kPayload, sizeof(kPayload));
+
+        message = instance->Get<Ip6::Ip6>().NewMessageFromData(datagramBytes, sizeof(datagram),
+                                                               Message::Settings::GetDefault());
+        VerifyOrQuit(message != nullptr);
+        VerifyOrQuit(message->GetType() == Message::kTypeIp6);
+        VerifyOrQuit(message->GetOffset() == 0);
+        VerifyOrQuit(message->GetLength() == sizeof(datagram));
+        VerifyOrQuit(message->CompareBytes(0, datagramBytes, sizeof(datagram)));
+        VerifyOrQuit(message->GetPriority() == Message::kPriorityNormal);
+        VerifyOrQuit(message->IsLinkSecurityEnabled());
+
+        datagram.mHeader.SetDscp(Ip6::kDscpCs4);
+        message = instance->Get<Ip6::Ip6>().NewMessageFromData(
+            datagramBytes, sizeof(datagram), Message::Settings(kNoLinkSecurity, Message::kPriorityLow));
+        VerifyOrQuit(message != nullptr);
+        VerifyOrQuit(message->GetType() == Message::kTypeIp6);
+        VerifyOrQuit(message->GetLength() == sizeof(datagram));
+        VerifyOrQuit(message->CompareBytes(0, datagramBytes, sizeof(datagram)));
+        VerifyOrQuit(message->GetPriority() == Message::kPriorityHigh);
+        VerifyOrQuit(!message->IsLinkSecurityEnabled());
+
+        datagram.mHeader.SetDscp(Ip6::kDscpCs1);
+        message = instance->Get<Ip6::Ip6>().NewMessageFromData(
+            datagramBytes, sizeof(datagram), Message::Settings(kWithLinkSecurity, Message::kPriorityHigh));
+        VerifyOrQuit(message != nullptr);
+        VerifyOrQuit(message->GetPriority() == Message::kPriorityLow);
+        VerifyOrQuit(message->IsLinkSecurityEnabled());
+
+        datagram.mHeader.SetDscp(Ip6::kDscpCs0);
+        datagram.mHeader.SetPayloadLength(0);
+        message = instance->Get<Ip6::Ip6>().NewMessageFromData(datagramBytes, sizeof(Ip6::Header),
+                                                               Message::Settings::GetDefault());
+        VerifyOrQuit(message != nullptr);
+        VerifyOrQuit(message->GetLength() == sizeof(Ip6::Header));
+        VerifyOrQuit(message->CompareBytes(0, datagramBytes, sizeof(Ip6::Header)));
+
+        message.Free();
+
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+        VerifyOrQuit(instance->Get<MessagePool>().GetFreeBufferCount() == initialFreeBuffers);
+#endif
+
+        datagram.mHeader.SetPayloadLength(sizeof(kPayload));
+
+        message = instance->Get<Ip6::Ip6>().NewMessageFromData(nullptr, 0, Message::Settings::GetDefault());
+        VerifyOrQuit(message == nullptr);
+
+        message =
+            instance->Get<Ip6::Ip6>().NewMessageFromData(nullptr, sizeof(datagram), Message::Settings::GetDefault());
+        VerifyOrQuit(message == nullptr);
+
+        message = instance->Get<Ip6::Ip6>().NewMessageFromData(datagramBytes, 0, Message::Settings::GetDefault());
+        VerifyOrQuit(message == nullptr);
+
+        message = instance->Get<Ip6::Ip6>().NewMessageFromData(datagramBytes, sizeof(Ip6::Header) - 1,
+                                                               Message::Settings::GetDefault());
+        VerifyOrQuit(message == nullptr);
+
+        datagram.mHeader.SetPayloadLength(sizeof(kPayload) - 1);
+        message = instance->Get<Ip6::Ip6>().NewMessageFromData(datagramBytes, sizeof(datagram),
+                                                               Message::Settings::GetDefault());
+        VerifyOrQuit(message == nullptr);
+
+        datagram.mHeader.SetPayloadLength(sizeof(kPayload) + 1);
+        message = instance->Get<Ip6::Ip6>().NewMessageFromData(datagramBytes, sizeof(datagram),
+                                                               Message::Settings::GetDefault());
+        VerifyOrQuit(message == nullptr);
+
+        datagram.mHeader.SetPayloadLength(0xffff);
+        message = instance->Get<Ip6::Ip6>().NewMessageFromData(datagramBytes, sizeof(datagram),
+                                                               Message::Settings::GetDefault());
+        VerifyOrQuit(message == nullptr);
+
+        datagram.mHeader.SetPayloadLength(sizeof(kPayload));
+        datagram.mHeader.SetVerionTrafficClassFlow(0x40000000);
+        message = instance->Get<Ip6::Ip6>().NewMessageFromData(datagramBytes, sizeof(datagram),
+                                                               Message::Settings::GetDefault());
+        VerifyOrQuit(message == nullptr);
+
+        datagram.mHeader.InitVersionTrafficClassFlow();
+
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+        VerifyOrQuit(instance->Get<MessagePool>().GetFreeBufferCount() == initialFreeBuffers);
+
+        {
+            static constexpr uint16_t kLargePayloadLength = Ip6::kMaxDatagramLength - sizeof(Ip6::Header);
+
+            struct LargeDatagram
+            {
+                Ip6::Header mHeader;
+                uint8_t     mPayload[kLargePayloadLength];
+            };
+
+            static_assert(sizeof(LargeDatagram) == Ip6::kMaxDatagramLength, "LargeDatagram must have no padding");
+
+            LargeDatagram     largeDatagram;
+            const uint8_t    *largeDatagramBytes = reinterpret_cast<const uint8_t *>(&largeDatagram);
+            MessageQueue      poolExhaustionQueue;
+            OwnedPtr<Message> temp;
+
+            ClearAllBytes(largeDatagram);
+            largeDatagram.mHeader = datagram.mHeader;
+            largeDatagram.mHeader.SetPayloadLength(kLargePayloadLength);
+
+            for (uint16_t i = 0; i < kLargePayloadLength; i++)
+            {
+                largeDatagram.mPayload[i] = static_cast<uint8_t>(i);
+            }
+
+            while (instance->Get<MessagePool>().Allocate(Message::kTypeOther, temp) == kErrorNone)
+            {
+                poolExhaustionQueue.Enqueue(*temp.Release());
+            }
+
+            VerifyOrQuit(instance->Get<MessagePool>().GetFreeBufferCount() == 0);
+
+            message = instance->Get<Ip6::Ip6>().NewMessageFromData(datagramBytes, sizeof(datagram),
+                                                                   Message::Settings::GetDefault());
+            VerifyOrQuit(message == nullptr);
+            VerifyOrQuit(instance->Get<MessagePool>().GetFreeBufferCount() == 0);
+
+            if constexpr (sizeof(largeDatagram) > Buffer::kSize)
+            {
+                VerifyOrQuit(poolExhaustionQueue.GetHead() != nullptr);
+                poolExhaustionQueue.DequeueAndFree(*poolExhaustionQueue.GetHead());
+                VerifyOrQuit(instance->Get<MessagePool>().GetFreeBufferCount() == 1);
+
+                message = instance->Get<Ip6::Ip6>().NewMessageFromData(largeDatagramBytes, sizeof(largeDatagram),
+                                                                       Message::Settings::GetDefault());
+                VerifyOrQuit(message == nullptr);
+                VerifyOrQuit(instance->Get<MessagePool>().GetFreeBufferCount() == 1);
+            }
+
+            if constexpr (sizeof(largeDatagram) > Buffer::kSize * 2)
+            {
+                VerifyOrQuit(poolExhaustionQueue.GetHead() != nullptr);
+                poolExhaustionQueue.DequeueAndFree(*poolExhaustionQueue.GetHead());
+                VerifyOrQuit(instance->Get<MessagePool>().GetFreeBufferCount() == 2);
+
+                message = instance->Get<Ip6::Ip6>().NewMessageFromData(largeDatagramBytes, sizeof(largeDatagram),
+                                                                       Message::Settings::GetDefault());
+                VerifyOrQuit(message == nullptr);
+                VerifyOrQuit(instance->Get<MessagePool>().GetFreeBufferCount() == 2);
+            }
+
+            poolExhaustionQueue.DequeueAndFreeAll();
+            VerifyOrQuit(instance->Get<MessagePool>().GetFreeBufferCount() == initialFreeBuffers);
+
+            message = instance->Get<Ip6::Ip6>().NewMessageFromData(largeDatagramBytes, sizeof(largeDatagram),
+                                                                   Message::Settings::GetDefault());
+            VerifyOrQuit(message != nullptr);
+            VerifyOrQuit(message->GetLength() == sizeof(largeDatagram));
+            VerifyOrQuit(message->CompareBytes(0, largeDatagramBytes, sizeof(largeDatagram)));
+            message.Free();
+            VerifyOrQuit(instance->Get<MessagePool>().GetFreeBufferCount() == initialFreeBuffers);
+        }
+#endif // !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+
+        datagram.mHeader.SetDscp(Ip6::kDscpCs4);
+
+        rawMessage = otIp6NewMessageFromBuffer(instance, datagramBytes, sizeof(datagram), nullptr);
+        VerifyOrQuit(rawMessage != nullptr);
+        VerifyOrQuit(AsCoreType(rawMessage).GetType() == Message::kTypeIp6);
+        VerifyOrQuit(AsCoreType(rawMessage).GetLength() == sizeof(datagram));
+        VerifyOrQuit(AsCoreType(rawMessage).CompareBytes(0, datagramBytes, sizeof(datagram)));
+        VerifyOrQuit(AsCoreType(rawMessage).GetPriority() == Message::kPriorityHigh);
+        VerifyOrQuit(AsCoreType(rawMessage).IsLinkSecurityEnabled());
+        otMessageFree(rawMessage);
+
+        otSettings.mLinkSecurityEnabled = false;
+        otSettings.mPriority            = OT_MESSAGE_PRIORITY_LOW;
+        rawMessage = otIp6NewMessageFromBuffer(instance, datagramBytes, sizeof(datagram), &otSettings);
+        VerifyOrQuit(rawMessage != nullptr);
+        VerifyOrQuit(AsCoreType(rawMessage).GetPriority() == Message::kPriorityHigh);
+        VerifyOrQuit(!AsCoreType(rawMessage).IsLinkSecurityEnabled());
+        otMessageFree(rawMessage);
+
+        VerifyOrQuit(otIp6NewMessageFromBuffer(instance, nullptr, 0, nullptr) == nullptr);
+    }
+
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+    VerifyOrQuit(instance->Get<MessagePool>().GetFreeBufferCount() == initialFreeBuffers);
+#endif
+
+    testFreeInstance(instance);
+}
+
 } // namespace ot
 
 int main(void)
 {
     ot::UnitTester::TestUdpSocketOwnedPtr();
     ot::UnitTester::TestIp6SendOwnedPtr();
+    ot::TestNewMessageFromData();
 
     printf("All tests passed\n");
     return 0;
