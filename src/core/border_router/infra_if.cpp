@@ -35,6 +35,7 @@
 
 #if OPENTHREAD_CONFIG_BORDER_ROUTING_ENABLE
 
+#include "common/const_cast.hpp"
 #include "instance/instance.hpp"
 
 namespace ot {
@@ -208,9 +209,11 @@ void InfraIf::SetDhcp6ListeningEnabled(bool aEnable)
     otPlatInfraIfDhcp6PdClientSetListeningEnabled(&GetInstance(), aEnable, mIfIndex);
 }
 
-void InfraIf::SendDhcp6(Message &aMessage, Ip6::Address &aDestAddress)
+void InfraIf::SendDhcp6(OwnedPtr<Message> &&aMessagePtr, const Ip6::Address &aDestAddress) const
 {
-    otPlatInfraIfDhcp6PdClientSend(&GetInstance(), &aMessage, &aDestAddress, mIfIndex);
+    OT_ASSERT(aMessagePtr != nullptr);
+
+    otPlatInfraIfDhcp6PdClientSend(&GetInstance(), aMessagePtr.Release(), AsNonConst(&aDestAddress), mIfIndex);
 }
 
 void InfraIf::HandleDhcp6Received(OwnedPtr<Message> &&aMessagePtr, uint32_t aInfraIfIndex)

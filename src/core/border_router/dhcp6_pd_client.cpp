@@ -270,7 +270,7 @@ void Dhcp6PdClient::SendMessage(void)
 
     GetAllRelayAgentsAndServersMulticastAddress(dstAddr);
 
-    Get<InfraIf>().SendDhcp6(*message.Release(), dstAddr);
+    Get<InfraIf>().SendDhcp6(message.PassOwnership(), dstAddr);
 
     mRetxTracker.ScheduleTimeoutTimer(mTimer);
     mRetxTracker.UpdateTimeoutAndCountAfterTx();
