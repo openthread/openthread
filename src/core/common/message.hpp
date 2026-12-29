@@ -2072,21 +2072,11 @@ public:
      * @param[in]  aType           The message type.
      * @param[in]  aReserveHeader  The number of header bytes to reserve.
      * @param[in]  aSettings       The message settings.
-     *
-     * @returns A pointer to the message or `nullptr` if no message buffers are available.
-     */
-    [[nodiscard]] Message *Allocate(Message::Type aType, uint16_t aReserveHeader, const Message::Settings &aSettings);
-
-    /**
-     * Allocates a new message with specified settings.
-     *
-     * @param[in]  aType           The message type.
-     * @param[in]  aReserveHeader  The number of header bytes to reserve.
-     * @param[in]  aSettings       The message settings.
      * @param[out] aMessage        An `OwnedPtr` to return the newly allocated message.
      *
      * @retval kErrorNone          Successfully allocated the message.
      * @retval kErrorNoBufs        Insufficient available buffers to allocate the message.
+     * @retval kErrorInvalidArgs   The priority in @p aSettings is invalid.
      */
     Error Allocate(Message::Type            aType,
                    uint16_t                 aReserveHeader,

@@ -439,6 +439,8 @@ public:
             Coap::CoapBase         &coap = instance->Get<Tmf::Agent>();
             OwnedPtr<Coap::Message> message;
             Message::Settings       settings(kNoLinkSecurity, Message::kPriorityHigh);
+            Message::Settings       invalidSettings(kWithLinkSecurity,
+                                                    static_cast<Message::Priority>(Message::kNumPriorities));
 
             SuccessOrQuit(coap.NewMessage(message));
             VerifyOrQuit(message != nullptr);
@@ -451,6 +453,9 @@ public:
             VerifyOrQuit(message->GetReserved() == ReservedHeaderSize::kCoapMessage);
             VerifyOrQuit(message->GetPriority() == Message::kPriorityHigh);
             VerifyOrQuit(!message->IsLinkSecurityEnabled());
+
+            VerifyOrQuit(coap.NewMessage(invalidSettings, message) == kErrorInvalidArgs);
+            VerifyOrQuit(message == nullptr);
 
             SuccessOrQuit(coap.NewNetPriorityMessage(message));
             VerifyOrQuit(message != nullptr);
@@ -500,6 +505,9 @@ public:
                 VerifyOrQuit(message == nullptr);
 
                 VerifyOrQuit(coap.NewNetPriorityMessage(message) == kErrorNoBufs);
+                VerifyOrQuit(message == nullptr);
+
+                VerifyOrQuit(coap.NewMessage(invalidSettings, message) == kErrorInvalidArgs);
                 VerifyOrQuit(message == nullptr);
 
                 poolExhaustionQueue.DequeueAndFreeAll();

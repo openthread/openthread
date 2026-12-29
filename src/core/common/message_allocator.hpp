@@ -36,6 +36,7 @@
 
 #include "openthread-core-config.h"
 
+#include "common/debug.hpp"
 #include "common/message.hpp"
 #include "common/owned_ptr.hpp"
 #include "common/type_traits.hpp"
@@ -127,8 +128,9 @@ public:
      * @param[in]  aSettings  The message settings.
      * @param[out] aMessage   An `OwnedPtr` to return the newly allocated message.
      *
-     * @retval kErrorNone     Successfully allocated the message.
-     * @retval kErrorNoBufs   Insufficient available buffers to allocate the message.
+     * @retval kErrorNone         Successfully allocated the message.
+     * @retval kErrorNoBufs       Insufficient available buffers to allocate the message.
+     * @retval kErrorInvalidArgs  The priority in @p aSettings is invalid.
      */
     Error NewMessage(const Message::Settings &aSettings, OwnedPtr<MessageType> &aMessage)
     {
@@ -221,9 +223,27 @@ private:
 
     Error AllocateInto(OwnedPtr<MessageType> &aMessage, const Message::Settings &aSettings)
     {
+        Error    error;
+        Message *rawMessage;
+
         // Free first so any held buffers return to `MessagePool` before allocating.
         aMessage.Free();
-        return SetOwnedPtr(aMessage, GetMessagePool().Allocate(kType, kReservedHeader, aSettings));
+
+        // Limit `message` lifetime so `~OwnedPtr()` is elided after `Release()`.
+        {
+            OwnedPtr<Message> message;
+
+            error      = GetMessagePool().Allocate(kType, kReservedHeader, aSettings, message);
+            rawMessage = message.Release();
+        }
+
+        if (error == kErrorNone)
+        {
+            OT_ASSERT(rawMessage != nullptr);
+            aMessage.Reset(static_cast<MessageType *>(rawMessage));
+        }
+
+        return error;
     }
 
     static Error SetOwnedPtr(OwnedPtr<MessageType> &aMessagePtr, Message *aMessage)
