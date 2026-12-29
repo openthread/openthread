@@ -37,6 +37,7 @@
 #include "openthread-core-config.h"
 
 #include "common/locator.hpp"
+#include "common/owned_ptr.hpp"
 #include "common/owning_list.hpp"
 #include "common/pool.hpp"
 #include "common/timer.hpp"
@@ -168,15 +169,18 @@ public:
     Error SendMessage(OwnedPtr<Message> &&aMessagePtr);
 
     /**
-     * Allocate a new message buffer for sending an IPv4 message (which will be translated into an IPv6 datagram by
-     * NAT64 later). Message buffers allocated by this function will have 20 bytes (The differences between the size of
-     * IPv6 headers and the size of IPv4 headers) reserved.
+     * Allocates a new message buffer for sending an IPv4 message (which will be translated into an IPv6 datagram by
+     * NAT64 later).
+     *
+     * Message buffers allocated by this method reserve header space for IPv6 headers
+     * (`ReservedHeaderSize::kIp6Message`) and have message type `Message::kTypeIp4`.
      *
      * @param[in]  aSettings  The message settings.
      *
-     * @returns A pointer to the message buffer or NULL if no message buffers are available or parameters are invalid.
+     * @returns An `OwnedPtr` to the allocated message, or null if no message buffers are available or parameters are
+     *          invalid.
      */
-    [[nodiscard]] Message *NewIp4Message(const Message::Settings &aSettings);
+    [[nodiscard]] OwnedPtr<Message> NewIp4Message(const Message::Settings &aSettings);
 
     /**
      * Translates an IPv4 message to an IPv6 message.

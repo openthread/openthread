@@ -74,7 +74,7 @@ Translator::Translator(Instance &aInstance)
     ClearAllBytes(mErrorCounters);
 }
 
-Message *Translator::NewIp4Message(const Message::Settings &aSettings)
+OwnedPtr<Message> Translator::NewIp4Message(const Message::Settings &aSettings)
 {
     OwnedPtr<Message> message;
 
@@ -82,7 +82,7 @@ Message *Translator::NewIp4Message(const Message::Settings &aSettings)
     message->SetType(Message::kTypeIp4);
 
 exit:
-    return message.Release();
+    return message;
 }
 
 Error Translator::SendMessage(OwnedPtr<Message> &&aMessagePtr)
