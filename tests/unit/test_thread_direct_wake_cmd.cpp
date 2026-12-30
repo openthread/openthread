@@ -242,15 +242,16 @@ void TestWakeCommandPrepareAndParse(void)
         VerifyOrQuit(parsedInfo.IsValid() == testCase.mIsValid);
         VerifyWakeInfoMatches(parsedInfo, info);
 
-        VerifyOrQuit(parsedInfo.GetRendezvousTime() ==
-                     (testCase.mHasRendezvousTime ? testCase.mRendezvousTime : WakeCommand::kDefaultRendezvousTime));
+        VerifyOrQuit(
+            parsedInfo.GetRendezvousTime() ==
+            (testCase.mHasRendezvousTime ? testCase.mRendezvousTime : OT_THREAD_DIRECT_INITIATOR_RENDEZVOUS_TIME));
         VerifyOrQuit(parsedInfo.GetRetryInterval() ==
-                     (testCase.mHasConnParams ? testCase.mRetryInterval : WakeCommand::kDefaultRetryInterval));
+                     (testCase.mHasConnParams ? testCase.mRetryInterval : OT_THREAD_DIRECT_INITIATOR_RETRY_INTERVAL));
         VerifyOrQuit(parsedInfo.GetRetryCount() ==
-                     (testCase.mHasConnParams ? testCase.mRetryCount : WakeCommand::kDefaultRetryCount));
+                     (testCase.mHasConnParams ? testCase.mRetryCount : OT_THREAD_DIRECT_INITIATOR_RETRY_COUNT));
         VerifyOrQuit(parsedInfo.GetChannelOr(20) == (testCase.mHasChannel ? testCase.mChannel : 20));
         VerifyOrQuit(parsedInfo.GetActionSelect() ==
-                     (testCase.mHasActionSelect ? testCase.mActionSelect : WakeCommand::kDefaultActionSelect));
+                     (testCase.mHasActionSelect ? testCase.mActionSelect : WakeCommand::kActionEstablishLink));
     }
 
     // Check `IsValid()` and default getters for values exceeding 4-bit nibble limits (> 15) and ignored fields when
@@ -265,16 +266,16 @@ void TestWakeCommandPrepareAndParse(void)
         info.mChannel        = 0;
         info.mActionSelect   = 0x42;
         VerifyOrQuit(info.IsValid());
-        VerifyOrQuit(info.GetRendezvousTime() == WakeCommand::kDefaultRendezvousTime);
-        VerifyOrQuit(info.GetRetryInterval() == WakeCommand::kDefaultRetryInterval);
-        VerifyOrQuit(info.GetRetryCount() == WakeCommand::kDefaultRetryCount);
+        VerifyOrQuit(info.GetRendezvousTime() == OT_THREAD_DIRECT_INITIATOR_RENDEZVOUS_TIME);
+        VerifyOrQuit(info.GetRetryInterval() == OT_THREAD_DIRECT_INITIATOR_RETRY_INTERVAL);
+        VerifyOrQuit(info.GetRetryCount() == OT_THREAD_DIRECT_INITIATOR_RETRY_COUNT);
         VerifyOrQuit(info.GetChannelOr(20) == 20);
-        VerifyOrQuit(info.GetActionSelect() == WakeCommand::kDefaultActionSelect);
+        VerifyOrQuit(info.GetActionSelect() == WakeCommand::kActionEstablishLink);
 
         info.Clear();
         info.mHasConnParams = true;
         info.mRetryInterval = 0;
-        info.mRetryCount    = WakeCommand::kDefaultRetryCount;
+        info.mRetryCount    = OT_THREAD_DIRECT_INITIATOR_RETRY_COUNT;
         VerifyOrQuit(!info.IsValid());
 
         info.mRetryInterval = 16;
@@ -286,7 +287,7 @@ void TestWakeCommandPrepareAndParse(void)
         info.mRetryInterval = 255;
         VerifyOrQuit(!info.IsValid());
 
-        info.mRetryInterval = WakeCommand::kDefaultRetryInterval;
+        info.mRetryInterval = OT_THREAD_DIRECT_INITIATOR_RETRY_INTERVAL;
         info.mRetryCount    = 16;
         VerifyOrQuit(!info.IsValid());
 

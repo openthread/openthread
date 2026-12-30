@@ -60,9 +60,8 @@ bool Initiator::Config::IsValid(Radio::Time64 aNow) const
 
     if (mHasConnParams)
     {
-        VerifyOrExit((mRetryInterval == 0) ||
-                     IsValueInRange<uint8_t>(mRetryInterval, kMinRetryInterval, kMaxRetryInterval));
-        VerifyOrExit(mRetryCount <= kMaxRetryCount);
+        VerifyOrExit((mRetryInterval == 0) || WakeCommand::IsRetryIntervalValid(mRetryInterval));
+        VerifyOrExit(WakeCommand::IsRetryCountValid(mRetryCount));
     }
 
     if (mStartTime > aNow)
@@ -145,16 +144,6 @@ exit:
     return error;
 }
 
-uint32_t Initiator::DetermineRendezvousTimeInUsec(void) const
-{
-    return static_cast<uint32_t>(mRendezvousTime) * kRendezvousTimeUnit;
-}
-
-uint32_t Initiator::DetermineRetryIntervalInUsec(void) const
-{
-    return static_cast<uint32_t>(mRetryInterval) * kRetryIntervalUnit;
-}
-
 uint8_t Initiator::DetermineLinkChannel(void) const { return (mLinkChannel != 0) ? mLinkChannel : mWakeChannel; }
 
 uint32_t Initiator::DetermineMaxWakeCount(void) const { return (mWakeDuration - 1) / mWakeInterval + 1; }
@@ -170,8 +159,8 @@ Radio::Time64 Initiator::DetermineExpireTime(void) const
     Radio::Time64 expireTime = mWakeStartTime;
 
     expireTime += static_cast<uint64_t>(DetermineMaxWakeCount() - 1) * mWakeInterval;
-    expireTime += DetermineRendezvousTimeInUsec();
-    expireTime += mRetryCount * DetermineRetryIntervalInUsec();
+    expireTime += WakeCommand::RendezvousTimeToUsec(mRendezvousTime);
+    expireTime += mRetryCount * WakeCommand::RetryIntervalToUsec(mRetryInterval);
     expireTime += kConnWindowDuration + kCompletionGracePeriod;
 
     return expireTime;
@@ -181,12 +170,13 @@ Error Initiator::DetermineConnWindow(ConnWindowSearchMode aMode, Radio::Time64 a
 {
     Error    error         = kErrorNotFound;
     uint32_t wakeCount     = DetermineMaxWakeCount();
-    uint32_t retryInterval = DetermineRetryIntervalInUsec();
+    uint32_t retryInterval = WakeCommand::RetryIntervalToUsec(mRetryInterval);
     TimedRx  firstWindow;
 
     aTimedRx.Clear();
 
-    firstWindow.Init(mWakeStartTime + DetermineRendezvousTimeInUsec(), kConnWindowDuration, DetermineLinkChannel());
+    firstWindow.Init(mWakeStartTime + WakeCommand::RendezvousTimeToUsec(mRendezvousTime), kConnWindowDuration,
+                     DetermineLinkChannel());
 
     // Each Wake frame (`0` to `wakeCount - 1`) schedules `mRetryCount + 1`
     // Connection Windows spaced by `retryInterval`. For each retry count `k`,
@@ -325,7 +315,7 @@ Error Initiator::PrepareWakeFrame(Radio::Time64 aTxTime, Mac::TxFrame &aFrame)
 
     cmdInfo.Clear();
 
-    if (mRendezvousTime != WakeCommand::kDefaultRendezvousTime)
+    if (mRendezvousTime != OT_THREAD_DIRECT_INITIATOR_RENDEZVOUS_TIME)
     {
         cmdInfo.mHasRendezvousTime = true;
         cmdInfo.mRendezvousTime    = mRendezvousTime;

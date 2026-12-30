@@ -136,8 +136,8 @@ public:
     static constexpr ConnWindowSearchMode kNextConnWindowAtOrAfter  = Initiator::kNextConnWindowAtOrAfter;
     static constexpr ConnWindowSearchMode kPrevConnWindowAtOrBefore = Initiator::kPrevConnWindowAtOrBefore;
 
-    static constexpr uint32_t kRendezvousTimeUnit    = Initiator::kRendezvousTimeUnit;
-    static constexpr uint32_t kRetryIntervalUnit     = Initiator::kRetryIntervalUnit;
+    static constexpr uint32_t kRendezvousTimeUnit    = WakeCommand::RendezvousTimeToUsec(1);
+    static constexpr uint32_t kRetryIntervalUnit     = WakeCommand::RetryIntervalToUsec(1);
     static constexpr uint32_t kConnWindowDuration    = Initiator::kConnWindowDuration;
     static constexpr uint32_t kConnWindowEndMargin   = Initiator::kConnWindowEndMargin;
     static constexpr uint32_t kCompletionGracePeriod = Initiator::kCompletionGracePeriod;
@@ -340,7 +340,7 @@ static void VerifyScheduledWakeFrame(const otThreadDirectInitiatorConfig &aConfi
     SuccessOrQuit(cmdInfo.ParseFrom(rxInfo.mPayload));
     VerifyOrQuit(cmdInfo.IsValid());
 
-    VerifyOrQuit(cmdInfo.mHasRendezvousTime == (expectedRendezvousTime != WakeCommand::kDefaultRendezvousTime));
+    VerifyOrQuit(cmdInfo.mHasRendezvousTime == (expectedRendezvousTime != OT_THREAD_DIRECT_INITIATOR_RENDEZVOUS_TIME));
     VerifyOrQuit(cmdInfo.GetRendezvousTime() == expectedRendezvousTime);
 
     VerifyOrQuit(cmdInfo.mHasConnParams == aConfig.mHasConnParams);

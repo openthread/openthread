@@ -38,10 +38,13 @@
 
 #if OT_CONFIG_THREAD_DIRECT_ENABLE
 
+#include <openthread/thread_direct_initiator.h>
+
 #include "common/clearable.hpp"
 #include "common/error.hpp"
 #include "common/frame_builder.hpp"
 #include "common/frame_data.hpp"
+#include "common/num_utils.hpp"
 #include "mac/mac_types.hpp"
 #include "radio/radio.hpp"
 #include "thread_direct/td_types.hpp"
@@ -119,10 +122,52 @@ public:
         kActionEstablishLink = 0x00, ///< TD Link Establishment.
     };
 
-    static constexpr uint8_t kDefaultRendezvousTime = 15; ///< Default Rendezvous Time (in 625 us units).
-    static constexpr uint8_t kDefaultRetryInterval  = 3;  ///< Default Retry Interval (in 2.5 ms units).
-    static constexpr uint8_t kDefaultRetryCount     = 8;  ///< Default Retry Count.
-    static constexpr uint8_t kDefaultActionSelect   = kActionEstablishLink; ///< Default Action Select value.
+    /**
+     * Indicates whether a given Retry Interval value is within the valid range.
+     *
+     * @param[in] aRetryInterval  The Retry Interval value to check.
+     *
+     * @retval TRUE   @p aRetryInterval is valid.
+     * @retval FALSE  @p aRetryInterval is not valid.
+     */
+    static constexpr bool IsRetryIntervalValid(uint8_t aRetryInterval)
+    {
+        return IsValueInRange(aRetryInterval, kMinRetryInterval, kMaxRetryInterval);
+    }
+
+    /**
+     * Indicates whether a given Retry Count value is within the valid range.
+     *
+     * @param[in] aRetryCount  The Retry Count value to check.
+     *
+     * @retval TRUE   @p aRetryCount is valid.
+     * @retval FALSE  @p aRetryCount is not valid.
+     */
+    static constexpr bool IsRetryCountValid(uint8_t aRetryCount) { return (aRetryCount <= kMaxRetryCount); }
+
+    /**
+     * Converts a Rendezvous Time value to microseconds.
+     *
+     * @param[in] aRendezvousTime  The Rendezvous Time in units of 625 microseconds.
+     *
+     * @returns The Rendezvous Time in microseconds.
+     */
+    static constexpr uint32_t RendezvousTimeToUsec(uint8_t aRendezvousTime)
+    {
+        return static_cast<uint32_t>(aRendezvousTime) * kRendezvousTimeUnit;
+    }
+
+    /**
+     * Converts a Retry Interval value to microseconds.
+     *
+     * @param[in] aRetryInterval  The Retry Interval in units of 2.5 milliseconds.
+     *
+     * @returns The Retry Interval in microseconds.
+     */
+    static constexpr uint32_t RetryIntervalToUsec(uint8_t aRetryInterval)
+    {
+        return static_cast<uint32_t>(aRetryInterval) * kRetryIntervalUnit;
+    }
 
     /**
      * Represents the Wake Command payload information.
@@ -166,21 +211,22 @@ public:
         Error PrepareIn(FrameBuilder &aBuilder) const;
 
         /**
-         * Gets the effective Rendezvous Time (returning `kDefaultRendezvousTime` if `mHasRendezvousTime` is `FALSE`).
+         * Gets the effective Rendezvous Time (returning the default Rendezvous Time if `mHasRendezvousTime` is
+         * `FALSE`).
          *
          * @returns The effective Rendezvous Time (in units of 625 us).
          */
         uint8_t GetRendezvousTime(void) const { return mHasRendezvousTime ? mRendezvousTime : kDefaultRendezvousTime; }
 
         /**
-         * Gets the effective Retry Interval (returning `kDefaultRetryInterval` if `mHasConnParams` is `FALSE`).
+         * Gets the effective Retry Interval (returning the default Retry Interval if `mHasConnParams` is `FALSE`).
          *
          * @returns The effective Retry Interval (in units of 2.5 ms).
          */
         uint8_t GetRetryInterval(void) const { return mHasConnParams ? mRetryInterval : kDefaultRetryInterval; }
 
         /**
-         * Gets the effective Retry Count (returning `kDefaultRetryCount` if `mHasConnParams` is `FALSE`).
+         * Gets the effective Retry Count (returning the default Retry Count if `mHasConnParams` is `FALSE`).
          *
          * @returns The effective Retry Count.
          */
@@ -196,7 +242,7 @@ public:
         uint8_t GetChannelOr(uint8_t aDefaultChannel) const { return mHasChannel ? mChannel : aDefaultChannel; }
 
         /**
-         * Gets the effective Action Select value (returning `kDefaultActionSelect` if `mHasActionSelect` is `FALSE`).
+         * Gets the effective Action Select value (returning `kActionEstablishLink` if `mHasActionSelect` is `FALSE`).
          *
          * @returns The effective Action Select value.
          */
@@ -219,12 +265,17 @@ private:
     static constexpr uint8_t kFlagChannel        = (1 << 5);
     static constexpr uint8_t kFlagActionSelect   = (1 << 4);
 
-    static constexpr uint8_t kRetryIntervalMask = (0xf << 4);
-    static constexpr uint8_t kRetryCountMask    = (0xf << 0);
-
-    static constexpr uint8_t kMinRetryInterval = 1;
-    static constexpr uint8_t kMaxRetryInterval = 16;
-    static constexpr uint8_t kMaxRetryCount    = 15;
+    static constexpr uint8_t  kRetryIntervalMask     = (0xf << 4);
+    static constexpr uint8_t  kRetryCountMask        = (0xf << 0);
+    static constexpr uint8_t  kDefaultRendezvousTime = OT_THREAD_DIRECT_INITIATOR_RENDEZVOUS_TIME;
+    static constexpr uint8_t  kDefaultRetryInterval  = OT_THREAD_DIRECT_INITIATOR_RETRY_INTERVAL;
+    static constexpr uint8_t  kDefaultRetryCount     = OT_THREAD_DIRECT_INITIATOR_RETRY_COUNT;
+    static constexpr uint8_t  kDefaultActionSelect   = kActionEstablishLink;
+    static constexpr uint8_t  kMinRetryInterval      = 1;
+    static constexpr uint8_t  kMaxRetryInterval      = 16;
+    static constexpr uint8_t  kMaxRetryCount         = 15;
+    static constexpr uint32_t kRendezvousTimeUnit    = SlotGrid::kSlotDuration;
+    static constexpr uint32_t kRetryIntervalUnit     = 2500;
 };
 
 /**

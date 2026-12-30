@@ -110,9 +110,6 @@ public:
     class Config : public otThreadDirectInitiatorConfig, public Clearable<Config>
     {
     public:
-        static constexpr uint8_t  kMinRetryInterval     = 1;                            ///< Min retry interval.
-        static constexpr uint8_t  kMaxRetryInterval     = 16;                           ///< Max retry interval.
-        static constexpr uint8_t  kMaxRetryCount        = 15;                           ///< Max retry count.
         static constexpr uint32_t kMaxInterval          = 600 * Time::kOneSecondInUsec; ///< Max interval (usec).
         static constexpr uint64_t kMaxFutureStartOffset = 600 * Time::kOneSecondInUsec; ///< Max future start (usec).
 
@@ -227,8 +224,6 @@ public:
     Error GetRequestInfo(RequestInfo &aRequestInfo) const;
 
 private:
-    static constexpr uint32_t kRendezvousTimeUnit    = SlotGrid::kSlotDuration;
-    static constexpr uint32_t kRetryIntervalUnit     = 2500; // in usec
     static constexpr uint32_t kConnWindowDuration    = 3000; // in usec
     static constexpr uint32_t kConnWindowEndMargin   = 1000; // in usec
     static constexpr uint32_t kCompletionGracePeriod = 40 * Time::kOneMsecInUsec;
@@ -256,8 +251,6 @@ private:
     void          Init(Instance &aInstance, const Config &aConfig, Radio::Time64 aNow);
     bool          Matches(const Key &aKey) const { return mKey == &aKey; }
     bool          Matches(Radio::Time64 aNow) const { return mExpireTime <= aNow; }
-    uint32_t      DetermineRendezvousTimeInUsec(void) const;
-    uint32_t      DetermineRetryIntervalInUsec(void) const;
     uint8_t       DetermineLinkChannel(void) const;
     uint32_t      DetermineMaxWakeCount(void) const;
     Radio::Time64 DetermineExpireTime(void) const;

@@ -548,11 +548,11 @@ void TestValidWakeAddressingAndParams(void)
         VerifyOrQuit(UnitTester::GetRxWake(*listener).mFrameCounter == tc.mFrameCounter);
         VerifyOrQuit(UnitTester::GetRxWake(*listener).mPanId == Mac::kPanIdBroadcast);
         VerifyOrQuit(UnitTester::GetRxWake(*listener).mRendezvousTime ==
-                     (tc.mHasRendezvousTime ? tc.mRendezvousTime : WakeCommand::kDefaultRendezvousTime));
+                     (tc.mHasRendezvousTime ? tc.mRendezvousTime : OT_THREAD_DIRECT_INITIATOR_RENDEZVOUS_TIME));
         VerifyOrQuit(UnitTester::GetRxWake(*listener).mRetryInterval ==
-                     (tc.mHasConnParams ? tc.mRetryInterval : WakeCommand::kDefaultRetryInterval));
+                     (tc.mHasConnParams ? tc.mRetryInterval : OT_THREAD_DIRECT_INITIATOR_RETRY_INTERVAL));
         VerifyOrQuit(UnitTester::GetRxWake(*listener).mRetryCount ==
-                     (tc.mHasConnParams ? tc.mRetryCount : WakeCommand::kDefaultRetryCount));
+                     (tc.mHasConnParams ? tc.mRetryCount : OT_THREAD_DIRECT_INITIATOR_RETRY_COUNT));
         VerifyOrQuit(UnitTester::GetRxWake(*listener).mLinkChannel == (tc.mHasChannel ? tc.mChannel : kListenChannel));
     }
 
@@ -698,8 +698,8 @@ void TestValidWakeAddressingAndParams(void)
         SuccessOrQuit(otThreadDirectListenerGetWakeInfo(instance, &wakeInfo));
         VerifyOrQuit(wakeInfo.mLinkChannel == 15);
         VerifyOrQuit(UnitTester::GetRxWake(*listener).mRendezvousTime == 0x25);
-        VerifyOrQuit(UnitTester::GetRxWake(*listener).mRetryInterval == WakeCommand::kDefaultRetryInterval);
-        VerifyOrQuit(UnitTester::GetRxWake(*listener).mRetryCount == WakeCommand::kDefaultRetryCount);
+        VerifyOrQuit(UnitTester::GetRxWake(*listener).mRetryInterval == OT_THREAD_DIRECT_INITIATOR_RETRY_INTERVAL);
+        VerifyOrQuit(UnitTester::GetRxWake(*listener).mRetryCount == OT_THREAD_DIRECT_INITIATOR_RETRY_COUNT);
     }
 
     testFreeInstance(instance);
