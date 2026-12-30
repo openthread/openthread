@@ -376,12 +376,12 @@ struct DnsRecord : public Allocatable<DnsRecord>, public LinkedListEntry<DnsReco
             VerifyOrExit(mTtl == 0);
             break;
         case kNonZeroTtl:
+            VerifyOrExit(mTtl > 0);
             if (aTtl > 0)
             {
                 VerifyOrQuit(mTtl == aTtl);
             }
 
-            VerifyOrExit(mTtl > 0);
             break;
         case kLegacyUnicastTtl:
             VerifyOrQuit(mTtl <= kMaxLegacyUnicastTtl);
@@ -6607,8 +6607,81 @@ static void StartLocalHost(Core &aMdns, const char *aName, const char *aAddress1
     AdvanceTime(4);
 }
 
+static bool SentSrvWithHost(const Core::Service &aService, const char *aHostName, TtlCheckMode aTtlCheckMode)
+{
+    // Whether any response carries, in any section, the service's SRV
+    // record with `aHostName` and a TTL matching `aTtlCheckMode`.
+
+    bool          sent    = false;
+    Core::Service service = aService;
+    DnsNameString serviceName;
+
+    service.mHostName = aHostName;
+    serviceName.Append("%s.%s.local.", aService.mServiceInstance, aService.mServiceType);
+
+    for (const DnsMessage &dnsMsg : sDnsMessages)
+    {
+        if ((dnsMsg.mType == kMulticastResponse) &&
+            (dnsMsg.mAnswerRecords.ContainsSrv(serviceName, service, kCacheFlush, aTtlCheckMode, aService.mTtl) ||
+             dnsMsg.mAdditionalRecords.ContainsSrv(serviceName, service, kCacheFlush, aTtlCheckMode, aService.mTtl)))
+        {
+            sent = true;
+        }
+    }
+
+    return sent;
+}
+
+static bool SentAnySrvRecord(void)
+{
+    // Whether any response carries an SRV record, in any section.
+
+    bool sent = false;
+
+    for (const DnsMessage &dnsMsg : sDnsMessages)
+    {
+        if (dnsMsg.mType == kMulticastQuery)
+        {
+            continue;
+        }
+
+        for (const DnsRecord &record : dnsMsg.mAnswerRecords)
+        {
+            sent = sent || (record.mType == ResourceRecord::kTypeSrv);
+        }
+
+        for (const DnsRecord &record : dnsMsg.mAdditionalRecords)
+        {
+            sent = sent || (record.mType == ResourceRecord::kTypeSrv);
+        }
+    }
+
+    return sent;
+}
+
+static bool SentPtrGoodbyeOf(const Core::Service &aService)
+{
+    bool          sent = false;
+    DnsNameString serviceType;
+    DnsNameString serviceName;
+
+    serviceType.Append("%s.local.", aService.mServiceType);
+    serviceName.Append("%s.%s.local.", aService.mServiceInstance, aService.mServiceType);
+
+    for (const DnsMessage &dnsMsg : sDnsMessages)
+    {
+        sent = sent || ((dnsMsg.mType == kMulticastResponse) &&
+                        dnsMsg.mAnswerRecords.ContainsPtr(serviceType, serviceName, kZeroTtl));
+    }
+
+    return sent;
+}
+
 void TestLocalHostConflictCases(void)
 {
+    static const bool        kPtrQueryModes[]       = {false, true};
+    static const char *const kNewServiceHostNames[] = {nullptr, "newcomer-2"};
+
     static const char kLabel63[] = "a123456789b123456789c123456789d123456789e123456789f123456789xyz";
 
     Core         *mdns = InitTest();
@@ -6927,6 +7000,628 @@ void TestLocalHostConflictCases(void)
     AdvanceTime(15000);
 
     Log("- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -");
+    Log("Validate the SRV record is withdrawn while a new local host name is probed");
+
+    StartLocalHost(*mdns, "contested", "fd00::1");
+    AdvanceTime(5000);
+
+    service.mHostName        = nullptr;
+    service.mServiceInstance = "withdrawn";
+    sRegCallbacks[14].Reset();
+    SuccessOrQuit(mdns->RegisterService(service, 14, HandleSuccessCallback));
+    AdvanceTime(5000);
+
+    SendAddrResponse("contested", "fd00::99");
+    AdvanceTime(250);
+    sDnsMessages.Clear();
+    SendAddrResponse("contested", "fd00::99");
+    AdvanceTime(1);
+    VerifyOrQuit(StringMatch(mdns->GetLocalHostName(), "contested-2"));
+    VerifyOrQuit(SentSrvWithHost(service, "contested", kZeroTtl));
+
+    Log("Query and register the service again, validate only a claimed name is advertised");
+
+    service.mHostName = "contested";
+    sRegCallbacks[14].Reset();
+    SuccessOrQuit(mdns->RegisterService(service, 14, HandleSuccessCallback));
+
+    // Without a host name, the service is on the local host, whose new
+    // name is not claimed yet.
+    service.mHostName = nullptr;
+    sRegCallbacks[14].Reset();
+    SuccessOrQuit(mdns->RegisterService(service, 14, HandleSuccessCallback));
+
+    SendQuery("withdrawn._srv._udp.local.", ResourceRecord::kTypeSrv);
+    SendQuery("_srv._udp.local.", ResourceRecord::kTypePtr);
+    AdvanceTime(250);
+
+    Log("Reject the new name as well");
+
+    SendAddrResponse("contested-2", "fd00::99");
+    AdvanceTime(300);
+    VerifyOrQuit(StringMatch(mdns->GetLocalHostName(), "contested-3"));
+
+    for (const DnsMessage &dnsMsg : sDnsMessages)
+    {
+        DnsNameString serviceName;
+
+        // Any NSEC record must not deny that the SRV record exists.
+        serviceName.Append("withdrawn._srv._udp.local.");
+        VerifyOrQuit(!dnsMsg.mAdditionalRecords.ContainsNsec(serviceName, ResourceRecord::kTypeTxt) ||
+                     dnsMsg.mAdditionalRecords.ContainsNsec(serviceName, ResourceRecord::kTypeSrv));
+    }
+
+    AdvanceTime(5000);
+    VerifyOrQuit(!SentSrvWithHost(service, "contested", kNonZeroTtl));
+    VerifyOrQuit(!SentSrvWithHost(service, "contested-2", kNonZeroTtl));
+    VerifyOrQuit(SentSrvWithHost(service, "contested-3", kNonZeroTtl));
+
+    service.mHostName = nullptr;
+    SuccessOrQuit(mdns->UnregisterService(service));
+    AdvanceTime(15000);
+
+    Log("Validate a service not announced yet never uses the old name");
+
+    StartLocalHost(*mdns, "fresh", "fd00::1");
+    AdvanceTime(5000);
+    SendAddrResponse("fresh", "fd00::99");
+    AdvanceTime(250);
+    sRegCallbacks[14].Reset();
+    SuccessOrQuit(mdns->RegisterService(service, 14, HandleSuccessCallback));
+    sDnsMessages.Clear();
+    SendAddrResponse("fresh", "fd00::99");
+    AdvanceTime(5000);
+    VerifyOrQuit(StringMatch(mdns->GetLocalHostName(), "fresh-2"));
+    VerifyOrQuit(!SentSrvWithHost(service, "fresh", kNonZeroTtl));
+    VerifyOrQuit(!SentSrvWithHost(service, "fresh", kZeroTtl));
+    VerifyOrQuit(SentSrvWithHost(service, "fresh-2", kNonZeroTtl));
+
+    SuccessOrQuit(mdns->UnregisterService(service));
+    AdvanceTime(15000);
+
+    Log("- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -");
+    Log("Validate the SRV record returns if the address returns before its goodbyes are done");
+
+    StartLocalHost(*mdns, "flap", "fd00::1");
+    AdvanceTime(5000);
+    sRegCallbacks[14].Reset();
+    SuccessOrQuit(mdns->RegisterService(service, 14, HandleSuccessCallback));
+    AdvanceTime(5000);
+
+    SendAddrResponse("flap", "fd00::99");
+    AdvanceTime(250);
+
+    // The first probe for the new name may be sent right away.
+    sDnsMessages.Clear();
+    SendAddrResponse("flap", "fd00::99");
+    AdvanceTime(1);
+    VerifyOrQuit(StringMatch(mdns->GetLocalHostName(), "flap-2"));
+
+    HandleLocalHostAddress("fd00::1", /* aAdded */ false);
+    AdvanceTime(1500);
+    VerifyOrQuit(CountSentProbesFor("flap-2") == 3);
+    VerifyOrQuit(!SentSrvWithHost(service, "flap-2", kNonZeroTtl));
+
+    HandleLocalHostAddress("fd00::1", /* aAdded */ true);
+    sDnsMessages.Clear();
+    AdvanceTime(5000);
+    VerifyOrQuit(CountSentProbesFor("flap-2") == 0);
+    VerifyOrQuit(SentSrvWithHost(service, "flap-2", kNonZeroTtl));
+
+    SuccessOrQuit(mdns->UnregisterService(service));
+    AdvanceTime(15000);
+
+    Log("- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -");
+    Log("Validate the SRV record returns if a key is registered for the new name while it is probed");
+
+    StartLocalHost(*mdns, "joint", "fd00::1");
+    AdvanceTime(5000);
+    sRegCallbacks[14].Reset();
+    SuccessOrQuit(mdns->RegisterService(service, 14, HandleSuccessCallback));
+    AdvanceTime(5000);
+
+    SendAddrResponse("joint", "fd00::99");
+    AdvanceTime(250);
+    SendAddrResponse("joint", "fd00::99");
+    AdvanceTime(1);
+    VerifyOrQuit(StringMatch(mdns->GetLocalHostName(), "joint-2"));
+
+    key.mName = "joint-2";
+    sRegCallbacks[4].Reset();
+    SuccessOrQuit(mdns->RegisterKey(key, 4, HandleCallback));
+    sDnsMessages.Clear();
+    AdvanceTime(5000);
+    VerifyOrQuit(SentSrvWithHost(service, "joint-2", kNonZeroTtl));
+
+    SuccessOrQuit(mdns->UnregisterKey(key));
+    SuccessOrQuit(mdns->UnregisterService(service));
+    AdvanceTime(15000);
+
+    Log("- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -");
+    Log("Validate the SRV record returns if a host is registered for the new name while it is probed");
+
+    StartLocalHost(*mdns, "shareprobe", "fd00::1");
+    AdvanceTime(5000);
+    sRegCallbacks[14].Reset();
+    SuccessOrQuit(mdns->RegisterService(service, 14, HandleSuccessCallback));
+    AdvanceTime(5000);
+
+    SendAddrResponse("shareprobe", "fd00::99");
+    AdvanceTime(250);
+    SendAddrResponse("shareprobe", "fd00::99");
+    AdvanceTime(1);
+    VerifyOrQuit(StringMatch(mdns->GetLocalHostName(), "shareprobe-2"));
+
+    host.mHostName = "shareprobe-2";
+    sRegCallbacks[3].Reset();
+    SuccessOrQuit(mdns->RegisterHost(host, 3, HandleSuccessCallback));
+    sDnsMessages.Clear();
+    AdvanceTime(5000);
+    VerifyOrQuit(sRegCallbacks[3].mWasCalled);
+    VerifyOrQuit(SentSrvWithHost(service, "shareprobe-2", kNonZeroTtl));
+
+    SuccessOrQuit(mdns->UnregisterHost(host));
+    SuccessOrQuit(mdns->UnregisterService(service));
+    AdvanceTime(15000);
+
+    Log("- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -");
+    Log("Validate the SRV record returns if a registered host adds an address to the claimed new name");
+
+    StartLocalHost(*mdns, "shareclaim", "fd00::1");
+    AdvanceTime(5000);
+    sRegCallbacks[14].Reset();
+    SuccessOrQuit(mdns->RegisterService(service, 14, HandleSuccessCallback));
+    AdvanceTime(5000);
+
+    SendAddrResponse("shareclaim", "fd00::99");
+    AdvanceTime(250);
+
+    // The first probe for the new name may be sent right away.
+    sDnsMessages.Clear();
+    SendAddrResponse("shareclaim", "fd00::99");
+    AdvanceTime(1);
+    VerifyOrQuit(StringMatch(mdns->GetLocalHostName(), "shareclaim-2"));
+
+    HandleLocalHostAddress("fd00::1", /* aAdded */ false);
+    AdvanceTime(1500);
+    VerifyOrQuit(CountSentProbesFor("shareclaim-2") == 3);
+    VerifyOrQuit(!SentSrvWithHost(service, "shareclaim-2", kNonZeroTtl));
+
+    host.mHostName = "shareclaim-2";
+    sRegCallbacks[3].Reset();
+    SuccessOrQuit(mdns->RegisterHost(host, 3, HandleSuccessCallback));
+    sDnsMessages.Clear();
+    AdvanceTime(5000);
+    VerifyOrQuit(sRegCallbacks[3].mWasCalled);
+    VerifyOrQuit(SentSrvWithHost(service, "shareclaim-2", kNonZeroTtl));
+
+    SuccessOrQuit(mdns->UnregisterHost(host));
+    SuccessOrQuit(mdns->UnregisterService(service));
+    AdvanceTime(15000);
+
+    Log("- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -");
+    Log("Validate a service updated while the new name is probed is not announced until it is claimed");
+
+    {
+        static const char *const kHostNames[] = {nullptr, "update-2", "update"};
+
+        for (const char *hostName : kHostNames)
+        {
+            StartLocalHost(*mdns, "update", "fd00::1");
+            AdvanceTime(5000);
+            service.mPort = 1234;
+            sRegCallbacks[14].Reset();
+            SuccessOrQuit(mdns->RegisterService(service, 14, HandleSuccessCallback));
+            AdvanceTime(5000);
+
+            SendAddrResponse("update", "fd00::99");
+            AdvanceTime(250);
+            SendAddrResponse("update", "fd00::99");
+            AdvanceTime(1);
+            VerifyOrQuit(StringMatch(mdns->GetLocalHostName(), "update-2"));
+
+            service.mHostName = hostName;
+            service.mPort     = 4321;
+            sRegCallbacks[14].Reset();
+            SuccessOrQuit(mdns->RegisterService(service, 14, HandleSuccessCallback));
+            sDnsMessages.Clear();
+
+            // The new name is claimed after 750 msec at the earliest, and
+            // the second goodbye is sent after one second.
+            AdvanceTime(700);
+            VerifyOrQuit(!SentSrvWithHost(service, "update-2", kNonZeroTtl));
+            VerifyOrQuit(!SentSrvWithHost(service, "update", kNonZeroTtl));
+            VerifyOrQuit(!SentSrvWithHost(service, "update-2", kZeroTtl));
+            VerifyOrQuit(!SentSrvWithHost(service, "update", kZeroTtl));
+
+            AdvanceTime(5000);
+            VerifyOrQuit(SentSrvWithHost(service, "update-2", kNonZeroTtl));
+
+            service.mHostName = nullptr;
+            SuccessOrQuit(mdns->UnregisterService(service));
+            AdvanceTime(15000);
+        }
+    }
+
+    Log("- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -");
+    Log("Validate updating a service does not repeat its goodbyes once they are done");
+
+    StartLocalHost(*mdns, "silent", "fd00::1");
+    AdvanceTime(5000);
+    service.mPort = 1234;
+    sRegCallbacks[14].Reset();
+    SuccessOrQuit(mdns->RegisterService(service, 14, HandleSuccessCallback));
+    AdvanceTime(5000);
+
+    SendAddrResponse("silent", "fd00::99");
+    AdvanceTime(250);
+    SendAddrResponse("silent", "fd00::99");
+    AdvanceTime(1);
+    VerifyOrQuit(StringMatch(mdns->GetLocalHostName(), "silent-2"));
+
+    HandleLocalHostAddress("fd00::1", /* aAdded */ false);
+    AdvanceTime(10000);
+
+    service.mPort = 4321;
+    sRegCallbacks[14].Reset();
+    SuccessOrQuit(mdns->RegisterService(service, 14, HandleSuccessCallback));
+    sDnsMessages.Clear();
+    AdvanceTime(5000);
+    VerifyOrQuit(sDnsMessages.IsEmpty());
+
+    HandleLocalHostAddress("fd00::1", /* aAdded */ true);
+    AdvanceTime(5000);
+    VerifyOrQuit(SentSrvWithHost(service, "silent-2", kNonZeroTtl));
+
+    SuccessOrQuit(mdns->UnregisterService(service));
+    AdvanceTime(15000);
+
+    Log("- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -");
+    Log("Validate a service done probing before the new name is claimed is announced without SRV record");
+
+    StartLocalHost(*mdns, "ahead", "fd00::1");
+    AdvanceTime(5000);
+    SendAddrResponse("ahead", "fd00::99");
+    AdvanceTime(250);
+    sRegCallbacks[14].Reset();
+    SuccessOrQuit(mdns->RegisterService(service, 14, HandleSuccessCallback));
+    sDnsMessages.Clear();
+
+    for (uint8_t conflict = 1; conflict <= 6; conflict++)
+    {
+        // Reject each new name, so that none is claimed while the
+        // service sends its probes.
+
+        SendAddrResponse(mdns->GetLocalHostName(), "fd00::99");
+        AdvanceTime(1);
+        expectedName.Clear();
+        expectedName.Append("ahead-%u", conflict + 1);
+        VerifyOrQuit(StringMatch(mdns->GetLocalHostName(), expectedName.AsCString()));
+        AdvanceTime(250);
+    }
+
+    VerifyOrQuit(sRegCallbacks[14].mWasCalled);
+    AdvanceTime(5000);
+
+    for (uint8_t number = 1; number <= 7; number++)
+    {
+        expectedName.Clear();
+
+        if (number == 1)
+        {
+            expectedName.Append("ahead");
+        }
+        else
+        {
+            expectedName.Append("ahead-%u", number);
+        }
+
+        VerifyOrQuit(!SentSrvWithHost(service, expectedName.AsCString(), kZeroTtl));
+        VerifyOrQuit(SentSrvWithHost(service, expectedName.AsCString(), kNonZeroTtl) == (number == 7));
+    }
+
+    SuccessOrQuit(mdns->UnregisterService(service));
+    AdvanceTime(15000);
+
+    Log("- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -");
+    Log("Validate a query for a withdrawn SRV record is not answered, but one for the TXT record is");
+
+    StartLocalHost(*mdns, "quiet", "fd00::1");
+    AdvanceTime(5000);
+    sRegCallbacks[14].Reset();
+    SuccessOrQuit(mdns->RegisterService(service, 14, HandleSuccessCallback));
+    AdvanceTime(5000);
+
+    SendAddrResponse("quiet", "fd00::99");
+    AdvanceTime(250);
+    SendAddrResponse("quiet", "fd00::99");
+    AdvanceTime(1);
+    VerifyOrQuit(StringMatch(mdns->GetLocalHostName(), "quiet-2"));
+
+    sDnsMessages.Clear();
+    SendQuery("withdrawn._srv._udp.local.", ResourceRecord::kTypeSrv);
+    AdvanceTime(200);
+
+    for (const DnsMessage &dnsMsg : sDnsMessages)
+    {
+        VerifyOrQuit(dnsMsg.mType == kMulticastQuery);
+    }
+
+    sDnsMessages.Clear();
+    SendQuery("withdrawn._srv._udp.local.", ResourceRecord::kTypeTxt);
+    AdvanceTime(200);
+
+    {
+        bool          answered = false;
+        DnsNameString serviceName;
+
+        serviceName.Append("withdrawn._srv._udp.local.");
+
+        for (const DnsMessage &dnsMsg : sDnsMessages)
+        {
+            if ((dnsMsg.mType == kMulticastResponse) &&
+                dnsMsg.mAnswerRecords.ContainsTxt(serviceName, service, kCacheFlush, kNonZeroTtl, service.mTtl))
+            {
+                answered = true;
+                VerifyOrQuit(dnsMsg.mAdditionalRecords.ContainsNsec(serviceName, ResourceRecord::kTypeSrv));
+            }
+        }
+
+        VerifyOrQuit(answered);
+    }
+
+    Log("Validate the SRV record is answered again once the new name is claimed");
+
+    AdvanceTime(10000);
+    sDnsMessages.Clear();
+    SendQuery("withdrawn._srv._udp.local.", ResourceRecord::kTypeSrv);
+    AdvanceTime(200);
+    VerifyOrQuit(SentSrvWithHost(service, "quiet-2", kNonZeroTtl));
+
+    SuccessOrQuit(mdns->UnregisterService(service));
+    AdvanceTime(15000);
+
+    Log("- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -");
+    Log("Validate a PTR answer does not carry a withdrawn SRV record");
+
+    for (bool legacyUnicast : kPtrQueryModes)
+    {
+        DnsMessageType responseType = legacyUnicast ? kLegacyUnicastResponse : kMulticastResponse;
+        DnsNameString  serviceType;
+        DnsNameString  serviceName;
+        bool           answered = false;
+
+        serviceType.Append("_srv._udp.local.");
+        serviceName.Append("withdrawn._srv._udp.local.");
+
+        StartLocalHost(*mdns, "pointer", "fd00::1");
+        AdvanceTime(5000);
+        sRegCallbacks[14].Reset();
+        SuccessOrQuit(mdns->RegisterService(service, 14, HandleSuccessCallback));
+        AdvanceTime(5000);
+
+        SendAddrResponse("pointer", "fd00::99");
+        AdvanceTime(250);
+        SendAddrResponse("pointer", "fd00::99");
+        AdvanceTime(1);
+        VerifyOrQuit(StringMatch(mdns->GetLocalHostName(), "pointer-2"));
+
+        // The next goodbye is sent after one second, so no SRV record
+        // is expected in this time.
+        sDnsMessages.Clear();
+        SendQuery(serviceType.AsCString(), ResourceRecord::kTypePtr, ResourceRecord::kClassInternet,
+                  /* aTruncated */ false, legacyUnicast);
+        AdvanceTime(200);
+
+        for (const DnsMessage &dnsMsg : sDnsMessages)
+        {
+            if (dnsMsg.mType != responseType)
+            {
+                continue;
+            }
+
+            answered = true;
+            VerifyOrQuit(dnsMsg.mAnswerRecords.ContainsPtr(serviceType, serviceName, kNonZeroTtl));
+
+            for (const DnsRecord &record : dnsMsg.mAdditionalRecords)
+            {
+                VerifyOrQuit(record.mType != ResourceRecord::kTypeSrv);
+            }
+        }
+
+        VerifyOrQuit(answered);
+
+        SuccessOrQuit(mdns->UnregisterService(service));
+        AdvanceTime(15000);
+    }
+
+    Log("- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -");
+    Log("Validate a service first registered while the new name is probed waits until it is claimed");
+
+    for (const char *hostName : kNewServiceHostNames)
+    {
+        Ip6::Address laterAddress;
+        RecordData   laterRecord;
+
+        StartLocalHost(*mdns, "newcomer", "fd00::1");
+        AdvanceTime(5000);
+        SendAddrResponse("newcomer", "fd00::99");
+        AdvanceTime(250);
+        SendAddrResponse("newcomer", "fd00::99");
+        AdvanceTime(1);
+        VerifyOrQuit(StringMatch(mdns->GetLocalHostName(), "newcomer-2"));
+
+        service.mHostName = hostName;
+        sRegCallbacks[14].Reset();
+        sDnsMessages.Clear();
+        SuccessOrQuit(mdns->RegisterService(service, 14, HandleSuccessCallback));
+
+        // Lose a probe tiebreak, which delays the claim by a second
+        // without another rename.
+        AdvanceTime(250);
+        SuccessOrQuit(laterAddress.FromString("fd00::2"));
+        laterRecord.mType   = ResourceRecord::kTypeAaaa;
+        laterRecord.mData   = laterAddress.GetBytes();
+        laterRecord.mLength = sizeof(Ip6::Address);
+        laterRecord.mTtl    = 120;
+        SendProbe("newcomer-2", &laterRecord, 1);
+
+        // The service is done probing after a second at the latest.
+        AdvanceTime(950);
+        VerifyOrQuit(sRegCallbacks[14].mWasCalled);
+        VerifyOrQuit(!SentSrvWithHost(service, "newcomer-2", kNonZeroTtl));
+        VerifyOrQuit(!SentSrvWithHost(service, "newcomer-2", kZeroTtl));
+
+        AdvanceTime(5000);
+        VerifyOrQuit(StringMatch(mdns->GetLocalHostName(), "newcomer-2"));
+        VerifyOrQuit(SentSrvWithHost(service, "newcomer-2", kNonZeroTtl));
+
+        Log("Validate a service registered after the name is claimed does not wait");
+
+        service.mHostName        = nullptr;
+        service.mServiceInstance = "after";
+        sRegCallbacks[15].Reset();
+        sDnsMessages.Clear();
+        SuccessOrQuit(mdns->RegisterService(service, 15, HandleSuccessCallback));
+        AdvanceTime(5000);
+        VerifyOrQuit(SentSrvWithHost(service, "newcomer-2", kNonZeroTtl));
+        SuccessOrQuit(mdns->UnregisterService(service));
+
+        service.mServiceInstance = "withdrawn";
+        SuccessOrQuit(mdns->UnregisterService(service));
+        AdvanceTime(15000);
+    }
+
+    Log("- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -");
+    Log("Validate a service moved from another host while the new name is probed waits as well");
+
+    StartLocalHost(*mdns, "mover", "fd00::1");
+    AdvanceTime(5000);
+    service.mHostName = "otherhost";
+    sRegCallbacks[14].Reset();
+    SuccessOrQuit(mdns->RegisterService(service, 14, HandleSuccessCallback));
+    AdvanceTime(5000);
+    SendAddrResponse("mover", "fd00::99");
+    AdvanceTime(250);
+    SendAddrResponse("mover", "fd00::99");
+    AdvanceTime(1);
+    VerifyOrQuit(StringMatch(mdns->GetLocalHostName(), "mover-2"));
+
+    service.mHostName = nullptr;
+    sRegCallbacks[14].Reset();
+    sDnsMessages.Clear();
+    SuccessOrQuit(mdns->RegisterService(service, 14, HandleSuccessCallback));
+    AdvanceTime(700);
+    VerifyOrQuit(!SentSrvWithHost(service, "mover-2", kNonZeroTtl));
+    AdvanceTime(5000);
+    VerifyOrQuit(SentSrvWithHost(service, "mover-2", kNonZeroTtl));
+
+    SuccessOrQuit(mdns->UnregisterService(service));
+    AdvanceTime(15000);
+
+    Log("Validate the service stops waiting if it is moved back to the other host");
+
+    StartLocalHost(*mdns, "return", "fd00::1");
+    AdvanceTime(5000);
+    service.mHostName = "otherhost";
+    sRegCallbacks[14].Reset();
+    SuccessOrQuit(mdns->RegisterService(service, 14, HandleSuccessCallback));
+    AdvanceTime(5000);
+    SendAddrResponse("return", "fd00::99");
+    AdvanceTime(250);
+    SendAddrResponse("return", "fd00::99");
+    AdvanceTime(1);
+    VerifyOrQuit(StringMatch(mdns->GetLocalHostName(), "return-2"));
+
+    service.mHostName = nullptr;
+    sRegCallbacks[14].Reset();
+    SuccessOrQuit(mdns->RegisterService(service, 14, HandleSuccessCallback));
+    AdvanceTime(100);
+    service.mHostName = "otherhost";
+    sRegCallbacks[14].Reset();
+    sDnsMessages.Clear();
+    SuccessOrQuit(mdns->RegisterService(service, 14, HandleSuccessCallback));
+    AdvanceTime(5000);
+    VerifyOrQuit(SentSrvWithHost(service, "otherhost", kNonZeroTtl));
+    VerifyOrQuit(!SentSrvWithHost(service, "return-2", kNonZeroTtl));
+
+    SuccessOrQuit(mdns->UnregisterService(service));
+    AdvanceTime(15000);
+
+    Log("- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -");
+    Log("Validate a service does not wait after mDNS is disabled during a rename");
+
+    StartLocalHost(*mdns, "restart", "fd00::1");
+    AdvanceTime(5000);
+    SendAddrResponse("restart", "fd00::99");
+    AdvanceTime(250);
+    SendAddrResponse("restart", "fd00::99");
+    AdvanceTime(1);
+    VerifyOrQuit(StringMatch(mdns->GetLocalHostName(), "restart-2"));
+
+    SuccessOrQuit(mdns->SetEnabled(false, kInfraIfIndex));
+    SuccessOrQuit(mdns->SetEnabled(true, kInfraIfIndex));
+    service.mHostName = nullptr;
+    sRegCallbacks[14].Reset();
+    sDnsMessages.Clear();
+    SuccessOrQuit(mdns->RegisterService(service, 14, HandleSuccessCallback));
+    AdvanceTime(5000);
+    VerifyOrQuit(SentSrvWithHost(service, "restart-2", kNonZeroTtl));
+
+    SuccessOrQuit(mdns->UnregisterService(service));
+    AdvanceTime(15000);
+
+    Log("- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -");
+    Log("Validate no SRV goodbye is sent for a service removed before its SRV record was announced");
+
+    StartLocalHost(*mdns, "unseen", "fd00::1");
+    AdvanceTime(5000);
+    SendAddrResponse("unseen", "fd00::99");
+    AdvanceTime(250);
+    SendAddrResponse("unseen", "fd00::99");
+    AdvanceTime(1);
+    VerifyOrQuit(StringMatch(mdns->GetLocalHostName(), "unseen-2"));
+
+    // Without an address, the local host does not end the wait.
+    HandleLocalHostAddress("fd00::1", /* aAdded */ false);
+
+    service.mHostName = nullptr;
+    sRegCallbacks[14].Reset();
+    SuccessOrQuit(mdns->RegisterService(service, 14, HandleSuccessCallback));
+    AdvanceTime(10000);
+    VerifyOrQuit(sRegCallbacks[14].mWasCalled);
+
+    sDnsMessages.Clear();
+    SuccessOrQuit(mdns->UnregisterService(service));
+    AdvanceTime(15000);
+    VerifyOrQuit(SentPtrGoodbyeOf(service));
+    VerifyOrQuit(!SentAnySrvRecord());
+
+    Log("- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -");
+    Log("Validate SRV goodbyes are not repeated for a service removed after they are done");
+
+    StartLocalHost(*mdns, "done", "fd00::1");
+    AdvanceTime(5000);
+    sRegCallbacks[14].Reset();
+    SuccessOrQuit(mdns->RegisterService(service, 14, HandleSuccessCallback));
+    AdvanceTime(5000);
+    SendAddrResponse("done", "fd00::99");
+    AdvanceTime(250);
+    SendAddrResponse("done", "fd00::99");
+    AdvanceTime(1);
+    VerifyOrQuit(StringMatch(mdns->GetLocalHostName(), "done-2"));
+
+    // Without an address, the local host does not end the wait.
+    HandleLocalHostAddress("fd00::1", /* aAdded */ false);
+    AdvanceTime(10000);
+
+    sDnsMessages.Clear();
+    SuccessOrQuit(mdns->UnregisterService(service));
+    AdvanceTime(15000);
+    VerifyOrQuit(SentPtrGoodbyeOf(service));
+    VerifyOrQuit(!SentAnySrvRecord());
+
+    Log("- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -");
     Log("Validate the conflict count restarts after ten seconds without a conflict");
 
     StartLocalHost(*mdns, "calm", "fd00::1");
@@ -6956,6 +7651,7 @@ void TestLocalHostConflictCases(void)
     // whose first label is too long to make room for "-2".
     longName.Append("%s.%s.%s.%.55s", kLabel63, kLabel63, kLabel63, kLabel63);
     VerifyOrQuit(StringLength(longName.AsCString(), Name::kMaxNameSize) == 247);
+    expectedName.Clear();
     expectedName.Append("%.61s-2.%s.%s.%.55s", kLabel63, kLabel63, kLabel63, kLabel63);
     ValidateRename(*mdns, longName.AsCString(), expectedName.AsCString());
 

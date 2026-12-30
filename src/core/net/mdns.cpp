@@ -1821,6 +1821,7 @@ Core::LocalHost::LocalHost(Instance &aInstance)
     : InstanceLocator(aInstance)
     , mEventTimer(aInstance)
 #if OPENTHREAD_CONFIG_MULTICAST_DNS_LOCAL_HOST_AUTO_RENAME_ENABLE
+    , mIsRenamePending(false)
     , mConflictCount(0)
 #endif
 {
@@ -1861,7 +1862,8 @@ void Core::LocalHost::ClearAddresses(void)
     mAddrEvents.Clear();
     mEventTimer.Stop();
 #if OPENTHREAD_CONFIG_MULTICAST_DNS_LOCAL_HOST_AUTO_RENAME_ENABLE
-    mConflictCount = 0;
+    mIsRenamePending = false;
+    mConflictCount   = 0;
 #endif
 }
 
@@ -2273,6 +2275,7 @@ void Core::HostEntry::Register(const Host &aHost, const Callback &aCallback)
 
 #if OPENTHREAD_CONFIG_MULTICAST_DNS_LOCAL_HOST_AUTO_RENAME_ENABLE
     mIsHostRegistered = true;
+    UpdateServicesIfLocalHostClaimed();
 #endif
 
     DetermineNextFireTime();
@@ -2317,6 +2320,11 @@ void Core::HostEntry::Register(const LocalHost &aLocalHost, const Callback &aCal
         mIp4AddrRecord->UpdateTtl(kDefaultAddrTtl);
         mIp4AddrRecord->UpdateAddresses(aLocalHost.GetIp4Addresses());
     }
+
+#if OPENTHREAD_CONFIG_MULTICAST_DNS_LOCAL_HOST_AUTO_RENAME_ENABLE
+    // An address may return after the name is claimed without one.
+    UpdateServicesIfLocalHostClaimed();
+#endif
 
     DetermineNextFireTime();
     ScheduleTimer();
@@ -2518,8 +2526,30 @@ void Core::HostEntry::RenameLocalHost(void)
 
     SuccessOrAssert(mName.Set(localHost.GetName()));
 
+    localHost.SetRenamePending(true);
     localHost.CountConflict();
     StartProbingAt(localHost.DetermineProbeTime());
+}
+
+void Core::HostEntry::UpdateServicesIfLocalHostClaimed(void)
+{
+    // Moves the services waiting for the new local host name to it,
+    // once the name is claimed and has an address. An entry shared with
+    // a registered host or a KEY record (see `IsLocalHost()`) holds the
+    // name for this device as well.
+
+    VerifyOrExit(GetState() == kRegistered);
+    VerifyOrExit(Matches(Get<Core>().mLocalHost) && HasActiveAddressRecord());
+
+    Get<Core>().mLocalHost.SetRenamePending(false);
+
+    for (ServiceEntry &serviceEntry : Get<Core>().mServiceEntries)
+    {
+        serviceEntry.HandleLocalHostClaimed(mName.AsCString());
+    }
+
+exit:
+    return;
 }
 
 Core::HostEntry::AddressRecordMatch Core::HostEntry::MatchAddressRecord(const Message        &aMessage,
@@ -2769,13 +2799,7 @@ void Core::HostEntry::StartAnnouncing(void)
     mKeyRecord.StartAnnouncing();
 
 #if OPENTHREAD_CONFIG_MULTICAST_DNS_LOCAL_HOST_AUTO_RENAME_ENABLE
-    if (IsLocalHost() && HasActiveAddressRecord())
-    {
-        for (ServiceEntry &serviceEntry : Get<Core>().mServiceEntries)
-        {
-            serviceEntry.HandleLocalHostClaimed(mName.AsCString());
-        }
-    }
+    UpdateServicesIfLocalHostClaimed();
 #endif
 }
 
@@ -3177,17 +3201,52 @@ void Core::ServiceEntry::Register(const Service &aService, const Callback &aCall
     hostName = (aService.mHostName != nullptr) ? aService.mHostName : Get<Core>().mLocalHost.GetName();
 
 #if OPENTHREAD_CONFIG_MULTICAST_DNS_LOCAL_HOST_AUTO_RENAME_ENABLE
-    if (!NameMatch(mHostName, hostName))
+    // A service waiting for the new local host name keeps waiting unless
+    // it is registered again with the name of another host.
+
+    if ((aService.mHostName != nullptr) && !NameMatch(mHostName, aService.mHostName) &&
+        !StringMatch(Get<Core>().mLocalHost.GetName(), aService.mHostName, kStringCaseInsensitiveMatch))
     {
         mFollowsLocalHost = false;
     }
-#endif
 
-    mSrvRecord.UpdateTtl(ttl);
-    mSrvRecord.UpdateProperty(mHostName, hostName);
-    mSrvRecord.UpdateProperty(mPriority, aService.mPriority);
-    mSrvRecord.UpdateProperty(mWeight, aService.mWeight);
-    mSrvRecord.UpdateProperty(mPort, aService.mPort);
+    // A service registered on the local host, or moved to it, while the
+    // new name is being probed starts waiting. An SRV record it may have
+    // for another host is replaced once the new name is claimed.
+
+    if (!mFollowsLocalHost && Get<Core>().mLocalHost.IsRenamePending() &&
+        StringMatch(Get<Core>().mLocalHost.GetName(), hostName, kStringCaseInsensitiveMatch))
+    {
+        mFollowsLocalHost = true;
+        mSrvRecord.Clear();
+        SuccessOrAssert(mHostName.Set(hostName));
+    }
+
+    if (mFollowsLocalHost)
+    {
+        // The SRV record stays withdrawn while the new name is being
+        // probed. The properties are set directly, as updating them
+        // through `mSrvRecord` would send its goodbyes again.
+        // `HandleLocalHostClaimed()` announces the record.
+
+        if (GetState() != kRegistered)
+        {
+            mSrvRecord.Clear();
+        }
+
+        mPriority = aService.mPriority;
+        mWeight   = aService.mWeight;
+        mPort     = aService.mPort;
+    }
+    else
+#endif
+    {
+        mSrvRecord.UpdateTtl(ttl);
+        mSrvRecord.UpdateProperty(mHostName, hostName);
+        mSrvRecord.UpdateProperty(mPriority, aService.mPriority);
+        mSrvRecord.UpdateProperty(mWeight, aService.mWeight);
+        mSrvRecord.UpdateProperty(mPort, aService.mPort);
+    }
 
     // Register TXT record info.
 
@@ -3237,8 +3296,16 @@ void Core::ServiceEntry::Unregister(const Service &aService)
         }
 
         mPtrRecord.UpdateTtl(0);
-        mSrvRecord.UpdateTtl(0);
         mTxtRecord.UpdateTtl(0);
+
+        // The SRV record may be absent during a local host rename. It
+        // then needs no goodbye.
+
+        if (mSrvRecord.IsPresent())
+        {
+            mSrvRecord.UpdateTtl(0);
+        }
+
         DetermineNextFireTime();
         ScheduleTimer();
         break;
@@ -3294,23 +3361,54 @@ void Core::ServiceEntry::ScheduleToRemoveIfEmpty(void)
 void Core::ServiceEntry::HandleLocalHostRename(const char *aOldName)
 {
     // A service on the local host, registered without a host name or
-    // with the local host name, follows the local host to its new name
-    // once the name is claimed (`HandleLocalHostClaimed()`). One being
-    // removed does not.
+    // with the local host name, follows the local host to its new name.
+    // One being removed does not.
 
-    if (mSrvRecord.CanAnswer() && NameMatch(mHostName, aOldName))
+    VerifyOrExit(mSrvRecord.CanAnswer() && NameMatch(mHostName, aOldName));
+
+    mFollowsLocalHost = true;
+
+    if (GetState() != kRegistered)
     {
-        mFollowsLocalHost = true;
+        // The SRV record is not announced yet, so no goodbye is needed.
+        // The service may be done probing before the new name is
+        // claimed, and is then announced without its SRV record.
+        mSrvRecord.Clear();
+        ExitNow();
     }
+
+    // The old name now belongs to another host. Send a goodbye for the
+    // SRV record, still with the old name, and stop answering with it
+    // until the new name is claimed (`HandleLocalHostClaimed()`).
+    //
+    // This is a trade-off: the service cannot be resolved while its SRV
+    // record is withdrawn, but clients are not sent to the other host.
+
+    mSrvRecord.UpdateTtl(0);
+    DetermineNextFireTime();
+    ScheduleTimer();
+
+exit:
+    return;
 }
 
 void Core::ServiceEntry::HandleLocalHostClaimed(const char *aHostName)
 {
+    // Restores the SRV record withdrawn by `HandleLocalHostRename()`,
+    // now with the new host name. Updating its TTL and host name also
+    // announces it, which replaces old entries in the caches of clients.
+    //
+    // The TTL of the withdrawn SRV record is zero, so the PTR record is
+    // used instead, both to get the TTL to restore and to check that
+    // the service is not being removed.
+
     VerifyOrExit(mFollowsLocalHost);
     mFollowsLocalHost = false;
 
-    VerifyOrExit(mSrvRecord.CanAnswer());
+    VerifyOrExit(mPtrRecord.CanAnswer());
 
+    // The SRV and PTR records are registered with the same TTL.
+    mSrvRecord.UpdateTtl(mPtrRecord.GetTtl());
     mSrvRecord.UpdateProperty(mHostName, aHostName);
     DetermineNextFireTime();
     ScheduleTimer();
@@ -3339,6 +3437,13 @@ void Core::ServiceEntry::AnswerServiceNameQuestion(const AnswerInfo &aInfo)
     RecordAndTypeArray recordAndTypes;
 
     VerifyOrExit(GetState() == kRegistered);
+
+#if OPENTHREAD_CONFIG_MULTICAST_DNS_LOCAL_HOST_AUTO_RENAME_ENABLE
+    // While the SRV record is withdrawn during a local host rename,
+    // there is no answer to give. Stay silent rather than answer with
+    // an NSEC record alone, so that the querier asks again.
+    VerifyOrExit(!mFollowsLocalHost || aInfo.mIsProbe || (aInfo.mQuestionRrType != ResourceRecord::kTypeSrv));
+#endif
 
     recordAndTypes.Add(mSrvRecord, ResourceRecord::kTypeSrv);
     recordAndTypes.Add(mTxtRecord, ResourceRecord::kTypeTxt);
@@ -3535,9 +3640,16 @@ void Core::ServiceEntry::PrepareResponseRecords(EntryContext &aContext)
 
     if (appendAdditionalRecordsForPtr)
     {
-        mSrvRecord.MarkToAppendInAdditionalData();
         mTxtRecord.MarkToAppendInAdditionalData();
-        MarkToAppendHostAddrRecordsInAdditionalData();
+
+        // The SRV record may be withdrawn during a local host rename
+        // while the PTR record is still answered.
+
+        if (mSrvRecord.CanAnswer())
+        {
+            mSrvRecord.MarkToAppendInAdditionalData();
+            MarkToAppendHostAddrRecordsInAdditionalData();
+        }
     }
 
     if (mSrvRecord.ShouldAppendTo(aContext))
@@ -3952,8 +4064,15 @@ void Core::ServiceEntry::AppendKeyRecordTo(TxMessage &aTxMessage, Section aSecti
 void Core::ServiceEntry::AppendNsecRecordTo(TxMessage &aTxMessage, Section aSection)
 {
     TypeArray types;
+    bool      hasSrv = mSrvRecord.CanAnswer();
 
-    if (mSrvRecord.IsPresent() && (mSrvRecord.GetTtl() > 0))
+#if OPENTHREAD_CONFIG_MULTICAST_DNS_LOCAL_HOST_AUTO_RENAME_ENABLE
+    // An SRV record withdrawn during a local host rename returns
+    // shortly. Do not let queriers cache that it does not exist.
+    hasSrv = hasSrv || mFollowsLocalHost;
+#endif
+
+    if (hasSrv)
     {
         types.Add(ResourceRecord::kTypeSrv);
     }
