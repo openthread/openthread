@@ -89,13 +89,12 @@ class Nat64SingleBorderRouter(thread_cert.TestCase):
     }
 
     def get_host_ip(self):
-        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        sock.setblocking(False)
-        # Note: The address is not important, we use this function to get the host ip address.
-        sock.connect(('8.8.8.8', 54321))
-        host_ip, _ = sock.getsockname()
-        sock.close()
-        return host_ip
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.setblocking(False)
+            # Note: The address is not important, we use this function to get the host ip address.
+            sock.connect(('8.8.8.8', 54321))
+            host_ip, _ = sock.getsockname()
+            return host_ip
 
     def receive_from(self, sock, timeout_seconds):
         ready = select.select([sock], [], [], timeout_seconds)
@@ -106,8 +105,12 @@ class Nat64SingleBorderRouter(thread_cert.TestCase):
 
     def listen_udp(self, addr, port):
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        sock.setblocking(False)
-        sock.bind((addr, port))
+        try:
+            sock.setblocking(False)
+            sock.bind((addr, port))
+        except Exception:
+            sock.close()
+            raise
         return sock
 
     def test(self):
@@ -207,14 +210,12 @@ class Nat64SingleBorderRouter(thread_cert.TestCase):
         self.assertEqual(counters['protocol']['ICMP']['4to6']['packets'], 1)
         self.assertEqual(counters['protocol']['ICMP']['6to4']['packets'], 1)
 
-        sock = self.listen_udp('0.0.0.0', 54321)
-        router.udp_start('::', 54321)
-        # We can use IPv4 addresses for commands like UDP send.
-        # The address will be converted to an IPv6 address by CLI.
-        router.udp_send(10, host_ip, 54321)
-        self.assertTrue(len(self.receive_from(sock, timeout_seconds=1)) == 10)
-
-        sock.close()
+        with self.listen_udp(host_ip, 54321) as sock:
+            router.udp_start('::', 54321)
+            # We can use IPv4 addresses for commands like UDP send.
+            # The address will be converted to an IPv6 address by CLI.
+            router.udp_send(10, host_ip, 54321)
+            self.assertTrue(len(self.receive_from(sock, timeout_seconds=1)) == 10)
 
         counters = br.nat64_counters
         self.assertEqual(counters['protocol']['UDP']['6to4']['packets'], 1)
