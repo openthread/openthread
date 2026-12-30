@@ -706,6 +706,7 @@ private:
     Ip6::Filter                    mIp6Filter;
     KeyManager                     mKeyManager;
     Lowpan::Lowpan                 mLowpan;
+    Mac::SeqNumAssigner            mSeqNumAssigner;
     Mac::Mac                       mMac;
     MessageFramer                  mMessageFramer;
     MeshForwarder                  mMeshForwarder;
@@ -1005,6 +1006,8 @@ template <> inline Ip6::Netif &Instance::Get(void) { return mThreadNetif; }
 template <> inline ThreadNetif &Instance::Get(void) { return mThreadNetif; }
 
 template <> inline Ip6::Ip6 &Instance::Get(void) { return mIp6; }
+
+template <> inline Mac::SeqNumAssigner &Instance::Get(void) { return mSeqNumAssigner; }
 
 template <> inline Mac::Mac &Instance::Get(void) { return mMac; }
 

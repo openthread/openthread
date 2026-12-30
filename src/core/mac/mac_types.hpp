@@ -48,6 +48,7 @@
 #include "common/equatable.hpp"
 #include "common/non_copyable.hpp"
 #include "common/numeric_limits.hpp"
+#include "common/random.hpp"
 #include "common/string.hpp"
 #include "common/time.hpp"
 #include "crypto/storage.hpp"
@@ -978,6 +979,31 @@ public:
 private:
     uint8_t mClockAccuracy;
     uint8_t mUncertainty;
+};
+
+/**
+ * Assigns sequential IEEE 802.15.4 MAC frame sequence numbers.
+ */
+class SeqNumAssigner : private NonCopyable
+{
+public:
+    /**
+     * Initializes the `SeqNumAssigner` with a random starting sequence number.
+     */
+    SeqNumAssigner(void)
+        : mSequenceNum(Random::NonCrypto::Generate<uint8_t>())
+    {
+    }
+
+    /**
+     * Gets the next sequence number and advances the counter.
+     *
+     * @returns The next 8-bit MAC sequence number.
+     */
+    uint8_t GetNext(void) { return mSequenceNum++; }
+
+private:
+    uint8_t mSequenceNum;
 };
 
 /**
