@@ -167,6 +167,9 @@ set(COMMON_SOURCES
     mac/sub_mac.cpp
     mac/sub_mac_callbacks.cpp
     mac/sub_mac_csl_receiver.cpp
+    mac/sub_mac_listen_scheduler.cpp
+    mac/sub_mac_scheduled_tx.cpp
+    mac/sub_mac_tx_scheduler.cpp
     meshcop/border_agent.cpp
     meshcop/border_agent_admitter.cpp
     meshcop/border_agent_ephemeral_key.cpp
@@ -344,6 +347,9 @@ set(RADIO_COMMON_SOURCES
     mac/sub_mac.cpp
     mac/sub_mac_callbacks.cpp
     mac/sub_mac_csl_receiver.cpp
+    mac/sub_mac_listen_scheduler.cpp
+    mac/sub_mac_scheduled_tx.cpp
+    mac/sub_mac_tx_scheduler.cpp
     radio/radio.cpp
     radio/radio_callbacks.cpp
     radio/radio_frame.cpp
