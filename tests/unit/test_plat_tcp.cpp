@@ -35,6 +35,7 @@
 #include "common/as_core_type.hpp"
 #include "instance/instance.hpp"
 #include "net/plat_tcp.hpp"
+#include "net/tcp6_service.hpp"
 
 namespace ot {
 
@@ -58,16 +59,21 @@ static constexpr uint16_t kTxBufferSize = 1000;
 
 struct ConnInfo
 {
-    Connection *mConnection;
-    bool        mConnected;
-    bool        mConnecting;
-    bool        mClosing;
-    bool        mAborted;
-    bool        mNotifyTxPending;
-    SockAddr    mLocalSockAddr;
-    SockAddr    mPeerSockAddr;
-    uint16_t    mTxBufferUsed;
-    uint8_t     mTxBuffer[kTxBufferSize];
+    Connection    *mConnection;
+    bool           mConnected;
+    bool           mConnecting;
+    bool           mClosing;
+    bool           mAborted;
+    bool           mNotifyTxPending;
+    bool           mSyncConnect;
+    bool           mSyncTxReady;
+    bool           mSyncClose;
+    const uint8_t *mSyncRxData;
+    uint16_t       mSyncRxDataLen;
+    SockAddr       mLocalSockAddr;
+    SockAddr       mPeerSockAddr;
+    uint16_t       mTxBufferUsed;
+    uint8_t        mTxBuffer[kTxBufferSize];
 };
 
 static ListenerInfo sListenerInfo;
@@ -128,6 +134,11 @@ otError otPlatTcpConnect(otPlatTcpConnection     *aConn,
         Log("   localAddr:%s", sConnInfo.mLocalSockAddr.ToString().AsCString());
     }
 
+    if (sConnInfo.mSyncConnect)
+    {
+        otPlatTcpHandleConnected(aConn);
+    }
+
     return kErrorNone;
 }
 
@@ -136,6 +147,11 @@ void otPlatTcpNotifyTxPending(otPlatTcpConnection *aConn)
     Log(" - otPlatTcpNotifyTxPending()");
     VerifyOrQuit(sConnInfo.mConnection == aConn);
     sConnInfo.mNotifyTxPending = true;
+
+    if (sConnInfo.mSyncTxReady)
+    {
+        otPlatTcpHandleTxReady(aConn);
+    }
 }
 
 uint16_t otPlatTcpSend(otPlatTcpConnection *aConn, const uint8_t *aBuffer, uint16_t aLength)
@@ -151,6 +167,16 @@ uint16_t otPlatTcpSend(otPlatTcpConnection *aConn, const uint8_t *aBuffer, uint1
 
     Log(" - otPlatTcpSend(aLength:%u), copied:%u", aLength, copyLength);
 
+    if (sConnInfo.mSyncRxDataLen > 0)
+    {
+        const uint8_t *rxData    = sConnInfo.mSyncRxData;
+        uint16_t       rxDataLen = sConnInfo.mSyncRxDataLen;
+
+        sConnInfo.mSyncRxData    = nullptr;
+        sConnInfo.mSyncRxDataLen = 0;
+        otPlatTcpHandleReceive(aConn, rxData, rxDataLen);
+    }
+
     return copyLength;
 }
 
@@ -160,6 +186,11 @@ void otPlatTcpClose(otPlatTcpConnection *aConn)
 
     VerifyOrQuit(sConnInfo.mConnection == aConn);
     sConnInfo.mClosing = true;
+
+    if (sConnInfo.mSyncClose)
+    {
+        otPlatTcpHandleDisconnected(aConn, OT_PLAT_TCP_DISCONNECT_REASON_CLOSED);
+    }
 }
 
 void otPlatTcpAbort(otPlatTcpConnection *aConn)
@@ -742,6 +773,235 @@ void TestPlatTcpIteration(void)
     Log("End of TestPlatTcpIteration");
 }
 
+struct SyncTcpServiceContext
+{
+    static constexpr uint16_t kDeferredRxSize = 600;
+
+    void ReadDeferredRx(Ip6::TcpService::Connection &aConn)
+    {
+        const Message *rxMsg;
+        uint16_t       readLen;
+
+        rxMsg = aConn.GetRxMessage();
+        VerifyOrQuit((rxMsg != nullptr) && (rxMsg->GetLength() == kDeferredRxSize));
+
+        // Consume multiple `< half` chunks spanning buffer boundaries via both `Read()` and `ConsumeRx()`.
+        readLen = aConn.Read(mRxOnDisconnect, 70);
+        VerifyOrQuit(readLen == 70);
+        mRxOnDisconnectLen = readLen;
+
+        rxMsg = aConn.GetRxMessage();
+        VerifyOrQuit((rxMsg != nullptr) && (rxMsg->GetLength() == kDeferredRxSize - 70) && (rxMsg->GetOffset() == 0));
+
+        VerifyOrQuit(rxMsg->ReadBytes(/* aOffset */ 0, mRxOnDisconnect + mRxOnDisconnectLen, 200) == 200);
+        SuccessOrQuit(aConn.ConsumeRx(200));
+        mRxOnDisconnectLen += 200;
+
+        rxMsg = aConn.GetRxMessage();
+        VerifyOrQuit((rxMsg != nullptr) && (rxMsg->GetLength() == kDeferredRxSize - 270) && (rxMsg->GetOffset() == 0));
+
+        readLen = aConn.Read(mRxOnDisconnect + mRxOnDisconnectLen, 130);
+        VerifyOrQuit(readLen == 130);
+        mRxOnDisconnectLen += readLen;
+
+        rxMsg = aConn.GetRxMessage();
+        VerifyOrQuit((rxMsg != nullptr) && (rxMsg->GetLength() == kDeferredRxSize - 400) && (rxMsg->GetOffset() == 0));
+
+        readLen = aConn.Read(mRxOnDisconnect + mRxOnDisconnectLen, kDeferredRxSize - mRxOnDisconnectLen);
+        VerifyOrQuit(readLen == kDeferredRxSize - 400);
+        mRxOnDisconnectLen += readLen;
+
+        VerifyOrQuit(aConn.GetRxMessage() == nullptr);
+        VerifyOrQuit(aConn.ConsumeRx(1) == kErrorInvalidArgs);
+    }
+
+    uint32_t                          mConnectedCount;
+    uint32_t                          mReceiveCount;
+    uint32_t                          mSendReadyCount;
+    uint32_t                          mDisconnectedCount;
+    Ip6::TcpService::DisconnectReason mLastReason;
+    uint8_t                           mRxOnDisconnect[kDeferredRxSize];
+    uint16_t                          mRxOnDisconnectLen;
+    Ip6::TcpService::Connection      *mExpectedConn;
+};
+
+static void HandleSyncTcpServiceEvent(Ip6::TcpService::Connection *aConn, Ip6::TcpService::Event aEvent, void *aContext)
+{
+    SyncTcpServiceContext &ctx = *static_cast<SyncTcpServiceContext *>(aContext);
+
+    VerifyOrQuit(aConn == ctx.mExpectedConn);
+
+    switch (aEvent)
+    {
+    case Ip6::TcpService::kEventConnected:
+        ctx.mConnectedCount++;
+        break;
+    case Ip6::TcpService::kEventReceive:
+        ctx.mReceiveCount++;
+        break;
+    case Ip6::TcpService::kEventSendReady:
+        ctx.mSendReadyCount++;
+        break;
+    case Ip6::TcpService::kEventDisconnected:
+    {
+        Ip6::TcpService::ConnectionInfo info;
+
+        ctx.mDisconnectedCount++;
+        SuccessOrQuit(aConn->GetInfo(info));
+        ctx.mLastReason = info.GetDisconnectReason();
+        ctx.ReadDeferredRx(*aConn);
+        break;
+    }
+    default:
+        break;
+    }
+}
+
+void TestTcpServiceSynchronousPlatform(void)
+{
+    static const uint8_t kInitData[]  = {'I', 'N', 'I', 'T'};
+    static const uint8_t kCorkPart1[] = {'A', 'B', 'C'};
+    static const uint8_t kCorkPart2[] = {'D', 'E', 'F'};
+
+    Instance                      *instance = testInitInstance();
+    Ip6::TcpService               &service  = instance->Get<Ip6::TcpService>();
+    SyncTcpServiceContext          ctx;
+    Ip6::TcpService::ConnectConfig cfg;
+    Ip6::TcpService::Connection   *conn = nullptr;
+    OwnedPtr<Message>              msg;
+    uint8_t                        rxData[SyncTcpServiceContext::kDeferredRxSize];
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+    uint16_t initialFreeBuffers;
+#endif
+
+    Log("- - - - - - - - - - - - - - - - - - - - - - - - - ");
+    Log("TestTcpServiceSynchronousPlatform");
+
+    ResetTestState();
+    ClearAllBytes(ctx);
+    cfg.Clear();
+
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+    initialFreeBuffers = instance->Get<MessagePool>().GetFreeBufferCount();
+#endif
+
+    sConnInfo.mSyncConnect = true;
+    sConnInfo.mSyncTxReady = true;
+    sConnInfo.mSyncClose   = true;
+
+    SuccessOrQuit(cfg.GetPeerAddr().GetAddress().FromString("fd00:1234::1"));
+    cfg.GetPeerAddr().SetPort(12345);
+    cfg.mCallback = HandleSyncTcpServiceEvent;
+    cfg.mContext  = &ctx;
+    VerifyOrQuit(cfg.mMessageSettings == nullptr);
+
+    SuccessOrQuit(service.NewMessage(msg));
+    SuccessOrQuit(msg->AppendBytes(kInitData, sizeof(kInitData)));
+    cfg.mInitialData = msg.Get();
+
+    // 1. Synchronous `otPlatTcpConnect()` must defer `kEventConnected` until after `conn` is returned,
+    //    preserve default secure/normal message settings when `mMessageSettings == nullptr`, and transmit
+    //    `mInitialData` in FIFO order.
+    SuccessOrQuit(service.Connect(cfg, conn));
+    IgnoreReturnValue(msg.Release());
+    VerifyOrQuit(conn != nullptr);
+    VerifyOrQuit(conn->GetMessageSettings().IsLinkSecurityEnabled());
+    VerifyOrQuit(conn->GetMessageSettings().GetPriority() == Message::kPriorityNormal);
+    ctx.mExpectedConn = conn;
+    VerifyOrQuit(ctx.mConnectedCount == 0);
+    VerifyOrQuit(ctx.mSendReadyCount == 0);
+
+    otTaskletsProcess(instance);
+    VerifyOrQuit(ctx.mConnectedCount == 1);
+    VerifyOrQuit(ctx.mSendReadyCount == 0);
+    VerifyOrQuit(otTaskletsArePending(instance));
+    otTaskletsProcess(instance);
+    VerifyOrQuit(ctx.mSendReadyCount == 1);
+    VerifyOrQuit(sConnInfo.mTxBufferUsed == sizeof(kInitData));
+    VerifyOrQuit(memcmp(sConnInfo.mTxBuffer, kInitData, sizeof(kInitData)) == 0);
+
+    // 2. Corked `kSendMore` flushed from `HandleTasklet()` must guard `mInApiCall` across synchronous TxReady.
+    ctx.mSendReadyCount     = 0;
+    sConnInfo.mTxBufferUsed = 0;
+
+    SuccessOrQuit(service.NewMessage(msg));
+    SuccessOrQuit(msg->AppendBytes(kCorkPart1, sizeof(kCorkPart1)));
+    SuccessOrQuit(conn->SendMessage(*msg, Ip6::TcpService::kSendMore));
+    IgnoreReturnValue(msg.Release());
+
+    SuccessOrQuit(service.NewMessage(msg));
+    SuccessOrQuit(msg->AppendBytes(kCorkPart2, sizeof(kCorkPart2)));
+    SuccessOrQuit(conn->SendMessage(*msg, Ip6::TcpService::kSendMore));
+    IgnoreReturnValue(msg.Release());
+
+    otTaskletsProcess(instance);
+    VerifyOrQuit(sConnInfo.mTxBufferUsed == sizeof(kCorkPart1) + sizeof(kCorkPart2));
+    VerifyOrQuit(memcmp(sConnInfo.mTxBuffer, kCorkPart1, sizeof(kCorkPart1)) == 0);
+    VerifyOrQuit(memcmp(sConnInfo.mTxBuffer + sizeof(kCorkPart1), kCorkPart2, sizeof(kCorkPart2)) == 0);
+    VerifyOrQuit(ctx.mSendReadyCount == 0);
+    VerifyOrQuit(otTaskletsArePending(instance));
+    otTaskletsProcess(instance);
+    VerifyOrQuit(ctx.mSendReadyCount == 1);
+
+    // 3. Synchronous `otPlatTcpHandleReceive()` inside `Send()` must defer `kEventReceive` until tasklet turn.
+    {
+        static const uint8_t kSyncPing[] = {'P', 'I', 'N', 'G'};
+        static const uint8_t kSyncPong[] = {'P', 'O', 'N', 'G'};
+        uint8_t              pongBuf[sizeof(kSyncPong)];
+        uint16_t             written = 0;
+
+        ctx.mReceiveCount        = 0;
+        ctx.mSendReadyCount      = 0;
+        sConnInfo.mSyncRxData    = kSyncPong;
+        sConnInfo.mSyncRxDataLen = sizeof(kSyncPong);
+
+        SuccessOrQuit(conn->Send(kSyncPing, sizeof(kSyncPing), 0, &written));
+        VerifyOrQuit(written == sizeof(kSyncPing));
+        VerifyOrQuit(ctx.mReceiveCount == 0);
+        VerifyOrQuit(ctx.mSendReadyCount == 0);
+        VerifyOrQuit(otTaskletsArePending(instance));
+
+        otTaskletsProcess(instance);
+        VerifyOrQuit(ctx.mReceiveCount == 1);
+        VerifyOrQuit(ctx.mSendReadyCount == 1);
+        VerifyOrQuit(conn->Read(pongBuf, sizeof(pongBuf)) == sizeof(kSyncPong));
+        VerifyOrQuit(memcmp(pongBuf, kSyncPong, sizeof(kSyncPong)) == 0);
+    }
+
+    // 4. Synchronous `otPlatTcpClose()` inside `ShutdownSend()` must preserve multi-buffer unread RX across FIFO
+    //    `PlatTcp` cleanup and support partial `< half` consumption inside `kEventDisconnected`.
+    for (uint16_t i = 0; i < sizeof(rxData); i++)
+    {
+        rxData[i] = static_cast<uint8_t>((i * 37u + 11u) & 0xffu);
+    }
+
+    ctx.mReceiveCount = 0;
+    otPlatTcpHandleReceive(sConnInfo.mConnection, rxData, 250);
+    otPlatTcpHandleReceive(sConnInfo.mConnection, rxData + 250, sizeof(rxData) - 250);
+    VerifyOrQuit(ctx.mReceiveCount == 2);
+
+    SuccessOrQuit(conn->ShutdownSend());
+    VerifyOrQuit(ctx.mDisconnectedCount == 0);
+
+    while (otTaskletsArePending(instance))
+    {
+        otTaskletsProcess(instance);
+    }
+    VerifyOrQuit(ctx.mDisconnectedCount == 1);
+    VerifyOrQuit(ctx.mLastReason == Ip6::TcpService::kDisconnectReasonClosed);
+    VerifyOrQuit(ctx.mRxOnDisconnectLen == sizeof(rxData));
+    VerifyOrQuit(memcmp(ctx.mRxOnDisconnect, rxData, sizeof(rxData)) == 0);
+    VerifyOrQuit(service.GetActiveConnectionCount() == 0);
+    VerifyOrQuit(service.GetActiveServerCount() == 0);
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+    VerifyOrQuit(instance->Get<MessagePool>().GetFreeBufferCount() == initialFreeBuffers);
+#endif
+
+    testFreeInstance(instance);
+
+    Log("End of TestTcpServiceSynchronousPlatform");
+}
+
 #endif // OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE
 
 } // namespace ot
@@ -755,6 +1015,7 @@ int main(void)
     ot::TestPlatTcpFlowControl();
     ot::TestPlatTcpAccept();
     ot::TestPlatTcpIteration();
+    ot::TestTcpServiceSynchronousPlatform();
 #endif
 
     printf("All tests passed\n");

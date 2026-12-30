@@ -217,6 +217,90 @@
 #endif
 
 /**
+ * @def OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE
+ *
+ * Define as 1 to enable the native C++ TCP stack.
+ */
+#ifndef OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE
+#define OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE 0
+#endif
+
+/**
+ * @def OPENTHREAD_CONFIG_TCP_MAX_CONNECTIONS
+ *
+ * The maximum number of concurrent `Ip6::TcpService` connections.
+ *
+ * Defaults to 2 on MTD, 8 when `OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE` is enabled, and 4 on FTD otherwise.
+ */
+#ifndef OPENTHREAD_CONFIG_TCP_MAX_CONNECTIONS
+#if OPENTHREAD_MTD
+#define OPENTHREAD_CONFIG_TCP_MAX_CONNECTIONS 2
+#elif OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE
+#define OPENTHREAD_CONFIG_TCP_MAX_CONNECTIONS 8
+#else
+#define OPENTHREAD_CONFIG_TCP_MAX_CONNECTIONS 4
+#endif
+#endif
+
+/**
+ * @def OPENTHREAD_CONFIG_TCP_MAX_SERVERS
+ *
+ * The maximum number of concurrent `Ip6::TcpService` servers (listeners).
+ *
+ * Defaults to 0 on MTD, 4 when `OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE` is enabled, and 2 on FTD otherwise.
+ * Set to `0` to compile out TCP server (listener) support on client-only devices.
+ */
+#ifndef OPENTHREAD_CONFIG_TCP_MAX_SERVERS
+#if OPENTHREAD_MTD
+#define OPENTHREAD_CONFIG_TCP_MAX_SERVERS 0
+#elif OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE
+#define OPENTHREAD_CONFIG_TCP_MAX_SERVERS 4
+#else
+#define OPENTHREAD_CONFIG_TCP_MAX_SERVERS 2
+#endif
+#endif
+
+/**
+ * @def OPENTHREAD_CONFIG_TCP_RESERVED_INTERNAL_CONNECTIONS
+ *
+ * The number of `Ip6::TcpService` connection slots reserved for internal OpenThread protocols.
+ *
+ * Defaults to 1 on MTD and 2 on FTD, clamped to `OPENTHREAD_CONFIG_TCP_MAX_CONNECTIONS`.
+ * MUST be less than or equal to `OPENTHREAD_CONFIG_TCP_MAX_CONNECTIONS`.
+ */
+#ifndef OPENTHREAD_CONFIG_TCP_RESERVED_INTERNAL_CONNECTIONS
+#if OPENTHREAD_MTD
+#if OPENTHREAD_CONFIG_TCP_MAX_CONNECTIONS >= 1
+#define OPENTHREAD_CONFIG_TCP_RESERVED_INTERNAL_CONNECTIONS 1
+#else
+#define OPENTHREAD_CONFIG_TCP_RESERVED_INTERNAL_CONNECTIONS OPENTHREAD_CONFIG_TCP_MAX_CONNECTIONS
+#endif
+#elif OPENTHREAD_CONFIG_TCP_MAX_CONNECTIONS >= 2
+#define OPENTHREAD_CONFIG_TCP_RESERVED_INTERNAL_CONNECTIONS 2
+#else
+#define OPENTHREAD_CONFIG_TCP_RESERVED_INTERNAL_CONNECTIONS OPENTHREAD_CONFIG_TCP_MAX_CONNECTIONS
+#endif
+#endif
+
+/**
+ * @def OPENTHREAD_CONFIG_TCP_DEFAULT_MAX_RX_WINDOW
+ *
+ * The default maximum receive window in bytes for `Ip6::TcpService` connections.
+ */
+#ifndef OPENTHREAD_CONFIG_TCP_DEFAULT_MAX_RX_WINDOW
+#define OPENTHREAD_CONFIG_TCP_DEFAULT_MAX_RX_WINDOW 2560
+#endif
+
+/**
+ * @def OPENTHREAD_CONFIG_TCP_DEFAULT_MAX_TX_QUEUE
+ *
+ * The default maximum transmit queue cap in bytes for `Ip6::TcpService` connections.
+ */
+#ifndef OPENTHREAD_CONFIG_TCP_DEFAULT_MAX_TX_QUEUE
+#define OPENTHREAD_CONFIG_TCP_DEFAULT_MAX_TX_QUEUE 2560
+#endif
+
+/**
  * @def OPENTHREAD_CONFIG_TLS_ENABLE
  *
  * Define as 1 to enable support for TLS over TCP.

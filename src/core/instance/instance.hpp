@@ -121,6 +121,7 @@
 #include "net/srp_advertising_proxy.hpp"
 #include "net/srp_client.hpp"
 #include "net/srp_server.hpp"
+#include "net/tcp6_service.hpp"
 #include "radio/ble_secure.hpp"
 #include "thread/address_resolver.hpp"
 #include "thread/announce_begin_server.hpp"
@@ -644,6 +645,12 @@ private:
     ThreadNetif mThreadNetif;
     Tmf::Agent  mTmfAgent;
 
+#if OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE || OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE
+    // `mTcpService` is declared before `mPlatTcp` so `~PlatTcp()` aborts and reclaims
+    // platform-owned handles via `DeleteHandler` before `mTcpService` pools are destroyed.
+    Ip6::TcpService mTcpService;
+#endif
+
 #if OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE
     Ip6::PlatTcp mPlatTcp;
 #endif
@@ -1082,6 +1089,10 @@ template <> inline Ip6::Udp &Instance::Get(void) { return mIp6.mUdp; }
 template <> inline Ip6::Icmp &Instance::Get(void) { return mIp6.mIcmp; }
 
 template <> inline Ip6::Mpl &Instance::Get(void) { return mIp6.mMpl; }
+
+#if OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE || OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE
+template <> inline Ip6::TcpService &Instance::Get(void) { return mTcpService; }
+#endif
 
 #if OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE
 template <> inline Ip6::PlatTcp &Instance::Get(void) { return mPlatTcp; }

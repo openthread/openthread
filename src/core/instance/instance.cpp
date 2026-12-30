@@ -111,6 +111,9 @@ Instance::Instance(void)
     , mIp6(*this)
     , mThreadNetif(*this)
     , mTmfAgent(*this)
+#if OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE || OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE
+    , mTcpService(*this)
+#endif
 #if OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE
     , mPlatTcp(*this)
 #endif

@@ -472,6 +472,15 @@ public:
         void FreeRxMessage(void) { mRxMessage.Free(); }
 
         /**
+         * Transfers ownership of the received message out of this connection.
+         *
+         * Calling this method clears the internal received message pointer and returns ownership to the caller.
+         *
+         * @returns An `OwnedPtr<Message>` holding the received message, or `nullptr` if none was buffered.
+         */
+        OwnedPtr<Message> TakeRxMessage(void) { return mRxMessage.PassOwnership(); }
+
+        /**
          * Gracefully closes the TCP connection.
          *
          * This method can be called even if there are still pending messages to be sent. The implementation
