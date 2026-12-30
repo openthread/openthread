@@ -34,8 +34,18 @@
 #include "instance/instance.hpp"
 #include "thread/key_manager.hpp"
 
+#if OPENTHREAD_CONFIG_ENABLE_BUILTIN_MBEDTLS_MANAGEMENT && !OPENTHREAD_CONFIG_HEAP_EXTERNAL_ENABLE && \
+    defined(MBEDTLS_PLATFORM_MEMORY)
+#include <mbedtls/platform.h>
+#include "common/heap.hpp"
+#endif
+
 #include "test_platform.h"
 #include "test_util.hpp"
+
+static uint32_t sNow = 1000;
+
+extern "C" uint32_t otPlatAlarmMilliGetNow(void) { return sNow; }
 
 namespace ot {
 
@@ -209,6 +219,7 @@ struct TestLink
     uint32_t     mServerTxCount           = 0;
     Error        mClientTransmitError     = kErrorNone;
     uint32_t     mClientTransmitDropCount = 0;
+    bool         mReturnNoBufsOnce        = false;
 };
 
 static Error HandleClientTransmit(void *aContext, OwnedPtr<Message> &&aMessage, const Ip6::MessageInfo &aMessageInfo)
@@ -241,6 +252,13 @@ static Error HandleServerTransmit(void *aContext, OwnedPtr<Message> &&aMessage, 
     OwnedPtr<Message> message(aMessage.PassOwnership());
 
     VerifyOrQuit(message != nullptr);
+
+    if (link->mReturnNoBufsOnce)
+    {
+        link->mReturnNoBufsOnce = false;
+        return kErrorNoBufs;
+    }
+
     link->mServerTxCount++;
     link->mServerToClient.Enqueue(*message.Release());
     return kErrorNone;
@@ -993,6 +1011,679 @@ void TestDtlsKeyDerivationFailureAndCompatibility(void)
     testFreeInstance(instance);
 }
 
+#if defined(MBEDTLS_SSL_DTLS_HELLO_VERIFY)
+
+struct ConnectCallbackTracker
+{
+    uint32_t                             mConnectedCount;
+    uint32_t                             mDisconnectedCount;
+    MeshCoP::SecureSession::ConnectEvent mLastEvent;
+
+    static void HandleConnectEvent(MeshCoP::SecureSession::ConnectEvent aEvent, void *aContext)
+    {
+        ConnectCallbackTracker *self = static_cast<ConnectCallbackTracker *>(aContext);
+
+        self->mLastEvent = aEvent;
+        if (aEvent == MeshCoP::SecureSession::kConnected)
+        {
+            self->mConnectedCount++;
+        }
+        else
+        {
+            self->mDisconnectedCount++;
+        }
+    }
+};
+
+static void CaptureCookieLessClientHello(Instance            &aInstance,
+                                         const Ip6::SockAddr &aServerSockAddr,
+                                         uint8_t             *aOutBuf,
+                                         uint16_t             aMaxLen,
+                                         uint16_t            &aOutLen)
+{
+    TestCoapSecure dummyClient(aInstance);
+    TestLink       link;
+
+    aOutLen = 0;
+    SuccessOrQuit(dummyClient.SetPsk(kTestPsk, sizeof(kTestPsk)));
+    SuccessOrQuit(dummyClient.Open(HandleClientTransmit, &link));
+    SuccessOrQuit(dummyClient.Connect(aServerSockAddr));
+
+    while (otTaskletsArePending(&aInstance))
+    {
+        otTaskletsProcess(&aInstance);
+    }
+
+    VerifyOrQuit(link.mClientToServer.GetHead() != nullptr);
+    OwnedPtr<Message> msg(link.mClientToServer.GetHead());
+    link.mClientToServer.Dequeue(*msg);
+    VerifyOrQuit(msg->GetLength() <= aMaxLen);
+    aOutLen = msg->ReadBytes(0, aOutBuf, msg->GetLength());
+    VerifyOrQuit(aOutLen > 25);
+
+    dummyClient.Disconnect();
+    dummyClient.Cleanup();
+    dummyClient.Close();
+    while (otTaskletsArePending(&aInstance))
+    {
+        otTaskletsProcess(&aInstance);
+    }
+    link.mClientToServer.DequeueAndFreeAll();
+    link.mServerToClient.DequeueAndFreeAll();
+}
+
+void TestDtlsPreCookieWantWriteAndMalformed(void)
+{
+    Instance        *instance;
+    Ip6::SockAddr    serverSockAddr;
+    Ip6::MessageInfo clientPeerInfo;
+    Ip6::MessageInfo serverPeerInfo;
+
+    printf("TestDtlsPreCookieWantWriteAndMalformed()\n");
+
+    SetupAddresses(serverSockAddr, clientPeerInfo, serverPeerInfo);
+    instance = static_cast<Instance *>(testInitInstance());
+    VerifyOrQuit(instance != nullptr);
+
+    {
+        TestCoapSecure         server(*instance);
+        TestCoapSecure         client(*instance);
+        TestLink               link;
+        ConnectCallbackTracker serverTracker;
+        ConnectCallbackTracker clientTracker;
+
+        ClearAllBytes(serverTracker);
+        ClearAllBytes(clientTracker);
+
+        SuccessOrQuit(server.SetPsk(kTestPsk, sizeof(kTestPsk)));
+        SuccessOrQuit(client.SetPsk(kTestPsk, sizeof(kTestPsk)));
+        server.SetConnectCallback(ConnectCallbackTracker::HandleConnectEvent, &serverTracker);
+        client.SetConnectCallback(ConnectCallbackTracker::HandleConnectEvent, &clientTracker);
+        SuccessOrQuit(server.Open(HandleServerTransmit, &link));
+        SuccessOrQuit(client.Open(HandleClientTransmit, &link));
+
+        // 1) Pre-cookie HelloVerifyRequest transmit hitting MBEDTLS_ERR_SSL_WANT_WRITE (kErrorNoBufs) must
+        //    synchronously tear down the unverified session without firing disconnect callbacks.
+        link.mReturnNoBufsOnce = true;
+        SuccessOrQuit(client.Connect(serverSockAddr));
+        while (otTaskletsArePending(instance))
+        {
+            otTaskletsProcess(instance);
+        }
+        VerifyOrQuit(link.mClientToServer.GetHead() != nullptr);
+        {
+            OwnedPtr<Message> firstHello(link.mClientToServer.GetHead());
+            link.mClientToServer.Dequeue(*firstHello);
+            server.HandleReceive(*firstHello, clientPeerInfo);
+        }
+        VerifyOrQuit(!link.mReturnNoBufsOnce);
+        VerifyOrQuit(!server.IsConnectionActive());
+        VerifyOrQuit(server.GetSessions().IsEmpty());
+        VerifyOrQuit(serverTracker.mConnectedCount == 0);
+        VerifyOrQuit(serverTracker.mDisconnectedCount == 0);
+
+        // 2) Inject malformed/non-ClientHello datagrams: empty, 1-byte garbage, ChangeCipherSpec, ApplicationData,
+        //    and warning alert. None may retain a session or invoke disconnect callbacks.
+        static const uint8_t kOneByte[]   = {0xff};
+        static const uint8_t kCcs[]       = {0x14, 0xfe, 0xfd, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0x01};
+        static const uint8_t kAppData[]   = {0x17, 0xfe, 0xfd, 0, 0, 0, 0, 0, 0, 0, 2, 0, 4, 1, 2, 3, 4};
+        static const uint8_t kWarnAlert[] = {0x15, 0xfe, 0xfd, 0, 0, 0, 0, 0, 0, 0, 3, 0, 2, 0x01, 0x00};
+
+        struct Probe
+        {
+            const uint8_t *mBytes;
+            uint16_t       mLen;
+        };
+
+        const Probe probes[] = {
+            {nullptr, 0},
+            {kOneByte, sizeof(kOneByte)},
+            {kCcs, sizeof(kCcs)},
+            {kAppData, sizeof(kAppData)},
+            {kWarnAlert, sizeof(kWarnAlert)},
+        };
+
+        for (uint16_t i = 0; i < OT_ARRAY_LENGTH(probes); i++)
+        {
+            Ip6::MessageInfo  spoofPeer = clientPeerInfo;
+            OwnedPtr<Message> msg;
+
+            spoofPeer.SetPeerPort(static_cast<uint16_t>(30000 + i));
+            SuccessOrQuit(instance->Get<MessagePool>().Allocate(Message::kTypeOther, msg));
+            if (probes[i].mLen > 0)
+            {
+                SuccessOrQuit(msg->AppendBytes(probes[i].mBytes, probes[i].mLen));
+            }
+            server.HandleReceive(*msg, spoofPeer);
+            link.mServerToClient.DequeueAndFreeAll();
+            VerifyOrQuit(!server.IsConnectionActive());
+            VerifyOrQuit(server.GetSessions().IsEmpty());
+            VerifyOrQuit(serverTracker.mConnectedCount == 0);
+            VerifyOrQuit(serverTracker.mDisconnectedCount == 0);
+        }
+
+        // 3) Reset client and complete a legitimate handshake; verify normal connect & disconnect callbacks fire.
+        client.Disconnect();
+        client.Cleanup();
+        client.Close();
+        VerifyOrQuit(clientTracker.mDisconnectedCount == 1);
+        ClearAllBytes(clientTracker);
+
+        SuccessOrQuit(client.Open(HandleClientTransmit, &link));
+        SuccessOrQuit(client.Connect(serverSockAddr));
+        PumpExchange(*instance, client, server, link, clientPeerInfo, serverPeerInfo);
+
+        VerifyOrQuit(client.IsConnected());
+        VerifyOrQuit(server.IsConnected());
+        VerifyOrQuit(serverTracker.mConnectedCount == 1);
+        VerifyOrQuit(serverTracker.mDisconnectedCount == 0);
+        VerifyOrQuit(clientTracker.mConnectedCount == 1);
+        VerifyOrQuit(clientTracker.mDisconnectedCount == 0);
+
+        DrainAndClose(*instance, client, server, link);
+        VerifyOrQuit(serverTracker.mDisconnectedCount == 1);
+        VerifyOrQuit(clientTracker.mDisconnectedCount == 1);
+        VerifyOrQuit(clientTracker.mLastEvent == MeshCoP::SecureSession::kDisconnectedLocalClosed);
+    }
+
+    testFreeInstance(instance);
+}
+
+void TestDtlsCookieTimeExpirationAndFlood(void)
+{
+    Instance        *instance;
+    Ip6::SockAddr    serverSockAddr;
+    Ip6::MessageInfo clientPeerInfo;
+    Ip6::MessageInfo serverPeerInfo;
+    uint8_t          spoofHello[512];
+    uint16_t         spoofHelloLen = 0;
+
+    printf("TestDtlsCookieTimeExpirationAndFlood()\n");
+
+    SetupAddresses(serverSockAddr, clientPeerInfo, serverPeerInfo);
+    instance = static_cast<Instance *>(testInitInstance());
+    VerifyOrQuit(instance != nullptr);
+
+    CaptureCookieLessClientHello(*instance, serverSockAddr, spoofHello, sizeof(spoofHello), spoofHelloLen);
+
+    // 1) Wraparound + >60 intervening cookie issuances: cookie must remain valid across uint32_t wraparound and
+    //    despite 75 intervening cookie challenges within <60s.
+    {
+        TestCoapSecure         server(*instance);
+        TestCoapSecure         client(*instance);
+        TestLink               link;
+        ConnectCallbackTracker serverTracker;
+        OwnedPtr<Message>      heldFlight2;
+
+        ClearAllBytes(serverTracker);
+        sNow = 0xffffff00u;
+
+        SuccessOrQuit(server.SetPsk(kTestPsk, sizeof(kTestPsk)));
+        SuccessOrQuit(client.SetPsk(kTestPsk, sizeof(kTestPsk)));
+        server.SetConnectCallback(ConnectCallbackTracker::HandleConnectEvent, &serverTracker);
+        SuccessOrQuit(server.Open(HandleServerTransmit, &link));
+        SuccessOrQuit(client.Open(HandleClientTransmit, &link));
+        SuccessOrQuit(client.Connect(serverSockAddr));
+
+        // Pump Flight 1 -> HVR -> Flight 2 generated by client, hold Flight 2.
+        for (uint32_t step = 0; step < 10 && (heldFlight2 == nullptr); step++)
+        {
+            while (otTaskletsArePending(instance))
+            {
+                otTaskletsProcess(instance);
+            }
+            if (link.mClientToServer.GetHead() != nullptr)
+            {
+                OwnedPtr<Message> msg(link.mClientToServer.GetHead());
+                link.mClientToServer.Dequeue(*msg);
+                if (link.mServerTxCount == 0)
+                {
+                    server.HandleReceive(*msg, clientPeerInfo);
+                }
+                else
+                {
+                    heldFlight2 = msg.PassOwnership();
+                    break;
+                }
+            }
+            if (link.mServerToClient.GetHead() != nullptr)
+            {
+                OwnedPtr<Message> msg(link.mServerToClient.GetHead());
+                link.mServerToClient.Dequeue(*msg);
+                client.HandleReceive(*msg, serverPeerInfo);
+            }
+        }
+        VerifyOrQuit(heldFlight2 != nullptr);
+
+        // Wrap TimerMilli::GetNow() past 0x00000000 (500ms elapsed) and issue 75 intervening cookie challenges.
+        sNow += 500;
+        for (uint16_t i = 0; i < 75; i++)
+        {
+            Ip6::MessageInfo  spoofPeer = clientPeerInfo;
+            OwnedPtr<Message> msg;
+
+            spoofPeer.SetPeerPort(static_cast<uint16_t>(41000 + i));
+            SuccessOrQuit(instance->Get<MessagePool>().Allocate(Message::kTypeOther, msg));
+            SuccessOrQuit(msg->AppendBytes(spoofHello, spoofHelloLen));
+            server.HandleReceive(*msg, spoofPeer);
+            link.mServerToClient.DequeueAndFreeAll();
+            VerifyOrQuit(!server.IsConnectionActive());
+        }
+
+        server.HandleReceive(*heldFlight2, clientPeerInfo);
+        VerifyOrQuit(server.IsConnectionActive());
+        PumpExchange(*instance, client, server, link, clientPeerInfo, serverPeerInfo);
+        VerifyOrQuit(client.IsConnected());
+        VerifyOrQuit(server.IsConnected());
+        VerifyOrQuit(serverTracker.mConnectedCount == 1);
+
+        DrainAndClose(*instance, client, server, link);
+    }
+
+    // 2) Elapsed-time expiration (>60s) must reject an otherwise valid cookie even with zero intervening packets.
+    {
+        TestCoapSecure         server(*instance);
+        TestCoapSecure         client(*instance);
+        TestLink               link;
+        ConnectCallbackTracker serverTracker;
+        OwnedPtr<Message>      expiredFlight2;
+
+        ClearAllBytes(serverTracker);
+        sNow = 10000;
+
+        SuccessOrQuit(server.SetPsk(kTestPsk, sizeof(kTestPsk)));
+        SuccessOrQuit(client.SetPsk(kTestPsk, sizeof(kTestPsk)));
+        server.SetConnectCallback(ConnectCallbackTracker::HandleConnectEvent, &serverTracker);
+        SuccessOrQuit(server.Open(HandleServerTransmit, &link));
+        SuccessOrQuit(client.Open(HandleClientTransmit, &link));
+        SuccessOrQuit(client.Connect(serverSockAddr));
+
+        for (uint32_t step = 0; step < 10 && (expiredFlight2 == nullptr); step++)
+        {
+            while (otTaskletsArePending(instance))
+            {
+                otTaskletsProcess(instance);
+            }
+            if (link.mClientToServer.GetHead() != nullptr)
+            {
+                OwnedPtr<Message> msg(link.mClientToServer.GetHead());
+                link.mClientToServer.Dequeue(*msg);
+                if (link.mServerTxCount == 0)
+                {
+                    server.HandleReceive(*msg, clientPeerInfo);
+                }
+                else
+                {
+                    expiredFlight2 = msg.PassOwnership();
+                    break;
+                }
+            }
+            if (link.mServerToClient.GetHead() != nullptr)
+            {
+                OwnedPtr<Message> msg(link.mServerToClient.GetHead());
+                link.mServerToClient.Dequeue(*msg);
+                client.HandleReceive(*msg, serverPeerInfo);
+            }
+        }
+        VerifyOrQuit(expiredFlight2 != nullptr);
+
+        // Advance time by 61 seconds (past 60s cookie timeout).
+        sNow += 61 * Time::kOneSecondInMsec;
+        link.mServerTxCount = 0;
+        server.HandleReceive(*expiredFlight2, clientPeerInfo);
+
+        // Expired cookie must fail verification -> immediate pre-cookie teardown, new HVR emitted, 0 callbacks.
+        VerifyOrQuit(link.mServerTxCount == 1);
+        VerifyOrQuit(!server.IsConnectionActive());
+        VerifyOrQuit(server.GetSessions().IsEmpty());
+        VerifyOrQuit(serverTracker.mConnectedCount == 0);
+        VerifyOrQuit(serverTracker.mDisconnectedCount == 0);
+
+        DrainAndClose(*instance, client, server, link);
+    }
+
+    sNow = 1000;
+    testFreeInstance(instance);
+}
+
+#if OPENTHREAD_CONFIG_ENABLE_BUILTIN_MBEDTLS_MANAGEMENT && !OPENTHREAD_CONFIG_HEAP_EXTERNAL_ENABLE && \
+    defined(MBEDTLS_PLATFORM_MEMORY)
+struct FaultInjectAllocator
+{
+    static uint32_t sFailOnCalloc;
+    static uint32_t sCallocCount;
+
+    static void *CAlloc(size_t aCount, size_t aSize)
+    {
+        sCallocCount++;
+        if ((sFailOnCalloc > 0) && (sCallocCount == sFailOnCalloc))
+        {
+            return nullptr;
+        }
+        return Heap::CAlloc(aCount, aSize);
+    }
+
+    static void Free(void *aPointer) { Heap::Free(aPointer); }
+};
+
+uint32_t FaultInjectAllocator::sFailOnCalloc = 0;
+uint32_t FaultInjectAllocator::sCallocCount  = 0;
+#endif // OPENTHREAD_CONFIG_ENABLE_BUILTIN_MBEDTLS_MANAGEMENT && !OPENTHREAD_CONFIG_HEAP_EXTERNAL_ENABLE &&
+       // defined(MBEDTLS_PLATFORM_MEMORY)
+
+static void HandleAutoCloseCount(void *aContext) { (*static_cast<uint32_t *>(aContext))++; }
+
+#if OPENTHREAD_CONFIG_ENABLE_BUILTIN_MBEDTLS_MANAGEMENT && !OPENTHREAD_CONFIG_HEAP_EXTERNAL_ENABLE && \
+    defined(MBEDTLS_PLATFORM_MEMORY)
+class TestMultiSession : public Coap::SecureSession
+{
+public:
+    TestMultiSession(Instance &aInstance, Coap::Dtls::Transport &aTransport)
+        : Coap::SecureSession(aInstance, aTransport)
+    {
+    }
+
+    bool IsInUse(void) const { return IsSessionInUse(); }
+};
+
+class TestMultiCoapSecure : public Coap::Dtls::Transport
+{
+public:
+    explicit TestMultiCoapSecure(Instance &aInstance)
+        : Coap::Dtls::Transport(aInstance, kNoLinkSecurity)
+        , mPool{
+              TestMultiSession(aInstance, static_cast<Coap::Dtls::Transport &>(*this)),
+              TestMultiSession(aInstance, static_cast<Coap::Dtls::Transport &>(*this)),
+              TestMultiSession(aInstance, static_cast<Coap::Dtls::Transport &>(*this)),
+          }
+    {
+        SetAcceptCallback(HandleAccept, this);
+    }
+
+    TestMultiSession &GetSession(uint8_t aIndex) { return mPool[aIndex]; }
+
+private:
+    static MeshCoP::SecureSession *HandleAccept(void *aContext, const Ip6::MessageInfo &aMessageInfo)
+    {
+        OT_UNUSED_VARIABLE(aMessageInfo);
+        return static_cast<TestMultiCoapSecure *>(aContext)->HandleAccept();
+    }
+
+    Coap::SecureSession *HandleAccept(void)
+    {
+        Coap::SecureSession *selected = nullptr;
+
+        for (TestMultiSession &session : mPool)
+        {
+            if (!session.IsInUse())
+            {
+                selected = &session;
+                break;
+            }
+        }
+
+        return selected;
+    }
+
+    TestMultiSession mPool[3];
+};
+#endif // OPENTHREAD_CONFIG_ENABLE_BUILTIN_MBEDTLS_MANAGEMENT && !OPENTHREAD_CONFIG_HEAP_EXTERNAL_ENABLE &&
+       // defined(MBEDTLS_PLATFORM_MEMORY)
+
+void TestDtlsCookiePortBindingAndSetupOom(void)
+{
+    Instance        *instance;
+    Ip6::SockAddr    serverSockAddr;
+    Ip6::MessageInfo clientPeerInfo;
+    Ip6::MessageInfo serverPeerInfo;
+
+    printf("TestDtlsCookiePortBindingAndSetupOom()\n");
+
+    SetupAddresses(serverSockAddr, clientPeerInfo, serverPeerInfo);
+    instance = static_cast<Instance *>(testInitInstance());
+    VerifyOrQuit(instance != nullptr);
+
+    // 1) Cookie must bind both PeerAddr and PeerPort: replaying Flight 2 from the same IPv6 address
+    //    on a different UDP port must fail cookie verification without consuming an attempt or retaining a session.
+    {
+        TestCoapSecure         server(*instance);
+        TestCoapSecure         client(*instance);
+        TestLink               link;
+        ConnectCallbackTracker serverTracker;
+        OwnedPtr<Message>      heldFlight2;
+        uint32_t               autoCloseCount = 0;
+        uint8_t                flight2Bytes[512];
+        uint16_t               flight2Len;
+
+        ClearAllBytes(serverTracker);
+
+        SuccessOrQuit(server.SetPsk(kTestPsk, sizeof(kTestPsk)));
+        SuccessOrQuit(client.SetPsk(kTestPsk, sizeof(kTestPsk)));
+        server.SetConnectCallback(ConnectCallbackTracker::HandleConnectEvent, &serverTracker);
+        SuccessOrQuit(server.SetMaxConnectionAttempts(1, HandleAutoCloseCount, &autoCloseCount));
+        SuccessOrQuit(server.Open(HandleServerTransmit, &link));
+        SuccessOrQuit(client.Open(HandleClientTransmit, &link));
+        SuccessOrQuit(client.Connect(serverSockAddr));
+
+        for (uint32_t step = 0; step < 10 && (heldFlight2 == nullptr); step++)
+        {
+            while (otTaskletsArePending(instance))
+            {
+                otTaskletsProcess(instance);
+            }
+            if (link.mClientToServer.GetHead() != nullptr)
+            {
+                OwnedPtr<Message> msg(link.mClientToServer.GetHead());
+                link.mClientToServer.Dequeue(*msg);
+                if (link.mServerTxCount == 0)
+                {
+                    server.HandleReceive(*msg, clientPeerInfo);
+                }
+                else
+                {
+                    heldFlight2 = msg.PassOwnership();
+                    break;
+                }
+            }
+            if (link.mServerToClient.GetHead() != nullptr)
+            {
+                OwnedPtr<Message> msg(link.mServerToClient.GetHead());
+                link.mServerToClient.Dequeue(*msg);
+                client.HandleReceive(*msg, serverPeerInfo);
+            }
+        }
+        VerifyOrQuit(heldFlight2 != nullptr);
+        VerifyOrQuit(heldFlight2->GetLength() <= sizeof(flight2Bytes));
+        flight2Len = heldFlight2->ReadBytes(0, flight2Bytes, heldFlight2->GetLength());
+
+        {
+            Ip6::MessageInfo  wrongPortPeer = clientPeerInfo;
+            OwnedPtr<Message> wrongPortMsg;
+
+            wrongPortPeer.SetPeerPort(static_cast<uint16_t>(clientPeerInfo.GetPeerPort() + 1));
+            SuccessOrQuit(instance->Get<MessagePool>().Allocate(Message::kTypeOther, wrongPortMsg));
+            SuccessOrQuit(wrongPortMsg->AppendBytes(flight2Bytes, flight2Len));
+
+            link.mServerTxCount = 0;
+            server.HandleReceive(*wrongPortMsg, wrongPortPeer);
+            link.mServerToClient.DequeueAndFreeAll();
+            while (otTaskletsArePending(instance))
+            {
+                otTaskletsProcess(instance);
+            }
+
+            VerifyOrQuit(link.mServerTxCount == 1);
+            VerifyOrQuit(!server.IsConnectionActive());
+            VerifyOrQuit(server.GetSessions().IsEmpty());
+            VerifyOrQuit(serverTracker.mConnectedCount == 0);
+            VerifyOrQuit(serverTracker.mDisconnectedCount == 0);
+            VerifyOrQuit(autoCloseCount == 0);
+            VerifyOrQuit(!server.IsClosed());
+        }
+
+        // Now deliver Flight 2 from the matching PeerAddr + PeerPort -> succeeds.
+        server.HandleReceive(*heldFlight2, clientPeerInfo);
+        VerifyOrQuit(server.IsConnectionActive());
+        PumpExchange(*instance, client, server, link, clientPeerInfo, serverPeerInfo);
+        VerifyOrQuit(client.IsConnected());
+        VerifyOrQuit(server.IsConnected());
+        VerifyOrQuit(serverTracker.mConnectedCount == 1);
+        VerifyOrQuit(autoCloseCount == 0);
+        VerifyOrQuit(!server.IsClosed());
+
+        DrainAndClose(*instance, client, server, link);
+    }
+
+#if OPENTHREAD_CONFIG_ENABLE_BUILTIN_MBEDTLS_MANAGEMENT && !OPENTHREAD_CONFIG_HEAP_EXTERNAL_ENABLE && \
+    defined(MBEDTLS_PLATFORM_MEMORY)
+    // 2) Pre-cookie SecureSession::Setup() OOM failures (including mbedtls_ssl_setup() and
+    //    mbedtls_ssl_set_client_transport_id()) must consume zero connection attempts.
+    {
+        TestMultiCoapSecure    server(*instance);
+        TestLink               link;
+        ConnectCallbackTracker serverTracker;
+        uint32_t               autoCloseCount = 0;
+        uint8_t                spoofHello[512];
+        uint16_t               spoofHelloLen = 0;
+
+        sNow = 10000;
+        CaptureCookieLessClientHello(*instance, serverSockAddr, spoofHello, sizeof(spoofHello), spoofHelloLen);
+
+        ClearAllBytes(serverTracker);
+        SuccessOrQuit(server.SetPsk(kTestPsk, sizeof(kTestPsk)));
+        for (uint8_t idx = 0; idx < 3; idx++)
+        {
+            server.GetSession(idx).SetConnectCallback(ConnectCallbackTracker::HandleConnectEvent, &serverTracker);
+        }
+        SuccessOrQuit(server.SetMaxConnectionAttempts(2, HandleAutoCloseCount, &autoCloseCount));
+        SuccessOrQuit(server.Open(HandleServerTransmit, &link));
+
+        for (uint32_t failAt = 1; failAt <= 16; failAt++)
+        {
+            Ip6::MessageInfo  probePeer = clientPeerInfo;
+            OwnedPtr<Message> msg;
+
+            probePeer.SetPeerPort(static_cast<uint16_t>(35000 + failAt));
+            SuccessOrQuit(instance->Get<MessagePool>().Allocate(Message::kTypeOther, msg));
+            SuccessOrQuit(msg->AppendBytes(spoofHello, spoofHelloLen));
+
+            FaultInjectAllocator::sCallocCount  = 0;
+            FaultInjectAllocator::sFailOnCalloc = failAt;
+            mbedtls_platform_set_calloc_free(FaultInjectAllocator::CAlloc, FaultInjectAllocator::Free);
+
+            server.HandleReceive(*msg, probePeer);
+
+            mbedtls_platform_set_calloc_free(Heap::CAlloc, Heap::Free);
+            FaultInjectAllocator::sFailOnCalloc = 0;
+
+            link.mServerToClient.DequeueAndFreeAll();
+            while (otTaskletsArePending(instance))
+            {
+                otTaskletsProcess(instance);
+            }
+
+            VerifyOrQuit(server.GetSessions().IsEmpty());
+            VerifyOrQuit(serverTracker.mConnectedCount == 0);
+            VerifyOrQuit(serverTracker.mDisconnectedCount == 0);
+            VerifyOrQuit(autoCloseCount == 0);
+            VerifyOrQuit(!server.IsClosed());
+        }
+
+        // First genuine post-cookie handshake fails authentication -> consumes 1 of 2 attempts.
+        {
+            TestCoapSecure badClient(*instance);
+
+            SuccessOrQuit(badClient.SetPsk(kWrongPsk, sizeof(kWrongPsk)));
+            SuccessOrQuit(badClient.Open(HandleClientTransmit, &link));
+            SuccessOrQuit(badClient.Connect(serverSockAddr));
+            PumpExchange(*instance, badClient, server, link, clientPeerInfo, serverPeerInfo);
+
+            VerifyOrQuit(!badClient.IsConnected());
+            VerifyOrQuit(!server.GetSession(0).IsConnected());
+            VerifyOrQuit(server.GetSession(0).IsConnectionActive());
+            VerifyOrQuit(server.GetSession(0).IsInUse());
+            VerifyOrQuit(autoCloseCount == 0);
+            VerifyOrQuit(!server.IsClosed());
+
+            badClient.Close();
+            link.mClientToServer.DequeueAndFreeAll();
+            link.mServerToClient.DequeueAndFreeAll();
+        }
+
+        // Second genuine post-cookie handshake with valid PSK succeeds -> consumes final attempt.
+        {
+            TestCoapSecure   goodClient(*instance);
+            Ip6::MessageInfo goodPeerInfo = clientPeerInfo;
+
+            goodPeerInfo.SetPeerPort(static_cast<uint16_t>(kClientPort + 10));
+            SuccessOrQuit(goodClient.SetPsk(kTestPsk, sizeof(kTestPsk)));
+            SuccessOrQuit(goodClient.Open(HandleClientTransmit, &link));
+            SuccessOrQuit(goodClient.Connect(serverSockAddr));
+            PumpExchange(*instance, goodClient, server, link, goodPeerInfo, serverPeerInfo);
+
+            VerifyOrQuit(goodClient.IsConnected());
+            VerifyOrQuit(server.GetSession(1).IsConnected());
+            VerifyOrQuit(serverTracker.mConnectedCount == 1);
+            VerifyOrQuit(autoCloseCount == 0);
+
+            // Third connection attempt must be rejected immediately by HasNoRemainingConnectionAttempts().
+            {
+                TestCoapSecure   extraClient(*instance);
+                Ip6::MessageInfo extraPeerInfo = clientPeerInfo;
+
+                extraPeerInfo.SetPeerPort(static_cast<uint16_t>(kClientPort + 20));
+                SuccessOrQuit(extraClient.SetPsk(kTestPsk, sizeof(kTestPsk)));
+                SuccessOrQuit(extraClient.Open(HandleClientTransmit, &link));
+                SuccessOrQuit(extraClient.Connect(serverSockAddr));
+
+                while (otTaskletsArePending(instance))
+                {
+                    otTaskletsProcess(instance);
+                }
+
+                VerifyOrQuit(link.mClientToServer.GetHead() != nullptr);
+                {
+                    OwnedPtr<Message> msg(link.mClientToServer.GetHead());
+                    link.mClientToServer.Dequeue(*msg);
+                    server.HandleReceive(*msg, extraPeerInfo);
+                }
+                while (otTaskletsArePending(instance))
+                {
+                    otTaskletsProcess(instance);
+                }
+
+                VerifyOrQuit(link.mServerToClient.GetHead() == nullptr);
+                VerifyOrQuit(!server.GetSession(2).IsInUse());
+                VerifyOrQuit(!extraClient.IsConnected());
+
+                extraClient.Disconnect();
+                extraClient.Cleanup();
+                extraClient.Close();
+            }
+
+            goodClient.Disconnect();
+            goodClient.Cleanup();
+            goodClient.Close();
+        }
+
+        server.Close();
+        while (otTaskletsArePending(instance))
+        {
+            otTaskletsProcess(instance);
+        }
+        link.mClientToServer.DequeueAndFreeAll();
+        link.mServerToClient.DequeueAndFreeAll();
+    }
+
+    sNow = 1000;
+#endif // OPENTHREAD_CONFIG_ENABLE_BUILTIN_MBEDTLS_MANAGEMENT && !OPENTHREAD_CONFIG_HEAP_EXTERNAL_ENABLE &&
+       // defined(MBEDTLS_PLATFORM_MEMORY)
+
+    testFreeInstance(instance);
+}
+
+#endif // defined(MBEDTLS_SSL_DTLS_HELLO_VERIFY)
+
 #endif // defined(MBEDTLS_SSL_CLI_C) && defined(MBEDTLS_SSL_SRV_C)
 
 #endif // OPENTHREAD_CONFIG_SECURE_TRANSPORT_ENABLE
@@ -1014,6 +1705,11 @@ int main(void)
     ot::TestDtlsTimeoutAndCancellationDiscardPendingKek();
 #endif
     ot::TestDtlsKeyDerivationFailureAndCompatibility();
+#if defined(MBEDTLS_SSL_DTLS_HELLO_VERIFY)
+    ot::TestDtlsPreCookieWantWriteAndMalformed();
+    ot::TestDtlsCookieTimeExpirationAndFlood();
+    ot::TestDtlsCookiePortBindingAndSetupOom();
+#endif
 #endif
 #endif
     printf("All tests passed\n");
