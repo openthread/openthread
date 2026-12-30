@@ -67,6 +67,8 @@ uint16_t NetDataBrTracker::CountBrs(Filter aFilter, uint32_t &aMinAge) const
 
     SetToUintMax(aMinAge);
 
+    VerifyOrExit(Get<Mle::Mle>().IsAttached());
+
     for (const BorderRouter &entry : mBorderRouters)
     {
         if (!BrMatchesFilter(entry, aFilter))
@@ -78,6 +80,7 @@ uint16_t NetDataBrTracker::CountBrs(Filter aFilter, uint32_t &aMinAge) const
         aMinAge = Min(aMinAge, entry.GetAge(uptime));
     }
 
+exit:
     if (count == 0)
     {
         aMinAge = 0;
@@ -94,25 +97,29 @@ Error NetDataBrTracker::GetNext(Filter aFilter, TableIterator &aIterator, Border
     Error               error    = kErrorNone;
     const BorderRouter *entry;
 
+    if (iterator.GetType() == Iterator::kUnspecified)
+    {
+        iterator.SetType(Iterator::kNetDataBrIterator);
+        entry = nullptr;
+    }
+    else
+    {
+        VerifyOrExit(iterator.GetType() == Iterator::kNetDataBrIterator, error = kErrorInvalidArgs);
+        entry = static_cast<const BorderRouter *>(iterator.GetEntry());
+        VerifyOrExit(entry != nullptr, error = kErrorNotFound);
+    }
+
+    if (!Get<Mle::Mle>().IsAttached())
+    {
+        iterator.SetEntry(nullptr);
+        ExitNow(error = kErrorNotFound);
+    }
+
     do
     {
-        if (iterator.GetType() == Iterator::kUnspecified)
-        {
-            iterator.SetType(Iterator::kNetDataBrIterator);
-            entry = mBorderRouters.GetHead();
-        }
-        else
-        {
-            VerifyOrExit(iterator.GetType() == Iterator::kNetDataBrIterator, error = kErrorInvalidArgs);
-            entry = static_cast<const BorderRouter *>(iterator.GetEntry());
-            VerifyOrExit(entry != nullptr, error = kErrorNotFound);
-            entry = entry->GetNext();
-        }
-
-        VerifyOrExit(entry != nullptr, error = kErrorNotFound);
-
+        entry = (entry == nullptr) ? mBorderRouters.GetHead() : entry->GetNext();
         iterator.SetEntry(entry);
-
+        VerifyOrExit(entry != nullptr, error = kErrorNotFound);
     } while (!BrMatchesFilter(*entry, aFilter));
 
     aEntry.mRloc16 = entry->mRloc16;
@@ -126,7 +133,17 @@ void NetDataBrTracker::HandleNotifierEvents(Events aEvents)
 {
     NetworkData::Rlocs rlocs;
 
-    VerifyOrExit(aEvents.ContainsAny(kEventThreadNetdataChanged | kEventThreadRoleChanged));
+    VerifyOrExit(
+        aEvents.ContainsAny(kEventThreadNetdataChanged | kEventThreadRoleChanged | kEventThreadPartitionIdChanged));
+
+    VerifyOrExit(!Get<Mle::Mle>().IsDisabled(), mBorderRouters.Free());
+
+    if (aEvents.Contains(kEventThreadPartitionIdChanged))
+    {
+        mBorderRouters.Free();
+    }
+
+    VerifyOrExit(Get<Mle::Mle>().IsAttached());
 
     Get<NetworkData::Leader>().FindRlocs(NetworkData::kBrProvidingExternalIpConn, NetworkData::kAnyRole, rlocs);
 
@@ -145,7 +162,12 @@ void NetDataBrTracker::HandleNotifierEvents(Events aEvents)
         }
 
         newEntry = BorderRouter::Allocate();
-        VerifyOrExit(newEntry != nullptr, LogWarn("Failed to allocate `BorderRouter` entry"));
+
+        if (newEntry == nullptr)
+        {
+            LogWarn("Failed to allocate `BorderRouter` entry");
+            break;
+        }
 
         newEntry->mRloc16       = rloc16;
         newEntry->mDiscoverTime = Get<UptimeTracker>().GetUptimeInSeconds();
