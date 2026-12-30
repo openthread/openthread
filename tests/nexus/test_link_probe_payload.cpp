@@ -113,8 +113,7 @@ static bool HandleMleUdp(void *aContext, const otMessage *aMessage, const otMess
 
     SuccessOrQuit(Tlv::FindTlvValueOffsetRange(*message, Mle::Tlv::kLinkProbe, offsetRange));
 
-    SuccessOrQuit(message->Read(offsetRange, info.mSeriesId));
-    offsetRange.AdvanceOffset(sizeof(info.mSeriesId));
+    SuccessOrQuit(message->ReadAndAdvance(offsetRange, info.mSeriesId));
 
     info.mDataLength = offsetRange.GetLength();
     VerifyOrQuit(info.mDataLength <= sizeof(info.mData));
