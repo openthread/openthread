@@ -183,6 +183,7 @@ Instance::Instance(void)
 #endif
 #if OT_CONFIG_THREAD_DIRECT_ENABLE
     , mThreadDirectKeyManager(*this)
+    , mThreadDirectLinkManager(*this)
     , mThreadDirectLocalRadioAvailability(*this)
 #endif
 #if OPENTHREAD_CONFIG_TD_WAKE_INITIATOR_ENABLE

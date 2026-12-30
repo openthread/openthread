@@ -180,6 +180,44 @@
 #endif
 #endif
 
+/**
+ * @def OPENTHREAD_CONFIG_TD_LINK_USE_HEAP_ENABLE
+ *
+ * Define to 1 to allow Thread Direct `LinkManager` to allocate active `Link` entries from the heap.
+ *
+ * When disabled (set to 0), a fixed-size `Pool` with `OPENTHREAD_CONFIG_TD_MAX_LINKS` entries is used.
+ *
+ * By default, this is enabled (set to 1) when both `OPENTHREAD_CONFIG_BORDER_ROUTING_ENABLE` and
+ * `OPENTHREAD_CONFIG_BORDER_ROUTING_USE_HEAP_ENABLE` are enabled, and disabled (set to 0) otherwise.
+ */
+#ifndef OPENTHREAD_CONFIG_TD_LINK_USE_HEAP_ENABLE
+#if OPENTHREAD_CONFIG_BORDER_ROUTING_ENABLE && OPENTHREAD_CONFIG_BORDER_ROUTING_USE_HEAP_ENABLE
+#define OPENTHREAD_CONFIG_TD_LINK_USE_HEAP_ENABLE 1
+#else
+#define OPENTHREAD_CONFIG_TD_LINK_USE_HEAP_ENABLE 0
+#endif
+#endif
+
+/**
+ * @def OPENTHREAD_CONFIG_TD_MAX_LINKS
+ *
+ * Specifies the maximum number of concurrent active Thread Direct Links.
+ *
+ * When `OPENTHREAD_CONFIG_TD_LINK_USE_HEAP_ENABLE` is enabled, this limits the maximum number of heap-allocated link
+ * entries, and can be set to 0 to allow an unlimited number of concurrent links. When heap allocation is disabled,
+ * this specifies the size of the internal `Pool` used for allocating link entries.
+ *
+ * By default, this is set to 0 (unlimited) when `OPENTHREAD_CONFIG_TD_LINK_USE_HEAP_ENABLE` is enabled, and 4
+ * otherwise.
+ */
+#ifndef OPENTHREAD_CONFIG_TD_MAX_LINKS
+#if OPENTHREAD_CONFIG_TD_LINK_USE_HEAP_ENABLE
+#define OPENTHREAD_CONFIG_TD_MAX_LINKS 0
+#else
+#define OPENTHREAD_CONFIG_TD_MAX_LINKS 4
+#endif
+#endif
+
 //----------------------------------------------------------------------------------------------------------------------
 // Derived configs
 

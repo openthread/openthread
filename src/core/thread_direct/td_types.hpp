@@ -63,10 +63,6 @@ struct otThreadDirectKey
 {
 };
 
-struct otThreadDirectLink
-{
-};
-
 namespace ot {
 
 class Settings;

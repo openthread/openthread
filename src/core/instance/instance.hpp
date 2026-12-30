@@ -150,6 +150,7 @@
 #include "thread/vendor_info.hpp"
 #include "thread_direct/td_initiator.hpp"
 #include "thread_direct/td_key_manager.hpp"
+#include "thread_direct/td_link.hpp"
 #include "thread_direct/td_listener.hpp"
 #include "thread_direct/td_local_radio_avail.hpp"
 #include "utils/channel_manager.hpp"
@@ -741,6 +742,7 @@ private:
 
 #if OT_CONFIG_THREAD_DIRECT_ENABLE
     ThreadDirect::KeyManager             mThreadDirectKeyManager;
+    ThreadDirect::LinkManager            mThreadDirectLinkManager;
     ThreadDirect::LocalRadioAvailability mThreadDirectLocalRadioAvailability;
 #endif
 #if OPENTHREAD_CONFIG_TD_WAKE_INITIATOR_ENABLE
@@ -1164,6 +1166,8 @@ template <> inline NetDiag::Client &Instance::Get(void) { return mNetDiagClient;
 
 #if OT_CONFIG_THREAD_DIRECT_ENABLE
 template <> inline ThreadDirect::KeyManager &Instance::Get(void) { return mThreadDirectKeyManager; }
+
+template <> inline ThreadDirect::LinkManager &Instance::Get(void) { return mThreadDirectLinkManager; }
 
 template <> inline ThreadDirect::LocalRadioAvailability &Instance::Get(void)
 {
