@@ -60,8 +60,6 @@ Mac::Mac(Instance &aInstance)
 #endif
     , mOperation(kOperationIdle)
     , mPendingOperations(0)
-    , mBeaconSequence(Random::NonCrypto::Generate<uint8_t>())
-    , mDataSequence(Random::NonCrypto::Generate<uint8_t>())
     , mBroadcastTransmitCount(0)
     , mPanChannel(Radio::kDefaultChannel)
     , mRadioChannel(Radio::kDefaultChannel)
@@ -953,7 +951,7 @@ void Mac::BeginTransmit(void)
         frame->SetChannel(mRadioChannel);
         frame->SetMaxCsmaBackoffs(kMaxCsmaBackoffsDirect);
         frame->SetMaxFrameRetries(mMaxFrameRetriesDirect);
-        seqNum = mBeaconSequence++;
+        seqNum = mBeaconSequence.GetNext();
         break;
 
     case kOperationTransmitPoll:
@@ -962,7 +960,7 @@ void Mac::BeginTransmit(void)
         txFrames.SetMaxFrameRetries(mMaxFrameRetriesDirect);
         frame = Get<DataPollSender>().PrepareDataRequest(txFrames);
         VerifyOrExit(frame != nullptr);
-        seqNum = mDataSequence++;
+        seqNum = Get<SeqNumAssigner>().GetNext();
         break;
 
     case kOperationTransmitDataDirect:
@@ -974,7 +972,7 @@ void Mac::BeginTransmit(void)
         txFrames.SetMaxFrameRetries(mMaxFrameRetriesDirect);
         frame = Get<MeshForwarder>().PrepareFrame(txFrames);
         VerifyOrExit(frame != nullptr);
-        seqNum = mDataSequence++;
+        seqNum = Get<SeqNumAssigner>().GetNext();
         break;
 
 #if OPENTHREAD_FTD
@@ -986,7 +984,7 @@ void Mac::BeginTransmit(void)
         VerifyOrExit(frame != nullptr);
         // If the frame is marked as retransmission, then data sequence number is already set.
         shouldWriteSeqNum = !frame->IsARetransmission();
-        seqNum            = shouldWriteSeqNum ? mDataSequence++ : 0;
+        seqNum            = shouldWriteSeqNum ? Get<SeqNumAssigner>().GetNext() : 0;
         break;
 #endif
 
@@ -998,7 +996,7 @@ void Mac::BeginTransmit(void)
         VerifyOrExit(frame != nullptr);
         // If the frame is marked as retransmission, then data sequence number is already set.
         shouldWriteSeqNum = !frame->IsARetransmission();
-        seqNum            = shouldWriteSeqNum ? mDataSequence++ : 0;
+        seqNum            = shouldWriteSeqNum ? Get<SeqNumAssigner>().GetNext() : 0;
         break;
 
 #endif

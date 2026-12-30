@@ -741,18 +741,17 @@ private:
     bool mShouldDelaySleep : 1;
     bool mDelayingSleep : 1;
 #endif
-    Operation   mOperation;
-    uint16_t    mPendingOperations;
-    uint8_t     mBeaconSequence;
-    uint8_t     mDataSequence;
-    uint8_t     mBroadcastTransmitCount;
-    uint8_t     mPanChannel;
-    uint8_t     mRadioChannel;
-    ChannelMask mSupportedChannelMask;
-    uint8_t     mScanChannel;
-    uint16_t    mScanDuration;
-    ChannelMask mScanChannelMask;
-    uint8_t     mMaxFrameRetriesDirect;
+    Operation      mOperation;
+    uint16_t       mPendingOperations;
+    SeqNumAssigner mBeaconSequence;
+    uint8_t        mBroadcastTransmitCount;
+    uint8_t        mPanChannel;
+    uint8_t        mRadioChannel;
+    ChannelMask    mSupportedChannelMask;
+    uint8_t        mScanChannel;
+    uint16_t       mScanDuration;
+    ChannelMask    mScanChannelMask;
+    uint8_t        mMaxFrameRetriesDirect;
 #if OPENTHREAD_FTD
     uint8_t mMaxFrameRetriesIndirect;
 #endif
