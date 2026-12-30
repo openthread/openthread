@@ -809,6 +809,8 @@ template <> void Commissioner::HandleTmf<kUriRelayRx>(Coap::Msg &aMsg)
     uint16_t                 joinerRloc;
     Ip6::MessageInfo         joinerMessageInfo;
     OffsetRange              offsetRange;
+    bool                     wasConnectionActive;
+    Joiner                  *joiner = nullptr;
 
     VerifyOrExit(mState == kStateActive, error = kErrorInvalidState);
 
@@ -820,10 +822,11 @@ template <> void Commissioner::HandleTmf<kUriRelayRx>(Coap::Msg &aMsg)
 
     SuccessOrExit(error = Tlv::FindTlvValueOffsetRange(aMsg.mMessage, Tlv::kJoinerDtlsEncapsulation, offsetRange));
 
-    if (!Get<Tmf::SecureAgent>().IsConnectionActive())
+    wasConnectionActive = Get<Tmf::SecureAgent>().IsConnectionActive();
+
+    if (!wasConnectionActive)
     {
         Mac::ExtAddress receivedId;
-        Joiner         *joiner;
 
         mJoinerIid = joinerIid;
         receivedId.SetFromIid(mJoinerIid);
@@ -833,11 +836,6 @@ template <> void Commissioner::HandleTmf<kUriRelayRx>(Coap::Msg &aMsg)
 
         Get<Tmf::SecureAgent>().SetPsk(joiner->mPskd);
         mActiveJoiner = joiner;
-
-        mJoinerSessionTimer.Start(kJoinerSessionTimeoutMillis);
-
-        LogJoinerEntry("Starting new session with", *joiner);
-        SignalJoinerEvent(kJoinerEventStart, joiner);
     }
     else
     {
@@ -862,6 +860,21 @@ template <> void Commissioner::HandleTmf<kUriRelayRx>(Coap::Msg &aMsg)
     joinerMessageInfo.SetPeerPort(mJoinerPort);
 
     Get<Tmf::SecureAgent>().HandleReceive(aMsg.mMessage, joinerMessageInfo);
+
+    if (!wasConnectionActive)
+    {
+        if (Get<Tmf::SecureAgent>().IsConnectionActive())
+        {
+            mJoinerSessionTimer.Start(kJoinerSessionTimeoutMillis);
+
+            LogJoinerEntry("Starting new session with", *joiner);
+            SignalJoinerEvent(kJoinerEventStart, joiner);
+        }
+        else
+        {
+            mActiveJoiner = nullptr;
+        }
+    }
 
 exit:
     return;

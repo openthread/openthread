@@ -48,9 +48,6 @@
 
 #include <mbedtls/net_sockets.h>
 #include <mbedtls/ssl.h>
-#if defined(MBEDTLS_SSL_SRV_C) && defined(MBEDTLS_SSL_COOKIE_C)
-#include <mbedtls/ssl_cookie.h>
-#endif
 #include <mbedtls/version.h>
 
 #ifdef OPENTHREAD_CONFIG_MBEDTLS_PROVIDES_SSL_KEY_EXPORT
@@ -86,6 +83,7 @@
 #include <openthread/coap_secure.h>
 
 #include "common/callback.hpp"
+#include "common/encoding.hpp"
 #include "common/linked_list.hpp"
 #include "common/locator.hpp"
 #include "common/log.hpp"
@@ -94,7 +92,9 @@
 #include "common/owned_ptr.hpp"
 #include "common/random.hpp"
 #include "common/timer.hpp"
+#include "crypto/hmac_sha256.hpp"
 #include "crypto/sha256.hpp"
+#include "crypto/storage.hpp"
 #include "meshcop/meshcop.hpp"
 #include "meshcop/meshcop_tlvs.hpp"
 #include "net/socket.hpp"
@@ -291,6 +291,26 @@ private:
     int         HandleMbedtlsReceive(unsigned char *aBuf, size_t aLength);
     static int  HandleMbedtlsTransmit(void *aContext, const unsigned char *aBuf, size_t aLength);
     int         HandleMbedtlsTransmit(const unsigned char *aBuf, size_t aLength);
+#if defined(MBEDTLS_SSL_SRV_C) && defined(MBEDTLS_SSL_DTLS_HELLO_VERIFY)
+    static int HandleMbedtlsCookieWrite(void                *aContext,
+                                        unsigned char      **aPtr,
+                                        unsigned char       *aEnd,
+                                        const unsigned char *aInfo,
+                                        size_t               aInfoLength);
+    int        HandleMbedtlsCookieWrite(unsigned char      **aPtr,
+                                        unsigned char       *aEnd,
+                                        const unsigned char *aInfo,
+                                        size_t               aInfoLength);
+    static int HandleMbedtlsCookieCheck(void                *aContext,
+                                        const unsigned char *aCookie,
+                                        size_t               aCookieLength,
+                                        const unsigned char *aInfo,
+                                        size_t               aInfoLength);
+    int        HandleMbedtlsCookieCheck(const unsigned char *aCookie,
+                                        size_t               aCookieLength,
+                                        const unsigned char *aInfo,
+                                        size_t               aInfoLength);
+#endif
 
     static bool IsMbedtlsHandshakeOver(mbedtls_ssl_context *aSslContext);
 
@@ -315,8 +335,12 @@ private:
     static const char *StateToString(State aState);
 #endif
 
-    bool                     mTimerSet : 1;
-    bool                     mIsServer : 1;
+    bool mTimerSet : 1;
+    bool mIsServer : 1;
+#if defined(MBEDTLS_SSL_SRV_C) && defined(MBEDTLS_SSL_DTLS_HELLO_VERIFY)
+    bool mCookieVerified : 1;
+#endif
+    bool                     mShouldNotifyDisconnect : 1;
     bool                     mHasPendingKek : 1;
     State                    mState;
     Message::SubType         mMessageSubType;
@@ -332,9 +356,6 @@ private:
     Kek                      mPendingKek;
     mbedtls_ssl_config       mConf;
     mbedtls_ssl_context      mSsl;
-#if defined(MBEDTLS_SSL_SRV_C) && defined(MBEDTLS_SSL_COOKIE_C)
-    mbedtls_ssl_cookie_ctx mCookieCtx;
-#endif
 };
 
 /**
@@ -831,6 +852,28 @@ private:
         kUnspecifiedCipherSuite,
     };
 
+#if defined(MBEDTLS_SSL_SRV_C) && defined(MBEDTLS_SSL_DTLS_HELLO_VERIFY)
+    static constexpr uint8_t  kCookieTimestampSize = sizeof(uint32_t);
+    static constexpr uint8_t  kCookieHmacSize      = 28;
+    static constexpr uint8_t  kCookieSize          = kCookieTimestampSize + kCookieHmacSize;
+    static constexpr uint32_t kCookieTimeoutMsec   = Time::SecToMsec(60);
+
+    Error EnsureCookieSecret(void);
+    void  ClearCookieSecret(void);
+    void  ComputeCookieHmac(const uint8_t             aTimestamp[kCookieTimestampSize],
+                            const uint8_t            *aClientInfo,
+                            uint16_t                  aClientInfoLength,
+                            Crypto::HmacSha256::Hash &aHash) const;
+    Error GenerateCookie(unsigned char      *&aPtr,
+                         unsigned char       *aEnd,
+                         const unsigned char *aClientInfo,
+                         size_t               aClientInfoLength);
+    bool  VerifyCookie(const unsigned char *aCookie,
+                       size_t               aCookieLength,
+                       const unsigned char *aClientInfo,
+                       size_t               aClientInfoLength) const;
+#endif
+
     bool HasCipherSuite(void) const { return mCipherSuite != kUnspecifiedCipherSuite; }
     void RemoveDisconnectedSessions(void);
     void DecremenetRemainingConnectionAttempts(void);
@@ -895,12 +938,15 @@ private:
 #endif
     };
 
-    bool                            mLayerTwoSecurity : 1;
-    bool                            mDatagramTransport : 1;
-    bool                            mIsOpen : 1;
-    bool                            mIsClosing : 1;
-    bool                            mVerifyPeerCertificate : 1;
-    bool                            mAllowKekUpdate : 1;
+    bool mLayerTwoSecurity : 1;
+    bool mDatagramTransport : 1;
+    bool mIsOpen : 1;
+    bool mIsClosing : 1;
+    bool mVerifyPeerCertificate : 1;
+    bool mAllowKekUpdate : 1;
+#if defined(MBEDTLS_SSL_SRV_C) && defined(MBEDTLS_SSL_DTLS_HELLO_VERIFY)
+    bool mHasCookieSecret : 1;
+#endif
     CipherSuite                     mCipherSuite;
     uint8_t                         mPskLength;
     uint16_t                        mMaxConnectionAttempts;
@@ -919,6 +965,13 @@ private:
 #endif
 #if OPENTHREAD_CONFIG_TLS_API_ENABLE
     Extension *mExtension;
+#endif
+#if defined(MBEDTLS_SSL_SRV_C) && defined(MBEDTLS_SSL_DTLS_HELLO_VERIFY)
+#if OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE
+    Crypto::Storage::KeyRef mCookieKeyRef;
+#else
+    uint8_t mCookieSecret[Crypto::Sha256::Hash::kSize];
+#endif
 #endif
 };
 

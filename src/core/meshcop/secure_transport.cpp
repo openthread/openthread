@@ -71,21 +71,22 @@ SecureSession::~SecureSession(void)
 
 void SecureSession::Init(void)
 {
-    mTimerSet       = false;
-    mIsServer       = false;
-    mState          = kStateDisconnected;
-    mMessageSubType = Message::kSubTypeNone;
-    mConnectEvent   = kDisconnectedError;
-    mReceiveMessage = nullptr;
+    mTimerSet = false;
+    mIsServer = false;
+#if defined(MBEDTLS_SSL_SRV_C) && defined(MBEDTLS_SSL_DTLS_HELLO_VERIFY)
+    mCookieVerified = false;
+#endif
+    mShouldNotifyDisconnect = false;
+    mState                  = kStateDisconnected;
+    mMessageSubType         = Message::kSubTypeNone;
+    mConnectEvent           = kDisconnectedError;
+    mReceiveMessage         = nullptr;
     mMessageInfo.Clear();
     ClearPendingKek();
 
     MarkAsNotUsed();
     ClearAllBytes(mSsl);
     ClearAllBytes(mConf);
-#if defined(MBEDTLS_SSL_SRV_C) && defined(MBEDTLS_SSL_COOKIE_C)
-    ClearAllBytes(mCookieCtx);
-#endif
 }
 
 void SecureSession::ClearPendingKek(void)
@@ -127,12 +128,6 @@ exit:
 void SecureSession::FreeMbedtls(void)
 {
     ClearPendingKek();
-#if defined(MBEDTLS_SSL_SRV_C) && defined(MBEDTLS_SSL_COOKIE_C)
-    if (mTransport.mDatagramTransport)
-    {
-        mbedtls_ssl_cookie_free(&mCookieCtx);
-    }
-#endif
 #if OPENTHREAD_CONFIG_TLS_API_ENABLE && defined(MBEDTLS_KEY_EXCHANGE_ECDHE_ECDSA_ENABLED)
     if (mTransport.mExtension != nullptr)
     {
@@ -164,6 +159,7 @@ Error SecureSession::Connect(const Ip6::SockAddr &aSockAddr)
     VerifyOrExit(!IsSessionInUse(), error = kErrorInvalidState);
 
     Init();
+    mShouldNotifyDisconnect = true;
     mMessageInfo.SetPeerAddr(aSockAddr.GetAddress());
     mMessageInfo.SetPeerPort(aSockAddr.mPort);
 
@@ -185,6 +181,12 @@ void SecureSession::Accept(Message &aMessage, const Ip6::MessageInfo &aMessageIn
 
     mIsServer = true;
 
+#if defined(MBEDTLS_SSL_SRV_C) && defined(MBEDTLS_SSL_DTLS_HELLO_VERIFY)
+    mShouldNotifyDisconnect = !mTransport.mDatagramTransport;
+#else
+    mShouldNotifyDisconnect = true;
+#endif
+
     if (Setup() == kErrorNone)
     {
         HandleTransportReceive(aMessage);
@@ -194,13 +196,6 @@ void SecureSession::Accept(Message &aMessage, const Ip6::MessageInfo &aMessageIn
 void SecureSession::HandleTransportReceive(Message &aMessage)
 {
     VerifyOrExit(!IsDisconnected());
-
-#ifdef MBEDTLS_SSL_SRV_C
-    if (IsConnecting())
-    {
-        mbedtls_ssl_set_client_transport_id(&mSsl, mMessageInfo.GetPeerAddr().GetBytes(), sizeof(Ip6::Address));
-    }
-#endif
 
     mReceiveMessage = &aMessage;
     Process();
@@ -226,7 +221,14 @@ Error SecureSession::Setup(void)
         ExitNow();
     }
 
+#if defined(MBEDTLS_SSL_SRV_C) && defined(MBEDTLS_SSL_DTLS_HELLO_VERIFY)
+    if (!mTransport.mDatagramTransport || !mIsServer)
+    {
+        mTransport.DecremenetRemainingConnectionAttempts();
+    }
+#else
     mTransport.DecremenetRemainingConnectionAttempts();
+#endif
 
     //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
     // Setup the mbedtls_ssl_config `mConf`.
@@ -324,24 +326,12 @@ Error SecureSession::Setup(void)
 #endif
 
     //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
-    // Setup the mbedtls_ssl_cookie_ctx `mCookieCtx`.
+    // Setup DTLS cookie callbacks.
 
-#if defined(MBEDTLS_SSL_SRV_C) && defined(MBEDTLS_SSL_COOKIE_C)
-    if (mTransport.mDatagramTransport)
+#if defined(MBEDTLS_SSL_SRV_C) && defined(MBEDTLS_SSL_DTLS_HELLO_VERIFY)
+    if (mTransport.mDatagramTransport && mIsServer)
     {
-        mbedtls_ssl_cookie_init(&mCookieCtx);
-
-        if (mIsServer)
-        {
-#if (MBEDTLS_VERSION_NUMBER < 0x04000000)
-            rval = mbedtls_ssl_cookie_setup(&mCookieCtx, Crypto::MbedTls::CryptoSecurePrng, nullptr);
-#else
-            rval = mbedtls_ssl_cookie_setup(&mCookieCtx);
-#endif
-            VerifyOrExit(rval == 0);
-
-            mbedtls_ssl_conf_dtls_cookies(&mConf, mbedtls_ssl_cookie_write, mbedtls_ssl_cookie_check, &mCookieCtx);
-        }
+        mbedtls_ssl_conf_dtls_cookies(&mConf, HandleMbedtlsCookieWrite, HandleMbedtlsCookieCheck, this);
     }
 #endif
 
@@ -354,6 +344,18 @@ Error SecureSession::Setup(void)
     VerifyOrExit(rval == 0);
 
     mbedtls_ssl_set_bio(&mSsl, this, HandleMbedtlsTransmit, HandleMbedtlsReceive, /* RecvTimeoutFn */ nullptr);
+
+#if defined(MBEDTLS_SSL_SRV_C) && defined(MBEDTLS_SSL_DTLS_HELLO_VERIFY)
+    if (mTransport.mDatagramTransport && mIsServer)
+    {
+        uint8_t clientId[Ip6::Address::kSize + sizeof(uint16_t)];
+
+        memcpy(clientId, mMessageInfo.GetPeerAddr().GetBytes(), Ip6::Address::kSize);
+        BigEndian::WriteUint16(mMessageInfo.GetPeerPort(), clientId + Ip6::Address::kSize);
+        rval = mbedtls_ssl_set_client_transport_id(&mSsl, clientId, sizeof(clientId));
+        VerifyOrExit(rval == 0);
+    }
+#endif
 
     if (mTransport.mDatagramTransport)
     {
@@ -463,6 +465,81 @@ int SecureSession::HandleMbedtlsTransmit(const unsigned char *aBuf, size_t aLeng
 
     return mTransport.Transmit(aBuf, aLength, mMessageInfo, msgSubType);
 }
+
+#if defined(MBEDTLS_SSL_SRV_C) && defined(MBEDTLS_SSL_DTLS_HELLO_VERIFY)
+
+int SecureSession::HandleMbedtlsCookieWrite(void                *aContext,
+                                            unsigned char      **aPtr,
+                                            unsigned char       *aEnd,
+                                            const unsigned char *aInfo,
+                                            size_t               aInfoLength)
+{
+    return static_cast<SecureSession *>(aContext)->HandleMbedtlsCookieWrite(aPtr, aEnd, aInfo, aInfoLength);
+}
+
+int SecureSession::HandleMbedtlsCookieWrite(unsigned char      **aPtr,
+                                            unsigned char       *aEnd,
+                                            const unsigned char *aInfo,
+                                            size_t               aInfoLength)
+{
+    int   rval = MBEDTLS_ERR_SSL_INTERNAL_ERROR;
+    Error error;
+
+    VerifyOrExit((aPtr != nullptr) && (*aPtr != nullptr) && (aEnd >= *aPtr), rval = MBEDTLS_ERR_SSL_BAD_INPUT_DATA);
+
+    error = mTransport.GenerateCookie(*aPtr, aEnd, aInfo, aInfoLength);
+
+    switch (error)
+    {
+    case kErrorNone:
+        rval = 0;
+        break;
+    case kErrorNoBufs:
+        rval = MBEDTLS_ERR_SSL_BUFFER_TOO_SMALL;
+        break;
+    case kErrorInvalidArgs:
+        rval = MBEDTLS_ERR_SSL_BAD_INPUT_DATA;
+        break;
+    default:
+        rval = MBEDTLS_ERR_SSL_INTERNAL_ERROR;
+        break;
+    }
+
+exit:
+    return rval;
+}
+
+int SecureSession::HandleMbedtlsCookieCheck(void                *aContext,
+                                            const unsigned char *aCookie,
+                                            size_t               aCookieLength,
+                                            const unsigned char *aInfo,
+                                            size_t               aInfoLength)
+{
+    return static_cast<SecureSession *>(aContext)->HandleMbedtlsCookieCheck(aCookie, aCookieLength, aInfo, aInfoLength);
+}
+
+int SecureSession::HandleMbedtlsCookieCheck(const unsigned char *aCookie,
+                                            size_t               aCookieLength,
+                                            const unsigned char *aInfo,
+                                            size_t               aInfoLength)
+{
+    int rval = -1;
+
+    if (mTransport.VerifyCookie(aCookie, aCookieLength, aInfo, aInfoLength))
+    {
+        if (!mCookieVerified)
+        {
+            mTransport.DecremenetRemainingConnectionAttempts();
+        }
+        mCookieVerified         = true;
+        mShouldNotifyDisconnect = true;
+        rval                    = 0;
+    }
+
+    return rval;
+}
+
+#endif // defined(MBEDTLS_SSL_SRV_C) && defined(MBEDTLS_SSL_DTLS_HELLO_VERIFY)
 
 int SecureSession::HandleMbedtlsReceive(void *aContext, unsigned char *aBuf, size_t aLength)
 {
@@ -588,6 +665,13 @@ void SecureSession::Process(void)
         if (IsConnecting())
         {
             rval = mbedtls_ssl_handshake(&mSsl);
+
+#if defined(MBEDTLS_SSL_SRV_C) && defined(MBEDTLS_SSL_DTLS_HELLO_VERIFY)
+            if (mIsServer && mTransport.mDatagramTransport && !mCookieVerified)
+            {
+                break;
+            }
+#endif
 
             if ((rval == 0) && IsMbedtlsHandshakeOver(&mSsl))
             {
@@ -746,6 +830,9 @@ SecureTransport::SecureTransport(Instance &aInstance, LinkSecurityMode aLayerTwo
     , mIsClosing(false)
     , mVerifyPeerCertificate(true)
     , mAllowKekUpdate(false)
+#if defined(MBEDTLS_SSL_SRV_C) && defined(MBEDTLS_SSL_DTLS_HELLO_VERIFY)
+    , mHasCookieSecret(false)
+#endif
     , mCipherSuite(kUnspecifiedCipherSuite)
     , mPskLength(0)
     , mMaxConnectionAttempts(0)
@@ -756,10 +843,160 @@ SecureTransport::SecureTransport(Instance &aInstance, LinkSecurityMode aLayerTwo
 #if OPENTHREAD_CONFIG_TLS_API_ENABLE
     , mExtension(nullptr)
 #endif
+#if defined(MBEDTLS_SSL_SRV_C) && defined(MBEDTLS_SSL_DTLS_HELLO_VERIFY) && \
+    OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE
+    , mCookieKeyRef(Crypto::Storage::kInvalidKeyRef)
+#endif
 {
     ClearAllBytes(mPsk);
+#if defined(MBEDTLS_SSL_SRV_C) && defined(MBEDTLS_SSL_DTLS_HELLO_VERIFY) && \
+    !OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE
+    ClearAllBytes(mCookieSecret);
+#endif
     OT_UNUSED_VARIABLE(mVerifyPeerCertificate);
 }
+
+#if defined(MBEDTLS_SSL_SRV_C) && defined(MBEDTLS_SSL_DTLS_HELLO_VERIFY)
+
+Error SecureTransport::EnsureCookieSecret(void)
+{
+    Error error = kErrorNone;
+
+    VerifyOrExit(!mHasCookieSecret);
+    VerifyOrExit(mDatagramTransport, error = kErrorInvalidState);
+
+#if OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE
+    {
+        uint8_t                 secret[Crypto::Sha256::Hash::kSize];
+        Crypto::Storage::KeyRef keyRef = Crypto::Storage::kInvalidKeyRef;
+
+        SuccessOrExit(error = Random::Crypto::Fill(secret));
+        error = Crypto::Storage::SaveKey(keyRef, Crypto::Storage::kKeyTypeHmac,
+                                         Crypto::Storage::kKeyAlgorithmHmacSha256, Crypto::Storage::kUsageSignHash,
+                                         Crypto::Storage::kTypeVolatile, secret, sizeof(secret));
+        mbedtls_platform_zeroize(secret, sizeof(secret));
+        SuccessOrExit(error);
+        mCookieKeyRef = keyRef;
+    }
+#else
+    SuccessOrExit(error = Random::Crypto::Fill(mCookieSecret));
+#endif
+
+    mHasCookieSecret = true;
+
+exit:
+    return error;
+}
+
+void SecureTransport::ClearCookieSecret(void)
+{
+    VerifyOrExit(mHasCookieSecret);
+
+#if OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE
+    Crypto::Storage::DestroyKey(mCookieKeyRef);
+    mCookieKeyRef = Crypto::Storage::kInvalidKeyRef;
+#else
+    mbedtls_platform_zeroize(mCookieSecret, sizeof(mCookieSecret));
+#endif
+
+    mHasCookieSecret = false;
+
+exit:
+    return;
+}
+
+void SecureTransport::ComputeCookieHmac(const uint8_t             aTimestamp[kCookieTimestampSize],
+                                        const uint8_t            *aClientInfo,
+                                        uint16_t                  aClientInfoLength,
+                                        Crypto::HmacSha256::Hash &aHash) const
+{
+    static const char kDomainSeparator[] = "OpenThreadDtlsCookieV1";
+
+    Crypto::Key        cryptoKey;
+    Crypto::HmacSha256 hmac;
+    uint16_t           infoLength = BigEndian::HostSwap16(aClientInfoLength);
+
+#if OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE
+    cryptoKey.SetAsKeyRef(mCookieKeyRef);
+#else
+    cryptoKey.Set(mCookieSecret, sizeof(mCookieSecret));
+#endif
+
+    hmac.Start(cryptoKey);
+    hmac.Update(kDomainSeparator, sizeof(kDomainSeparator) - 1);
+    hmac.Update(aTimestamp, kCookieTimestampSize);
+    hmac.Update(&infoLength, sizeof(infoLength));
+    hmac.Update(aClientInfo, aClientInfoLength);
+    hmac.Finish(aHash);
+}
+
+Error SecureTransport::GenerateCookie(unsigned char      *&aPtr,
+                                      unsigned char       *aEnd,
+                                      const unsigned char *aClientInfo,
+                                      size_t               aClientInfoLength)
+{
+    Error                    error = kErrorNone;
+    uint8_t                  timestamp[kCookieTimestampSize];
+    Crypto::HmacSha256::Hash hash;
+
+    VerifyOrExit((aClientInfo != nullptr) && (aClientInfoLength > 0) &&
+                     (aClientInfoLength <= NumericLimits<uint16_t>::kMax),
+                 error = kErrorInvalidArgs);
+    VerifyOrExit((aEnd >= aPtr) && (static_cast<size_t>(aEnd - aPtr) >= kCookieSize), error = kErrorNoBufs);
+
+    SuccessOrExit(error = EnsureCookieSecret());
+
+    BigEndian::WriteUint32(TimerMilli::GetNow().GetValue(), timestamp);
+    ComputeCookieHmac(timestamp, aClientInfo, static_cast<uint16_t>(aClientInfoLength), hash);
+
+    memcpy(aPtr, timestamp, kCookieTimestampSize);
+    memcpy(aPtr + kCookieTimestampSize, hash.GetBytes(), kCookieHmacSize);
+    aPtr += kCookieSize;
+
+    mbedtls_platform_zeroize(&hash, sizeof(hash));
+
+exit:
+    return error;
+}
+
+bool SecureTransport::VerifyCookie(const unsigned char *aCookie,
+                                   size_t               aCookieLength,
+                                   const unsigned char *aClientInfo,
+                                   size_t               aClientInfoLength) const
+{
+    bool                     isValid = false;
+    Crypto::HmacSha256::Hash hash;
+    uint8_t                  diff = 0;
+
+    VerifyOrExit(mHasCookieSecret);
+    VerifyOrExit((aCookie != nullptr) && (aCookieLength == kCookieSize));
+    VerifyOrExit((aClientInfo != nullptr) && (aClientInfoLength > 0) &&
+                 (aClientInfoLength <= NumericLimits<uint16_t>::kMax));
+
+    ComputeCookieHmac(aCookie, aClientInfo, static_cast<uint16_t>(aClientInfoLength), hash);
+
+    for (uint16_t i = 0; i < kCookieHmacSize; i++)
+    {
+        diff |= hash.GetBytes()[i] ^ aCookie[kCookieTimestampSize + i];
+    }
+
+    mbedtls_platform_zeroize(&hash, sizeof(hash));
+    VerifyOrExit(diff == 0);
+
+    {
+        TimeMilli issuedTime(BigEndian::ReadUint32(aCookie));
+        TimeMilli now = TimerMilli::GetNow();
+
+        VerifyOrExit((now - issuedTime) <= kCookieTimeoutMsec);
+    }
+
+    isValid = true;
+
+exit:
+    return isValid;
+}
+
+#endif // defined(MBEDTLS_SSL_SRV_C) && defined(MBEDTLS_SSL_DTLS_HELLO_VERIFY)
 
 Error SecureTransport::Open(uint16_t aPort, Ip6::NetifIdentifier aNetifIdentifier)
 {
@@ -768,14 +1005,8 @@ Error SecureTransport::Open(uint16_t aPort, Ip6::NetifIdentifier aNetifIdentifie
     VerifyOrExit(!mIsOpen, error = kErrorAlready);
 
     SuccessOrExit(error = mSocket.Open(aNetifIdentifier));
-
     error = mSocket.Bind(aPort);
-
-    if (error != kErrorNone)
-    {
-        IgnoreError(mSocket.Close());
-        ExitNow();
-    }
+    VerifyOrExit(error == kErrorNone, IgnoreError(mSocket.Close()));
 
     mIsOpen = true;
     mTransportCallback.Clear();
@@ -841,6 +1072,18 @@ void SecureTransport::HandleReceive(Message &aMessage, const Ip6::MessageInfo &a
     mSessions.Push(*session);
 
     session->Accept(aMessage, aMessageInfo);
+    if (mIsOpen)
+    {
+#if defined(MBEDTLS_SSL_SRV_C) && defined(MBEDTLS_SSL_DTLS_HELLO_VERIFY)
+        if (mDatagramTransport && !session->mCookieVerified && !session->IsDisconnected())
+        {
+            session->SetState(SecureSession::kStateDisconnected);
+            session->mTimerSet = false;
+            session->FreeMbedtls();
+        }
+#endif
+        RemoveDisconnectedSessions();
+    }
 
 exit:
     return;
@@ -867,6 +1110,10 @@ void SecureTransport::Close(void)
 
     RemoveDisconnectedSessions();
 
+#if defined(MBEDTLS_SSL_SRV_C) && defined(MBEDTLS_SSL_DTLS_HELLO_VERIFY)
+    ClearCookieSecret();
+#endif
+
     if (UsesSocket())
     {
         IgnoreError(mSocket.Close());
@@ -891,7 +1138,10 @@ void SecureTransport::RemoveDisconnectedSessions(void)
 
     while ((session = disconnectedSessions.Pop()) != nullptr)
     {
-        session->mConnectedCallback.InvokeIfSet(session->mConnectEvent);
+        if (session->mShouldNotifyDisconnect)
+        {
+            session->mConnectedCallback.InvokeIfSet(session->mConnectEvent);
+        }
         session->MarkAsNotUsed();
         session->mMessageInfo.Clear();
         mRemoveSessionCallback.InvokeIfSet(*session);
