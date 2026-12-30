@@ -1542,7 +1542,7 @@ exit:
 #endif
 
 #if OPENTHREAD_CONFIG_MLE_LINK_METRICS_INITIATOR_ENABLE
-Error Mle::SendLinkProbe(const Ip6::Address &aDestination, uint8_t aSeriesId, uint8_t *aBuf, uint8_t aLength)
+Error Mle::SendLinkProbe(const Ip6::Address &aDestination, uint8_t aSeriesId, uint8_t aLength)
 {
     Error             error = kErrorNone;
     OwnedTxMessagePtr message;
@@ -1552,7 +1552,12 @@ Error Mle::SendLinkProbe(const Ip6::Address &aDestination, uint8_t aSeriesId, ui
 
     SuccessOrExit(error = Tlv::StartTlv(*message, Tlv::kLinkProbe, tlvBookmark));
     SuccessOrExit(error = message->Append(aSeriesId));
-    SuccessOrExit(error = message->AppendBytes(aBuf, aLength));
+
+    for (; aLength > 0; aLength--)
+    {
+        SuccessOrExit(error = message->Append<uint8_t>(0));
+    }
+
     SuccessOrExit(error = Tlv::EndTlv(*message, tlvBookmark));
 
     SuccessOrExit(error = message.SendTo(aDestination));
