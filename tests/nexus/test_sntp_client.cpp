@@ -389,6 +389,7 @@ void TestSntpClientRetransmission(void)
 
         nexus.AdvanceTime(kRetxTime);
         VerifyOrQuit(server.mNumQueries == 2);
+        VerifyOrQuit(server.mTimestamps[1] == server.mTimestamps[0]);
         VerifyOrQuit(server.mClientAddr == client.Get<Mle::Mle>().GetMeshLocalEid());
         VerifyOrQuit(result.mCount == 0);
 
