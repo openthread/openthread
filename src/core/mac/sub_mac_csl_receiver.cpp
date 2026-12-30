@@ -209,38 +209,30 @@ void SubMac::CslReceiver::DetermineWindow(const Radio::SyncedTime &aSampleTime, 
      *   (SampleTime - ahead)                                                             (SampleTime + after)
      */
 
-    uint32_t halfPeriod    = CslPeriodToUsec(mPeriod) / 2;
-    uint32_t guardInterval = 0;
-    uint16_t uncertainty;
+    uint32_t halfPeriod = CslPeriodToUsec(mPeriod) / 2;
+    uint32_t elapsedUs  = 0;
+    uint32_t guardInterval;
     uint32_t ahead;
     uint32_t after;
 
 #if OPENTHREAD_CONFIG_MAC_CSL_RECEIVER_LOCAL_TIME_SYNC
     if (aSampleTime.GetAsLocalTimeMicro() > mLastSync)
     {
-        guardInterval = DetermineClockDrift(aSampleTime.GetAsLocalTimeMicro() - mLastSync);
+        elapsedUs = aSampleTime.GetAsLocalTimeMicro() - mLastSync;
     }
 #else
     if (aSampleTime.GetAsTime64() > mLastSync)
     {
-        guardInterval = DetermineClockDrift(ClampToUint32(aSampleTime.GetAsTime64() - mLastSync));
+        elapsedUs = ClampToUint32(aSampleTime.GetAsTime64() - mLastSync);
     }
 #endif
 
-    uncertainty = mParentAccuracy.GetUncertainty() + Get<Radio::Radio>().GetCslUncertainty();
-    guardInterval += Radio::ConvertUncertaintyToUsec(uncertainty);
+    guardInterval = Get<Radio::Radio>().DetermineTotalDrift(mParentAccuracy, elapsedUs);
 
     ahead = Min(guardInterval + kMinReceiveOnAhead, halfPeriod);
     after = Min(guardInterval + kMinReceiveOnAfter, halfPeriod);
 
     aTimedRx.Init(aSampleTime.GetAsTime64() - ahead, ahead + after, mChannel);
-}
-
-uint32_t SubMac::CslReceiver::DetermineClockDrift(uint32_t aIntervalUs) const
-{
-    uint16_t clockAccuracy = Get<Radio::Radio>().GetCslAccuracy() + mParentAccuracy.GetClockAccuracy();
-
-    return Radio::DetermineClockDrift(clockAccuracy, aIntervalUs);
 }
 
 void SubMac::CslReceiver::SetLastSyncToNow(void)

@@ -816,9 +816,9 @@ public:
     /**
      * Gets the CSL clock accuracy and uncertainty values.
      *
-     * @param[out] aAccuracy  A reference to a `Mac::CslAccuracy` to return the values.
+     * @param[out] aAccuracy  A reference to a `Radio::ClockAccuracy` to return the values.
      */
-    void Get(Mac::CslAccuracy &aAccuracy) const;
+    void Get(Radio::ClockAccuracy &aAccuracy) const;
 
 private:
     uint8_t mClockAccuracy;

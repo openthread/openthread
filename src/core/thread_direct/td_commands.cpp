@@ -293,7 +293,7 @@ exit:
     return error;
 }
 
-Error CommandUtils::ParseClockAccuracy(FrameData &aPayloadData, Mac::CslAccuracy &aClockAccuracy)
+Error CommandUtils::ParseClockAccuracy(FrameData &aPayloadData, Radio::ClockAccuracy &aClockAccuracy)
 {
     Error   error;
     uint8_t accuracy;
@@ -302,18 +302,17 @@ Error CommandUtils::ParseClockAccuracy(FrameData &aPayloadData, Mac::CslAccuracy
     SuccessOrExit(error = aPayloadData.ReadUint8(accuracy));
     SuccessOrExit(error = aPayloadData.ReadUint8(uncertainty));
 
-    aClockAccuracy.SetClockAccuracy(accuracy);
-    aClockAccuracy.SetUncertainty(uncertainty);
+    aClockAccuracy.Init(accuracy, uncertainty);
 
 exit:
     return error;
 }
 
-Error CommandUtils::AppendClockAccuracy(FrameBuilder &aBuilder, const Mac::CslAccuracy &aClockAccuracy)
+Error CommandUtils::AppendClockAccuracy(FrameBuilder &aBuilder, const Radio::ClockAccuracy &aClockAccuracy)
 {
     Error error;
 
-    SuccessOrExit(error = aBuilder.AppendUint8(aClockAccuracy.GetClockAccuracy()));
+    SuccessOrExit(error = aBuilder.AppendUint8(aClockAccuracy.GetAccuracy()));
     error = aBuilder.AppendUint8(aClockAccuracy.GetUncertainty());
 
 exit:

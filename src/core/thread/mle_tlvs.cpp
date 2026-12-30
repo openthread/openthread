@@ -324,10 +324,9 @@ CslClockAccuracyTlvValue::CslClockAccuracyTlvValue(uint8_t aClockAccuracy, uint8
 {
 }
 
-void CslClockAccuracyTlvValue::Get(Mac::CslAccuracy &aAccuracy) const
+void CslClockAccuracyTlvValue::Get(Radio::ClockAccuracy &aAccuracy) const
 {
-    aAccuracy.SetClockAccuracy(mClockAccuracy);
-    aAccuracy.SetUncertainty(mUncertainty);
+    aAccuracy.Init(mClockAccuracy, mUncertainty);
 }
 
 #endif

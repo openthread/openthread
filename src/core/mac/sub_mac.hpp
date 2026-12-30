@@ -517,14 +517,17 @@ public:
      *
      * @returns The parent CSL accuracy.
      */
-    const CslAccuracy &GetCslParentAccuracy(void) const { return mCslReceiver.GetParentAccuracy(); }
+    const Radio::ClockAccuracy &GetCslParentAccuracy(void) const { return mCslReceiver.GetParentAccuracy(); }
 
     /**
      * Sets parent CSL accuracy.
      *
      * @param[in] aCslAccuracy  The parent CSL accuracy.
      */
-    void SetCslParentAccuracy(const CslAccuracy &aCslAccuracy) { mCslReceiver.SetParentAccuracy(aCslAccuracy); }
+    void SetCslParentAccuracy(const Radio::ClockAccuracy &aCslAccuracy)
+    {
+        mCslReceiver.SetParentAccuracy(aCslAccuracy);
+    }
 
 #endif // OPENTHREAD_CONFIG_MAC_CSL_RECEIVER_ENABLE
 
@@ -902,10 +905,10 @@ private:
         void ProcessRxFrame(const RxFrame::ParseInfo &aFrameInfo);
         void AdvanceToNextWindow(void);
 
-        const TimedRx     &GetCurWindow(void) const { return mCurWindow; }
-        const TimedRx     &GetNextWindow(void) const { return mNextWindow; }
-        const CslAccuracy &GetParentAccuracy(void) const { return mParentAccuracy; }
-        void               SetParentAccuracy(const CslAccuracy &aCslAccuracy) { mParentAccuracy = aCslAccuracy; }
+        const TimedRx              &GetCurWindow(void) const { return mCurWindow; }
+        const TimedRx              &GetNextWindow(void) const { return mNextWindow; }
+        const Radio::ClockAccuracy &GetParentAccuracy(void) const { return mParentAccuracy; }
+        void SetParentAccuracy(const Radio::ClockAccuracy &aCslAccuracy) { mParentAccuracy = aCslAccuracy; }
 
     private:
         // CSL sample time points to the start of MHR (end of PHR), which is
@@ -914,20 +917,19 @@ private:
         static constexpr uint32_t kMinReceiveOnAhead = kTimedRxTimeAhead + Radio::kHeaderPhrDuration;
         static constexpr uint32_t kMinReceiveOnAfter = OPENTHREAD_CONFIG_MIN_RECEIVE_ON_AFTER;
 
-        void     SetLastSyncToNow(void);
-        void     Schedule(void);
-        void     UpdateCurAndNextWindows(void);
-        void     DetermineWindow(const Radio::SyncedTime &aSampleTime, TimedRx &aTimedRx) const;
-        uint32_t DetermineClockDrift(uint32_t aIntervalUs) const;
-        void     LogReceived(const RxFrame::ParseInfo &aFrameInfo);
+        void SetLastSyncToNow(void);
+        void Schedule(void);
+        void UpdateCurAndNextWindows(void);
+        void DetermineWindow(const Radio::SyncedTime &aSampleTime, TimedRx &aTimedRx) const;
+        void LogReceived(const RxFrame::ParseInfo &aFrameInfo);
 
-        uint16_t          mPeriod;
-        uint8_t           mChannel;
-        uint16_t          mPeerShort;
-        Radio::SyncedTime mSampleTime;
-        CslAccuracy       mParentAccuracy;
-        TimedRx           mCurWindow;
-        TimedRx           mNextWindow;
+        uint16_t             mPeriod;
+        uint8_t              mChannel;
+        uint16_t             mPeerShort;
+        Radio::SyncedTime    mSampleTime;
+        Radio::ClockAccuracy mParentAccuracy;
+        TimedRx              mCurWindow;
+        TimedRx              mNextWindow;
 #if OPENTHREAD_CONFIG_MAC_CSL_RECEIVER_LOCAL_TIME_SYNC
         TimeMicro mLastSync;
 #else

@@ -296,20 +296,20 @@ public:
      *
      * @returns The CSL accuracy.
      */
-    const Mac::CslAccuracy &GetCslAccuracy(void) const { return mCslAccuracy; }
+    const Radio::ClockAccuracy &GetCslAccuracy(void) const { return mCslAccuracy; }
 
     /**
      * Sets CSL accuracy.
      *
      * @param[in] aCslAccuracy  The CSL accuracy.
      */
-    void SetCslAccuracy(const Mac::CslAccuracy &aCslAccuracy) { mCslAccuracy = aCslAccuracy; }
+    void SetCslAccuracy(const Radio::ClockAccuracy &aCslAccuracy) { mCslAccuracy = aCslAccuracy; }
 #endif
 
 private:
     uint8_t mLeaderCost;
 #if OPENTHREAD_CONFIG_MAC_CSL_RECEIVER_ENABLE
-    Mac::CslAccuracy mCslAccuracy; // CSL accuracy (clock accuracy in ppm and uncertainty).
+    Radio::ClockAccuracy mCslAccuracy; // CSL accuracy (clock accuracy in ppm and uncertainty).
 #endif
 };
 

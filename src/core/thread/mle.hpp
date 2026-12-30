@@ -785,7 +785,7 @@ public:
      *
      * @returns The calculated CSL metric (smaller is better).
      */
-    uint64_t CalcParentCslMetric(const Mac::CslAccuracy &aCslAccuracy) const;
+    uint64_t CalcParentCslMetric(const Radio::ClockAccuracy &aCslAccuracy) const;
 
     /**
      * Indicates whether the device is connected to a parent which supports CSL.
@@ -1636,7 +1636,7 @@ private:
         Error ReadAndSaveActiveDataset(const MeshCoP::Timestamp &aActiveTimestamp) const;
         Error ReadAndSavePendingDataset(const MeshCoP::Timestamp &aPendingTimestamp) const;
 #if OPENTHREAD_CONFIG_MAC_CSL_RECEIVER_ENABLE
-        Error ReadCslClockAccuracyTlv(Mac::CslAccuracy &aCslAccuracy) const;
+        Error ReadCslClockAccuracyTlv(Radio::ClockAccuracy &aCslAccuracy) const;
 #endif
 #if OPENTHREAD_FTD
         Error ReadRouteTlv(RouteTlv::Data &aRouteTlvData) const;
@@ -2005,11 +2005,11 @@ private:
         Error SendChildIdRequest(void);
         void  HandleChildIdRequestTxDone(const Message &aMessage, Error aError);
         bool  PrepareAnnounceState(void);
-        bool  IsBetterParent(uint16_t                aRloc16,
-                             uint8_t                 aTwoWayLinkMargin,
-                             const Connectivity     &aConnectivity,
-                             uint16_t                aVersion,
-                             const Mac::CslAccuracy &aCslAccuracy);
+        bool  IsBetterParent(uint16_t                    aRloc16,
+                             uint8_t                     aTwoWayLinkMargin,
+                             const Connectivity         &aConnectivity,
+                             uint16_t                    aVersion,
+                             const Radio::ClockAccuracy &aCslAccuracy);
 
         static void HandleChildIdRequestTxDone(const otMessage *aMessage, otError aError, void *aContext);
 

@@ -518,14 +518,14 @@ public:
      *
      * @returns The parent CSL accuracy.
      */
-    const CslAccuracy &GetCslParentAccuracy(void) const { return mLinks.GetSubMac().GetCslParentAccuracy(); }
+    const Radio::ClockAccuracy &GetCslParentAccuracy(void) const { return mLinks.GetSubMac().GetCslParentAccuracy(); }
 
     /**
      * Sets parent CSL accuracy.
      *
      * @param[in] aCslAccuracy  The parent CSL accuracy.
      */
-    void SetCslParentAccuracy(const CslAccuracy &aCslAccuracy)
+    void SetCslParentAccuracy(const Radio::ClockAccuracy &aCslAccuracy)
     {
         mLinks.GetSubMac().SetCslParentAccuracy(aCslAccuracy);
     }
