@@ -37,6 +37,8 @@
 
 #include "common/as_core_type.hpp"
 #include "common/clearable.hpp"
+#include "common/equatable.hpp"
+#include "common/locator.hpp"
 #include "common/message.hpp"
 #include "common/non_copyable.hpp"
 #include "common/timer.hpp"
@@ -54,7 +56,7 @@ namespace Sntp {
 /**
  * Implements SNTP client.
  */
-class Client : private NonCopyable
+class Client : public InstanceLocator, private NonCopyable
 {
 public:
     typedef otSntpResponseHandler ResponseHandler; ///< Response handler callback.
@@ -116,6 +118,7 @@ public:
      *
      * @retval kErrorNone         Successfully sent SNTP query.
      * @retval kErrorNoBufs       Failed to allocate retransmission data.
+     * @retval kErrorFailed       Failed to generate a random transmit timestamp.
      * @retval kErrorInvalidArgs  Invalid arguments supplied.
      */
     Error Query(const QueryInfo &aQuery, ResponseHandler aHandler, void *aContext);
@@ -129,7 +132,7 @@ private:
     typedef Callback<ResponseHandler> ResponseCallback;
 
     OT_TOOL_PACKED_BEGIN
-    class Timestamp : public Clearable<Timestamp>
+    class Timestamp : public Clearable<Timestamp>, public Equatable<Timestamp>
     {
     public:
         bool     IsZero(void) const { return (mSeconds == 0) && (mFraction == 0); }
@@ -201,18 +204,24 @@ private:
 
     struct QueryMetadata : public Message::FooterData<QueryMetadata>
     {
-        uint32_t         mTxTimestamp;      // Time at client when request departed for server
+        Timestamp        mTxTimestamp;      // Random transmit timestamp, used to match the response
         ResponseCallback mResponseCallback; // Response handler callback
         TimeMilli        mRetxTime;         // Time to retx the query (`kResponseTimeout` after last tx)
-        Ip6::Address     mSourceAddr;       // Source IPv6 address
+        Ip6::Address     mSourceAddr;       // Source IPv6 address (unspecified if not known)
         Ip6::Address     mDestAddr;         // Destination IPv6 address
         uint16_t         mDestPort;         // Destination UDP port
         uint8_t          mRetxCount;        // Number of retransmissions
+        bool             mSelectSourceAddr; // Whether to select the source address on each transmission
     };
 
     Message *CopyAndEnqueueMessage(const Message &aMessage, const QueryMetadata &aMetadata);
     void     SendCopy(const Message &aMessage, const Ip6::MessageInfo &aMessageInfo);
-    Message *FindRelatedQuery(const Header &aResponseHeader, QueryMetadata &aMetadata);
+    Error    GenerateTxTimestamp(Timestamp &aTimestamp) const;
+    bool     IsTxTimestampInUse(const Timestamp &aTimestamp) const;
+    void     UpdateSourceAddr(QueryMetadata &aMetadata) const;
+    Message *FindRelatedQuery(const Header           &aResponseHeader,
+                              const Ip6::MessageInfo &aMessageInfo,
+                              QueryMetadata          &aMetadata);
     void     Finalize(Message &aQuery, const QueryMetadata &aMetadata, uint64_t aTime, Error aResult);
     void     HandleTimer(void);
     void     HandleUdpReceive(Message &aMessage, const Ip6::MessageInfo &aMessageInfo);

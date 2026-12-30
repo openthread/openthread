@@ -44,7 +44,8 @@ namespace Sntp {
 RegisterLogModule("SntpClnt");
 
 Client::Client(Instance &aInstance)
-    : mSocket(aInstance, *this)
+    : InstanceLocator(aInstance)
+    , mSocket(aInstance, *this)
     , mTimer(aInstance)
     , mUnixEra(0)
 {
@@ -81,29 +82,39 @@ Error Client::Query(const QueryInfo &aQuery, ResponseHandler aHandler, void *aCo
     OwnedPtr<Message> message;
     Message          *messageCopy = nullptr;
     Header            header;
+    Ip6::MessageInfo  messageInfo;
 
     VerifyOrExit(aQuery.IsValid(), error = kErrorInvalidArgs);
 
     header.Init();
 
-    // Originate timestamp is used only as a unique token.
-    header.GetTxTimestamp().SetSeconds(TimerMilli::GetNow().GetValue() / 1000 + kTimeAt1970);
+    // The transmit timestamp is used only as a unique token which the
+    // server copies into the originate timestamp of its response. A
+    // random value does not disclose the device uptime and makes it
+    // hard for an off-path attacker to forge a response.
+    SuccessOrExit(error = GenerateTxTimestamp(header.GetTxTimestamp()));
+
+    messageInfo = aQuery.GetMessageInfo();
 
     SuccessOrExit(error = mSocket.NewMessage(message));
     SuccessOrExit(error = message->Append(header));
 
     metadata.mResponseCallback.Set(aHandler, aContext);
-    metadata.mTxTimestamp = header.GetTxTimestamp().GetSeconds();
-    metadata.mRetxTime    = TimerMilli::GetNow() + kResponseTimeout;
-    metadata.mSourceAddr  = aQuery.GetMessageInfo().GetSockAddr();
-    metadata.mDestPort    = aQuery.GetMessageInfo().GetPeerPort();
-    metadata.mDestAddr    = aQuery.GetMessageInfo().GetPeerAddr();
-    metadata.mRetxCount   = 0;
+    metadata.mTxTimestamp      = header.GetTxTimestamp();
+    metadata.mRetxTime         = TimerMilli::GetNow() + kResponseTimeout;
+    metadata.mSourceAddr       = messageInfo.GetSockAddr();
+    metadata.mDestPort         = messageInfo.GetPeerPort();
+    metadata.mDestAddr         = messageInfo.GetPeerAddr();
+    metadata.mRetxCount        = 0;
+    metadata.mSelectSourceAddr = metadata.mSourceAddr.IsUnspecified();
+
+    UpdateSourceAddr(metadata);
+    messageInfo.SetSockAddr(metadata.mSourceAddr);
 
     messageCopy = CopyAndEnqueueMessage(*message, metadata);
     VerifyOrExit(messageCopy != nullptr, error = kErrorNoBufs);
 
-    SuccessOrExit(error = mSocket.SendTo(message.PassOwnership(), aQuery.GetMessageInfo()));
+    SuccessOrExit(error = mSocket.SendTo(message.PassOwnership(), messageInfo));
 
     mTimer.FireAtIfEarlier(metadata.mRetxTime);
     messageCopy = nullptr;
@@ -143,7 +154,71 @@ exit:
     return;
 }
 
-Message *Client::FindRelatedQuery(const Header &aResponseHeader, QueryMetadata &aMetadata)
+Error Client::GenerateTxTimestamp(Timestamp &aTimestamp) const
+{
+    Error error;
+
+    do
+    {
+        SuccessOrExit(error = Random::Crypto::Fill(aTimestamp));
+    } while (aTimestamp.IsZero() || IsTxTimestampInUse(aTimestamp));
+
+exit:
+    return error;
+}
+
+bool Client::IsTxTimestampInUse(const Timestamp &aTimestamp) const
+{
+    bool          inUse = false;
+    QueryMetadata metadata;
+
+    for (const Message &message : mPendingQueries)
+    {
+        metadata.ReadFrom(message);
+
+        if (metadata.mTxTimestamp == aTimestamp)
+        {
+            inUse = true;
+            break;
+        }
+    }
+
+    return inUse;
+}
+
+void Client::UpdateSourceAddr(QueryMetadata &aMetadata) const
+{
+    // Selects and records the source address for the next transmission
+    // of a query, so that the destination address of the response can
+    // be validated. An address given by the caller is left unchanged.
+    // With platform UDP the platform selects the source address, which
+    // is then not known and is left as unspecified.
+
+    const Ip6::Address *sourceAddr;
+
+    VerifyOrExit(aMetadata.mSelectSourceAddr);
+#if OPENTHREAD_CONFIG_PLATFORM_UDP_ENABLE
+    VerifyOrExit(!mSocket.ShouldUsePlatformUdp());
+#endif
+
+    sourceAddr = Get<Ip6::Ip6>().SelectSourceAddress(aMetadata.mDestAddr);
+
+    if (sourceAddr != nullptr)
+    {
+        aMetadata.mSourceAddr = *sourceAddr;
+    }
+    else
+    {
+        aMetadata.mSourceAddr.Clear();
+    }
+
+exit:
+    return;
+}
+
+Message *Client::FindRelatedQuery(const Header           &aResponseHeader,
+                                  const Ip6::MessageInfo &aMessageInfo,
+                                  QueryMetadata          &aMetadata)
 {
     Message *matched = nullptr;
 
@@ -151,7 +226,13 @@ Message *Client::FindRelatedQuery(const Header &aResponseHeader, QueryMetadata &
     {
         aMetadata.ReadFrom(message);
 
-        if (aMetadata.mTxTimestamp == aResponseHeader.GetOriginateTimestamp().GetSeconds())
+        // The response must come from the server to which the query was
+        // sent, and must be sent to the address the query came from.
+
+        if ((aMetadata.mTxTimestamp == aResponseHeader.GetOriginateTimestamp()) &&
+            (aMetadata.mDestAddr == aMessageInfo.GetPeerAddr()) &&
+            (aMetadata.mDestPort == aMessageInfo.GetPeerPort()) &&
+            (aMetadata.mSourceAddr.IsUnspecified() || (aMetadata.mSourceAddr == aMessageInfo.GetSockAddr())))
         {
             matched = &message;
             break;
@@ -189,6 +270,7 @@ void Client::HandleTimer(void)
             // Increment retransmission counter and timer.
             metadata.mRetxCount++;
             metadata.mRetxTime = nextTime.GetNow() + kResponseTimeout;
+            UpdateSourceAddr(metadata);
             metadata.UpdateIn(message);
 
             // Retransmit
@@ -207,15 +289,13 @@ void Client::HandleTimer(void)
 
 void Client::HandleUdpReceive(Message &aMessage, const Ip6::MessageInfo &aMessageInfo)
 {
-    OT_UNUSED_VARIABLE(aMessageInfo);
-
     Header        header;
     Message      *query;
     QueryMetadata metadata;
 
     SuccessOrExit(aMessage.Read(aMessage.GetOffset(), header));
 
-    query = FindRelatedQuery(header, metadata);
+    query = FindRelatedQuery(header, aMessageInfo, metadata);
     VerifyOrExit(query != nullptr);
 
     ProcessResponse(*query, metadata, header);
