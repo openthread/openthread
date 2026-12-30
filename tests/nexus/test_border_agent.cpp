@@ -30,6 +30,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "net/checksum.hpp"
 #include "platform/nexus_core.hpp"
 #include "platform/nexus_node.hpp"
 
@@ -2662,6 +2663,167 @@ void TestBorderAgentServiceRegistrationRename(void)
     node1.Get<Dns::Multicast::Core>().FreeIterator(*iterator);
 }
 
+static uint8_t  sCapturedClientHello[512];
+static uint16_t sCapturedClientHelloLen = 0;
+
+static Error CaptureClientHelloTx(void *, OwnedPtr<Message> &&aMessage, const Ip6::MessageInfo &)
+{
+    OwnedPtr<Message> message(aMessage.PassOwnership());
+
+    VerifyOrQuit(message != nullptr);
+
+    if (sCapturedClientHelloLen == 0)
+    {
+        sCapturedClientHelloLen = message->ReadBytes(0, sCapturedClientHello, sizeof(sCapturedClientHello));
+    }
+
+    return kErrorNone;
+}
+
+static void InjectUdpDatagram(Node               &aTarget,
+                              const Ip6::Address &aSrcAddr,
+                              uint16_t            aSrcPort,
+                              const Ip6::Address &aDstAddr,
+                              uint16_t            aDstPort,
+                              const uint8_t      *aPayload,
+                              uint16_t            aPayloadLen)
+{
+    OwnedPtr<Message> msg;
+
+    SuccessOrQuit(aTarget.Get<MessagePool>().Allocate(Message::kTypeIp6, msg));
+
+    Ip6::Header ip6Hdr;
+    ip6Hdr.InitVersionTrafficClassFlow();
+    ip6Hdr.SetPayloadLength(sizeof(Ip6::UdpHeader) + aPayloadLen);
+    ip6Hdr.SetNextHeader(Ip6::kProtoUdp);
+    ip6Hdr.SetHopLimit(64);
+    ip6Hdr.SetSource(aSrcAddr);
+    ip6Hdr.SetDestination(aDstAddr);
+    SuccessOrQuit(msg->Append(ip6Hdr));
+
+    Ip6::UdpHeader udpHdr;
+    udpHdr.Clear();
+    udpHdr.SetSourcePort(aSrcPort);
+    udpHdr.SetDestinationPort(aDstPort);
+    udpHdr.SetLength(sizeof(Ip6::UdpHeader) + aPayloadLen);
+    SuccessOrQuit(msg->Append(udpHdr));
+    if (aPayloadLen > 0)
+    {
+        SuccessOrQuit(msg->AppendBytes(aPayload, aPayloadLen));
+    }
+
+    msg->SetOrigin(Message::kOriginThreadNetif);
+    msg->SetLinkSecurityEnabled(false);
+    msg->SetOffset(sizeof(Ip6::Header));
+    Checksum::UpdateMessageChecksum(*msg, aSrcAddr, aDstAddr, Ip6::kProtoUdp);
+    msg->SetOffset(0);
+
+    IgnoreError(aTarget.Get<Ip6::Ip6>().HandleDatagram(msg.PassOwnership()));
+}
+
+struct PostCookieStallRelay
+{
+    Node                     *mServer;
+    MeshCoP::Dtls::Transport *mClientTransport;
+    Ip6::SockAddr             mServerSockAddr;
+    Ip6::SockAddr             mClientSockAddr;
+    uint16_t                  mClientTxCount;
+    uint16_t                  mDropAfterTxCount;
+    uint16_t                  mPauseAtTxCount;
+    uint16_t                  mPausedLen;
+    uint8_t                   mPausedBuf[512];
+
+    static Error HandleClientTx(void *aContext, OwnedPtr<Message> &&aMessage, const Ip6::MessageInfo &)
+    {
+        PostCookieStallRelay *self = static_cast<PostCookieStallRelay *>(aContext);
+        OwnedPtr<Message>     message(aMessage.PassOwnership());
+        uint8_t               buf[1024];
+        uint16_t              len;
+
+        VerifyOrQuit(message != nullptr);
+
+        len = message->ReadBytes(0, buf, sizeof(buf));
+        self->mClientTxCount++;
+
+        if ((self->mPauseAtTxCount > 0) && (self->mClientTxCount == self->mPauseAtTxCount) &&
+            (len <= sizeof(self->mPausedBuf)))
+        {
+            memcpy(self->mPausedBuf, buf, len);
+            self->mPausedLen = len;
+        }
+        else if (self->mClientTxCount <= self->mDropAfterTxCount)
+        {
+            InjectUdpDatagram(*self->mServer, self->mClientSockAddr.GetAddress(), self->mClientSockAddr.mPort,
+                              self->mServerSockAddr.GetAddress(), self->mServerSockAddr.mPort, buf, len);
+        }
+        return kErrorNone;
+    }
+
+    static void HandleClientUdpRx(void *aContext, otMessage *aMessage, const otMessageInfo *aMessageInfo)
+    {
+        PostCookieStallRelay *self = static_cast<PostCookieStallRelay *>(aContext);
+        self->mClientTransport->HandleReceive(AsCoreType(aMessage), AsCoreType(aMessageInfo));
+    }
+};
+
+static void InjectMalformedPreCookieProbes(Node               &aTarget,
+                                           const Ip6::Address &aDstAddr,
+                                           uint16_t            aDstPort,
+                                           uint16_t            aBaseHostWord,
+                                           uint16_t            aBasePort,
+                                           const uint8_t      *aClientHello,
+                                           uint16_t            aClientHelloLen)
+{
+    static const uint8_t kEmptyByte[] = {0};
+    static const uint8_t kOneByte[]   = {0xff};
+    static const uint8_t kCcs[]       = {0x14, 0xfe, 0xfd, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0x01};
+    static const uint8_t kAppData[]   = {0x17, 0xfe, 0xfd, 0, 0, 0, 0, 0, 0, 0, 2, 0, 4, 0xde, 0xad, 0xbe, 0xef};
+    static const uint8_t kWarnAlert[] = {0x15, 0xfe, 0xfd, 0, 0, 0, 0, 0, 0, 0, 3, 0, 2, 0x01, 0x00};
+
+    uint8_t fragHello[49];
+
+    VerifyOrQuit(aClientHelloLen >= sizeof(fragHello));
+    memcpy(fragHello, aClientHello, sizeof(fragHello));
+    // DTLS record payload length = 12-byte handshake header + 24-byte fragment payload.
+    BigEndian::WriteUint16(36, fragHello + 11);
+    // Preserve full handshake total length; truncate fragment_offset=0, fragment_length=24 (< total length).
+    fragHello[19] = 0;
+    fragHello[20] = 0;
+    fragHello[21] = 0;
+    fragHello[22] = 0;
+    fragHello[23] = 0;
+    fragHello[24] = 24;
+
+    for (uint16_t round = 0; round < 3; round++)
+    {
+        struct Probe
+        {
+            const uint8_t *mBytes;
+            uint16_t       mLen;
+        };
+
+        const Probe probes[] = {
+            {kEmptyByte, 0},
+            {kOneByte, sizeof(kOneByte)},
+            {kCcs, sizeof(kCcs)},
+            {kAppData, sizeof(kAppData)},
+            {kWarnAlert, sizeof(kWarnAlert)},
+            {fragHello, sizeof(fragHello)},
+        };
+
+        for (size_t idx = 0; idx < OT_ARRAY_LENGTH(probes); idx++)
+        {
+            Ip6::Address spoofSrc;
+            uint16_t     offset = static_cast<uint16_t>(round * OT_ARRAY_LENGTH(probes) + idx);
+
+            SuccessOrQuit(spoofSrc.FromString("fe80::bad:0"));
+            spoofSrc.mFields.m16[7] = BigEndian::HostSwap16(aBaseHostWord + offset);
+            InjectUdpDatagram(aTarget, spoofSrc, aBasePort + offset, aDstAddr, aDstPort, probes[idx].mBytes,
+                              probes[idx].mLen);
+        }
+    }
+}
+
 void TestBorderAgentSessionsLimit(void)
 {
     Core                     nexus;
@@ -2765,30 +2927,208 @@ void TestBorderAgentSessionsLimit(void)
     VerifyOrQuit(iter.GetNextSessionInfo(sessionInfo) == kErrorNotFound);
 
     // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
-    Log("Verify Handshake Timeout: start a session but block the client right after first packet");
+    Log("Verify Stateless Pre-Cookie Behavior: spoofed and dropped pre-cookie ClientHellos hold zero sessions");
 
+    sCapturedClientHelloLen = 0;
+    {
+        MeshCoP::Dtls::Transport dummyTransport(node0.GetInstance(), kNoLinkSecurity);
+        MeshCoP::Dtls::Session   dummySession(dummyTransport);
+        static const uint8_t     kDummyPsk[] = {1, 2, 3, 4};
+
+        SuccessOrQuit(dummyTransport.SetPsk(kDummyPsk, sizeof(kDummyPsk)));
+        SuccessOrQuit(dummyTransport.Open(CaptureClientHelloTx, nullptr));
+        SuccessOrQuit(dummySession.Connect(sockAddr));
+        nexus.AdvanceTime(50);
+        VerifyOrQuit(sCapturedClientHelloLen > 0);
+        dummyTransport.Close();
+        nexus.AdvanceTime(2500);
+    }
+
+    uint32_t failuresBeforeFlood = node0.Get<Manager>().GetCounters().mPskcSecureSessionFailures;
+
+    for (uint16_t i = 0; i < 32; i++)
+    {
+        Ip6::Address spoofSrc;
+        SuccessOrQuit(spoofSrc.FromString("fe80::bad:0"));
+        spoofSrc.mFields.m16[7] = BigEndian::HostSwap16(i + 1);
+        InjectUdpDatagram(node0, spoofSrc, 40000 + i, sockAddr.GetAddress(), sockAddr.GetPort(), sCapturedClientHello,
+                          sCapturedClientHelloLen);
+    }
+
+    InjectMalformedPreCookieProbes(node0, sockAddr.GetAddress(), sockAddr.GetPort(), 200, 41000, sCapturedClientHello,
+                                   sCapturedClientHelloLen);
+
+    // Also start a real client and drop its interface before receiving HelloVerifyRequest.
     SuccessOrQuit(nodes[0]->Get<Tmf::SecureAgent>().SetPsk(pskc.m8, Pskc::kSize));
     SuccessOrQuit(nodes[0]->Get<Tmf::SecureAgent>().Open(0));
     SuccessOrQuit(nodes[0]->Get<Tmf::SecureAgent>().Connect(sockAddr));
-
-    // Drop client's interface immediately so it never receives HelloVerifyRequest
     nodes[0]->Get<ThreadNetif>().Down();
+    nexus.AdvanceTime(100);
+    nodes[0]->Get<Tmf::SecureAgent>().Close();
 
-    // Wait for 14 seconds (handshake timeout is 15 seconds)
-    nexus.AdvanceTime(14 * Time::kOneSecondInMsec);
-
-    // The session should still be in connecting state on node0
-    iter.Init(node0.GetInstance());
-    SuccessOrQuit(iter.GetNextSessionInfo(sessionInfo));
-    VerifyOrQuit(!sessionInfo.mIsConnected);
-    VerifyOrQuit(iter.GetNextSessionInfo(sessionInfo) == kErrorNotFound);
-
-    // Wait for additional 4 seconds (total 18 seconds, past the 15-second timeout + 2-second guard time)
-    nexus.AdvanceTime(4 * Time::kOneSecondInMsec);
-
-    // The session should have timed out and been removed
     iter.Init(node0.GetInstance());
     VerifyOrQuit(iter.GetNextSessionInfo(sessionInfo) == kErrorNotFound);
+    VerifyOrQuit(node0.Get<Manager>().GetCounters().mPskcSecureSessionFailures == failuresBeforeFlood);
+
+    // Legitimate PSKc commissioning remains immediately available after pre-cookie flood.
+    nodes[0]->Get<ThreadNetif>().Up();
+    SuccessOrQuit(nodes[0]->Get<Tmf::SecureAgent>().SetPsk(pskc.m8, Pskc::kSize));
+    SuccessOrQuit(nodes[0]->Get<Tmf::SecureAgent>().Open(0));
+    SuccessOrQuit(nodes[0]->Get<Tmf::SecureAgent>().Connect(sockAddr));
+    nexus.AdvanceTime(1000);
+    VerifyOrQuit(nodes[0]->Get<Tmf::SecureAgent>().IsConnected());
+    VerifyOrQuit(node0.Get<Manager>().GetCounters().mPskcSecureSessionSuccesses == 17);
+    nodes[0]->Get<Tmf::SecureAgent>().Close();
+    nexus.AdvanceTime(3000);
+
+    // Pre-cookie ClientHellos must not exhaust or close EphemeralKeyManager.
+    IgnoreError(node0.Get<Ip6::Filter>().RemoveUnsecurePort(sockAddr.GetPort()));
+    node0.Get<EphemeralKeyManager>().SetEnabled(true);
+    SuccessOrQuit(node0.Get<EphemeralKeyManager>().Start("000000001", /* aTimeout */ 60000, /* aUdpPort */ 0));
+    uint16_t epskcPort = node0.Get<EphemeralKeyManager>().GetUdpPort();
+    SuccessOrQuit(node0.Get<Ip6::Filter>().AddUnsecurePort(epskcPort));
+    Ip6::SockAddr epskcSockAddr(sockAddr.GetAddress(), epskcPort);
+
+    for (uint16_t i = 0; i < 15; i++)
+    {
+        Ip6::Address spoofSrc;
+        SuccessOrQuit(spoofSrc.FromString("fe80::bad:0"));
+        spoofSrc.mFields.m16[7] = BigEndian::HostSwap16(100 + i);
+        InjectUdpDatagram(node0, spoofSrc, 45000 + i, epskcSockAddr.GetAddress(), epskcPort, sCapturedClientHello,
+                          sCapturedClientHelloLen);
+    }
+    InjectMalformedPreCookieProbes(node0, epskcSockAddr.GetAddress(), epskcPort, 300, 45500, sCapturedClientHello,
+                                   sCapturedClientHelloLen);
+    nexus.AdvanceTime(100);
+    VerifyOrQuit(node0.Get<EphemeralKeyManager>().GetState() == EphemeralKeyManager::kStateStarted);
+
+    static const uint8_t kEpskcBytes[] = "000000001";
+    SuccessOrQuit(nodes[0]->Get<Tmf::SecureAgent>().SetPsk(kEpskcBytes, sizeof(kEpskcBytes) - 1));
+    SuccessOrQuit(nodes[0]->Get<Tmf::SecureAgent>().Open(0));
+    SuccessOrQuit(nodes[0]->Get<Tmf::SecureAgent>().Connect(epskcSockAddr));
+    nexus.AdvanceTime(1000);
+    VerifyOrQuit(nodes[0]->Get<Tmf::SecureAgent>().IsConnected());
+    VerifyOrQuit(node0.Get<Manager>().GetCounters().mEpskcSecureSessionSuccesses == 1);
+    nodes[0]->Get<Tmf::SecureAgent>().Close();
+    nexus.AdvanceTime(3000);
+    VerifyOrQuit(node0.Get<EphemeralKeyManager>().GetState() == EphemeralKeyManager::kStateStopped);
+    IgnoreError(node0.Get<Ip6::Filter>().RemoveUnsecurePort(epskcPort));
+    SuccessOrQuit(node0.Get<Ip6::Filter>().AddUnsecurePort(sockAddr.GetPort()));
+
+    // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+    Log("Verify Legitimate Cookie Survives >60 Intervening Cookie Challenges");
+
+    {
+        MeshCoP::Dtls::Transport floodClientTransport(nodes[0]->GetInstance(), kNoLinkSecurity);
+        MeshCoP::Dtls::Session   floodClientSession(floodClientTransport);
+
+        PostCookieStallRelay relay;
+        relay.mServer           = &node0;
+        relay.mClientTransport  = &floodClientTransport;
+        relay.mServerSockAddr   = sockAddr;
+        relay.mClientSockAddr   = Ip6::SockAddr(nodes[0]->Get<ThreadNetif>().GetLinkLocalAddress(), 49998);
+        relay.mClientTxCount    = 0;
+        relay.mDropAfterTxCount = 100;
+        relay.mPauseAtTxCount   = 2; // Hold Flight 2 (cookie-bearing ClientHello).
+        relay.mPausedLen        = 0;
+
+        SuccessOrQuit(nodes[0]->Get<Ip6::Filter>().AddUnsecurePort(49998));
+        nodes[0]->Get<Mac::Mac>().SetRxOnWhenIdle(true);
+        Ip6::Udp::Socket relayUdp(nodes[0]->GetInstance(), PostCookieStallRelay::HandleClientUdpRx, &relay);
+        SuccessOrQuit(relayUdp.Open(Ip6::kNetifUnspecified));
+        SuccessOrQuit(relayUdp.Bind(49998));
+
+        SuccessOrQuit(floodClientTransport.SetPsk(pskc.m8, Pskc::kSize));
+        SuccessOrQuit(floodClientTransport.Open(PostCookieStallRelay::HandleClientTx, &relay));
+        SuccessOrQuit(floodClientSession.Connect(sockAddr));
+        nexus.AdvanceTime(100);
+
+        VerifyOrQuit(relay.mPausedLen > 0);
+        iter.Init(node0.GetInstance());
+        VerifyOrQuit(iter.GetNextSessionInfo(sessionInfo) == kErrorNotFound);
+
+        uint32_t failuresBeforeCookieFlood = node0.Get<Manager>().GetCounters().mPskcSecureSessionFailures;
+
+        for (uint16_t i = 0; i < 75; i++)
+        {
+            Ip6::Address spoofSrc;
+            SuccessOrQuit(spoofSrc.FromString("fe80::bad:0"));
+            spoofSrc.mFields.m16[7] = BigEndian::HostSwap16(500 + i);
+            InjectUdpDatagram(node0, spoofSrc, 46000 + i, sockAddr.GetAddress(), sockAddr.GetPort(),
+                              sCapturedClientHello, sCapturedClientHelloLen);
+        }
+        nexus.AdvanceTime(100);
+
+        iter.Init(node0.GetInstance());
+        VerifyOrQuit(iter.GetNextSessionInfo(sessionInfo) == kErrorNotFound);
+        VerifyOrQuit(node0.Get<Manager>().GetCounters().mPskcSecureSessionFailures == failuresBeforeCookieFlood);
+
+        // Resume relay and flush held Flight 2; time-based cookie must still verify.
+        relay.mPauseAtTxCount = 0;
+        InjectUdpDatagram(node0, relay.mClientSockAddr.GetAddress(), relay.mClientSockAddr.mPort, sockAddr.GetAddress(),
+                          sockAddr.GetPort(), relay.mPausedBuf, relay.mPausedLen);
+        nexus.AdvanceTime(1000);
+
+        VerifyOrQuit(floodClientSession.IsConnected());
+        VerifyOrQuit(node0.Get<Manager>().GetCounters().mPskcSecureSessionSuccesses == 18);
+
+        floodClientTransport.Close();
+        IgnoreError(relayUdp.Close());
+        IgnoreError(nodes[0]->Get<Ip6::Filter>().RemoveUnsecurePort(49998));
+        nexus.AdvanceTime(3000);
+    }
+
+    // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+    Log("Verify Post-Cookie Handshake Timeout: allow cookie verification, then stall before ClientKeyExchange");
+
+    {
+        MeshCoP::Dtls::Transport stallTransport(nodes[0]->GetInstance(), kNoLinkSecurity);
+        MeshCoP::Dtls::Session   stallSession(stallTransport);
+
+        PostCookieStallRelay relay;
+        relay.mServer           = &node0;
+        relay.mClientTransport  = &stallTransport;
+        relay.mServerSockAddr   = sockAddr;
+        relay.mClientSockAddr   = Ip6::SockAddr(nodes[0]->Get<ThreadNetif>().GetLinkLocalAddress(), 49999);
+        relay.mClientTxCount    = 0;
+        relay.mDropAfterTxCount = 2; // Forward Flight 1 (ClientHello) and Flight 2 (cookie ClientHello), drop Flight 3
+        relay.mPauseAtTxCount   = 0;
+        relay.mPausedLen        = 0;
+
+        SuccessOrQuit(nodes[0]->Get<Ip6::Filter>().AddUnsecurePort(49999));
+        nodes[0]->Get<Mac::Mac>().SetRxOnWhenIdle(true);
+        Ip6::Udp::Socket relayUdp(nodes[0]->GetInstance(), PostCookieStallRelay::HandleClientUdpRx, &relay);
+        SuccessOrQuit(relayUdp.Open(Ip6::kNetifUnspecified));
+        SuccessOrQuit(relayUdp.Bind(49999));
+
+        SuccessOrQuit(stallTransport.SetPsk(pskc.m8, Pskc::kSize));
+        SuccessOrQuit(stallTransport.Open(PostCookieStallRelay::HandleClientTx, &relay));
+        SuccessOrQuit(stallSession.Connect(sockAddr));
+        nexus.AdvanceTime(100);
+
+        VerifyOrQuit(relay.mClientTxCount >= 2);
+
+        // Wait for 14 seconds (handshake timeout is 15 seconds)
+        nexus.AdvanceTime(14 * Time::kOneSecondInMsec);
+
+        // The post-cookie session should still be in connecting state on node0
+        iter.Init(node0.GetInstance());
+        SuccessOrQuit(iter.GetNextSessionInfo(sessionInfo));
+        VerifyOrQuit(!sessionInfo.mIsConnected);
+        VerifyOrQuit(iter.GetNextSessionInfo(sessionInfo) == kErrorNotFound);
+
+        // Wait for additional 4 seconds (total 18 seconds, past the 15-second timeout + 2-second guard time)
+        nexus.AdvanceTime(4 * Time::kOneSecondInMsec);
+
+        // The session should have timed out and been removed
+        iter.Init(node0.GetInstance());
+        VerifyOrQuit(iter.GetNextSessionInfo(sessionInfo) == kErrorNotFound);
+
+        stallTransport.Close();
+        IgnoreError(relayUdp.Close());
+        IgnoreError(nodes[0]->Get<Ip6::Filter>().RemoveUnsecurePort(49999));
+        nexus.AdvanceTime(3000);
+    }
 
     Log("TestBorderAgentSessionsLimit passed successfully!");
 }

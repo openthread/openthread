@@ -29,6 +29,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <openthread/commissioner.h>
+
 #include "meshcop/border_agent.hpp"
 #include "meshcop/border_agent_ephemeral_key.hpp"
 #include "meshcop/commissioner.hpp"
@@ -931,6 +933,206 @@ void TestMultiSessionIsolation(void)
 #endif // OPENTHREAD_CONFIG_MBEDTLS_PROVIDES_SSL_KEY_EXPORT
 }
 
+struct CommissionerEventLog
+{
+    static constexpr uint8_t kMaxEvents = 32;
+
+    otCommissionerJoinerEvent mEvents[kMaxEvents];
+    uint8_t                   mCount = 0;
+
+    static void HandleJoinerEvent(otCommissionerJoinerEvent aEvent,
+                                  const otJoinerInfo       *aJoinerInfo,
+                                  const otExtAddress       *aJoinerId,
+                                  void                     *aContext)
+    {
+        OT_UNUSED_VARIABLE(aJoinerInfo);
+        OT_UNUSED_VARIABLE(aJoinerId);
+
+        CommissionerEventLog *log = static_cast<CommissionerEventLog *>(aContext);
+
+        VerifyOrQuit(log->mCount < kMaxEvents);
+        log->mEvents[log->mCount++] = aEvent;
+    }
+
+    uint8_t CountOf(otCommissionerJoinerEvent aEvent) const
+    {
+        uint8_t count = 0;
+
+        for (uint8_t i = 0; i < mCount; i++)
+        {
+            if (mEvents[i] == aEvent)
+            {
+                count++;
+            }
+        }
+        return count;
+    }
+};
+
+struct PreCookieCaptureBuf
+{
+    uint8_t  mBytes[512];
+    uint16_t mLen;
+};
+
+static Error CapturePreCookieHelloTx(void *aContext, OwnedPtr<Message> &&aMessage, const Ip6::MessageInfo &)
+{
+    PreCookieCaptureBuf *buf = static_cast<PreCookieCaptureBuf *>(aContext);
+    OwnedPtr<Message>    message(aMessage.PassOwnership());
+
+    VerifyOrQuit(message != nullptr);
+
+    if (buf->mLen == 0)
+    {
+        buf->mLen = message->ReadBytes(0, buf->mBytes, sizeof(buf->mBytes));
+    }
+
+    return kErrorNone;
+}
+
+static void SendRelayRxTmf(Node                           &aSender,
+                           const Ip6::Address             &aDestAddr,
+                           uint16_t                        aJoinerPort,
+                           const Ip6::InterfaceIdentifier &aJoinerIid,
+                           uint16_t                        aJoinerRloc,
+                           const uint8_t                  *aDtlsBytes,
+                           uint16_t                        aDtlsLen)
+{
+    OwnedPtr<Coap::Message> message =
+        aSender.Get<Tmf::Agent>().AllocateAndInitPriorityNonConfirmablePostMessage(kUriRelayRx);
+
+    VerifyOrQuit(message != nullptr);
+    SuccessOrQuit(Tlv::Append<MeshCoP::JoinerUdpPortTlv>(*message, aJoinerPort));
+    SuccessOrQuit(Tlv::Append<MeshCoP::JoinerIidTlv>(*message, aJoinerIid));
+    SuccessOrQuit(Tlv::Append<MeshCoP::JoinerRouterLocatorTlv>(*message, aJoinerRloc));
+    SuccessOrQuit(Tlv::AppendTlv(*message, MeshCoP::Tlv::kJoinerDtlsEncapsulation, aDtlsBytes, aDtlsLen));
+    SuccessOrQuit(aSender.Get<Tmf::Agent>().SendMessageTo(message.PassOwnership(), aDestAddr));
+}
+
+void TestCommissionerPreCookieJoinerLifecycle(void)
+{
+    Core                 nexus;
+    Node                &comm   = nexus.CreateNode();
+    Node                &jr     = nexus.CreateNode();
+    Node                &joiner = nexus.CreateNode();
+    CommissionerEventLog eventLog;
+
+    comm.SetName("COMM");
+    jr.SetName("JR");
+    joiner.SetName("JOINER");
+    nexus.AdvanceTime(0);
+
+    comm.Form();
+    nexus.AdvanceTime(kFormTime);
+    VerifyOrQuit(comm.Get<Mle::Mle>().IsLeader());
+
+    jr.Join(comm);
+    nexus.AdvanceTime(kAttachRouterTime);
+    VerifyOrQuit(jr.Get<Mle::Mle>().IsRouter());
+
+    SuccessOrQuit(comm.Get<MeshCoP::Commissioner>().Start(nullptr, CommissionerEventLog::HandleJoinerEvent, &eventLog));
+    nexus.AdvanceTime(10 * Time::kOneSecondInMsec);
+    VerifyOrQuit(comm.Get<MeshCoP::Commissioner>().IsActive());
+    SuccessOrQuit(comm.Get<MeshCoP::Commissioner>().AddJoinerAny(kPskd, 120));
+    comm.Get<MeshCoP::JoinerRouter>().SetJoinerUdpPort(kJoinerPort);
+    jr.Get<MeshCoP::JoinerRouter>().SetJoinerUdpPort(kJoinerPort);
+    nexus.AdvanceTime(2 * Time::kOneSecondInMsec);
+
+    PreCookieCaptureBuf capturedHello = {{}, 0};
+
+    {
+        MeshCoP::Dtls::Transport dummyTransport(jr.GetInstance(), kNoLinkSecurity);
+        MeshCoP::Dtls::Session   dummySession(dummyTransport);
+        static const uint8_t     kDummyPsk[] = {1, 2, 3, 4};
+        Ip6::SockAddr            dst(comm.Get<Mle::Mle>().GetMeshLocalRloc(), Tmf::kUdpPort);
+
+        SuccessOrQuit(dummyTransport.SetPsk(kDummyPsk, sizeof(kDummyPsk)));
+        SuccessOrQuit(dummyTransport.Open(CapturePreCookieHelloTx, &capturedHello));
+        SuccessOrQuit(dummySession.Connect(dst));
+        nexus.AdvanceTime(50);
+        VerifyOrQuit(capturedHello.mLen > 0);
+        dummyTransport.Close();
+        nexus.AdvanceTime(2500);
+    }
+
+    Ip6::InterfaceIdentifier probeIid;
+    memset(probeIid.mFields.m8, 0x22, sizeof(probeIid.mFields.m8));
+    Ip6::Address commAloc;
+    comm.Get<Mle::Mle>().ComposeCommissionerAloc(comm.Get<MeshCoP::Commissioner>().GetSessionId(), commAloc);
+
+    // 1) Pre-cookie ClientHello, empty DTLS encapsulation, and 1-byte malformed payload relayed via TMF kUriRelayRx
+    //    must not leave Tmf::SecureAgent active, emit OT_COMMISSIONER_JOINER_START/END, or leave an orphaned timer.
+    static const uint8_t kMalformed[] = {0xff};
+    SendRelayRxTmf(jr, commAloc, kJoinerPort, probeIid, jr.Get<Mle::Mle>().GetRloc16(), capturedHello.mBytes,
+                   capturedHello.mLen);
+    SendRelayRxTmf(jr, commAloc, kJoinerPort, probeIid, jr.Get<Mle::Mle>().GetRloc16(), kMalformed, 0);
+    SendRelayRxTmf(jr, commAloc, kJoinerPort, probeIid, jr.Get<Mle::Mle>().GetRloc16(), kMalformed, sizeof(kMalformed));
+    nexus.AdvanceTime(100);
+
+    VerifyOrQuit(!comm.Get<Tmf::SecureAgent>().IsConnectionActive());
+    VerifyOrQuit(eventLog.CountOf(OT_COMMISSIONER_JOINER_START) == 0);
+    VerifyOrQuit(eventLog.CountOf(OT_COMMISSIONER_JOINER_END) == 0);
+
+    // Advance well past kJoinerSessionTimeoutMillis (20s) to confirm no orphaned timer fires END.
+    nexus.AdvanceTime(25 * Time::kOneSecondInMsec);
+    VerifyOrQuit(eventLog.CountOf(OT_COMMISSIONER_JOINER_START) == 0);
+    VerifyOrQuit(eventLog.CountOf(OT_COMMISSIONER_JOINER_END) == 0);
+
+    // 2) Legitimate two-hop Joiner commissioning emits exactly one START -> CONNECTED -> FINALIZE -> END sequence.
+    {
+        uint8_t channel = comm.Get<Mac::Mac>().GetPanChannel();
+
+        joiner.Get<ThreadNetif>().Up();
+        SuccessOrQuit(joiner.Get<Mac::Mac>().SetPanChannel(channel));
+        joiner.Get<Mac::Mac>().SetSupportedChannelMask(Mac::ChannelMask(1 << channel));
+        joiner.AllowList(jr);
+        SuccessOrQuit(joiner.Get<MeshCoP::Seeker>().SetUdpPort(kJoinerPort));
+    }
+    sJoinerDone   = false;
+    sJoinerResult = OT_ERROR_PENDING;
+    SuccessOrQuit(joiner.Get<MeshCoP::Joiner>().Start(kPskd, nullptr, nullptr, nullptr, nullptr, nullptr,
+                                                      HandleJoinerComplete, nullptr));
+
+    for (uint32_t i = 0; (i < 600) && !sJoinerDone; i++)
+    {
+        nexus.AdvanceTime(100);
+    }
+    VerifyOrQuit(sJoinerDone && sJoinerResult == OT_ERROR_NONE);
+
+    // Allow final DTLS close / guard timer to flush so END is recorded.
+    nexus.AdvanceTime(5 * Time::kOneSecondInMsec);
+
+    VerifyOrQuit(eventLog.CountOf(OT_COMMISSIONER_JOINER_START) == 1);
+    VerifyOrQuit(eventLog.CountOf(OT_COMMISSIONER_JOINER_CONNECTED) == 1);
+    VerifyOrQuit(eventLog.CountOf(OT_COMMISSIONER_JOINER_FINALIZE) == 1);
+    VerifyOrQuit(eventLog.CountOf(OT_COMMISSIONER_JOINER_END) == 1);
+
+    int startIdx = -1, connIdx = -1, finIdx = -1, endIdx = -1;
+    for (uint8_t i = 0; i < eventLog.mCount; i++)
+    {
+        switch (eventLog.mEvents[i])
+        {
+        case OT_COMMISSIONER_JOINER_START:
+            startIdx = i;
+            break;
+        case OT_COMMISSIONER_JOINER_CONNECTED:
+            connIdx = i;
+            break;
+        case OT_COMMISSIONER_JOINER_FINALIZE:
+            finIdx = i;
+            break;
+        case OT_COMMISSIONER_JOINER_END:
+            endIdx = i;
+            break;
+        default:
+            break;
+        }
+    }
+    VerifyOrQuit((0 <= startIdx) && (startIdx < connIdx) && (connIdx < finIdx) && (finIdx < endIdx));
+
+    IgnoreError(comm.Get<MeshCoP::Commissioner>().Stop());
+}
+
 } // namespace Nexus
 } // namespace ot
 
@@ -940,6 +1142,7 @@ int main(void)
     ot::Nexus::TestLegitAndTimedTwoHopCommissioning();
     ot::Nexus::TestSessionReuseAndTimeout();
     ot::Nexus::TestMultiSessionIsolation();
+    ot::Nexus::TestCommissionerPreCookieJoinerLifecycle();
     printf("All tests passed\n");
     return 0;
 }
