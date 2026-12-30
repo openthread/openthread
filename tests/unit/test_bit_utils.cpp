@@ -343,7 +343,8 @@ void TestRotateBitmask(void)
 
     for (uint16_t bitLen = 0; bitLen <= static_cast<uint16_t>(BitSizeOf(kPattern)); bitLen++)
     {
-        uint16_t numBytes = BytesForBitSize(bitLen);
+        uint16_t numBytes  = BytesForBitSize(bitLen);
+        uint16_t totalBits = numBytes * kBitsPerByte;
 
         for (uint16_t shift = 0; shift <= static_cast<uint16_t>(BitSizeOf(kPattern) * 2 + 5); shift++)
         {
@@ -366,7 +367,7 @@ void TestRotateBitmask(void)
             // Verify that unused trailing bits in the last byte are cleared
             // and any remaining bytes beyond `numBytes` are unchanged.
 
-            for (uint16_t bitIndex = bitLen; bitIndex < numBytes * kBitsPerByte; bitIndex++)
+            for (uint16_t bitIndex = bitLen; bitIndex < totalBits; bitIndex++)
             {
                 VerifyOrQuit(!GetMaskBit(mask, bitIndex));
             }
