@@ -381,10 +381,12 @@ bool IsValidUtf8String(const char *aString) { return IsValidUtf8String(aString, 
 
 bool IsValidUtf8String(const char *aString, size_t aLength)
 {
-    bool    ret = true;
-    uint8_t byte;
-    uint8_t continuationBytes = 0;
-    size_t  position          = 0;
+    bool     ret = true;
+    uint8_t  byte;
+    uint8_t  continuationBytes = 0;
+    size_t   position          = 0;
+    uint32_t codePoint         = 0;
+    uint32_t minCodePoint      = 0;
 
     while (position < aLength)
     {
@@ -408,14 +410,20 @@ bool IsValidUtf8String(const char *aString, size_t aLength)
         else if ((byte & 0x20) == 0) // 110x-xxxx
         {
             continuationBytes = 1;
+            codePoint         = byte & 0x1f;
+            minCodePoint      = 0x80;
         }
         else if ((byte & 0x10) == 0) // 1110-xxxx
         {
             continuationBytes = 2;
+            codePoint         = byte & 0x0f;
+            minCodePoint      = 0x800;
         }
         else if ((byte & 0x08) == 0) // 1111-0xxx
         {
             continuationBytes = 3;
+            codePoint         = byte & 0x07;
+            minCodePoint      = 0x10000;
         }
         else // 1111-1xxx  (invalid pattern).
         {
@@ -431,7 +439,14 @@ bool IsValidUtf8String(const char *aString, size_t aLength)
 
             // Verify the continuation byte pattern 10xx-xxxx
             VerifyOrExit((byte & 0xc0) == 0x80, ret = false);
+
+            codePoint = (codePoint << 6) | (byte & 0x3f);
         }
+
+        // Reject overlong encodings, UTF-16 surrogates, and code points
+        // above the Unicode maximum U+10FFFF.
+        VerifyOrExit(IsValueInRange<uint32_t>(codePoint, minCodePoint, 0x10ffff), ret = false);
+        VerifyOrExit(!IsValueInRange<uint32_t>(codePoint, 0xd800, 0xdfff), ret = false);
     }
 
 exit:
