@@ -2811,7 +2811,7 @@ static void InjectMalformedPreCookieProbes(Node               &aTarget,
             {fragHello, sizeof(fragHello)},
         };
 
-        for (uint16_t idx = 0; idx < OT_ARRAY_LENGTH(probes); idx++)
+        for (size_t idx = 0; idx < OT_ARRAY_LENGTH(probes); idx++)
         {
             Ip6::Address spoofSrc;
             uint16_t     offset = static_cast<uint16_t>(round * OT_ARRAY_LENGTH(probes) + idx);

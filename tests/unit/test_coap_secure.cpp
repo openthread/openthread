@@ -1143,7 +1143,7 @@ void TestDtlsPreCookieWantWriteAndMalformed(void)
             {kWarnAlert, sizeof(kWarnAlert)},
         };
 
-        for (uint16_t i = 0; i < OT_ARRAY_LENGTH(probes); i++)
+        for (size_t i = 0; i < OT_ARRAY_LENGTH(probes); i++)
         {
             Ip6::MessageInfo  spoofPeer = clientPeerInfo;
             OwnedPtr<Message> msg;
