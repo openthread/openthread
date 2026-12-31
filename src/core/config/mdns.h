@@ -126,6 +126,10 @@
  * conflict detected after the name is claimed puts the local host back into probing, and simultaneous probes for the
  * name are tiebroken. The conflict callback is not invoked for the local host.
  *
+ * From the rename until the new name is claimed, the SRV records of these services are withdrawn. The services cannot
+ * be resolved during this time, typically under a second but longer if new names conflict as well. This is a trade-off
+ * to avoid directing clients to the other host, which owns the old name.
+ *
  * Only the local host is renamed. Hosts and services registered through `otMdnsRegisterHost()` and
  * `otMdnsRegisterService()`, such as those of the SRP Advertising Proxy, keep their names, and conflicts on them are
  * reported as before.

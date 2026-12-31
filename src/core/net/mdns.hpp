@@ -1284,6 +1284,8 @@ private:
 #if OPENTHREAD_CONFIG_MULTICAST_DNS_LOCAL_HOST_AUTO_RENAME_ENABLE
         void      SetAlternativeName(const char *aCurrentName);
         void      CountConflict(void);
+        void      SetRenamePending(bool aPending) { mIsRenamePending = aPending; }
+        bool      IsRenamePending(void) const { return mIsRenamePending; }
         TimeMilli DetermineProbeTime(void);
 #endif
 
@@ -1320,6 +1322,7 @@ private:
         OwningList<AddrEvent> mAddrEvents;
         EventTimer            mEventTimer;
 #if OPENTHREAD_CONFIG_MULTICAST_DNS_LOCAL_HOST_AUTO_RENAME_ENABLE
+        bool      mIsRenamePending; // Renamed, and the new name is not claimed yet.
         uint8_t   mConflictCount;
         TimeMilli mFirstConflictTime;
         TimeMilli mLastConflictTime;
@@ -1424,6 +1427,7 @@ private:
         };
 
         void               RenameLocalHost(void);
+        void               UpdateServicesIfLocalHostClaimed(void);
         AddressRecordMatch MatchAddressRecord(const Message        &aMessage,
                                               const ResourceRecord &aRecord,
                                               uint16_t              aRecordOffset) const;
