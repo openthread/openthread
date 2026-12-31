@@ -503,7 +503,7 @@ private:
 
         while (aInstance.Get<MessagePool>().Allocate(Message::kTypeOther, message) == kErrorNone)
         {
-            aQueue.Enqueue(*message.Release());
+            aQueue.Enqueue(message.PassOwnership());
         }
 
         VerifyOrQuit(aInstance.Get<MessagePool>().GetFreeBufferCount() == 0);
@@ -703,7 +703,7 @@ void TestNewMessageFromData(void)
 
             while (instance->Get<MessagePool>().Allocate(Message::kTypeOther, temp) == kErrorNone)
             {
-                poolExhaustionQueue.Enqueue(*temp.Release());
+                poolExhaustionQueue.Enqueue(temp.PassOwnership());
             }
 
             VerifyOrQuit(instance->Get<MessagePool>().GetFreeBufferCount() == 0);

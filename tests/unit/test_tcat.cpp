@@ -1708,7 +1708,7 @@ public:
         SuccessOrQuit(instance->Get<MessagePool>().Allocate(Message::kTypeBle, queuedMsg));
         SuccessOrQuit(queuedMsg->AppendBytes(kSampleData, sizeof(kSampleData)));
         queuedMsg->RegisterTxCallback(HandleMessageFreed, &freedCount);
-        bleSecure.mTransmitQueue.Enqueue(*queuedMsg.Release());
+        bleSecure.mTransmitQueue.Enqueue(queuedMsg.PassOwnership());
         bleSecure.HandleTransmit();
         VerifyOrQuit(bleSecure.mTransmitQueue.GetHead() == nullptr);
         VerifyOrQuit(freedCount == 1);
@@ -1756,7 +1756,7 @@ public:
         bleSecure.mReceivedMessage->RegisterTxCallback(HandleMessageFreed, &freedCount);
         bleSecure.mSendMessage->RegisterTxCallback(HandleMessageFreed, &freedCount);
         queuedMsg->RegisterTxCallback(HandleMessageFreed, &freedCount);
-        bleSecure.mTransmitQueue.Enqueue(*queuedMsg.Release());
+        bleSecure.mTransmitQueue.Enqueue(queuedMsg.PassOwnership());
 
         // Verify instance teardown without Stop() frees all buffered/queued messages and suppresses callbacks.
         testFreeInstance(instance);

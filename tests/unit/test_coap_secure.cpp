@@ -234,7 +234,7 @@ static Error HandleClientTransmit(void *aContext, OwnedPtr<Message> &&aMessage, 
 
     if (error == kErrorNone)
     {
-        link->mClientToServer.Enqueue(*message.Release());
+        link->mClientToServer.Enqueue(message.PassOwnership());
     }
     else
     {
@@ -260,7 +260,7 @@ static Error HandleServerTransmit(void *aContext, OwnedPtr<Message> &&aMessage, 
     }
 
     link->mServerTxCount++;
-    link->mServerToClient.Enqueue(*message.Release());
+    link->mServerToClient.Enqueue(message.PassOwnership());
     return kErrorNone;
 }
 

@@ -364,7 +364,7 @@ void Mpl::AddBufferedMessage(Message &aMessage, uint16_t aSeedId, uint8_t aSeque
     metadata.GenerateNextTransmissionTime(TimerMilli::GetNow(), interval);
 
     SuccessOrExit(metadata.AppendTo(*messageCopy));
-    mBufferedMessageSet.Enqueue(*messageCopy.Release());
+    mBufferedMessageSet.Enqueue(messageCopy.PassOwnership());
 
     mRetransmissionTimer.FireAtIfEarlier(metadata.mTransmissionTime);
 

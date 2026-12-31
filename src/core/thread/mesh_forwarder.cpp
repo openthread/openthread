@@ -143,13 +143,15 @@ exit:
 
 void MeshForwarder::SendMessage(OwnedPtr<Message> &&aMessagePtr)
 {
-    Message &message = *aMessagePtr.Release();
+    OT_ASSERT(aMessagePtr != nullptr);
+
+    Message &message = *aMessagePtr;
 
     message.SetOffset(0);
     message.SetDatagramTag(0);
     message.SetTimestampToNow();
 
-    mSendQueue.Enqueue(message);
+    mSendQueue.Enqueue(aMessagePtr.PassOwnership());
 
 #if OPENTHREAD_FTD
     if (Get<Mle::Mle>().IsFullThreadDevice())
@@ -1438,8 +1440,8 @@ void MeshForwarder::HandleFragment(RxInfo &aRxInfo)
 
         SuccessOrExit(error = metadata.AppendTo(*newMessage));
 
-        message = newMessage.Release();
-        mReassemblyList.Enqueue(*message);
+        message = newMessage.Get();
+        mReassemblyList.Enqueue(newMessage.PassOwnership());
 
         Get<TimeTicker>().RegisterReceiver(TimeTicker::kMeshForwarder);
     }

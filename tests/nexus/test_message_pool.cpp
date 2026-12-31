@@ -94,7 +94,7 @@ static void TestBufferInfoAndExhaustion(void)
             OwnedPtr<Message> message;
 
             SuccessOrQuit(node.Get<MessagePool>().Allocate(Message::kTypeOther, message));
-            queue.Enqueue(*message.Release());
+            queue.Enqueue(message.PassOwnership());
         }
 
         node.GetBufferInfo(bufferInfo);
@@ -131,7 +131,7 @@ static void TestBufferInfoAndExhaustion(void)
                 break;
             }
 
-            queue.Enqueue(*message.Release());
+            queue.Enqueue(message.PassOwnership());
             drainedCount++;
             VerifyOrQuit(drainedCount <= OPENTHREAD_CONFIG_NUM_MESSAGE_BUFFERS);
         }
@@ -185,7 +185,7 @@ static void TestBufferInfoAndExhaustion(void)
             OwnedPtr<Message> message;
 
             SuccessOrQuit(node.Get<MessagePool>().Allocate(Message::kTypeOther, message));
-            queue.Enqueue(*message.Release());
+            queue.Enqueue(message.PassOwnership());
         }
 
         node.GetBufferInfo(bufferInfo);
@@ -627,7 +627,7 @@ static uint16_t DrainMessagePool(Node &aNode, MessageQueue &aQueue, uint16_t aKe
         OwnedPtr<Message> message;
 
         SuccessOrQuit(aNode.Get<MessagePool>().Allocate(Message::kTypeOther, message));
-        aQueue.Enqueue(*message.Release());
+        aQueue.Enqueue(message.PassOwnership());
         drainedCount++;
         VerifyOrQuit(drainedCount <= OPENTHREAD_CONFIG_NUM_MESSAGE_BUFFERS);
     }

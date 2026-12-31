@@ -438,6 +438,80 @@ void TestMessageQueueOtApis(void)
     testFreeInstance(sInstance);
 }
 
+void TestMessageQueueOwnedPtr(void)
+{
+    MessageQueue      messageQueue;
+    OwnedPtr<Message> msg0;
+    OwnedPtr<Message> msg1;
+    OwnedPtr<Message> msg2;
+    OwnedPtr<Message> msg3;
+    Message          *ptr0;
+    Message          *ptr1;
+    Message          *ptr2;
+    Message          *ptr3;
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+    uint16_t initialFreeBuffers;
+#endif
+
+    sInstance = testInitInstance();
+    VerifyOrQuit(sInstance != nullptr);
+
+    sMessagePool = &sInstance->Get<MessagePool>();
+
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+    initialFreeBuffers = sMessagePool->GetFreeBufferCount();
+#endif
+
+    SuccessOrQuit(sMessagePool->Allocate(Message::kTypeIp6, msg0));
+    SuccessOrQuit(sMessagePool->Allocate(Message::kTypeIp6, msg1));
+    SuccessOrQuit(sMessagePool->Allocate(Message::kTypeIp6, msg2));
+    SuccessOrQuit(sMessagePool->Allocate(Message::kTypeIp6, msg3));
+
+    ptr0 = msg0.Get();
+    ptr1 = msg1.Get();
+    ptr2 = msg2.Get();
+    ptr3 = msg3.Get();
+
+    messageQueue.Enqueue(msg0.PassOwnership());
+    VerifyOrQuit(msg0 == nullptr);
+    VerifyMessageQueueContent(messageQueue, 1, ptr0);
+
+    messageQueue.Enqueue(msg1.PassOwnership(), MessageQueue::kQueuePositionTail);
+    VerifyOrQuit(msg1 == nullptr);
+    VerifyMessageQueueContent(messageQueue, 2, ptr0, ptr1);
+
+    messageQueue.Enqueue(msg2.PassOwnership(), MessageQueue::kQueuePositionHead);
+    VerifyOrQuit(msg2 == nullptr);
+    VerifyMessageQueueContent(messageQueue, 3, ptr2, ptr0, ptr1);
+
+    messageQueue.Enqueue(msg3.PassOwnership());
+    VerifyOrQuit(msg3 == nullptr);
+    VerifyMessageQueueContent(messageQueue, 4, ptr2, ptr0, ptr1, ptr3);
+
+    messageQueue.DequeueAndFreeAll();
+    VerifyMessageQueueContent(messageQueue, 0);
+
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+    VerifyOrQuit(sMessagePool->GetFreeBufferCount() == initialFreeBuffers);
+#endif
+
+    SuccessOrQuit(sMessagePool->Allocate(Message::kTypeIp6, msg0));
+    ptr0 = msg0.Get();
+
+    messageQueue.Enqueue(msg0.PassOwnership(), MessageQueue::kQueuePositionHead);
+    VerifyOrQuit(msg0 == nullptr);
+    VerifyMessageQueueContent(messageQueue, 1, ptr0);
+
+    messageQueue.DequeueAndFreeAll();
+    VerifyMessageQueueContent(messageQueue, 0);
+
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+    VerifyOrQuit(sMessagePool->GetFreeBufferCount() == initialFreeBuffers);
+#endif
+
+    testFreeInstance(sInstance);
+}
+
 } // namespace ot
 
 int main(void)
@@ -445,6 +519,7 @@ int main(void)
     ot::TestMessageQueue();
     ot::TestMessageQueueEnqueueAllFrom();
     ot::TestMessageQueueOtApis();
+    ot::TestMessageQueueOwnedPtr();
     printf("All tests passed\n");
     return 0;
 }

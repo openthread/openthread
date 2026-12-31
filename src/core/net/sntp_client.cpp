@@ -136,8 +136,8 @@ Message *Client::CopyAndEnqueueMessage(const Message &aMessage, const QueryMetad
     SuccessOrExit(aMessage.Clone<kNoReservedHeader>(messageCopy));
     SuccessOrExit(aMetadata.AppendTo(*messageCopy));
 
-    result = messageCopy.Release();
-    mPendingQueries.Enqueue(*result);
+    result = messageCopy.Get();
+    mPendingQueries.Enqueue(messageCopy.PassOwnership());
 
 exit:
     return result;

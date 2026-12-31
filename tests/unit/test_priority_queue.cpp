@@ -752,12 +752,83 @@ void TestPriorityQueueEvictIteration(void)
 }
 // NOLINTEND(modernize-loop-convert)
 
+void TestPriorityQueueOwnedPtr(void)
+{
+    Instance         *instance;
+    MessagePool      *messagePool;
+    PriorityQueue     queue;
+    OwnedPtr<Message> lowMsg;
+    OwnedPtr<Message> normalMsg1;
+    OwnedPtr<Message> normalMsg2;
+    OwnedPtr<Message> highMsg;
+    OwnedPtr<Message> netMsg;
+    Message          *lowPtr;
+    Message          *normalPtr1;
+    Message          *normalPtr2;
+    Message          *highPtr;
+    Message          *netPtr;
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+    uint16_t initialFreeBuffers;
+#endif
+
+    instance = testInitInstance();
+    VerifyOrQuit(instance != nullptr);
+
+    messagePool = &instance->Get<MessagePool>();
+
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+    initialFreeBuffers = messagePool->GetFreeBufferCount();
+#endif
+
+    SuccessOrQuit(messagePool->Allocate(Message::kTypeIp6, 0, Message::Settings(Message::kPriorityLow), lowMsg));
+    SuccessOrQuit(messagePool->Allocate(Message::kTypeIp6, 0, Message::Settings(Message::kPriorityNormal), normalMsg1));
+    SuccessOrQuit(messagePool->Allocate(Message::kTypeIp6, 0, Message::Settings(Message::kPriorityNormal), normalMsg2));
+    SuccessOrQuit(messagePool->Allocate(Message::kTypeIp6, 0, Message::Settings(Message::kPriorityHigh), highMsg));
+    SuccessOrQuit(messagePool->Allocate(Message::kTypeIp6, 0, Message::Settings(Message::kPriorityNet), netMsg));
+
+    lowPtr     = lowMsg.Get();
+    normalPtr1 = normalMsg1.Get();
+    normalPtr2 = normalMsg2.Get();
+    highPtr    = highMsg.Get();
+    netPtr     = netMsg.Get();
+
+    queue.Enqueue(normalMsg1.PassOwnership());
+    VerifyOrQuit(normalMsg1 == nullptr);
+    VerifyPriorityQueueContent(queue, 1, normalPtr1);
+
+    queue.Enqueue(lowMsg.PassOwnership());
+    VerifyOrQuit(lowMsg == nullptr);
+    VerifyPriorityQueueContent(queue, 2, normalPtr1, lowPtr);
+
+    queue.Enqueue(netMsg.PassOwnership());
+    VerifyOrQuit(netMsg == nullptr);
+    VerifyPriorityQueueContent(queue, 3, netPtr, normalPtr1, lowPtr);
+
+    queue.Enqueue(highMsg.PassOwnership());
+    VerifyOrQuit(highMsg == nullptr);
+    VerifyPriorityQueueContent(queue, 4, netPtr, highPtr, normalPtr1, lowPtr);
+
+    queue.Enqueue(normalMsg2.PassOwnership());
+    VerifyOrQuit(normalMsg2 == nullptr);
+    VerifyPriorityQueueContent(queue, 5, netPtr, highPtr, normalPtr1, normalPtr2, lowPtr);
+
+    queue.DequeueAndFreeAll();
+    VerifyPriorityQueueContent(queue, 0);
+
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+    VerifyOrQuit(messagePool->GetFreeBufferCount() == initialFreeBuffers);
+#endif
+
+    testFreeInstance(instance);
+}
+
 } // namespace ot
 
 int main(void)
 {
     ot::TestPriorityQueue();
     ot::TestPriorityQueueEvictIteration();
+    ot::TestPriorityQueueOwnedPtr();
     printf("All tests passed\n");
     return 0;
 }

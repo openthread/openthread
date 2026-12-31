@@ -3356,7 +3356,7 @@ void Mle::DelayedSender::AddSchedule(MessageType         aMessageType,
 
     mTimer.FireAtIfEarlier(header.mSendTime);
 
-    mSchedules.Enqueue(*schedule.Release());
+    mSchedules.Enqueue(schedule.PassOwnership());
 
     Log(kMessageScheduleDelayedSend, aMessageType, aDestination);
     LogInfo("    Will send in %lu msec", ToUlong(aDelay));

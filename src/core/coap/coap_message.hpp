@@ -43,9 +43,11 @@
 #include "common/clearable.hpp"
 #include "common/code_utils.hpp"
 #include "common/const_cast.hpp"
+#include "common/debug.hpp"
 #include "common/encoding.hpp"
 #include "common/equatable.hpp"
 #include "common/message.hpp"
+#include "common/owned_ptr.hpp"
 #include "net/ip6.hpp"
 #include "net/ip6_address.hpp"
 #include "net/udp6.hpp"
@@ -972,12 +974,37 @@ public:
     void Enqueue(Message &aMessage) { Enqueue(aMessage, kQueuePositionTail); }
 
     /**
+     * Adds a message to the end of the queue.
+     *
+     * Transfers ownership of the message to the queue. @p aMessage MUST NOT be null. After this call, @p aMessage is
+     * set to null.
+     *
+     * @param[in]  aMessage  An `OwnedPtr` rvalue reference to the message to add (always takes ownership).
+     */
+    void Enqueue(OwnedPtr<Message> &&aMessage) { Enqueue(aMessage.PassOwnership(), kQueuePositionTail); }
+
+    /**
      * Adds a message at a given position (head/tail) of the queue.
      *
      * @param[in]  aMessage  The message to add.
      * @param[in]  aPosition The position (head or tail) where to add the message.
      */
     void Enqueue(Message &aMessage, QueuePosition aPosition) { ot::MessageQueue::Enqueue(aMessage, aPosition); }
+
+    /**
+     * Adds a message at a given position (head/tail) of the queue.
+     *
+     * Transfers ownership of the message to the queue. @p aMessage MUST NOT be null. After this call, @p aMessage is
+     * set to null.
+     *
+     * @param[in]  aMessage  An `OwnedPtr` rvalue reference to the message to add (always takes ownership).
+     * @param[in]  aPosition The position (head or tail) where to add the message.
+     */
+    void Enqueue(OwnedPtr<Message> &&aMessage, QueuePosition aPosition)
+    {
+        OT_ASSERT(aMessage != nullptr);
+        Enqueue(*aMessage.Release(), aPosition);
+    }
 
     /**
      * Removes a message from the queue.

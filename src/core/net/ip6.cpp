@@ -715,8 +715,8 @@ Error Ip6::HandleFragment(Message &aMessage, const FragmentHeader &aFragmentHead
         header.SetNextHeader(aFragmentHeader.GetNextHeader());
         SuccessOrExit(error = newMessage->Append(header));
 
-        message = newMessage.Release();
-        mReassemblyList.Enqueue(*message);
+        message = newMessage.Get();
+        mReassemblyList.Enqueue(newMessage.PassOwnership());
 
         Get<TimeTicker>().RegisterReceiver(TimeTicker::kIp6FragmentReassembler);
     }

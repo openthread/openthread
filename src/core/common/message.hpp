@@ -47,6 +47,7 @@
 #include "common/code_utils.hpp"
 #include "common/const_cast.hpp"
 #include "common/data.hpp"
+#include "common/debug.hpp"
 #include "common/encoding.hpp"
 #include "common/iterator_utils.hpp"
 #include "common/linked_list.hpp"
@@ -1798,12 +1799,37 @@ public:
     void Enqueue(Message &aMessage) { Enqueue(aMessage, kQueuePositionTail); }
 
     /**
+     * Adds a message to the end of the list.
+     *
+     * Transfers ownership of the message to the queue. @p aMessage MUST NOT be null. After this call, @p aMessage is
+     * set to null.
+     *
+     * @param[in]  aMessage  An `OwnedPtr` rvalue reference to the message to add (always takes ownership).
+     */
+    void Enqueue(OwnedPtr<Message> &&aMessage) { Enqueue(aMessage.PassOwnership(), kQueuePositionTail); }
+
+    /**
      * Adds a message at a given position (head/tail) of the list.
      *
      * @param[in]  aMessage  The message to add.
      * @param[in]  aPosition The position (head or tail) where to add the message.
      */
     void Enqueue(Message &aMessage, QueuePosition aPosition);
+
+    /**
+     * Adds a message at a given position (head/tail) of the list.
+     *
+     * Transfers ownership of the message to the queue. @p aMessage MUST NOT be null. After this call, @p aMessage is
+     * set to null.
+     *
+     * @param[in]  aMessage  An `OwnedPtr` rvalue reference to the message to add (always takes ownership).
+     * @param[in]  aPosition The position (head or tail) where to add the message.
+     */
+    void Enqueue(OwnedPtr<Message> &&aMessage, QueuePosition aPosition)
+    {
+        OT_ASSERT(aMessage != nullptr);
+        Enqueue(*aMessage.Release(), aPosition);
+    }
 
     /**
      * Removes a message from the list.
@@ -1937,6 +1963,20 @@ public:
      * @param[in]  aMessage  The message to add.
      */
     void Enqueue(Message &aMessage);
+
+    /**
+     * Adds a message to the queue.
+     *
+     * Transfers ownership of the message to the queue. @p aMessage MUST NOT be null. After this call, @p aMessage is
+     * set to null.
+     *
+     * @param[in]  aMessage  An `OwnedPtr` rvalue reference to the message to add (always takes ownership).
+     */
+    void Enqueue(OwnedPtr<Message> &&aMessage)
+    {
+        OT_ASSERT(aMessage != nullptr);
+        Enqueue(*aMessage.Release());
+    }
 
     /**
      * Removes a message from the list.
