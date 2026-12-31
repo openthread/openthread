@@ -41,6 +41,8 @@ on:
         required: false
         type: string
 
+permissions: {}
+
 jobs:
   create-release:
     name: Create Monthly Release
