@@ -97,6 +97,7 @@ void TestTimeWindow(void)
     // Default-constructed (cleared) window.
     VerifyOrQuit(window.GetStartTime() == 0);
     VerifyOrQuit(window.GetDuration() == 0);
+    VerifyOrQuit(window.IsEmpty());
     VerifyOrQuit(!window.IsUnbounded());
     VerifyOrQuit(window.GetEndTime() == 0);
 
@@ -104,6 +105,7 @@ void TestTimeWindow(void)
     window.Init(1000, 2500);
     VerifyOrQuit(window.GetStartTime() == 1000);
     VerifyOrQuit(window.GetDuration() == 2500);
+    VerifyOrQuit(!window.IsEmpty());
     VerifyOrQuit(!window.IsUnbounded());
     VerifyOrQuit(window.GetEndTime() == 3500);
 
@@ -133,8 +135,58 @@ void TestTimeWindow(void)
     window.Clear();
     VerifyOrQuit(window.GetStartTime() == 0);
     VerifyOrQuit(window.GetDuration() == 0);
+    VerifyOrQuit(window.IsEmpty());
     VerifyOrQuit(!window.IsUnbounded());
     VerifyOrQuit(window.GetEndTime() == 0);
+
+    // `TruncateAt()` on a bounded window: after end, at end, inside, at start, and before start.
+    window.Init(1000, 2500);
+    window.TruncateAt(5000);
+    VerifyOrQuit(window.GetStartTime() == 1000);
+    VerifyOrQuit(window.GetDuration() == 2500);
+    VerifyOrQuit(!window.IsEmpty());
+
+    window.TruncateAt(3500);
+    VerifyOrQuit(window.GetStartTime() == 1000);
+    VerifyOrQuit(window.GetDuration() == 2500);
+
+    window.TruncateAt(2200);
+    VerifyOrQuit(window.GetStartTime() == 1000);
+    VerifyOrQuit(window.GetDuration() == 1200);
+    VerifyOrQuit(window.GetEndTime() == 2200);
+
+    window.TruncateAt(1000);
+    VerifyOrQuit(window.GetStartTime() == 1000);
+    VerifyOrQuit(window.GetDuration() == 0);
+    VerifyOrQuit(window.IsEmpty());
+    VerifyOrQuit(window.GetEndTime() == 1000);
+
+    window.Init(1000, 2500);
+    window.TruncateAt(500);
+    VerifyOrQuit(window.GetStartTime() == 1000);
+    VerifyOrQuit(window.GetDuration() == 0);
+    VerifyOrQuit(window.IsEmpty());
+
+    // `TruncateAt()` on an unbounded window.
+    window.Init(1000, TimeWindow::kMaxDuration);
+    window.TruncateAt(1000ULL + TimeWindow::kMaxDuration + 500);
+    VerifyOrQuit(window.IsUnbounded());
+
+    window.TruncateAt(1000ULL + TimeWindow::kMaxDuration);
+    VerifyOrQuit(window.IsUnbounded());
+
+    window.TruncateAt(2500);
+    VerifyOrQuit(!window.IsUnbounded());
+    VerifyOrQuit(window.GetStartTime() == 1000);
+    VerifyOrQuit(window.GetDuration() == 1500);
+    VerifyOrQuit(window.GetEndTime() == 2500);
+
+    // `TruncateAt()` near `Radio::kMaxTime64` saturation boundary.
+    window.Init(Radio::kMaxTime64 - 10, 50);
+    window.TruncateAt(Radio::kMaxTime64);
+    VerifyOrQuit(window.GetStartTime() == Radio::kMaxTime64 - 10);
+    VerifyOrQuit(window.GetDuration() == 10);
+    VerifyOrQuit(window.GetEndTime() == Radio::kMaxTime64);
 
     printf("TestTimeWindow() passed\n");
 }

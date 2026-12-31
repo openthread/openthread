@@ -286,6 +286,14 @@ public:
     uint32_t GetDuration(void) const { return mDuration; }
 
     /**
+     * Indicates whether the window is empty (`GetDuration() == 0`).
+     *
+     * @retval TRUE   If the window is empty.
+     * @retval FALSE  If the window has a non-zero duration.
+     */
+    bool IsEmpty(void) const { return mDuration == 0; }
+
+    /**
      * Indicates whether the window is unbounded (`GetDuration() == kMaxDuration`).
      *
      * @retval TRUE   If the window is unbounded.
@@ -299,6 +307,17 @@ public:
      * @returns The end time of the window in microseconds.
      */
     Radio::Time64 GetEndTime(void) const { return AddSafely<uint64_t>(mStartTime, mDuration); }
+
+    /**
+     * Truncates the window so that it does not extend beyond a given end time.
+     *
+     * If @p aEndTime is at or before `GetStartTime()`, the window becomes empty (`GetDuration() == 0`). If @p aEndTime
+     * falls within the window, the duration is shortened so that `GetEndTime() == aEndTime`. Otherwise, the window is
+     * left unchanged.
+     *
+     * @param[in] aEndTime  The maximum end time in microseconds.
+     */
+    void TruncateAt(Radio::Time64 aEndTime);
 
 private:
     void ExtendDuration(uint32_t aDuration) { mDuration = AddSafely<uint32_t>(mDuration, aDuration); }

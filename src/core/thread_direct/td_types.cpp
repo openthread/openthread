@@ -134,6 +134,21 @@ uint32_t Key::UpdateSavedFrameCounter(void)
 }
 
 //---------------------------------------------------------------------------------------------------------------------
+// TimeWindow
+
+void TimeWindow::TruncateAt(Radio::Time64 aEndTime)
+{
+    if (aEndTime <= mStartTime)
+    {
+        mDuration = 0;
+    }
+    else if (aEndTime - mStartTime < mDuration)
+    {
+        mDuration = static_cast<uint32_t>(aEndTime - mStartTime);
+    }
+}
+
+//---------------------------------------------------------------------------------------------------------------------
 // SlotGrid
 
 Error SlotGrid::SyncToStrideBoundary(Radio::Time64 aStrideBoundary, uint32_t aMaxDrift)
