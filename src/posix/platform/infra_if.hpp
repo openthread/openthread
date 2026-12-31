@@ -37,7 +37,6 @@
 #include "openthread-posix-config.h"
 
 #include <net/if.h>
-#include <openthread/nat64.h>
 #include <openthread/openthread-system.h>
 
 #include "core/common/non_copyable.hpp"
@@ -206,11 +205,6 @@ public:
     static int CreateIcmp6Socket(const char *aInfraIfName);
 
 private:
-    static const char         kWellKnownIpv4OnlyName[];   // "ipv4only.arpa"
-    static const otIp4Address kWellKnownIpv4OnlyAddress1; // 192.0.0.170
-    static const otIp4Address kWellKnownIpv4OnlyAddress2; // 192.0.0.171
-    static const uint8_t      kValidNat64PrefixLength[];
-
     char     mInfraIfName[IFNAMSIZ];
     uint32_t mInfraIfIndex = 0;
 
