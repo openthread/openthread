@@ -668,6 +668,30 @@ exit:
     return error;
 }
 
+otError Utils::PrepareHexStringPayload(otMessage &aMessage, const char *aHexString)
+{
+    static constexpr uint16_t kBufferSize = 50;
+
+    otError  error;
+    uint8_t  buf[kBufferSize];
+    uint16_t length;
+    bool     done = false;
+
+    while (!done)
+    {
+        length = sizeof(buf);
+        error  = ot::Utils::CmdLineParser::ParseAsHexStringSegment(aHexString, length, buf);
+
+        VerifyOrExit((error == OT_ERROR_NONE) || (error == OT_ERROR_PENDING));
+        done = (error == OT_ERROR_NONE);
+
+        SuccessOrExit(error = otMessageAppend(&aMessage, buf, length));
+    }
+
+exit:
+    return error;
+}
+
 #if OPENTHREAD_CONFIG_BORDER_ROUTER_ENABLE
 otError Utils::ParsePrefix(Arg aArgs[], otBorderRouterConfig &aConfig)
 {

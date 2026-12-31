@@ -740,6 +740,26 @@ public:
     }
 
     /**
+     * Indicates whether or not link security is enabled.
+     *
+     * @retval TRUE   If link security is enabled.
+     * @retval FALSE  If link security is not enabled.
+     */
+    bool IsLinkSecurityEnabled(void) const { return mLinkSecurityEnabled; }
+
+    /**
+     * Enables or disables link security for the secure transport.
+     *
+     * This method can only be called when the transport is closed.
+     *
+     * @param[in] aEnabled  TRUE to enable link security, FALSE to disable it.
+     *
+     * @retval kErrorNone          Successfully updated the link security setting.
+     * @retval kErrorInvalidState  Transport is not closed.
+     */
+    Error SetLinkSecurityEnabled(bool aEnabled);
+
+    /**
      * Indicates whether or not the secure transport uses a UDP socket.
      *
      * @retval TRUE   The secure transport is open and uses a UDP socket.
@@ -826,7 +846,7 @@ public:
 #endif
 
 protected:
-    SecureTransport(Instance &aInstance, LinkSecurityMode aLayerTwoSecurity, bool aDatagramTransport);
+    SecureTransport(Instance &aInstance, LinkSecurityMode aLinkSecurity, bool aDatagramTransport);
     ~SecureTransport(void) { Close(); }
 
     /**
@@ -938,7 +958,7 @@ private:
 #endif
     };
 
-    bool mLayerTwoSecurity : 1;
+    bool mLinkSecurityEnabled : 1;
     bool mDatagramTransport : 1;
     bool mIsOpen : 1;
     bool mIsClosing : 1;
@@ -994,11 +1014,11 @@ public:
         /**
          * Initializes the `Dtls::Transport` object.
          *
-         * @param[in]  aInstance            A reference to the OpenThread instance.
-         * @param[in]  aLayerTwoSecurity    Specifies whether to use layer two security or not.
+         * @param[in]  aInstance        A reference to the OpenThread instance.
+         * @param[in]  aLinkSecurity    Specifies whether link security is enabled or not.
          */
-        Transport(Instance &aInstance, LinkSecurityMode aLayerTwoSecurity)
-            : SecureTransport(aInstance, aLayerTwoSecurity, /* aDatagramTransport */ true)
+        Transport(Instance &aInstance, LinkSecurityMode aLinkSecurity)
+            : SecureTransport(aInstance, aLinkSecurity, /* aDatagramTransport */ true)
         {
         }
     };
@@ -1048,12 +1068,12 @@ public:
     /**
      * Initializes the `Tls` object.
      *
-     * @param[in]  aInstance            A reference to the OpenThread instance.
-     * @param[in]  aLayerTwoSecurity    Specifies whether to use layer two security or not.
-     * @param[in]  aExtension           An extension providing additional configuration methods.
+     * @param[in]  aInstance       A reference to the OpenThread instance.
+     * @param[in]  aLinkSecurity   Specifies whether link security is enabled or not.
+     * @param[in]  aExtension      An extension providing additional configuration methods.
      */
-    Tls(Instance &aInstance, LinkSecurityMode aLayerTwoSecurity, Extension &aExtension)
-        : SecureTransport(aInstance, aLayerTwoSecurity, /* aDatagramTransport */ false)
+    Tls(Instance &aInstance, LinkSecurityMode aLinkSecurity, Extension &aExtension)
+        : SecureTransport(aInstance, aLinkSecurity, /* aDatagramTransport */ false)
         , SecureSession(*static_cast<SecureTransport *>(this))
     {
         SetExtension(aExtension);
