@@ -328,8 +328,8 @@ bool WakeCommand::Info::IsValid(void) const
 
     if (mHasConnParams)
     {
-        VerifyOrExit(IsValueInRange(mRetryInterval, kMinRetryInterval, kMaxRetryInterval));
-        VerifyOrExit(mRetryCount <= kMaxRetryCount);
+        VerifyOrExit(IsRetryIntervalValid(mRetryInterval));
+        VerifyOrExit(IsRetryCountValid(mRetryCount));
     }
 
     if (mHasChannel)

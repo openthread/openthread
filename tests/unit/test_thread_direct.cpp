@@ -3173,20 +3173,20 @@ void TestInitiatorConfigAndApi(void)
     VerifyOrQuit(config.GetRetryCount() == 0);
     VerifyOrQuit(config.IsValid(now));
 
-    config.mRetryInterval = Initiator::Config::kMaxRetryInterval;
-    config.mRetryCount    = Initiator::Config::kMaxRetryCount;
-    VerifyOrQuit(config.GetRetryInterval() == Initiator::Config::kMaxRetryInterval);
-    VerifyOrQuit(config.GetRetryCount() == Initiator::Config::kMaxRetryCount);
+    config.mRetryInterval = 16;
+    config.mRetryCount    = 15;
+    VerifyOrQuit(config.GetRetryInterval() == 16);
+    VerifyOrQuit(config.GetRetryCount() == 15);
     VerifyOrQuit(config.IsValid(now));
 
     // Invalid Connection Parameters when `mHasConnParams` is true.
     invalidConfig                = config;
-    invalidConfig.mRetryInterval = Initiator::Config::kMaxRetryInterval + 1;
+    invalidConfig.mRetryInterval = 17;
     VerifyOrQuit(!invalidConfig.IsValid(now));
     VerifyOrQuit(otThreadDirectInitiatorStart(instance, &invalidConfig) == nullptr);
 
     invalidConfig             = config;
-    invalidConfig.mRetryCount = Initiator::Config::kMaxRetryCount + 1;
+    invalidConfig.mRetryCount = 16;
     VerifyOrQuit(!invalidConfig.IsValid(now));
     VerifyOrQuit(otThreadDirectInitiatorStart(instance, &invalidConfig) == nullptr);
 
