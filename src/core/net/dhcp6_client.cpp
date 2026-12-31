@@ -70,7 +70,7 @@ void Client::UpdateAddresses(void)
     // remove addresses directly if prefix not valid in network data
     for (IdentityAssociation &idAssociation : mIdentityAssociations)
     {
-        if (idAssociation.mStatus == kIaStatusInvalid || idAssociation.mValidLifetime == 0)
+        if (idAssociation.mStatus == kIaStatusInvalid)
         {
             continue;
         }
@@ -96,6 +96,11 @@ void Client::UpdateAddresses(void)
         {
             Get<ThreadNetif>().RemoveUnicastAddress(idAssociation.mNetifAddress);
             idAssociation.mStatus = kIaStatusInvalid;
+
+            if (mIdentityAssociationCurrent == &idAssociation)
+            {
+                mIdentityAssociationCurrent = nullptr;
+            }
         }
     }
 
@@ -163,15 +168,16 @@ void Client::UpdateAddresses(void)
 
 void Client::Start(void)
 {
-    VerifyOrExit(!mSocket.IsBound());
+    if (!mSocket.IsBound())
+    {
+        IgnoreError(mSocket.Open(Ip6::kNetifThreadInternal));
+        IgnoreError(mSocket.Bind(kDhcpClientPort));
+    }
 
-    IgnoreError(mSocket.Open(Ip6::kNetifThreadInternal));
-    IgnoreError(mSocket.Bind(kDhcpClientPort));
-
-    ProcessNextIdentityAssociation();
-
-exit:
-    return;
+    if (!ProcessNextIdentityAssociation() && (mIdentityAssociationCurrent == nullptr))
+    {
+        Stop();
+    }
 }
 
 void Client::Stop(void)
@@ -185,7 +191,7 @@ bool Client::ProcessNextIdentityAssociation(void)
     bool rval = false;
 
     // not interrupt in-progress solicit
-    VerifyOrExit(mIdentityAssociationCurrent == nullptr || mIdentityAssociationCurrent->mStatus != kIaStatusSoliciting);
+    VerifyOrExit(mIdentityAssociationCurrent == nullptr);
 
     mTrickleTimer.Stop();
 
