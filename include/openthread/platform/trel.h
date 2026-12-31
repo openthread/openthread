@@ -56,14 +56,16 @@ extern "C" {
  */
 
 /**
- * Indicates whether the platform is ready for a call to `otPlatTrelEnable()`.
+ * Indicates whether the platform is ready for TREL operation.
  *
  * This optional function does not change platform state. The default implementation returns `true`.
+ * It MUST continue to return `true` while TREL is enabled unless the platform is no longer ready and TREL
+ * should be disabled.
  *
  * @param[in] aInstance  The OpenThread instance.
  *
- * @retval TRUE   The platform is ready for an enable attempt.
- * @retval FALSE  OpenThread should defer the enable attempt.
+ * @retval TRUE   The platform is ready for TREL operation.
+ * @retval FALSE  The platform is not ready and OpenThread should keep TREL disabled.
  */
 bool otPlatTrelIsReady(otInstance *aInstance);
 
