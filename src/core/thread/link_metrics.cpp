@@ -330,7 +330,6 @@ exit:
 Error Initiator::SendLinkProbe(const Ip6::Address &aDestination, uint8_t aSeriesId, uint8_t aLength)
 {
     Error     error;
-    uint8_t   buf[kLinkProbeMaxLen];
     Neighbor *neighbor;
 
     SuccessOrExit(error = FindNeighbor(aDestination, neighbor));
@@ -338,7 +337,7 @@ Error Initiator::SendLinkProbe(const Ip6::Address &aDestination, uint8_t aSeries
     VerifyOrExit(aLength <= kLinkProbeMaxLen && aSeriesId != kQueryIdSingleProbe && aSeriesId != kSeriesIdAllSeries,
                  error = kErrorInvalidArgs);
 
-    error = Get<Mle::Mle>().SendLinkProbe(aDestination, aSeriesId, buf, aLength);
+    error = Get<Mle::Mle>().SendLinkProbe(aDestination, aSeriesId, aLength);
 exit:
     LogDebg("SendLinkProbe, error:%s, Series ID:%u", ErrorToString(error), aSeriesId);
     return error;
