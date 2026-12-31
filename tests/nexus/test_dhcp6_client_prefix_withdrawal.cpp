@@ -28,6 +28,7 @@
 
 #include <stdio.h>
 
+#include "net/dhcp6_types.hpp"
 #include "platform/nexus_core.hpp"
 #include "platform/nexus_node.hpp"
 
@@ -38,8 +39,6 @@ static constexpr uint32_t kFormNetworkTime   = 13 * 1000;
 static constexpr uint32_t kAttachTime        = 200 * 1000;
 static constexpr uint32_t kNetDataUpdateTime = 10 * 1000;
 static constexpr uint32_t kAssignTime        = 300 * 1000;
-
-static constexpr uint16_t kDhcp6ServerPort = 547;
 
 static constexpr char kPrefixA[] = "2001:db8:a::/64";
 static constexpr char kPrefixB[] = "2001:db8:b::/64";
@@ -55,12 +54,12 @@ static bool HandleServerUdp(void *aContext, const otMessage *aMessage, const otM
     // Returning `true` marks the message as handled, so the DHCPv6
     // server on the node does not receive it.
 
+    OT_UNUSED_VARIABLE(aMessage);
+
     ServerFilter &filter = *static_cast<ServerFilter *>(aContext);
     bool          drop;
 
-    OT_UNUSED_VARIABLE(aMessage);
-
-    drop = filter.mDropSolicits && (aMessageInfo->mSockPort == kDhcp6ServerPort);
+    drop = filter.mDropSolicits && (aMessageInfo->mSockPort == Dhcp6::kDhcpServerPort);
 
     if (drop)
     {
@@ -189,6 +188,67 @@ void TestDhcp6ClientPrefixWithdrawal(NextPrefixMode aMode)
     SuccessOrQuit(otUdpRemoveReceiver(&server1.GetInstance(), &receiver));
 }
 
+void TestDhcp6ClientPrefixWithdrawalWithAssignedAddress(void)
+{
+    // Validate that the DHCPv6 client keeps an assigned address and
+    // closes its socket when another prefix is withdrawn while the
+    // client is still soliciting an address for it.
+
+    Core          nexus;
+    Node         &server = nexus.CreateNode();
+    Node         &client = nexus.CreateNode();
+    ServerFilter  filter = {false, 0};
+    otUdpReceiver receiver;
+
+    Log("---------------------------------------------------------------------------------------");
+    Log("TestDhcp6ClientPrefixWithdrawalWithAssignedAddress");
+
+    nexus.AdvanceTime(0);
+
+    server.Form();
+    nexus.AdvanceTime(kFormNetworkTime);
+    VerifyOrQuit(server.Get<Mle::Mle>().IsLeader());
+
+    client.Join(server);
+    nexus.AdvanceTime(kAttachTime);
+    VerifyOrQuit(client.Get<Mle::Mle>().IsAttached());
+
+    receiver.mNext    = nullptr;
+    receiver.mHandler = HandleServerUdp;
+    receiver.mContext = &filter;
+    SuccessOrQuit(otUdpAddReceiver(&server.GetInstance(), &receiver));
+
+    Log("Add a prefix and check that the client gets an address and closes its socket");
+    AddDhcpPrefix(server, kPrefixB);
+    nexus.AdvanceTime(kAssignTime);
+    VerifyOrQuit(HasDhcpAddress(client, kPrefixB));
+    VerifyOrQuit(!client.Get<Ip6::Udp>().IsPortInUse(Dhcp6::kDhcpClientPort));
+
+    Log("Add another prefix, its server does not answer");
+    filter.mDropSolicits = true;
+    AddDhcpPrefix(server, kPrefixA);
+    nexus.AdvanceTime(kNetDataUpdateTime);
+    VerifyOrQuit(filter.mNumDropped > 0);
+    VerifyOrQuit(!HasDhcpAddress(client, kPrefixA));
+    VerifyOrQuit(client.Get<Ip6::Udp>().IsPortInUse(Dhcp6::kDhcpClientPort));
+
+    Log("Withdraw it while the client is soliciting, nothing is left to solicit");
+    RemoveDhcpPrefix(server, kPrefixA);
+    nexus.AdvanceTime(kNetDataUpdateTime);
+    VerifyOrQuit(HasDhcpAddress(client, kPrefixB));
+    VerifyOrQuit(!client.Get<Ip6::Udp>().IsPortInUse(Dhcp6::kDhcpClientPort));
+
+    Log("Check that the client can get an address for the prefix when it is added again");
+    filter.mDropSolicits = false;
+    AddDhcpPrefix(server, kPrefixA);
+    nexus.AdvanceTime(kAssignTime);
+    VerifyOrQuit(HasDhcpAddress(client, kPrefixA));
+    VerifyOrQuit(HasDhcpAddress(client, kPrefixB));
+    VerifyOrQuit(!client.Get<Ip6::Udp>().IsPortInUse(Dhcp6::kDhcpClientPort));
+
+    SuccessOrQuit(otUdpRemoveReceiver(&server.GetInstance(), &receiver));
+}
+
 } // namespace Nexus
 } // namespace ot
 
@@ -197,6 +257,7 @@ int main(void)
     ot::Nexus::TestDhcp6ClientPrefixWithdrawal(ot::Nexus::kSamePrefix);
     ot::Nexus::TestDhcp6ClientPrefixWithdrawal(ot::Nexus::kNewPrefix);
     ot::Nexus::TestDhcp6ClientPrefixWithdrawal(ot::Nexus::kNewPrefixOtherServer);
+    ot::Nexus::TestDhcp6ClientPrefixWithdrawalWithAssignedAddress();
     printf("All tests passed\n");
     return 0;
 }

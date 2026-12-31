@@ -168,15 +168,16 @@ void Client::UpdateAddresses(void)
 
 void Client::Start(void)
 {
-    if (!mSocket.IsBound())
+    IgnoreReturnValue(ProcessNextIdentityAssociation());
+
+    if (mIdentityAssociationCurrent == nullptr)
+    {
+        Stop();
+    }
+    else if (!mSocket.IsBound())
     {
         IgnoreError(mSocket.Open(Ip6::kNetifThreadInternal));
         IgnoreError(mSocket.Bind(kDhcpClientPort));
-    }
-
-    if (!ProcessNextIdentityAssociation() && (mIdentityAssociationCurrent == nullptr))
-    {
-        Stop();
     }
 }
 
