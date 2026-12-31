@@ -243,7 +243,7 @@ void Initiator::DetermineNextTx(SchedInfo &aSchedInfo)
         ExitNow();
     }
 
-    VerifyOrExit(mKey->GetFrameCounter() != NumericLimits<uint32_t>::kMax);
+    VerifyOrExit(!mKey->IsFrameCounterExhausted());
 
     if (mNextWakeTxTime <= aSchedInfo.GetNow())
     {
@@ -282,12 +282,11 @@ Error Initiator::PrepareWakeFrame(Radio::Time64 aTxTime, Mac::TxFrame &aFrame)
     Mac::TxFrame::BuildInfo      buildInfo;
     Mac::TxFrame::PayloadBuilder payloadBuilder;
     WakeCommand::Info            cmdInfo;
-    Mac::TxFrame::ParseInfo      frameInfo;
 
     OT_UNUSED_VARIABLE(aTxTime);
 
+    VerifyOrExit(!mKey->IsFrameCounterExhausted(), error = kErrorFailed);
     frameCounter = mKey->GetFrameCounter();
-    VerifyOrExit(frameCounter != NumericLimits<uint32_t>::kMax, error = kErrorFailed);
 
     buildInfo.mType             = Mac::Frame::kTypeMacCmd;
     buildInfo.mVersion          = Mac::Frame::kVersion2015;
@@ -340,18 +339,10 @@ Error Initiator::PrepareWakeFrame(Radio::Time64 aTxTime, Mac::TxFrame &aFrame)
     aFrame.SetChannel(mWakeChannel);
     aFrame.SetCsmaCaEnabled(false);
 
-    SuccessOrExit(error = frameInfo.ParseFrom(aFrame, Mac::Frame::kParseFully));
-
-    mKey->GetId().WriteTo(frameInfo);
-    frameInfo.WriteFrameCounter(frameCounter);
-    mKey->IncrementFrameCounter();
+    SuccessOrExit(error = mKey->FinalizeTxFrame(aFrame));
 
     mFirstWakeFrameCounter = Min(mFirstWakeFrameCounter, frameCounter);
     mLastWakeFrameCounter  = frameCounter;
-
-    frameInfo.SetAesKey(mKey->GetKeyMaterial());
-    frameInfo.ProcessTransmitAesCcm(Get<Mac::SubMac>().GetExtAddress());
-    frameInfo.ClearAesKey();
 
 exit:
     return error;

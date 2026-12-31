@@ -3367,6 +3367,193 @@ void TestInitiatorConfigAndApi(void)
 
 #endif // OPENTHREAD_CONFIG_TD_WAKE_INITIATOR_ENABLE
 
+#if OT_CONFIG_THREAD_DIRECT_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE
+
+class UnitTester
+{
+public:
+    static void SetKeyFrameCounter(Key &aKey, uint32_t aFrameCounter) { aKey.SetFrameCounters(aFrameCounter); }
+};
+
+static void BuildTestTxFrame(Mac::TxFrame          &aTxFrame,
+                             uint8_t               *aPsduBuf,
+                             const Mac::ExtAddress &aSrcExtAddr,
+                             const Mac::ExtAddress &aDstExtAddr,
+                             bool                   aSuppressSequence,
+                             const uint8_t         *aPayload,
+                             uint16_t               aPayloadLen)
+{
+    Mac::TxFrame::BuildInfo      buildInfo;
+    Mac::TxFrame::PayloadBuilder payloadBuilder;
+
+    ClearAllBytes(aTxFrame);
+    aTxFrame.mPsdu = aPsduBuf;
+
+    buildInfo.mType             = Mac::Frame::kTypeMacCmd;
+    buildInfo.mVersion          = Mac::Frame::kVersion2015;
+    buildInfo.mSecurityLevel    = Mac::Frame::kSecurityEncMic32;
+    buildInfo.mKeyIdMode        = Mac::Frame::kKeyIdMode2;
+    buildInfo.mSuppressSequence = aSuppressSequence;
+    buildInfo.mAddrs.mSource.SetExtended(aSrcExtAddr);
+    buildInfo.mAddrs.mDestination.SetExtended(aDstExtAddr);
+
+    aTxFrame.PrepareHeaders(buildInfo, payloadBuilder);
+    SuccessOrQuit(payloadBuilder.AppendBytes(aPayload, aPayloadLen));
+    aTxFrame.FinishPayload(payloadBuilder);
+}
+
+void TestKeyFinalizeTxFrame(void)
+{
+    static const uint8_t kPayload[] = {0xaa, 0xbb, 0xcc, 0xdd};
+
+    Instance                 *instance;
+    otThreadDirectKeyMaterial keyMat;
+    otThreadDirectKeyId       keyId;
+    otThreadDirectKey        *otKey;
+    Key                      *key;
+    Mac::ExtAddress           srcExtAddr;
+    Mac::ExtAddress           dstExtAddr;
+    uint8_t                   psduBuf[Radio::kFrameMaxSize];
+    Mac::TxFrame              txFrame;
+    Mac::RxFrame              rxFrame;
+    Mac::RxFrame::ParseInfo   rxInfo;
+    KeyId                     parsedKeyId;
+    uint8_t                   seq1;
+
+    instance = testInitInstance();
+    VerifyOrQuit(instance != nullptr);
+
+    ClearAllBytes(keyMat);
+
+    for (uint16_t i = 0; i < OT_THREAD_DIRECT_KEY_SIZE; i++)
+    {
+        keyMat.mKeyMaterial.mKey.m8[i] = static_cast<uint8_t>(0x10u + i);
+    }
+
+    for (uint16_t i = 0; i < OT_THREAD_DIRECT_KEY_ID_SIZE; i++)
+    {
+        keyId.m8[i] = static_cast<uint8_t>(0x50u + i);
+    }
+
+    otKey = otThreadDirectRegisterKey(instance, &keyMat, &keyId);
+    VerifyOrQuit(otKey != nullptr);
+    key = AsCoreTypePtr(otKey);
+
+    VerifyOrQuit(!key->IsFrameCounterExhausted());
+    VerifyOrQuit(key->GetFrameCounter() == 0);
+
+    srcExtAddr = instance->Get<Mac::SubMac>().GetExtAddress();
+    dstExtAddr.Clear();
+    dstExtAddr.m8[0] = 0x12;
+    dstExtAddr.m8[7] = 0x34;
+
+    // 1. Sequence number present: assigns DSN, writes Key ID + frame counter 0, encrypts, clears AES key.
+    BuildTestTxFrame(txFrame, psduBuf, srcExtAddr, dstExtAddr, /* aSuppressSequence */ false, kPayload,
+                     sizeof(kPayload));
+    SuccessOrQuit(key->FinalizeTxFrame(txFrame));
+    VerifyOrQuit(txFrame.mInfo.mTxInfo.mAesKey == nullptr);
+    VerifyOrQuit(key->GetFrameCounter() == 1);
+
+    ClearAllBytes(rxFrame);
+    rxFrame.mPsdu   = txFrame.mPsdu;
+    rxFrame.mLength = txFrame.mLength;
+    SuccessOrQuit(rxInfo.ParseFrom(rxFrame, Mac::Frame::kParseFully));
+    VerifyOrQuit(rxInfo.mIsSeqNumPresent);
+    VerifyOrQuit(rxInfo.mFrameCounter == 0);
+    SuccessOrQuit(parsedKeyId.ReadFrom(rxInfo));
+    VerifyOrQuit(key->HasId(parsedKeyId));
+    SuccessOrQuit(rxInfo.ProcessReceiveAesCcm(srcExtAddr, key->GetKeyMaterial()));
+    VerifyOrQuit(rxInfo.mPayload.GetLength() == sizeof(kPayload));
+    VerifyOrQuit(memcmp(rxInfo.mPayload.GetBytes(), kPayload, sizeof(kPayload)) == 0);
+    seq1 = rxInfo.mSequenceNum;
+
+    // 2. Sequence number suppressed: does not consume a DSN from `SeqNumAssigner`, uses frame counter 1.
+    BuildTestTxFrame(txFrame, psduBuf, srcExtAddr, dstExtAddr, /* aSuppressSequence */ true, kPayload,
+                     sizeof(kPayload));
+    SuccessOrQuit(key->FinalizeTxFrame(txFrame));
+    VerifyOrQuit(txFrame.mInfo.mTxInfo.mAesKey == nullptr);
+    VerifyOrQuit(key->GetFrameCounter() == 2);
+
+    ClearAllBytes(rxFrame);
+    rxFrame.mPsdu   = txFrame.mPsdu;
+    rxFrame.mLength = txFrame.mLength;
+    SuccessOrQuit(rxInfo.ParseFrom(rxFrame, Mac::Frame::kParseFully));
+    VerifyOrQuit(!rxInfo.mIsSeqNumPresent);
+    VerifyOrQuit(rxInfo.mFrameCounter == 1);
+    SuccessOrQuit(parsedKeyId.ReadFrom(rxInfo));
+    VerifyOrQuit(key->HasId(parsedKeyId));
+    SuccessOrQuit(rxInfo.ProcessReceiveAesCcm(srcExtAddr, key->GetKeyMaterial()));
+    VerifyOrQuit(rxInfo.mPayload.GetLength() == sizeof(kPayload));
+    VerifyOrQuit(memcmp(rxInfo.mPayload.GetBytes(), kPayload, sizeof(kPayload)) == 0);
+
+    // 3. Next sequence-present frame gets `seq1 + 1` and frame counter 2.
+    BuildTestTxFrame(txFrame, psduBuf, srcExtAddr, dstExtAddr, /* aSuppressSequence */ false, kPayload,
+                     sizeof(kPayload));
+    SuccessOrQuit(key->FinalizeTxFrame(txFrame));
+    VerifyOrQuit(txFrame.mInfo.mTxInfo.mAesKey == nullptr);
+    VerifyOrQuit(key->GetFrameCounter() == 3);
+
+    ClearAllBytes(rxFrame);
+    rxFrame.mPsdu   = txFrame.mPsdu;
+    rxFrame.mLength = txFrame.mLength;
+    SuccessOrQuit(rxInfo.ParseFrom(rxFrame, Mac::Frame::kParseFully));
+    VerifyOrQuit(rxInfo.mIsSeqNumPresent);
+    VerifyOrQuit(rxInfo.mSequenceNum == static_cast<uint8_t>(seq1 + 1));
+    VerifyOrQuit(rxInfo.mFrameCounter == 2);
+
+    // 4. Unparseable, unsecured, or non-Mode-2 frames fail with `kErrorParse` without advancing frame counter.
+    ClearAllBytes(txFrame);
+    txFrame.mPsdu   = psduBuf;
+    txFrame.mLength = 0;
+    VerifyOrQuit(key->FinalizeTxFrame(txFrame) == kErrorParse);
+    VerifyOrQuit(key->GetFrameCounter() == 3);
+
+    {
+        Mac::TxFrame::BuildInfo      buildInfo;
+        Mac::TxFrame::PayloadBuilder payloadBuilder;
+
+        // Unsecured frame.
+        ClearAllBytes(txFrame);
+        txFrame.mPsdu               = psduBuf;
+        buildInfo.mType             = Mac::Frame::kTypeMacCmd;
+        buildInfo.mVersion          = Mac::Frame::kVersion2015;
+        buildInfo.mSecurityLevel    = Mac::Frame::kSecurityNone;
+        buildInfo.mSuppressSequence = false;
+        buildInfo.mAddrs.mSource.SetExtended(srcExtAddr);
+        buildInfo.mAddrs.mDestination.SetExtended(dstExtAddr);
+        txFrame.PrepareHeaders(buildInfo, payloadBuilder);
+        SuccessOrQuit(payloadBuilder.AppendBytes(kPayload, sizeof(kPayload)));
+        txFrame.FinishPayload(payloadBuilder);
+        VerifyOrQuit(key->FinalizeTxFrame(txFrame) == kErrorParse);
+        VerifyOrQuit(key->GetFrameCounter() == 3);
+
+        // Non-Mode-2 secured frame (`kKeyIdMode1`).
+        ClearAllBytes(txFrame);
+        txFrame.mPsdu            = psduBuf;
+        buildInfo.mSecurityLevel = Mac::Frame::kSecurityEncMic32;
+        buildInfo.mKeyIdMode     = Mac::Frame::kKeyIdMode1;
+        txFrame.PrepareHeaders(buildInfo, payloadBuilder);
+        SuccessOrQuit(payloadBuilder.AppendBytes(kPayload, sizeof(kPayload)));
+        txFrame.FinishPayload(payloadBuilder);
+        VerifyOrQuit(key->FinalizeTxFrame(txFrame) == kErrorParse);
+        VerifyOrQuit(key->GetFrameCounter() == 3);
+    }
+
+    // 5. Exhausted frame counter fails with `kErrorFailed`.
+    UnitTester::SetKeyFrameCounter(*key, NumericLimits<uint32_t>::kMax);
+    VerifyOrQuit(key->IsFrameCounterExhausted());
+    BuildTestTxFrame(txFrame, psduBuf, srcExtAddr, dstExtAddr, /* aSuppressSequence */ false, kPayload,
+                     sizeof(kPayload));
+    VerifyOrQuit(key->FinalizeTxFrame(txFrame) == kErrorFailed);
+    VerifyOrQuit(key->GetFrameCounter() == NumericLimits<uint32_t>::kMax);
+
+    testFreeInstance(instance);
+
+    printf("TestKeyFinalizeTxFrame() passed\n");
+}
+
+#endif // OT_CONFIG_THREAD_DIRECT_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE
+
 } // namespace ThreadDirect
 } // namespace ot
 
@@ -3396,6 +3583,9 @@ int main(void)
 #endif
 #if OPENTHREAD_CONFIG_TD_WAKE_INITIATOR_ENABLE
     ot::ThreadDirect::TestInitiatorConfigAndApi();
+#endif
+#if !OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE
+    ot::ThreadDirect::TestKeyFinalizeTxFrame();
 #endif
 
     printf("All tests passed\n");

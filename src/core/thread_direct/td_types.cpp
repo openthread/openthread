@@ -102,6 +102,35 @@ void Key::Deinit(void)
     mPeers.Clear();
 }
 
+Error Key::FinalizeTxFrame(Mac::TxFrame &aFrame)
+{
+    Error                   error = kErrorNone;
+    Mac::TxFrame::ParseInfo frameInfo;
+
+    VerifyOrExit(!IsFrameCounterExhausted(), error = kErrorFailed);
+
+    SuccessOrExit(error = frameInfo.ParseFrom(aFrame, Mac::Frame::kParseFully));
+    VerifyOrExit(frameInfo.mParsedSecurityHeader && frameInfo.mIsSecurityEnabled &&
+                     (frameInfo.mKeyIdMode == Mac::Frame::kKeyIdMode2),
+                 error = kErrorParse);
+
+    if (frameInfo.mIsSeqNumPresent)
+    {
+        frameInfo.WriteSequenceNum(Get<Mac::SeqNumAssigner>().GetNext());
+    }
+
+    mId.WriteTo(frameInfo);
+    frameInfo.WriteFrameCounter(mFrameCounter);
+    IncrementFrameCounter();
+
+    frameInfo.SetAesKey(mKeyMaterial);
+    frameInfo.ProcessTransmitAesCcm(Get<Mac::SubMac>().GetExtAddress());
+    frameInfo.ClearAesKey();
+
+exit:
+    return error;
+}
+
 void Key::SetFrameCounters(uint32_t aFrameCounter)
 {
     mFrameCounter      = aFrameCounter;
