@@ -57,7 +57,7 @@ void Router::Info::SetFrom(const Parent &aParent)
 {
     SetFrom(static_cast<const Router &>(aParent));
 #if OPENTHREAD_CONFIG_MAC_CSL_RECEIVER_ENABLE
-    mCslClockAccuracy = aParent.GetCslAccuracy().GetClockAccuracy();
+    mCslClockAccuracy = aParent.GetCslAccuracy().GetAccuracy();
     mCslUncertainty   = aParent.GetCslAccuracy().GetUncertainty();
 #endif
 }

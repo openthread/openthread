@@ -2581,17 +2581,17 @@ void TestListenerAndCslScheduling(void)
 
     for (uint64_t timeOffset : kRadioTimeOffsets)
     {
-        Instance        *instance;
-        Mac::SubMac     *subMac;
-        Listener        *listener;
-        Mac::CslAccuracy cslAccuracy;
-        Mac::ExtAddress  extAddr;
-        Listener::Config config;
-        uint64_t         cslStart;
-        uint64_t         cslEnd;
-        uint64_t         tdStart;
-        uint64_t         tdEnd;
-        uint32_t         rxCountBefore;
+        Instance            *instance;
+        Mac::SubMac         *subMac;
+        Listener            *listener;
+        Radio::ClockAccuracy cslAccuracy;
+        Mac::ExtAddress      extAddr;
+        Listener::Config     config;
+        uint64_t             cslStart;
+        uint64_t             cslEnd;
+        uint64_t             tdStart;
+        uint64_t             tdEnd;
+        uint32_t             rxCountBefore;
 
         ResetPlatformState(timeOffset);
 
@@ -2606,7 +2606,7 @@ void TestListenerAndCslScheduling(void)
 
         // Set parent clock accuracy and uncertainty to 0 so each CSL window around sample time
         // `T_k = kCslSyncTime + k * kCslPeriodUs` is `[T_k - kCslAhead, T_k + kCslAfter)`.
-        cslAccuracy.SetClockAccuracy(0);
+        cslAccuracy.SetAccuracy(0);
         cslAccuracy.SetUncertainty(0);
         subMac->SetCslParentAccuracy(cslAccuracy);
         extAddr.Clear();

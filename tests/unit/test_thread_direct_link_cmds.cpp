@@ -99,9 +99,9 @@ static void VerifyListenScheduleMatches(const ListenSchedule &aActual, const Lis
     }
 }
 
-static void VerifyClockAccuracyMatches(const Mac::CslAccuracy &aActual, const Mac::CslAccuracy &aExpected)
+static void VerifyClockAccuracyMatches(const Radio::ClockAccuracy &aActual, const Radio::ClockAccuracy &aExpected)
 {
-    VerifyOrQuit(aActual.GetClockAccuracy() == aExpected.GetClockAccuracy());
+    VerifyOrQuit(aActual.GetAccuracy() == aExpected.GetAccuracy());
     VerifyOrQuit(aActual.GetUncertainty() == aExpected.GetUncertainty());
 }
 
@@ -315,7 +315,7 @@ static void PopulateDirtyLinkRequest(LinkRequestCommand::Info &aInfo)
     aInfo.mChannel            = Radio::kChannelMin;
     aInfo.mEchoedFrameCounter = 0xdeadbeef;
     SuccessOrQuit(aInfo.mRadioAvailability.Init(1234, RadioAvailability::kSlotDuration625Usec, 8, kBitmap));
-    aInfo.mClockAccuracy.SetClockAccuracy(99);
+    aInfo.mClockAccuracy.SetAccuracy(99);
     aInfo.mClockAccuracy.SetUncertainty(88);
 }
 
@@ -380,7 +380,7 @@ static void VerifyLinkRequestEncodedBytes(const FrameBuilder             &aBuild
         if (aInfo.mHasClockAccuracy)
         {
             SuccessOrQuit(data.ReadUint8(byte));
-            VerifyOrQuit(byte == aInfo.mClockAccuracy.GetClockAccuracy());
+            VerifyOrQuit(byte == aInfo.mClockAccuracy.GetAccuracy());
             SuccessOrQuit(data.ReadUint8(byte));
             VerifyOrQuit(byte == aInfo.mClockAccuracy.GetUncertainty());
         }
@@ -429,7 +429,7 @@ void TestLinkRequestCommand(void)
             if (mask & 2)
             {
                 info.mHasClockAccuracy = true;
-                info.mClockAccuracy.SetClockAccuracy(20 + mask);
+                info.mClockAccuracy.SetAccuracy(20 + mask);
                 info.mClockAccuracy.SetUncertainty(5 + mask);
             }
 
@@ -691,7 +691,7 @@ static void PopulateDirtyLinkResponse(LinkResponseCommand::Info &aInfo)
     aInfo.mEchoedFrameCounter     = 0xcafebabe;
     SuccessOrQuit(aInfo.mRadioAvailability.Init(1000, RadioAvailability::kSlotDuration625Usec, 8, kBitmap));
     SuccessOrQuit(aInfo.mListenSchedule.Init(1000, 10, 2, 3, 4));
-    aInfo.mClockAccuracy.SetClockAccuracy(11);
+    aInfo.mClockAccuracy.SetAccuracy(11);
     aInfo.mClockAccuracy.SetUncertainty(22);
 }
 
@@ -762,7 +762,7 @@ static void VerifyLinkResponseEncodedBytes(const FrameBuilder              &aBui
         if (aInfo.mHasClockAccuracy)
         {
             SuccessOrQuit(data.ReadUint8(byte));
-            VerifyOrQuit(byte == aInfo.mClockAccuracy.GetClockAccuracy());
+            VerifyOrQuit(byte == aInfo.mClockAccuracy.GetAccuracy());
             SuccessOrQuit(data.ReadUint8(byte));
             VerifyOrQuit(byte == aInfo.mClockAccuracy.GetUncertainty());
         }
@@ -815,7 +815,7 @@ void TestLinkResponseCommand(void)
             if (mask & 4)
             {
                 info.mHasClockAccuracy = true;
-                info.mClockAccuracy.SetClockAccuracy(40 + mask);
+                info.mClockAccuracy.SetAccuracy(40 + mask);
                 info.mClockAccuracy.SetUncertainty(10 + mask);
             }
 
@@ -1232,7 +1232,7 @@ static void PopulateDirtyLinkUpdate(LinkUpdateCommand::Info &aInfo)
     aInfo.mChannel                = 0xfd;
     SuccessOrQuit(aInfo.mRadioAvailability.Init(12345, RadioAvailability::kSlotDuration1250Usec, 12, kDirtyBitmap));
     SuccessOrQuit(aInfo.mListenSchedule.Init(12345, 77, 13, 3, 4));
-    aInfo.mClockAccuracy.SetClockAccuracy(0xcc);
+    aInfo.mClockAccuracy.SetAccuracy(0xcc);
     aInfo.mClockAccuracy.SetUncertainty(0xdd);
 }
 
@@ -1316,7 +1316,7 @@ static void VerifyLinkUpdateEncodedBytes(const FrameBuilder            &aBuilder
 
         SuccessOrQuit(data.ReadUint8(accuracy));
         SuccessOrQuit(data.ReadUint8(uncertainty));
-        VerifyOrQuit(accuracy == aInfo.mClockAccuracy.GetClockAccuracy());
+        VerifyOrQuit(accuracy == aInfo.mClockAccuracy.GetAccuracy());
         VerifyOrQuit(uncertainty == aInfo.mClockAccuracy.GetUncertainty());
     }
 
@@ -1377,7 +1377,7 @@ static void TestLinkUpdateCommand(void)
             if (mask & (1 << 2))
             {
                 info.mHasClockAccuracy = true;
-                info.mClockAccuracy.SetClockAccuracy(35);
+                info.mClockAccuracy.SetAccuracy(35);
                 info.mClockAccuracy.SetUncertainty(6);
             }
 

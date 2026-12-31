@@ -931,57 +931,6 @@ static_assert((Time::MsecToUsec(OPENTHREAD_CONFIG_MAC_CSL_MIN_PERIOD) / Radio::k
 constexpr uint32_t kMinCslPeriodInUsec = CslPeriodToUsec(kMinCslPeriod);
 
 /**
- * Represents CSL accuracy.
- */
-class CslAccuracy
-{
-public:
-    static constexpr uint8_t kWorstClockAccuracy = 255; ///< Worst possible crystal accuracy, in units of ± ppm.
-    static constexpr uint8_t kWorstUncertainty   = 255; ///< Worst possible uncertainty, in units of 10 microseconds.
-
-    /**
-     * Initializes the CSL accuracy using `kWorstClockAccuracy` and `kWorstUncertainty` values.
-     */
-    void Init(void)
-    {
-        mClockAccuracy = kWorstClockAccuracy;
-        mUncertainty   = kWorstUncertainty;
-    }
-
-    /**
-     * Returns the CSL clock accuracy.
-     *
-     * @returns The CSL clock accuracy in ± ppm.
-     */
-    uint8_t GetClockAccuracy(void) const { return mClockAccuracy; }
-
-    /**
-     * Sets the CSL clock accuracy.
-     *
-     * @param[in]  aClockAccuracy  The CSL clock accuracy in ± ppm.
-     */
-    void SetClockAccuracy(uint8_t aClockAccuracy) { mClockAccuracy = aClockAccuracy; }
-
-    /**
-     * Returns the CSL uncertainty.
-     *
-     * @returns The uncertainty in units of 10 microseconds (`Radio::kUncertaintyUnit`).
-     */
-    uint8_t GetUncertainty(void) const { return mUncertainty; }
-
-    /**
-     * Sets the CSL uncertainty.
-     *
-     * @param[in]  aUncertainty  The CSL uncertainty in units of 10 microseconds.
-     */
-    void SetUncertainty(uint8_t aUncertainty) { mUncertainty = aUncertainty; }
-
-private:
-    uint8_t mClockAccuracy;
-    uint8_t mUncertainty;
-};
-
-/**
  * Assigns sequential IEEE 802.15.4 MAC frame sequence numbers.
  */
 class SeqNumAssigner : private NonCopyable

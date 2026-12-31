@@ -3077,8 +3077,8 @@ exit:
 
 Error Mle::ProcessCslAccuracyTlv(RxInfo &aRxInfo, bool aCanTrustMessage)
 {
-    Error            error;
-    Mac::CslAccuracy cslAccuracy;
+    Error                error;
+    Radio::ClockAccuracy cslAccuracy;
 
     SuccessOrExit(error = aRxInfo.mMessage.ReadCslClockAccuracyTlv(cslAccuracy));
 
@@ -3092,7 +3092,7 @@ exit:
     return error;
 }
 
-uint64_t Mle::CalcParentCslMetric(const Mac::CslAccuracy &aCslAccuracy) const
+uint64_t Mle::CalcParentCslMetric(const Radio::ClockAccuracy &aCslAccuracy) const
 {
     // This method calculates a metric estimating the average CSL sample window
     // expansion per CSL sample period over a CSL timeout interval with no
@@ -3121,8 +3121,8 @@ uint64_t Mle::CalcParentCslMetric(const Mac::CslAccuracy &aCslAccuracy) const
 
     uint64_t k = static_cast<uint64_t>(GetCslTimeout()) * Time::kOneSecondInUsec / Mac::kMinCslPeriodInUsec;
 
-    return (k + 1) * Mac::kMinCslPeriodInUsec * aCslAccuracy.GetClockAccuracy() +
-           2 * static_cast<uint64_t>(Radio::ConvertUncertaintyToUsec(aCslAccuracy.GetUncertainty())) * kPpmScale;
+    return (k + 1) * Mac::kMinCslPeriodInUsec * aCslAccuracy.GetAccuracy() +
+           2 * static_cast<uint64_t>(aCslAccuracy.GetUncertaintyInUsec()) * kPpmScale;
 }
 #endif
 
@@ -4277,7 +4277,7 @@ exit:
 }
 
 #if OPENTHREAD_CONFIG_MAC_CSL_RECEIVER_ENABLE
-Error Mle::RxMessage::ReadCslClockAccuracyTlv(Mac::CslAccuracy &aCslAccuracy) const
+Error Mle::RxMessage::ReadCslClockAccuracyTlv(Radio::ClockAccuracy &aCslAccuracy) const
 {
     Error                    error;
     CslClockAccuracyTlvValue tlvValue;
@@ -5259,11 +5259,11 @@ bool Mle::Attacher::HasMoreChannelsToAnnounce(void) const
     return GetNextAnnounceChannel(channel) == kErrorNone;
 }
 
-bool Mle::Attacher::IsBetterParent(uint16_t                aRloc16,
-                                   uint8_t                 aTwoWayLinkMargin,
-                                   const Connectivity     &aConnectivity,
-                                   uint16_t                aVersion,
-                                   const Mac::CslAccuracy &aCslAccuracy)
+bool Mle::Attacher::IsBetterParent(uint16_t                    aRloc16,
+                                   uint8_t                     aTwoWayLinkMargin,
+                                   const Connectivity         &aConnectivity,
+                                   uint16_t                    aVersion,
+                                   const Radio::ClockAccuracy &aCslAccuracy)
 {
     int rval;
 
@@ -5322,18 +5322,18 @@ exit:
 
 void Mle::Attacher::HandleParentResponse(RxInfo &aRxInfo)
 {
-    Error            error = kErrorNone;
-    int8_t           rss   = aRxInfo.mMessage.GetAverageRss();
-    uint16_t         version;
-    uint16_t         sourceAddress;
-    LeaderData       leaderData;
-    uint8_t          linkMarginOut;
-    uint8_t          twoWayLinkMargin;
-    Connectivity     connectivity;
-    uint32_t         linkFrameCounter;
-    uint32_t         mleFrameCounter;
-    Mac::ExtAddress  extAddress;
-    Mac::CslAccuracy cslAccuracy;
+    Error                error = kErrorNone;
+    int8_t               rss   = aRxInfo.mMessage.GetAverageRss();
+    uint16_t             version;
+    uint16_t             sourceAddress;
+    LeaderData           leaderData;
+    uint8_t              linkMarginOut;
+    uint8_t              twoWayLinkMargin;
+    Connectivity         connectivity;
+    uint32_t             linkFrameCounter;
+    uint32_t             mleFrameCounter;
+    Mac::ExtAddress      extAddress;
+    Radio::ClockAccuracy cslAccuracy;
 
     SuccessOrExit(error = Tlv::Find<SourceAddressTlv>(aRxInfo.mMessage, sourceAddress));
 

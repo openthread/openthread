@@ -46,13 +46,22 @@ bool IsTimeStrictlyBefore(Time32 aFirstTime, Time32 aSecondTime)
     return (firstTime < secondTime);
 }
 
-uint32_t DetermineClockDrift(uint16_t aClockAccuracy, uint32_t aIntervalUs)
+//---------------------------------------------------------------------------------------------------------------------
+// ClockAccuracy
+
+uint32_t ClockAccuracy::DetermineTotalDrift(const ClockAccuracy &aFirst,
+                                            const ClockAccuracy &aSecond,
+                                            uint32_t             aIntervalUs)
 {
     static constexpr uint64_t kPpmDivisor = 1'000'000u;
 
-    uint64_t drift = static_cast<uint64_t>(aIntervalUs) * static_cast<uint64_t>(aClockAccuracy);
+    uint16_t accuracy    = static_cast<uint16_t>(aFirst.mAccuracy) + aSecond.mAccuracy;
+    uint16_t uncertainty = static_cast<uint16_t>(aFirst.mUncertainty) + aSecond.mUncertainty;
+    uint64_t drift       = static_cast<uint64_t>(aIntervalUs) * accuracy;
 
-    return ClampToUint32(DivideAndRoundUp<uint64_t>(drift, kPpmDivisor));
+    drift = DivideAndRoundUp<uint64_t>(drift, kPpmDivisor) + static_cast<uint64_t>(uncertainty) * kUncertaintyUnit;
+
+    return ClampToUint32(drift);
 }
 
 //---------------------------------------------------------------------------------------------------------------------

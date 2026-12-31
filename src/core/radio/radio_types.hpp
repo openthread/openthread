@@ -60,8 +60,6 @@ class Radio;
 
 constexpr uint32_t kTenSymbolsDuration = OT_US_PER_TEN_SYMBOLS; ///< 10 symbols duration in microseconds
 
-constexpr uint32_t kUncertaintyUnit = 10; ///< Clock uncertainty unit in microseconds.
-
 /**
  * Represents a 64-bit radio time in microseconds referenced to a continuous monotonic local radio clock.
  */
@@ -100,24 +98,85 @@ inline Time32 ConvertTime64To32(Time64 aTime64) { return static_cast<Time32>(aTi
 bool IsTimeStrictlyBefore(Time32 aFirstTime, Time32 aSecondTime);
 
 /**
- * Calculates clock drift in microseconds for a given interval and clock accuracy.
- *
- * @param[in] aClockAccuracy  The clock accuracy in ppm (can be for a single device or combined accuracy of transmitter
- *                            and receiver).
- * @param[in] aIntervalUs     The interval duration in microseconds.
- *
- * @returns The calculated clock drift in microseconds (rounded up).
+ * Represents radio clock accuracy and uncertainty.
  */
-uint32_t DetermineClockDrift(uint16_t aClockAccuracy, uint32_t aIntervalUs);
+class ClockAccuracy : public Clearable<ClockAccuracy>
+{
+public:
+    static constexpr uint32_t kUncertaintyUnit  = 10;  ///< Clock uncertainty unit in microseconds.
+    static constexpr uint8_t  kWorstAccuracy    = 255; ///< Worst possible crystal accuracy, in units of ± ppm.
+    static constexpr uint8_t  kWorstUncertainty = 255; ///< Worst possible uncertainty, in units of 10 microseconds.
 
-/**
- * Converts CSL uncertainty value to microseconds.
- *
- * @param[in] aUncertainty  The uncertainty in units of 10 microseconds (`kUncertaintyUnit`).
- *
- * @returns The uncertainty duration in microseconds.
- */
-inline uint32_t ConvertUncertaintyToUsec(uint16_t aUncertainty) { return aUncertainty * kUncertaintyUnit; }
+    /**
+     * Initializes the `ClockAccuracy` using `kWorstAccuracy` and `kWorstUncertainty` values.
+     */
+    void Init(void) { Init(kWorstAccuracy, kWorstUncertainty); }
+
+    /**
+     * Initializes the `ClockAccuracy` with given clock accuracy and uncertainty values.
+     *
+     * @param[in] aAccuracy     The clock accuracy in ± ppm.
+     * @param[in] aUncertainty  The uncertainty in units of 10 microseconds (`kUncertaintyUnit`).
+     */
+    void Init(uint8_t aAccuracy, uint8_t aUncertainty)
+    {
+        mAccuracy    = aAccuracy;
+        mUncertainty = aUncertainty;
+    }
+
+    /**
+     * Returns the clock accuracy.
+     *
+     * @returns The clock accuracy in ± ppm.
+     */
+    uint8_t GetAccuracy(void) const { return mAccuracy; }
+
+    /**
+     * Sets the clock accuracy.
+     *
+     * @param[in] aAccuracy  The clock accuracy in ± ppm.
+     */
+    void SetAccuracy(uint8_t aAccuracy) { mAccuracy = aAccuracy; }
+
+    /**
+     * Returns the clock uncertainty.
+     *
+     * @returns The uncertainty in units of 10 microseconds (`kUncertaintyUnit`).
+     */
+    uint8_t GetUncertainty(void) const { return mUncertainty; }
+
+    /**
+     * Sets the clock uncertainty.
+     *
+     * @param[in] aUncertainty  The uncertainty in units of 10 microseconds (`kUncertaintyUnit`).
+     */
+    void SetUncertainty(uint8_t aUncertainty) { mUncertainty = aUncertainty; }
+
+    /**
+     * Returns the clock uncertainty in microseconds.
+     *
+     * @returns The uncertainty in microseconds.
+     */
+    uint32_t GetUncertaintyInUsec(void) const { return mUncertainty * kUncertaintyUnit; }
+
+    /**
+     * Calculates the total clock drift (including clock uncertainty) in microseconds between two devices over a given
+     * interval.
+     *
+     * @param[in] aFirst       The first device's `ClockAccuracy`.
+     * @param[in] aSecond      The second device's `ClockAccuracy`.
+     * @param[in] aIntervalUs  The interval duration in microseconds.
+     *
+     * @returns The total clock drift (ppm drift rounded up plus combined uncertainty) in microseconds.
+     */
+    static uint32_t DetermineTotalDrift(const ClockAccuracy &aFirst,
+                                        const ClockAccuracy &aSecond,
+                                        uint32_t             aIntervalUs);
+
+private:
+    uint8_t mAccuracy;
+    uint8_t mUncertainty;
+};
 
 #if OT_CONFIG_RADIO_TIME_ENABLE && OPENTHREAD_CONFIG_PLATFORM_USEC_TIMER_ENABLE
 

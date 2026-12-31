@@ -91,8 +91,8 @@ protected:
                                  RadioAvailability *aRadioAvailability,
                                  ListenSchedule    *aListenSchedule);
 
-    static Error ParseClockAccuracy(FrameData &aPayloadData, Mac::CslAccuracy &aClockAccuracy);
-    static Error AppendClockAccuracy(FrameBuilder &aBuilder, const Mac::CslAccuracy &aClockAccuracy);
+    static Error ParseClockAccuracy(FrameData &aPayloadData, Radio::ClockAccuracy &aClockAccuracy);
+    static Error AppendClockAccuracy(FrameBuilder &aBuilder, const Radio::ClockAccuracy &aClockAccuracy);
 
 private:
     static Error ParseSlotDefinition(FrameData &aPayloadData, Radio::Time64 aFrameTimestamp, Radio::Time64 &aStartTime);
@@ -278,13 +278,13 @@ public:
          */
         Error PrepareIn(FrameBuilder &aBuilder, Radio::Time64 aFrameTimestamp);
 
-        bool              mHasRam : 1;           ///< Whether Radio Availability Mask is present.
-        bool              mHasClockAccuracy : 1; ///< Whether Clock Accuracy is present.
-        bool              mHasChannel : 1;       ///< Whether Channel is present.
-        uint8_t           mChannel;              ///< Channel when `mHasChannel`.
-        uint32_t          mEchoedFrameCounter;   ///< Echoed peer frame counter (always present).
-        RadioAvailability mRadioAvailability;    ///< Radio Availability Mask when `mHasRam`.
-        Mac::CslAccuracy  mClockAccuracy;        ///< Clock accuracy and uncertainty when `mHasClockAccuracy`.
+        bool                 mHasRam : 1;           ///< Whether Radio Availability Mask is present.
+        bool                 mHasClockAccuracy : 1; ///< Whether Clock Accuracy is present.
+        bool                 mHasChannel : 1;       ///< Whether Channel is present.
+        uint8_t              mChannel;              ///< Channel when `mHasChannel`.
+        uint32_t             mEchoedFrameCounter;   ///< Echoed peer frame counter (always present).
+        RadioAvailability    mRadioAvailability;    ///< Radio Availability Mask when `mHasRam`.
+        Radio::ClockAccuracy mClockAccuracy;        ///< Clock accuracy and uncertainty when `mHasClockAccuracy`.
     };
 
 private:
@@ -342,15 +342,15 @@ public:
          */
         Error PrepareIn(FrameBuilder &aBuilder, Radio::Time64 aFrameTimestamp);
 
-        bool              mHasRam : 1;                 ///< Whether Radio Availability Mask is present.
-        bool              mHasSlw : 1;                 ///< Whether Scheduled Listen Window is present.
-        bool              mHasClockAccuracy : 1;       ///< Whether Clock Accuracy is present.
-        bool              mHasSupervisionInterval : 1; ///< Whether Supervision Interval is present.
-        uint8_t           mSupervisionInterval;        ///< Supervision interval when `mHasSupervisionInterval`.
-        uint32_t          mEchoedFrameCounter;         ///< Echoed peer frame counter (always present).
-        RadioAvailability mRadioAvailability;          ///< Radio Availability Mask when `mHasRam`.
-        ListenSchedule    mListenSchedule;             ///< Scheduled Listen Window when `mHasSlw`.
-        Mac::CslAccuracy  mClockAccuracy;              ///< Clock accuracy and uncertainty when `mHasClockAccuracy`.
+        bool                 mHasRam : 1;                 ///< Whether Radio Availability Mask is present.
+        bool                 mHasSlw : 1;                 ///< Whether Scheduled Listen Window is present.
+        bool                 mHasClockAccuracy : 1;       ///< Whether Clock Accuracy is present.
+        bool                 mHasSupervisionInterval : 1; ///< Whether Supervision Interval is present.
+        uint8_t              mSupervisionInterval;        ///< Supervision interval when `mHasSupervisionInterval`.
+        uint32_t             mEchoedFrameCounter;         ///< Echoed peer frame counter (always present).
+        RadioAvailability    mRadioAvailability;          ///< Radio Availability Mask when `mHasRam`.
+        ListenSchedule       mListenSchedule;             ///< Scheduled Listen Window when `mHasSlw`.
+        Radio::ClockAccuracy mClockAccuracy;              ///< Clock accuracy and uncertainty when `mHasClockAccuracy`.
     };
 
 private:
@@ -472,16 +472,16 @@ public:
          */
         Error PrepareIn(FrameBuilder &aBuilder, Radio::Time64 aFrameTimestamp);
 
-        bool              mHasRam : 1;                 ///< Whether Radio Availability Mask is present.
-        bool              mHasSlw : 1;                 ///< Whether Scheduled Listen Window is present.
-        bool              mHasClockAccuracy : 1;       ///< Whether Clock Accuracy is present.
-        bool              mHasSupervisionInterval : 1; ///< Whether Supervision Interval is present.
-        bool              mHasChannel : 1;             ///< Whether Channel is present.
-        uint8_t           mSupervisionInterval;        ///< Supervision interval when `mHasSupervisionInterval`.
-        uint8_t           mChannel;                    ///< Channel when `mHasChannel`.
-        RadioAvailability mRadioAvailability;          ///< Radio Availability Mask when `mHasRam`.
-        ListenSchedule    mListenSchedule;             ///< Scheduled Listen Window when `mHasSlw`.
-        Mac::CslAccuracy  mClockAccuracy;              ///< Clock accuracy and uncertainty when `mHasClockAccuracy`.
+        bool                 mHasRam : 1;                 ///< Whether Radio Availability Mask is present.
+        bool                 mHasSlw : 1;                 ///< Whether Scheduled Listen Window is present.
+        bool                 mHasClockAccuracy : 1;       ///< Whether Clock Accuracy is present.
+        bool                 mHasSupervisionInterval : 1; ///< Whether Supervision Interval is present.
+        bool                 mHasChannel : 1;             ///< Whether Channel is present.
+        uint8_t              mSupervisionInterval;        ///< Supervision interval when `mHasSupervisionInterval`.
+        uint8_t              mChannel;                    ///< Channel when `mHasChannel`.
+        RadioAvailability    mRadioAvailability;          ///< Radio Availability Mask when `mHasRam`.
+        ListenSchedule       mListenSchedule;             ///< Scheduled Listen Window when `mHasSlw`.
+        Radio::ClockAccuracy mClockAccuracy;              ///< Clock accuracy and uncertainty when `mHasClockAccuracy`.
     };
 
 private:

@@ -182,17 +182,16 @@ void TestReset(void)
     nexus.AdvanceTime(kAttachAsChildTime);
     VerifyOrQuit(ssed.Get<Mle::Mle>().IsChild());
     VerifyOrQuit(ssed.Get<Mac::Mac>().IsCslEnabled());
-    VerifyOrQuit(ssed.Get<Mle::Mle>().GetParent().GetCslAccuracy().GetClockAccuracy() == 0);
-    VerifyOrQuit(ssed.Get<Mac::Mac>().GetCslParentAccuracy().GetClockAccuracy() == 0);
+    VerifyOrQuit(ssed.Get<Mle::Mle>().GetParent().GetCslAccuracy().GetAccuracy() == 0);
+    VerifyOrQuit(ssed.Get<Mac::Mac>().GetCslParentAccuracy().GetAccuracy() == 0);
 
     Log("Resetting SSED and verifying parent CSL accuracy is updated on Child Update Response");
     ssed.Reset();
 
     // After reset, restored parent and MAC CSL accuracy start at worst-case defaults (255).
-    VerifyOrQuit(ssed.Get<Mle::Mle>().GetParent().GetCslAccuracy().GetClockAccuracy() ==
-                 Mac::CslAccuracy::kWorstClockAccuracy);
-    VerifyOrQuit(ssed.Get<Mac::Mac>().GetCslParentAccuracy().GetClockAccuracy() ==
-                 Mac::CslAccuracy::kWorstClockAccuracy);
+    VerifyOrQuit(ssed.Get<Mle::Mle>().GetParent().GetCslAccuracy().GetAccuracy() ==
+                 ot::Radio::ClockAccuracy::kWorstAccuracy);
+    VerifyOrQuit(ssed.Get<Mac::Mac>().GetCslParentAccuracy().GetAccuracy() == ot::Radio::ClockAccuracy::kWorstAccuracy);
 
     AllowLinkBetween(ssed, router);
     ssed.Get<Mle::Mle>().SetCslPeriod(kCslPeriod);
@@ -202,16 +201,16 @@ void TestReset(void)
 
     VerifyOrQuit(ssed.Get<Mle::Mle>().IsChild());
     VerifyOrQuit(ssed.Get<Mac::Mac>().IsCslEnabled());
-    VerifyOrQuit(ssed.Get<Mle::Mle>().GetParent().GetCslAccuracy().GetClockAccuracy() == 0);
-    VerifyOrQuit(ssed.Get<Mac::Mac>().GetCslParentAccuracy().GetClockAccuracy() == 0);
+    VerifyOrQuit(ssed.Get<Mle::Mle>().GetParent().GetCslAccuracy().GetAccuracy() == 0);
+    VerifyOrQuit(ssed.Get<Mac::Mac>().GetCslParentAccuracy().GetAccuracy() == 0);
 
     Log("Verifying parent CSL accuracy is updated on trusted Child Update Request");
     UnitTester::SendChildUpdateRequestWithCslAccuracy(router, ssed, kTestClockAccuracy, kTestUncertainty);
     nexus.AdvanceTime(1 * 1000);
 
-    VerifyOrQuit(ssed.Get<Mle::Mle>().GetParent().GetCslAccuracy().GetClockAccuracy() == kTestClockAccuracy);
+    VerifyOrQuit(ssed.Get<Mle::Mle>().GetParent().GetCslAccuracy().GetAccuracy() == kTestClockAccuracy);
     VerifyOrQuit(ssed.Get<Mle::Mle>().GetParent().GetCslAccuracy().GetUncertainty() == kTestUncertainty);
-    VerifyOrQuit(ssed.Get<Mac::Mac>().GetCslParentAccuracy().GetClockAccuracy() == kTestClockAccuracy);
+    VerifyOrQuit(ssed.Get<Mac::Mac>().GetCslParentAccuracy().GetAccuracy() == kTestClockAccuracy);
     VerifyOrQuit(ssed.Get<Mac::Mac>().GetCslParentAccuracy().GetUncertainty() == kTestUncertainty);
 }
 

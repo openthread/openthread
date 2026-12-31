@@ -624,9 +624,27 @@ public:
     /**
      * Get the fixed uncertainty of the Device for scheduling CSL operations in units of 10 microseconds.
      *
-     * @returns The CSL Uncertainty in units of 10 microseconds (`kUncertaintyUnit`).
+     * @returns The CSL Uncertainty in units of 10 microseconds (`ClockAccuracy::kUncertaintyUnit`).
      */
     uint8_t GetCslUncertainty(void);
+
+    /**
+     * Gets the local radio clock accuracy and uncertainty.
+     *
+     * @returns The local radio `ClockAccuracy`.
+     */
+    ClockAccuracy GetClockAccuracy(void);
+
+    /**
+     * Calculates the total clock drift (including clock uncertainty) in microseconds between the local radio and a
+     * peer over a given interval.
+     *
+     * @param[in] aPeerAccuracy  The peer's `ClockAccuracy`.
+     * @param[in] aIntervalUs    The interval duration in microseconds.
+     *
+     * @returns The total clock drift (ppm drift rounded up plus combined uncertainty) in microseconds.
+     */
+    uint32_t DetermineTotalDrift(const ClockAccuracy &aPeerAccuracy, uint32_t aIntervalUs);
 #endif // OT_CONFIG_RADIO_TIME_ENABLE
 
     /**
@@ -1196,6 +1214,22 @@ inline void Radio::SetDiagMode(bool) {}
 inline bool Radio::GetDiagMode(void) { return false; }
 #endif
 #endif // #if OPENTHREAD_CONFIG_RADIO_LINK_IEEE_802_15_4_ENABLE
+
+#if OT_CONFIG_RADIO_TIME_ENABLE
+inline ClockAccuracy Radio::GetClockAccuracy(void)
+{
+    ClockAccuracy accuracy;
+
+    accuracy.Init(GetCslAccuracy(), GetCslUncertainty());
+
+    return accuracy;
+}
+
+inline uint32_t Radio::DetermineTotalDrift(const ClockAccuracy &aPeerAccuracy, uint32_t aIntervalUs)
+{
+    return ClockAccuracy::DetermineTotalDrift(GetClockAccuracy(), aPeerAccuracy, aIntervalUs);
+}
+#endif
 
 } // namespace Radio
 } // namespace ot
