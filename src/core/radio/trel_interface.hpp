@@ -84,8 +84,7 @@ public:
      * Enables or disables the TREL interface by a `Requester`.
      *
      * The interface becomes enabled when both `kRequesterUser` and `kRequesterStack` request it and the platform
-     * reports readiness via `otPlatTrelCanEnable()`. A repeated enable request from `kRequesterUser` retries if the
-     * interface is still disabled and `kRequesterStack` still requests enablement.
+     * reports readiness via `otPlatTrelIsReady()`.
      *
      * Upon OpenThread initialization, the interface state relative to `kRequesterUser` is considered enabled, i.e.,
      * the stack itself will directly control when to enable/disable the TREL interface (when radio link state changes).
@@ -100,10 +99,15 @@ public:
     void SetEnabled(bool aEnable, Requester aRequester);
 
     /**
+     * Updates the interface state when platform readiness changes.
+     */
+    void HandleReadinessChanged(void) { UpdateState(); }
+
+    /**
      * Indicates whether the TREL interface is enabled.
      *
      * The interface becomes enabled when both the user and the stack request it and the platform reports readiness
-     * via `otPlatTrelCanEnable()`.
+     * via `otPlatTrelIsReady()`.
      *
      * @retval TRUE if the TREL interface is enabled.
      * @retval FALSE if the TREL interface is disabled.

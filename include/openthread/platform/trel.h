@@ -65,7 +65,18 @@ extern "C" {
  * @retval TRUE   The platform is ready for an enable attempt.
  * @retval FALSE  OpenThread should defer the enable attempt.
  */
-bool otPlatTrelCanEnable(otInstance *aInstance);
+bool otPlatTrelIsReady(otInstance *aInstance);
+
+/**
+ * Notifies OpenThread that the platform's TREL readiness has changed.
+ *
+ * While the OpenThread instance is initialized, the platform MUST call this function whenever the value returned
+ * by `otPlatTrelIsReady()` changes. OpenThread may synchronously call `otPlatTrelEnable()` or `otPlatTrelDisable()`
+ * in response. The platform MUST allow an enabled interface to be disabled even after it becomes unready.
+ *
+ * @param[in] aInstance  The OpenThread instance.
+ */
+void otPlatTrelHandleReadinessChanged(otInstance *aInstance);
 
 /**
  * Initializes and enables TREL platform layer.

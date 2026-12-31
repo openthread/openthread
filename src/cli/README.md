@@ -4315,7 +4315,7 @@ Indicate whether TREL radio operation is enabled or not.
 
 `OPENTHREAD_CONFIG_RADIO_LINK_TREL_ENABLE` is required for all `trel` sub-commands.
 
-TREL becomes operational when both the user (see `trel enable`) and the OpenThread stack request it and the platform reports readiness via `otPlatTrelCanEnable()`.
+TREL becomes operational when both the user (see `trel enable`) and the OpenThread stack request it and the platform reports readiness via `otPlatTrelIsReady()`.
 
 ```bash
 > trel
@@ -4327,11 +4327,11 @@ Done
 
 Set the user's preference to enable TREL.
 
-TREL becomes operational when both the user and the OpenThread stack request it and the platform reports readiness via `otPlatTrelCanEnable()`.
+TREL becomes operational when both the user and the OpenThread stack request it and the platform reports readiness via `otPlatTrelIsReady()`.
 
 Upon OpenThread stack initialization, the user's preference is set to enabled by default. This allows the stack to control the TREL interface state automatically (e.g., enabling it when radio links are enabled and disabling it when radio links are disabled).
 
-The user's preference is retained if the platform is not yet ready. Once the platform is ready, run `trel enable` again to retry if the OpenThread stack still requests enablement. Use `trel` to check whether TREL is enabled.
+The user's preference is retained across platform readiness changes. TREL starts automatically when the platform becomes ready if the stack still requests enablement. Use `trel` to check whether TREL is enabled.
 
 If the user explicitly disables the TREL operation using `trel disable`, it will remain disabled until the user explicitly re-enables it using `trel enable`. This ensures the user's 'disable' request persists across other OpenThread stack state changes (which may trigger disabling/enabling of all radio links, including the TREL link).
 

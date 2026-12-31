@@ -66,11 +66,9 @@ void Interface::SetEnabled(bool aEnable, Requester aRequester)
     switch (aRequester)
     {
     case kRequesterUser:
-        if (mUserEnabled != aEnable)
-        {
-            mUserEnabled = aEnable;
-            LogInfo("User requested to %sable interface", aEnable ? "en" : "dis");
-        }
+        VerifyOrExit(mUserEnabled != aEnable);
+        mUserEnabled = aEnable;
+        LogInfo("User requested to %sable interface", aEnable ? "en" : "dis");
         break;
 
     case kRequesterStack:
@@ -89,10 +87,9 @@ void Interface::UpdateState(void)
 {
     VerifyOrExit(mState != kStateUninitialized);
 
-    if (mUserEnabled && mStackEnabled)
+    if (mUserEnabled && mStackEnabled && otPlatTrelIsReady(&GetInstance()))
     {
         VerifyOrExit(mState == kStateDisabled);
-        VerifyOrExit(otPlatTrelCanEnable(&GetInstance()));
 
         mState = kStateEnabled;
 
@@ -186,6 +183,11 @@ exit:
     return;
 }
 
+extern "C" void otPlatTrelHandleReadinessChanged(otInstance *aInstance)
+{
+    AsCoreType(aInstance).Get<Interface>().HandleReadinessChanged();
+}
+
 extern "C" void otPlatTrelHandleReceived(otInstance       *aInstance,
                                          uint8_t          *aBuffer,
                                          uint16_t          aLength,
@@ -210,7 +212,7 @@ exit:
 } // namespace Trel
 } // namespace ot
 
-OT_TOOL_WEAK bool otPlatTrelCanEnable(otInstance *aInstance)
+OT_TOOL_WEAK bool otPlatTrelIsReady(otInstance *aInstance)
 {
     OT_UNUSED_VARIABLE(aInstance);
 

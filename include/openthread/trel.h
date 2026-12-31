@@ -78,9 +78,8 @@ typedef const void *otTrelPeerIterator;
  * Sets the user's preference to enable or disable the TREL operation.
  *
  * The TREL interface becomes operational when both the user and the OpenThread stack request enablement and the
- * platform reports readiness via `otPlatTrelCanEnable()`. If the platform is not ready, the user's preference is
- * retained. Calling this function again with @p aEnable as `true` retries enablement if TREL is still disabled and
- * the stack still requests it.
+ * platform reports readiness via `otPlatTrelIsReady()`. The user's preference is retained across
+ * platform readiness changes, and TREL automatically starts or stops as readiness changes.
  *
  * Upon OpenThread initialization, the user's preference is set to enabled by default. This allows the stack to
  * control the TREL interface state automatically (e.g., enabling it when radio links are enabled and disabling
@@ -100,7 +99,7 @@ void otTrelSetEnabled(otInstance *aInstance, bool aEnable);
  * Indicates whether the TREL operation is enabled.
  *
  * The TREL operation becomes enabled when both the user (see `otTrelSetEnabled()`) and the OpenThread stack
- * request it and the platform reports readiness via `otPlatTrelCanEnable()`.
+ * request it and the platform reports readiness via `otPlatTrelIsReady()`.
  *
  * @param[in] aInstance   The OpenThread instance.
  *
