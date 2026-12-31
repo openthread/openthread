@@ -1207,6 +1207,7 @@ void TestDhcp6PdPrefixDelegation(bool aShortPrefix)
     AdvanceTime(20 * 1000);
 
     VerifyOrQuit(sDhcp6RxMsgs.IsEmpty());
+    VerifyOrQuit(!sDhcp6ListeningEnabled);
 
     Log("- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - ");
 
@@ -2663,6 +2664,7 @@ void TestDhcp6PdServerReplyWithNoBindingToRelease(void)
 
     AdvanceTime(30 * 1000);
     VerifyOrQuit(sDhcp6RxMsgs.IsEmpty());
+    VerifyOrQuit(!sDhcp6ListeningEnabled);
 
     Log("- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - ");
 
@@ -2770,6 +2772,7 @@ void TestDhcp6PdReceiveWhenInfraIfDownOrWrongIndex(void)
     AdvanceTime(20 * 1000);
 
     VerifyOrQuit(sDhcp6RxMsgs.IsEmpty());
+    VerifyOrQuit(!sDhcp6ListeningEnabled);
 
     Log("- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - ");
 

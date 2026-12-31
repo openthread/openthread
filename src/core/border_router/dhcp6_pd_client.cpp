@@ -560,7 +560,7 @@ void Dhcp6PdClient::HandleReply(const Message &aMessage)
         // client considers the Release event completed, regardless of
         // the Status Code option returned by the server.
 
-        mState = kStateStopped;
+        EnterState(kStateStopped);
         ExitNow();
     }
 
