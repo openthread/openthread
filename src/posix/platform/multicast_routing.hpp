@@ -155,6 +155,23 @@ private:
     static constexpr uint16_t kMaxFrameSize      = 1518;
     static constexpr uint32_t kReportIntervalSec = 300;
 
+    // Thread group traffic is a few packets per second at most; these limits leave headroom while keeping a storm on
+    // either side well below what a mesh can absorb. Into the mesh is tighter: every packet sent there is flooded (MPL)
+    // to every router.
+    static constexpr MulticastForwarding::RateLimiter::Config kThreadToBackboneLimits = {
+        /* mPerGroupRatePerSecond */ 20,
+        /* mPerGroupBurst */ 40,
+        /* mTotalRatePerSecond */ 100,
+        /* mTotalBurst */ 200,
+    };
+
+    static constexpr MulticastForwarding::RateLimiter::Config kBackboneToThreadLimits = {
+        /* mPerGroupRatePerSecond */ 10,
+        /* mPerGroupBurst */ 20,
+        /* mTotalRatePerSecond */ 30,
+        /* mTotalBurst */ 60,
+    };
+
     struct Counters
     {
         uint32_t mReceived;
@@ -179,9 +196,6 @@ private:
     static void HandleThreadFrame(void *aContext, const uint8_t *aFrame, uint16_t aLength);
     static void HandleBackboneFrame(void *aContext, const uint8_t *aFrame, uint16_t aLength);
     static void ReportCounters(const char *aDirection, const Counters &aCounters);
-
-    static const MulticastForwarding::RateLimiter::Config kThreadToBackboneLimits;
-    static const MulticastForwarding::RateLimiter::Config kBackboneToThreadLimits;
 
     BpfTap                           mThreadTap;
     BpfTap                           mBackboneTap;

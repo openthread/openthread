@@ -60,23 +60,6 @@ namespace Posix {
 
 using namespace MulticastForwarding;
 
-// Thread group traffic is a few packets per second at most; these limits leave headroom while keeping a storm on
-// either side well below what a mesh can absorb. Into the mesh is tighter: every packet sent there is flooded (MPL)
-// to every router.
-const RateLimiter::Config MulticastRoutingManager::kThreadToBackboneLimits = {
-    /* mPerGroupRatePerSecond */ 20,
-    /* mPerGroupBurst */ 40,
-    /* mTotalRatePerSecond */ 100,
-    /* mTotalBurst */ 200,
-};
-
-const RateLimiter::Config MulticastRoutingManager::kBackboneToThreadLimits = {
-    /* mPerGroupRatePerSecond */ 10,
-    /* mPerGroupBurst */ 20,
-    /* mTotalRatePerSecond */ 30,
-    /* mTotalBurst */ 60,
-};
-
 namespace {
 
 // Accept IPv6 packets to a multicast destination of admin-local scope or larger, the only ones a Backbone Router
