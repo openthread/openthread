@@ -42,6 +42,7 @@
 
 #include "common/code_utils.hpp"
 #include "common/debug.hpp"
+#include "common/encoding.hpp"
 
 #include <arpa/inet.h>
 #include <arpa/nameser.h>
@@ -62,6 +63,11 @@ using namespace ot::Posix::Ip6Utils;
 namespace {
 constexpr char kResolvConfFullPath[] = "/etc/resolv.conf";
 constexpr char kNameserverItem[]     = "nameserver";
+
+constexpr uint16_t kDnsServerPort   = 53;
+constexpr uint16_t kDnsHeaderSize   = 12;
+constexpr uint8_t  kDnsFlagsOffset  = 2;
+constexpr uint8_t  kDnsResponseFlag = 0x80;
 } // namespace
 
 ot::Posix::Resolver gResolver;
@@ -237,7 +243,7 @@ otError Resolver::SendQueryToServer(Transaction        *aTxn,
     {
         memcpy(&serverAddr4.sin_addr.s_addr, &ip4Addr, sizeof(otIp4Address));
         serverAddr4.sin_family = AF_INET;
-        serverAddr4.sin_port   = htons(53);
+        serverAddr4.sin_port   = htons(kDnsServerPort);
 
         VerifyOrExit(sendto(aTxn->mUdpFd4, aPacket, aLength, MSG_DONTWAIT, reinterpret_cast<sockaddr *>(&serverAddr4),
                             sizeof(serverAddr4)) > 0,
@@ -249,16 +255,21 @@ otError Resolver::SendQueryToServer(Transaction        *aTxn,
 
         memcpy(&serverAddr6.sin6_addr, &aServerAddress, sizeof(otIp6Address));
         serverAddr6.sin6_family = AF_INET6;
-        serverAddr6.sin6_port   = htons(53);
+        serverAddr6.sin6_port   = htons(kDnsServerPort);
         if (IsIp6AddressLinkLocal(aServerAddress))
         {
             // Network interface index is required for link local destinations
-            serverAddr6.sin6_scope_id = otSysGetInfraNetifIndex();
+            serverAddr6.sin6_scope_id = aTxn->mQueryInfo.mInfraNetifIndex;
         }
 
         VerifyOrExit(sendto(fd, aPacket, aLength, MSG_DONTWAIT, reinterpret_cast<sockaddr *>(&serverAddr6),
                             sizeof(serverAddr6)) > 0,
                      error = OT_ERROR_NO_ROUTE);
+    }
+
+    if (aTxn->mQueryInfo.mServerCount < OT_ARRAY_LENGTH(aTxn->mQueryInfo.mServers))
+    {
+        aTxn->mQueryInfo.mServers[aTxn->mQueryInfo.mServerCount++] = aServerAddress;
     }
 
     LogInfo("Forwarded DNS query %p to %s", static_cast<void *>(aTxn), Ip6AddressString(&aServerAddress).AsCString());
@@ -275,12 +286,17 @@ void Resolver::Query(otPlatDnsUpstreamQuery *aTxn, const otMessage *aQuery)
     uint32_t     serverCount = 0;
     Transaction *txn         = nullptr;
 
+    VerifyOrExit(length >= kDnsHeaderSize, error = OT_ERROR_INVALID_ARGS);
     VerifyOrExit(length <= kMaxDnsMessageSize, error = OT_ERROR_NO_BUFS);
     VerifyOrExit(otMessageRead(aQuery, 0, &packet, sizeof(packet)) == length, error = OT_ERROR_NO_BUFS);
 
     txn = AllocateTransaction(aTxn);
     VerifyOrExit(txn != nullptr, error = OT_ERROR_NO_BUFS);
     TryRefreshDnsServerList();
+
+    txn->mQueryInfo.mInfraNetifIndex = otSysGetInfraNetifIndex();
+    txn->mQueryInfo.mMessageId       = BigEndian::ReadUint16(reinterpret_cast<const uint8_t *>(packet));
+    txn->mQueryInfo.mServerCount     = 0;
 
     for (uint32_t i = 0; i < mRecursiveDnsServerCount; i++)
     {
@@ -375,21 +391,110 @@ Resolver::Transaction *Resolver::AllocateTransaction(otPlatDnsUpstreamQuery *aTh
     return ret;
 }
 
-void Resolver::ForwardResponse(otPlatDnsUpstreamQuery *aThreadTxn, int aFd)
+Resolver::ResponseAction Resolver::CheckResponse(const QueryInfo        &aQueryInfo,
+                                                 const sockaddr_storage &aSender,
+                                                 const uint8_t          *aResponse,
+                                                 uint16_t                aLength)
 {
-    char       response[kMaxDnsMessageSize];
-    ssize_t    readSize;
-    otError    error   = OT_ERROR_NONE;
-    otMessage *message = nullptr;
+    ResponseAction action       = kIgnoreResponse;
+    bool           isFromServer = false;
+    otIp6Address   address      = {};
+    uint16_t       port         = 0;
 
-    VerifyOrExit((readSize = read(aFd, response, sizeof(response))) > 0);
+    switch (aSender.ss_family)
+    {
+    case AF_INET:
+    {
+        const sockaddr_in *sender4 = reinterpret_cast<const sockaddr_in *>(&aSender);
+        otIp4Address       ip4Address;
+
+        memcpy(&ip4Address, &sender4->sin_addr.s_addr, sizeof(ip4Address));
+        otIp4ToIp4MappedIp6Address(&ip4Address, &address);
+        port = ntohs(sender4->sin_port);
+        break;
+    }
+
+    case AF_INET6:
+    {
+        const sockaddr_in6 *sender6 = reinterpret_cast<const sockaddr_in6 *>(&aSender);
+        otIp4Address        ip4Address;
+
+        ReadIp6AddressFrom(&sender6->sin6_addr, address);
+
+        // IPv4 servers are only queried over the IPv4 socket.
+        VerifyOrExit(otIp4FromIp4MappedIp6Address(&address, &ip4Address) != OT_ERROR_NONE);
+
+        // Link-local servers are only queried on the infra interface.
+        VerifyOrExit(!IsIp6AddressLinkLocal(address) || (sender6->sin6_scope_id == aQueryInfo.mInfraNetifIndex));
+
+        port = ntohs(sender6->sin6_port);
+        break;
+    }
+
+    default:
+        ExitNow();
+    }
+
+    VerifyOrExit(port == kDnsServerPort);
+
+    for (uint8_t i = 0; i < aQueryInfo.mServerCount; i++)
+    {
+        if (otIp6IsAddressEqual(&address, &aQueryInfo.mServers[i]))
+        {
+            isFromServer = true;
+            break;
+        }
+    }
+
+    VerifyOrExit(isFromServer);
+
+    // The datagram has the address of a server the query was sent to. If it does not answer the query, the
+    // transaction ends without a response, so that a sender forging that address gets a single attempt at the
+    // message ID rather than one with every datagram.
+    action = kRejectResponse;
+
+    VerifyOrExit(aLength >= kDnsHeaderSize);
+    VerifyOrExit((aResponse[kDnsFlagsOffset] & kDnsResponseFlag) != 0);
+    VerifyOrExit(BigEndian::ReadUint16(aResponse) == aQueryInfo.mMessageId);
+
+    action = kForwardResponse;
+
+exit:
+    return action;
+}
+
+void Resolver::HandleResponse(Transaction &aTxn, int aFd)
+{
+    uint8_t          response[kMaxDnsMessageSize];
+    sockaddr_storage sender;
+    socklen_t        senderLength = sizeof(sender);
+    ssize_t          readSize;
+    otError          error   = OT_ERROR_NONE;
+    otMessage       *message = nullptr;
+    ResponseAction   action  = kRejectResponse;
+
+    memset(&sender, 0, sizeof(sender));
+
+    readSize =
+        recvfrom(aFd, response, sizeof(response), MSG_DONTWAIT, reinterpret_cast<sockaddr *>(&sender), &senderLength);
+
+    if (readSize < 0)
+    {
+        if ((errno == EAGAIN) || (errno == EWOULDBLOCK) || (errno == EINTR))
+        {
+            action = kIgnoreResponse;
+        }
+
+        ExitNow();
+    }
+
+    action = CheckResponse(aTxn.mQueryInfo, sender, response, static_cast<uint16_t>(readSize));
+    VerifyOrExit(action == kForwardResponse,
+                 LogInfo("Dropped an unexpected datagram for DNS query %p", static_cast<void *>(aTxn.mThreadTxn)));
 
     message = otUdpNewMessage(gInstance, nullptr);
     VerifyOrExit(message != nullptr, error = OT_ERROR_NO_BUFS);
-    SuccessOrExit(error = otMessageAppend(message, response, readSize));
-
-    otPlatDnsUpstreamQueryDone(gInstance, aThreadTxn, message);
-    message = nullptr;
+    SuccessOrExit(error = otMessageAppend(message, response, static_cast<uint16_t>(readSize)));
 
 exit:
     if (readSize < 0)
@@ -399,10 +504,20 @@ exit:
     if (error != OT_ERROR_NONE)
     {
         LogInfo("Failed to forward upstream DNS response: %s", otThreadErrorToString(error));
+
+        if (message != nullptr)
+        {
+            otMessageFree(message);
+            message = nullptr;
+        }
     }
-    if (message != nullptr)
+    if (action != kIgnoreResponse)
     {
-        otMessageFree(message);
+        otPlatDnsUpstreamQuery *threadTxn = aTxn.mThreadTxn;
+
+        // Without a response to forward, `message` is `nullptr`, which releases the OpenThread transaction right away.
+        CloseTransaction(&aTxn);
+        otPlatDnsUpstreamQueryDone(gInstance, threadTxn, message);
     }
 }
 
@@ -468,21 +583,21 @@ void Resolver::Process(const Mainloop::Context &aContext)
         if (txn.mThreadTxn != nullptr)
         {
             // Note: On Linux, we can only get the error via read, so they should share the same logic.
+            // `HandleResponse()` may close the transaction, so this is checked again before each of the other sockets.
             if (Mainloop::HasFdErrored(txn.mUdpFd4, aContext) || Mainloop::IsFdReadable(txn.mUdpFd4, aContext))
             {
-                ForwardResponse(txn.mThreadTxn, txn.mUdpFd4);
-                CloseTransaction(&txn);
+                HandleResponse(txn, txn.mUdpFd4);
             }
-            else if (Mainloop::HasFdErrored(txn.mUdpFd6, aContext) || Mainloop::IsFdReadable(txn.mUdpFd6, aContext))
+            if ((txn.mThreadTxn != nullptr) &&
+                (Mainloop::HasFdErrored(txn.mUdpFd6, aContext) || Mainloop::IsFdReadable(txn.mUdpFd6, aContext)))
             {
-                ForwardResponse(txn.mThreadTxn, txn.mUdpFd6);
-                CloseTransaction(&txn);
+                HandleResponse(txn, txn.mUdpFd6);
             }
-            else if (txn.mInfraUdpFd6 >= 0 && (Mainloop::HasFdErrored(txn.mInfraUdpFd6, aContext) ||
-                                               Mainloop::IsFdReadable(txn.mInfraUdpFd6, aContext)))
+            if ((txn.mThreadTxn != nullptr) && (txn.mInfraUdpFd6 >= 0) &&
+                (Mainloop::HasFdErrored(txn.mInfraUdpFd6, aContext) ||
+                 Mainloop::IsFdReadable(txn.mInfraUdpFd6, aContext)))
             {
-                ForwardResponse(txn.mThreadTxn, txn.mInfraUdpFd6);
-                CloseTransaction(&txn);
+                HandleResponse(txn, txn.mInfraUdpFd6);
             }
         }
     }

@@ -34,6 +34,7 @@
 
 #include <arpa/inet.h>
 #include <sys/select.h>
+#include <sys/socket.h>
 
 #include "logger.hpp"
 #include "mainloop.hpp"
@@ -52,6 +53,27 @@ public:
     static constexpr ssize_t kMaxUpstreamTransactionCount = 16;
     static constexpr ssize_t kMaxUpstreamServerCount      = 3;
     static constexpr ssize_t kMaxRecursiveServerCount     = 3;
+
+    /**
+     * Represents what to do with a datagram received on a socket of an upstream query.
+     */
+    enum ResponseAction : uint8_t
+    {
+        kForwardResponse, ///< It answers the query: forward it and finish the transaction.
+        kIgnoreResponse,  ///< It is not from a server the query was sent to: drop it and keep waiting.
+        kRejectResponse,  ///< It is from such a server but does not answer the query: finish without forwarding it.
+    };
+
+    /**
+     * Represents what is recorded about a forwarded query to check the datagrams received for it.
+     */
+    struct QueryInfo
+    {
+        uint32_t     mInfraNetifIndex;                                             ///< The infra interface index.
+        uint16_t     mMessageId;                                                   ///< The DNS message ID.
+        uint8_t      mServerCount;                                                 ///< The number of servers.
+        otIp6Address mServers[kMaxUpstreamServerCount + kMaxRecursiveServerCount]; ///< The servers it was sent to.
+    };
 
     /**
      * Initialize the upstream DNS resolver.
@@ -126,6 +148,24 @@ public:
      */
     void SetRecursiveDnsServerList(const otIp6Address *aRecursiveDnsServers, uint32_t aNumServers);
 
+    /**
+     * Decides what to do with a datagram received on a socket of an upstream query.
+     *
+     * A response is only forwarded when it comes from the DNS port of a server the query was sent to and carries the
+     * message ID of the query. A link-local server also has to be on the infra interface the query was sent on.
+     *
+     * @param[in] aQueryInfo  The query the socket was opened for.
+     * @param[in] aSender     The source address of the datagram.
+     * @param[in] aResponse   A pointer to the payload of the datagram.
+     * @param[in] aLength     The length of the payload in bytes.
+     *
+     * @returns The action to take.
+     */
+    static ResponseAction CheckResponse(const QueryInfo        &aQueryInfo,
+                                        const sockaddr_storage &aSender,
+                                        const uint8_t          *aResponse,
+                                        uint16_t                aLength);
+
 private:
     static constexpr uint64_t kDnsServerListNullCacheTimeoutMs = 1 * 60 * 1000;  // 1 minute
     static constexpr uint64_t kDnsServerListCacheTimeoutMs     = 10 * 60 * 1000; // 10 minutes
@@ -137,7 +177,8 @@ private:
         int                     mUdpFd6;
         // Socket bound to the infra netif, used for recursive DNS servers discovered
         // on that link. -1 when unavailable (queries then use the unbound `mUdpFd6`).
-        int mInfraUdpFd6;
+        int       mInfraUdpFd6;
+        QueryInfo mQueryInfo;
     };
 
     static int CreateUdpSocket(sa_family_t aFamily, bool aBindToInfraNetif);
@@ -150,7 +191,7 @@ private:
                               const char         *aPacket,
                               uint16_t            aLength,
                               bool                aViaInfraNetif);
-    void    ForwardResponse(otPlatDnsUpstreamQuery *aThreadTxn, int aFd);
+    void    HandleResponse(Transaction &aTxn, int aFd);
     void    CloseTransaction(Transaction *aTxn);
     void    TryRefreshDnsServerList(void);
     void    LoadDnsServerListFromConf(void);

@@ -182,6 +182,36 @@ if(OT_FTD)
         gtest_discover_tests(ot-posix-bpf-gtest)
     endif()
 
+    # The resolver is compiled under the upstream DNS configuration, which the test turns on for itself in the same
+    # way; only an explicit OT_DNS_UPSTREAM_QUERY=OFF leaves it out.
+    if(OT_DNS_UPSTREAM_QUERY OR OT_DNS_UPSTREAM_QUERY STREQUAL "")
+        add_executable(ot-posix-resolver-gtest
+            resolver_test.cpp
+            ${openthread_SOURCE_DIR}/src/posix/platform/mainloop.cpp
+            ${openthread_SOURCE_DIR}/src/posix/platform/resolver.cpp
+        )
+
+        target_compile_definitions(ot-posix-resolver-gtest PRIVATE
+            OPENTHREAD_CONFIG_DNS_UPSTREAM_QUERY_ENABLE=1
+        )
+
+        target_include_directories(ot-posix-resolver-gtest PRIVATE
+            ${openthread_SOURCE_DIR}/src
+            ${openthread_SOURCE_DIR}/src/core
+            ${openthread_SOURCE_DIR}/src/posix/platform
+            ${openthread_SOURCE_DIR}/src/posix/platform/include
+        )
+
+        target_link_libraries(ot-posix-resolver-gtest
+            openthread-platform
+            ot-fake-ftd
+            GTest::gtest
+            GTest::gtest_main
+        )
+
+        gtest_discover_tests(ot-posix-resolver-gtest)
+    endif()
+
 endif()
 
 if(OT_RCP)
