@@ -46,7 +46,13 @@ bool CompareBytesInConstantTime(const void *aFirst, const void *aSecond, uint16_
 
     for (uint16_t i = 0; i < aLength; i++)
     {
-        diff |= first[i] ^ second[i];
+        // The two `volatile` reads are separate statements, since their
+        // order within one expression is undefined.
+
+        uint8_t firstByte  = first[i];
+        uint8_t secondByte = second[i];
+
+        diff |= firstByte ^ secondByte;
     }
 
     return diff == 0;

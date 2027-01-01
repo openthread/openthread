@@ -242,6 +242,13 @@ void TestCompareBytesInConstantTime(void)
         }
     }
 
+    // Flip the same bit in two bytes, and check that the differences do
+    // not cancel each other out.
+
+    second[0] ^= 0x80;
+    second[1] ^= 0x80;
+    VerifyOrQuit(!Crypto::CompareBytesInConstantTime(first, second, kMaxLength));
+
     printf("\nTestCompareBytesInConstantTime PASSED\n\n");
 }
 
