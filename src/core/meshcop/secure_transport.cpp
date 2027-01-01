@@ -40,6 +40,7 @@
 #endif
 
 #include "common/numeric_limits.hpp"
+#include "crypto/constant_time.hpp"
 #include "instance/instance.hpp"
 
 #if OPENTHREAD_CONFIG_SECURE_TRANSPORT_ENABLE
@@ -965,8 +966,8 @@ bool SecureTransport::VerifyCookie(const unsigned char *aCookie,
                                    size_t               aClientInfoLength) const
 {
     bool                     isValid = false;
+    bool                     hashMatches;
     Crypto::HmacSha256::Hash hash;
-    uint8_t                  diff = 0;
 
     VerifyOrExit(mHasCookieSecret);
     VerifyOrExit((aCookie != nullptr) && (aCookieLength == kCookieSize));
@@ -975,13 +976,10 @@ bool SecureTransport::VerifyCookie(const unsigned char *aCookie,
 
     ComputeCookieHmac(aCookie, aClientInfo, static_cast<uint16_t>(aClientInfoLength), hash);
 
-    for (uint16_t i = 0; i < kCookieHmacSize; i++)
-    {
-        diff |= hash.GetBytes()[i] ^ aCookie[kCookieTimestampSize + i];
-    }
+    hashMatches = Crypto::CompareBytesInConstantTime(hash.GetBytes(), aCookie + kCookieTimestampSize, kCookieHmacSize);
 
     mbedtls_platform_zeroize(&hash, sizeof(hash));
-    VerifyOrExit(diff == 0);
+    VerifyOrExit(hashMatches);
 
     {
         TimeMilli issuedTime(BigEndian::ReadUint32(aCookie));

@@ -142,6 +142,7 @@ set(COMMON_SOURCES
     common/uptime.cpp
     crypto/aes_ccm.cpp
     crypto/aes_ecb.cpp
+    crypto/constant_time.cpp
     crypto/crypto_platform_mbedtls.cpp
     crypto/crypto_platform_psa.cpp
     crypto/hkdf_sha256.cpp
@@ -338,6 +339,7 @@ set(RADIO_COMMON_SOURCES
     common/uptime.cpp
     crypto/aes_ccm.cpp
     crypto/aes_ecb.cpp
+    crypto/constant_time.cpp
     crypto/crypto_platform_mbedtls.cpp
     crypto/crypto_platform_psa.cpp
     crypto/storage.cpp

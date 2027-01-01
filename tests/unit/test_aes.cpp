@@ -28,8 +28,10 @@
 
 #include <openthread/config.h>
 
+#include "common/bit_utils.hpp"
 #include "common/debug.hpp"
 #include "crypto/aes_ccm.hpp"
+#include "crypto/constant_time.hpp"
 
 #include "test_platform.h"
 #include "test_util.hpp"
@@ -207,6 +209,49 @@ void TestMacCommandFrame(void)
     printf("\nTestMacBeaconCommand PASSED\n\n");
 }
 
+void TestCompareBytesInConstantTime(void)
+{
+    static constexpr uint16_t kMaxLength = 32;
+
+    uint8_t first[kMaxLength];
+    uint8_t second[kMaxLength];
+
+    printf("\nTestCompareBytesInConstantTime");
+
+    for (uint16_t i = 0; i < kMaxLength; i++)
+    {
+        first[i]  = static_cast<uint8_t>(i * 7);
+        second[i] = first[i];
+    }
+
+    for (uint16_t length = 0; length <= kMaxLength; length++)
+    {
+        VerifyOrQuit(Crypto::CompareBytesInConstantTime(first, second, length));
+
+        // Flip a single bit, and check that the difference is found in
+        // the compared bytes only.
+
+        for (uint16_t bit = 0; bit < kMaxLength * kBitsPerByte; bit++)
+        {
+            uint16_t index = bit / kBitsPerByte;
+            uint8_t  mask  = static_cast<uint8_t>(1 << (bit % kBitsPerByte));
+
+            second[index] ^= mask;
+            VerifyOrQuit(Crypto::CompareBytesInConstantTime(first, second, length) == (index >= length));
+            second[index] ^= mask;
+        }
+    }
+
+    // Flip the same bit in two bytes, and check that the differences do
+    // not cancel each other out.
+
+    second[0] ^= 0x80;
+    second[1] ^= 0x80;
+    VerifyOrQuit(!Crypto::CompareBytesInConstantTime(first, second, kMaxLength));
+
+    printf("\nTestCompareBytesInConstantTime PASSED\n\n");
+}
+
 void TestAesCcmMessageProcessing(void)
 {
     static constexpr uint16_t kTagLength      = 4;
@@ -316,6 +361,20 @@ void TestAesCcmMessageProcessing(void)
                    randomByte);
 
             VerifyOrQuit(aesCcm.Process(Crypto::AesCcm::kDecrypt, *corruptedMsg, payloadOffset) == kErrorSecurity);
+        }
+
+        // Corrupt each byte of the tag in `buffer`, which is processed
+        // in one piece, and validate that the decryption fails
+
+        for (uint16_t i = 0; i < kTagLength; i++)
+        {
+            uint8_t corruptedBuffer[kMaxBufferSize];
+
+            memcpy(corruptedBuffer, buffer, msgLength + kTagLength);
+            corruptedBuffer[msgLength + i] ^= 0x01;
+
+            VerifyOrQuit(aesCcm.Process(Crypto::AesCcm::kDecrypt, corruptedBuffer + payloadOffset,
+                                        msgLength - payloadOffset) == kErrorSecurity);
         }
 
         printf("\n\nDecrypt `message`");
@@ -455,6 +514,7 @@ int main(void)
 {
     ot::TestMacBeaconFrame();
     ot::TestMacCommandFrame();
+    ot::TestCompareBytesInConstantTime();
     ot::TestAesCcmMessageProcessing();
 #if OPENTHREAD_CONFIG_CRYPTO_PLATFORM_CCM_ONE_SHOT_ENABLE
     ot::TestPlatformCcmSinglePart();

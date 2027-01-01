@@ -37,6 +37,7 @@
 #include "common/debug.hpp"
 #include "common/encoding.hpp"
 #include "common/num_utils.hpp"
+#include "crypto/constant_time.hpp"
 
 namespace ot {
 namespace Crypto {
@@ -87,6 +88,7 @@ Error AesCcm::Process(Operation aOperation, Message &aMessage, uint16_t aOffset)
     Message::MutableChunk chunk;
     uint16_t              remainingLength;
     uint8_t               tag[kMaxTagLength];
+    uint8_t               receivedTag[kMaxTagLength];
 
     VerifyOrExit(aOffset <= aMessage.GetLength(), error = kErrorInvalidArgs);
 
@@ -140,8 +142,8 @@ Error AesCcm::Process(Operation aOperation, Message &aMessage, uint16_t aOffset)
         break;
 
     case kDecrypt:
-        VerifyOrExit(aMessage.CompareBytes(aMessage.GetLength() - mConfig.mTagLength, tag, mConfig.mTagLength),
-                     error = kErrorSecurity);
+        aMessage.ReadBytes(aMessage.GetLength() - mConfig.mTagLength, receivedTag, mConfig.mTagLength);
+        VerifyOrExit(CompareBytesInConstantTime(receivedTag, tag, mConfig.mTagLength), error = kErrorSecurity);
         break;
     }
 
@@ -229,7 +231,8 @@ Error AesCcm::Engine::ProcessOneShot(Operation      aOperation,
         break;
 
     case kDecrypt:
-        error = (memcmp(aData + aConfig.mPlainTextLength, tag, aConfig.mTagLength) == 0) ? kErrorNone : kErrorSecurity;
+        error = CompareBytesInConstantTime(aData + aConfig.mPlainTextLength, tag, aConfig.mTagLength) ? kErrorNone
+                                                                                                      : kErrorSecurity;
         break;
     }
 #endif
