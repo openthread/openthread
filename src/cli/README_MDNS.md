@@ -206,10 +206,17 @@ Done
 
 ### disable
 
+Usage: `mdns disable [graceful]`
+
 Disables the mDNS module.
+
+- `graceful`: (Optional) Sends "goodbye" announcements for all registered entries first, so that peers do not keep them cached. `Done` is output once the module is disabled.
 
 ```bash
 > mdns disable
+Done
+
+> mdns disable graceful
 Done
 ```
 

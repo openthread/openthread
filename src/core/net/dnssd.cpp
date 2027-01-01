@@ -101,7 +101,10 @@ Dnssd::State Dnssd::GetState(void) const
 #endif
 #if OPENTHREAD_CONFIG_MULTICAST_DNS_ENABLE
     {
-        state = Get<Dns::Multicast::Core>().IsEnabled() ? kReady : kStopped;
+        // Clients stop using mDNS once it is being disabled gracefully.
+        state = (Get<Dns::Multicast::Core>().IsEnabled() && !Get<Dns::Multicast::Core>().IsDisablingGracefully())
+                    ? kReady
+                    : kStopped;
         ExitNow();
     }
 #endif

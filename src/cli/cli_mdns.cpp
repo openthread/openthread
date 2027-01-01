@@ -78,11 +78,24 @@ template <> otError Mdns::Process<Cmd("disable")>(Arg aArgs[])
 {
     otError error = OT_ERROR_NONE;
 
+    if (aArgs[0] == "graceful")
+    {
+        VerifyOrExit(aArgs[1].IsEmpty(), error = OT_ERROR_INVALID_ARGS);
+        SuccessOrExit(error = otMdnsDisableGracefully(GetInstancePtr(), HandleDisableGracefully, this));
+        error = OT_ERROR_PENDING;
+        ExitNow();
+    }
+
     VerifyOrExit(aArgs[0].IsEmpty(), error = OT_ERROR_INVALID_ARGS);
     error = otMdnsSetEnabled(GetInstancePtr(), false, /* aInfraIfIndex */ 0);
 
 exit:
     return error;
+}
+
+void Mdns::HandleDisableGracefully(void *aContext)
+{
+    static_cast<Mdns *>(aContext)->GetInterpreter().OutputResult(OT_ERROR_NONE);
 }
 
 template <> otError Mdns::Process<Cmd("state")>(Arg aArgs[])

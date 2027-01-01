@@ -37,6 +37,7 @@
 #include <openthread/platform/mdns_socket.h>
 
 #include "common/as_core_type.hpp"
+#include "common/callback.hpp"
 #include "common/clearable.hpp"
 #include "common/debug.hpp"
 #include "common/equatable.hpp"
@@ -120,6 +121,7 @@ public:
     typedef otMdnsRequestId        RequestId;        ///< A request Identifier.
     typedef otMdnsRegisterCallback RegisterCallback; ///< Registration callback.
     typedef otMdnsConflictCallback ConflictCallback; ///< Conflict callback.
+    typedef otMdnsDisableCallback  DisableCallback;  ///< Graceful disable callback.
     typedef otMdnsEntryState       EntryState;       ///< Host/Service/Key entry state.
     typedef otMdnsHost             Host;             ///< Host information.
     typedef otMdnsService          Service;          ///< Service information.
@@ -190,6 +192,7 @@ public:
      *
      * @retval kErrorNone     Enabled or disabled the mDNS module successfully.
      * @retval kErrorFailed   Failed to enable/disable mDNS.
+     * @retval kErrorBusy     Cannot enable while `DisableGracefully()` is in progress.
      */
     Error SetEnabled(bool aEnable, uint32_t aInfraIfIndex)
     {
@@ -203,6 +206,31 @@ public:
      * @retval FALSE  The mDNS module is disabled.
      */
     bool IsEnabled(void) const { return mIsEnabled; }
+
+    /**
+     * Sends "goodbye" announcements for all registered entries, then disables the mDNS module.
+     *
+     * The records of all registered entries and the local host addresses are announced with a zero TTL, as when an
+     * entry is unregistered; all browsers and resolvers are stopped, and no entry can be registered and no browser or
+     * resolver started until the module is disabled. Once the announcements are sent, the module is disabled and
+     * @p aCallback is called. Disabling the module with `SetEnabled()` meanwhile disables it at once and calls
+     * @p aCallback. If the module is disabled already, @p aCallback is called asynchronously.
+     *
+     * @param[in] aCallback  The function to call once the module is disabled, or `nullptr`.
+     * @param[in] aContext   A pointer to application-specific context, passed to @p aCallback.
+     *
+     * @retval kErrorNone  Started disabling the mDNS module.
+     * @retval kErrorBusy  A graceful disable is in progress already.
+     */
+    Error DisableGracefully(DisableCallback aCallback, void *aContext);
+
+    /**
+     * Indicates whether `DisableGracefully()` is in progress.
+     *
+     * @retval TRUE   The mDNS module is being disabled gracefully.
+     * @retval FALSE  No graceful disable is in progress.
+     */
+    bool IsDisablingGracefully(void) const { return mIsDisablingGracefully; }
 
 #if OPENTHREAD_CONFIG_BORDER_ROUTING_ENABLE
     /**
@@ -1107,6 +1135,7 @@ private:
         void     UpdateTtl(uint32_t aTtl);
 
         void     StartAnnouncing(void);
+        void     StartGoodbye(void);
         bool     ShouldAppendTo(EntryContext &aContext);
         bool     CanAnswer(void) const;
         void     ScheduleAnswer(const AnswerInfo &aInfo);
@@ -1224,6 +1253,7 @@ private:
 #endif
         void SetStateToConflict(void);
         void SetStateToRemoving(void);
+        void StartGoodbye(void);
         void UpdateRecordsState(const TxMessage &aResponse);
         void AppendQuestionTo(TxMessage &aTxMessage) const;
         void AppendKeyRecordTo(TxMessage &aTxMessage, Section aSection, NameAppender aNameAppender);
@@ -1373,6 +1403,7 @@ private:
         void  Register(const Key &aKey, const Callback &aCallback);
         void  Unregister(const Host &aHost);
         void  Unregister(const Key &aKey);
+        void  StartGoodbye(void);
         void  AnswerQuestion(const AnswerInfo &aInfo);
         void  HandleTimer(EntryContext &aContext);
         void  ClearAppendState(void);
@@ -1480,6 +1511,7 @@ private:
         void  Register(const Key &aKey, const Callback &aCallback);
         void  Unregister(const Service &aService);
         void  Unregister(const Key &aKey);
+        void  StartGoodbye(void);
         void  AnswerServiceNameQuestion(const AnswerInfo &aInfo);
         void  AnswerServiceTypeQuestion(const AnswerInfo &aInfo, const char *aSubLabel);
         bool  ShouldSuppressKnownAnswer(uint32_t aTtl, const char *aSubLabel) const;
@@ -2466,6 +2498,9 @@ private:
 
     void      AfterInstanceInit(void);
     Error     SetEnabled(bool aEnable, uint32_t aInfraIfIndex, Requester aRequester);
+    bool      AcceptsRequests(void) const { return mIsEnabled && !mIsDisablingGracefully; }
+    void      FinishGracefulDisable(void);
+    void      HandleDisableTimer(void);
     Error     ValidateHostName(const Host &aHost) const;
     Error     ValidateServiceNames(const Service &aService, bool aCheckHostAndSubTypeLabels) const;
     Error     ValidateKeyName(const Key &aKey) const;
@@ -2510,14 +2545,21 @@ private:
     using EntryTask  = TaskletIn<Core, &Core::HandleEntryTask>;
     using CacheTask  = TaskletIn<Core, &Core::HandleCacheTask>;
 
+    using DisableTimer = TimerMilliIn<Core, &Core::HandleDisableTimer>;
+
     static constexpr const char *kLocalDomain         = "local.";
     static constexpr const char *kUdpServiceLabel     = "_udp";
     static constexpr const char *kTcpServiceLabel     = "_tcp";
     static constexpr const char *kSubServiceLabel     = "_sub";
     static constexpr const char *kServicesDnssdLabels = "_services._dns-sd._udp";
 
+    // How long the platform gets to send the last goodbyes before a
+    // graceful disable stops it.
+    static constexpr uint32_t kGracefulDisableTxWait = 250; // msec
+
     bool                     mIsEnabled;
     bool                     mAutoEnable;
+    bool                     mIsDisablingGracefully;
     bool                     mIsQuestionUnicastAllowed;
     uint16_t                 mMaxMessageSize;
     uint32_t                 mInfraIfIndex;
@@ -2531,6 +2573,9 @@ private:
     EntryTask                mEntryTask;
     TxMessageHistory         mTxMessageHistory;
     ConflictCallback         mConflictCallback;
+    DisableTimer             mDisableTimer;
+
+    ot::Callback<DisableCallback> mDisableCallback;
 
     OwningList<BrowseCache>  mBrowseCacheList;
     OwningList<SrvCache>     mSrvCacheList;

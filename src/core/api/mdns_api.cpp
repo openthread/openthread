@@ -46,6 +46,11 @@ otError otMdnsSetEnabled(otInstance *aInstance, bool aEnable, uint32_t aInfraIfI
 
 bool otMdnsIsEnabled(otInstance *aInstance) { return AsCoreType(aInstance).Get<Dns::Multicast::Core>().IsEnabled(); }
 
+otError otMdnsDisableGracefully(otInstance *aInstance, otMdnsDisableCallback aCallback, void *aContext)
+{
+    return AsCoreType(aInstance).Get<Dns::Multicast::Core>().DisableGracefully(aCallback, aContext);
+}
+
 #if OPENTHREAD_CONFIG_BORDER_ROUTING_ENABLE
 void otMdnsSetAutoEnableMode(otInstance *aInstance, bool aEnable)
 {
