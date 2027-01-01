@@ -78,6 +78,11 @@ void otCoapSecureSetCaCertificateChain(otInstance    *aInstance,
     AsCoreType(aInstance).Get<Coap::ApplicationCoapSecure>().SetCaCertificateChain(aX509CaCertificateChain,
                                                                                    aX509CaCertChainLength);
 }
+
+void otCoapSecureSetServerName(otInstance *aInstance, const char *aServerName)
+{
+    AsCoreType(aInstance).Get<Coap::ApplicationCoapSecure>().SetServerName(aServerName);
+}
 #endif // MBEDTLS_KEY_EXCHANGE_ECDHE_ECDSA_ENABLED
 
 #ifdef MBEDTLS_KEY_EXCHANGE_PSK_ENABLED
