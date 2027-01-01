@@ -115,6 +115,23 @@ public:
 
     virtual uint64_t GetEui64() const { return 0; }
 
+    virtual void     SetRxOnWhenIdle(bool aEnable) { mRxOnWhenIdle = aEnable; }
+    virtual bool     GetRxOnWhenIdle(void) const { return mRxOnWhenIdle; }
+    virtual void     SetAlternateShortAddress(uint16_t aShortAddr) { mAltShortAddr = aShortAddr; }
+    virtual uint16_t GetAlternateShortAddress(void) const { return mAltShortAddr; }
+
+    /**
+     * Sets the MAC key, resetting the MAC frame counter like some radios do.
+     */
+    virtual void SetMacKey(void)
+    {
+        mMacKeySetCount++;
+        mMacFrameCounter = 0;
+    }
+    virtual uint32_t GetMacKeySetCount(void) const { return mMacKeySetCount; }
+    virtual void     SetMacFrameCounter(uint32_t aMacFrameCounter) { mMacFrameCounter = aMacFrameCounter; }
+    virtual uint32_t GetMacFrameCounter(void) const { return mMacFrameCounter; }
+
     virtual void SrcMatchEnable(bool aEnabled) { mSrcMatchEnabled = aEnabled; }
     virtual bool SrcMatchIsEnabled() const { return mSrcMatchEnabled; }
     virtual void SrcMatchAddShortEntry(uint16_t aShortAddr) { mSrcMatchShortAddrs.insert(aShortAddr); }
@@ -214,6 +231,10 @@ protected:
 
     std::map<uint32_t, std::vector<std::vector<uint8_t>>> mSettings;
 
+    bool                       mRxOnWhenIdle    = true;
+    uint16_t                   mAltShortAddr    = OT_RADIO_INVALID_SHORT_ADDR;
+    uint32_t                   mMacKeySetCount  = 0;
+    uint32_t                   mMacFrameCounter = 0;
     bool                       mSrcMatchEnabled = false;
     std::set<uint16_t>         mSrcMatchShortAddrs;
     std::set<otExtAddress>     mSrcMatchExtAddrs;
