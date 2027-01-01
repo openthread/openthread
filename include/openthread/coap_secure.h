@@ -221,6 +221,27 @@ void otCoapSecureSetCaCertificateChain(otInstance    *aInstance,
                                        uint32_t       aX509CaCertChainLength);
 
 /**
+ * Sets the expected name of the server for the sessions that are started with `otCoapSecureConnect()`.
+ *
+ * With a name, a session is only established if the certificate of the server is issued for this name. Without a name,
+ * which is the default, any certificate is accepted that one of the trusted CAs has issued. The owner of another such
+ * certificate can then act as the server.
+ *
+ * The name is compared with the subject alternative names of the certificate, or with the common name if the
+ * certificate has no subject alternative names. It is not checked if the verification of the peer certificate is
+ * disabled with `otCoapSecureSetSslAuthMode()`.
+ *
+ * DTLS mode "ECDHE ECDSA with AES 128 CCM 8" for Application CoAPS.
+ *
+ * @note This function requires `MBEDTLS_KEY_EXCHANGE_ECDHE_ECDSA_ENABLED=1`.
+ *
+ * @param[in]  aInstance    A pointer to an OpenThread instance.
+ * @param[in]  aServerName  A pointer to the null-terminated name of the server, or `NULL` to accept any name. It is not
+ *                          copied, and must remain valid while it is set.
+ */
+void otCoapSecureSetServerName(otInstance *aInstance, const char *aServerName);
+
+/**
  * Initializes DTLS session with a peer.
  *
  * @param[in]  aInstance               A pointer to an OpenThread instance.

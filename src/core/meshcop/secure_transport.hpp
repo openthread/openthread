@@ -483,6 +483,13 @@ public:
         void SetCaCertificateChain(const uint8_t *aX509CaCertificateChain, uint32_t aX509CaCertChainLength);
 
         /**
+         * Sets the expected name of the server for the sessions in which this device is the client.
+         *
+         * @param[in]  aServerName  A pointer to the null-terminated server name, or `nullptr` to accept any name.
+         */
+        void SetServerName(const char *aServerName) { mEcdheEcdsaInfo.mServerName = aServerName; }
+
+        /**
          * Extracts public key from it's own certificate.
          *
          * @returns Public key from own certificate in form of entire ASN.1 field.
@@ -633,6 +640,7 @@ public:
             const uint8_t     *mCaChainSrc;
             const uint8_t     *mOwnCertSrc;
             const uint8_t     *mPrivateKeySrc;
+            const char        *mServerName;
             uint32_t           mOwnCertLength;
             uint32_t           mCaChainLength;
             uint32_t           mPrivateKeyLength;

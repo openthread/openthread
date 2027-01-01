@@ -30,6 +30,10 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <mbedtls/ssl.h>
+
+#include <openthread/coap_secure.h>
+
 #include "platform/nexus_core.hpp"
 #include "platform/nexus_node.hpp"
 
@@ -249,6 +253,114 @@ void TestCoapsX509(void)
     router.Get<Coap::ApplicationCoapSecure>().Close();
 }
 
+void TestCoapsServerName(void)
+{
+    struct TestCase
+    {
+        const char *mServerName;
+        bool        mVerifyPeerCertificate;
+        bool        mShouldConnect;
+    };
+
+    static constexpr TestCase kTestCases[] = {
+        {nullptr, true, true}, {"PXC3.E75-100A", true, true}, {"PXC3.E75-100B", true, false}, {"PXC3", true, false},
+        {"", true, false},     {nullptr, true, true},         {"PXC3.E75-100B", false, true}};
+
+    static constexpr uint16_t kMaxServerNameLength = MBEDTLS_SSL_MAX_HOST_NAME_LEN;
+
+    static const uint8_t kPsk[]         = {'p', 's', 'k'};
+    static const char    kPskIdentity[] = "pskIdentity";
+
+    Core nexus;
+
+    Node &leader = nexus.CreateNode();
+    Node &router = nexus.CreateNode();
+
+    nexus.AdvanceTime(0);
+
+    SuccessOrQuit(Instance::SetGlobalLogLevel(kLogLevelInfo));
+
+    Log("Form network");
+    leader.Form();
+    nexus.AdvanceTime(13 * 1000);
+    VerifyOrQuit(leader.Get<Mle::Mle>().IsLeader());
+
+    router.Join(leader);
+    nexus.AdvanceTime(10 * 1000);
+    VerifyOrQuit(router.Get<Mle::Mle>().IsChild() || router.Get<Mle::Mle>().IsRouter());
+
+    for (Node *node : {&leader, &router})
+    {
+        node->Get<Coap::ApplicationCoapSecure>().SetCertificate(
+            reinterpret_cast<const uint8_t *>(OT_CLI_COAPS_X509_CERT), sizeof(OT_CLI_COAPS_X509_CERT),
+            reinterpret_cast<const uint8_t *>(OT_CLI_COAPS_PRIV_KEY), sizeof(OT_CLI_COAPS_PRIV_KEY));
+        node->Get<Coap::ApplicationCoapSecure>().SetCaCertificateChain(
+            reinterpret_cast<const uint8_t *>(OT_CLI_COAPS_TRUSTED_ROOT_CERTIFICATE),
+            sizeof(OT_CLI_COAPS_TRUSTED_ROOT_CERTIFICATE));
+    }
+
+    SuccessOrQuit(leader.Get<Coap::ApplicationCoapSecure>().Open(OT_DEFAULT_COAP_SECURE_PORT));
+
+    Ip6::SockAddr sockaddr;
+    sockaddr.SetAddress(leader.Get<Mle::Mle>().GetMeshLocalEid());
+    sockaddr.SetPort(OT_DEFAULT_COAP_SECURE_PORT);
+
+    for (const TestCase &testCase : kTestCases)
+    {
+        Log("Connect with server name `%s`, %s certificate",
+            (testCase.mServerName != nullptr) ? testCase.mServerName : "(null)",
+            testCase.mVerifyPeerCertificate ? "verifying" : "not verifying");
+
+        router.Get<Coap::ApplicationCoapSecure>().SetSslAuthMode(testCase.mVerifyPeerCertificate);
+        otCoapSecureSetServerName(&router.GetInstance(), testCase.mServerName);
+
+        SuccessOrQuit(router.Get<Coap::ApplicationCoapSecure>().Open(0));
+        SuccessOrQuit(router.Get<Coap::ApplicationCoapSecure>().Connect(sockaddr));
+
+        nexus.AdvanceTime(5 * 1000);
+        VerifyOrQuit(router.Get<Coap::ApplicationCoapSecure>().IsConnected() == testCase.mShouldConnect);
+        VerifyOrQuit(router.Get<Coap::ApplicationCoapSecure>().IsConnectionActive() == testCase.mShouldConnect);
+
+        router.Get<Coap::ApplicationCoapSecure>().Close();
+        nexus.AdvanceTime(5 * 1000);
+    }
+
+    Log("Connect with server name that is too long");
+
+    char longServerName[kMaxServerNameLength + 2];
+
+    memset(longServerName, 'a', sizeof(longServerName) - 1);
+    longServerName[sizeof(longServerName) - 1] = '\0';
+
+    router.Get<Coap::ApplicationCoapSecure>().SetSslAuthMode(true);
+    otCoapSecureSetServerName(&router.GetInstance(), longServerName);
+
+    SuccessOrQuit(router.Get<Coap::ApplicationCoapSecure>().Open(0));
+    VerifyOrQuit(router.Get<Coap::ApplicationCoapSecure>().Connect(sockaddr) == kErrorInvalidArgs);
+    VerifyOrQuit(!router.Get<Coap::ApplicationCoapSecure>().IsConnectionActive());
+
+    router.Get<Coap::ApplicationCoapSecure>().Close();
+    leader.Get<Coap::ApplicationCoapSecure>().Close();
+
+    Log("Switch to PSK, the server name must not be used");
+
+    for (Node *node : {&leader, &router})
+    {
+        node->Get<Coap::ApplicationCoapSecure>().SetPreSharedKey(
+            kPsk, sizeof(kPsk), reinterpret_cast<const uint8_t *>(kPskIdentity), strlen(kPskIdentity));
+    }
+
+    SuccessOrQuit(leader.Get<Coap::ApplicationCoapSecure>().Open(OT_DEFAULT_COAP_SECURE_PORT));
+    SuccessOrQuit(router.Get<Coap::ApplicationCoapSecure>().Open(0));
+    SuccessOrQuit(router.Get<Coap::ApplicationCoapSecure>().Connect(sockaddr));
+
+    nexus.AdvanceTime(5 * 1000);
+    VerifyOrQuit(router.Get<Coap::ApplicationCoapSecure>().IsConnected());
+
+    router.Get<Coap::ApplicationCoapSecure>().Close();
+    leader.Get<Coap::ApplicationCoapSecure>().Close();
+}
+
 } // namespace Nexus
 } // namespace ot
 
@@ -256,6 +368,7 @@ int main(void)
 {
     ot::Nexus::TestCoapsPsk();
     ot::Nexus::TestCoapsX509();
+    ot::Nexus::TestCoapsServerName();
     printf("All tests passed\n");
     return 0;
 }

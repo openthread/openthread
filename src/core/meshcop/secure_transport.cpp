@@ -375,7 +375,19 @@ Error SecureSession::Setup(void)
 #if defined(MBEDTLS_X509_CRT_PARSE_C)
     if (!mIsServer)
     {
-        mbedtls_ssl_set_hostname(&mSsl, nullptr);
+        const char *serverName = nullptr;
+
+#if OPENTHREAD_CONFIG_TLS_API_ENABLE && defined(MBEDTLS_KEY_EXCHANGE_ECDHE_ECDSA_ENABLED)
+        if ((mTransport.mExtension != nullptr) &&
+            (mTransport.mCipherSuite == SecureTransport::kEcdheEcdsaWithAes128Ccm8 ||
+             mTransport.mCipherSuite == SecureTransport::kEcdheEcdsaWithAes128GcmSha256))
+        {
+            serverName = mTransport.mExtension->mEcdheEcdsaInfo.mServerName;
+        }
+#endif
+
+        rval = mbedtls_ssl_set_hostname(&mSsl, serverName);
+        VerifyOrExit(rval == 0);
     }
 #endif
 
