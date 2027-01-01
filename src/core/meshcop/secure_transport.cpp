@@ -378,7 +378,9 @@ Error SecureSession::Setup(void)
         const char *serverName = nullptr;
 
 #if OPENTHREAD_CONFIG_TLS_API_ENABLE && defined(MBEDTLS_KEY_EXCHANGE_ECDHE_ECDSA_ENABLED)
-        if (mTransport.mExtension != nullptr)
+        if ((mTransport.mExtension != nullptr) &&
+            (mTransport.mCipherSuite == SecureTransport::kEcdheEcdsaWithAes128Ccm8 ||
+             mTransport.mCipherSuite == SecureTransport::kEcdheEcdsaWithAes128GcmSha256))
         {
             serverName = mTransport.mExtension->mEcdheEcdsaInfo.mServerName;
         }
