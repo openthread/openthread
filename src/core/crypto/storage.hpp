@@ -114,13 +114,17 @@ public:
      */
     enum Type : uint8_t
     {
-        kNetworkKey               = 1,
-        kPskc                     = 2,
-        kActiveDatasetNetworkKey  = 3,
-        kActiveDatasetPskc        = 4,
-        kPendingDatasetNetworkKey = 5,
-        kPendingDatasetPskc       = 6,
-        kEcdsa                    = 7,
+        kNetworkKey                = 1,
+        kPskc                      = 2,
+        kActiveDatasetNetworkKey   = 3,
+        kActiveDatasetPskc         = 4,
+        kPendingDatasetNetworkKey  = 5,
+        kPendingDatasetPskc        = 6,
+        kEcdsa                     = 7,
+        kActiveDatasetNetworkKeyB  = 8,
+        kActiveDatasetPskcB        = 9,
+        kPendingDatasetNetworkKeyB = 10,
+        kPendingDatasetPskcB       = 11,
     };
 
     /**
