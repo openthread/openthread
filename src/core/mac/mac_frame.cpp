@@ -975,7 +975,11 @@ void TxFrame::GenerateImmAck(const RxFrame &aFrame, bool aIsFramePending)
 }
 
 #if OPENTHREAD_CONFIG_THREAD_VERSION >= OT_THREAD_VERSION_1_2
-Error TxFrame::GenerateEnhAck(const RxFrame &aRxFrame, bool aIsFramePending, const uint8_t *aIeData, uint8_t aIeLength)
+Error TxFrame::GenerateEnhAck(const RxFrame &aRxFrame,
+                              bool           aIsFramePending,
+                              const uint8_t *aIeData,
+                              uint8_t        aIeLength,
+                              AckSecurity    aAckSecurity)
 {
     Error              error = kErrorParse;
     RxFrame::ParseInfo rxInfo;
@@ -1021,8 +1025,11 @@ Error TxFrame::GenerateEnhAck(const RxFrame &aRxFrame, bool aIsFramePending, con
         VerifyOrExit(rxInfo.mSecurityLevel == kSecurityEncMic32);
         VerifyOrExit(rxInfo.mKeyIdMode == kKeyIdMode1);
 
-        buildInfo.mSecurityLevel = kSecurityEncMic32;
-        buildInfo.mKeyIdMode     = kKeyIdMode1;
+        if (aAckSecurity == kSecureAsRxFrame)
+        {
+            buildInfo.mSecurityLevel = kSecurityEncMic32;
+            buildInfo.mKeyIdMode     = kKeyIdMode1;
+        }
     }
 
     if (rxInfo.mPanIds.IsSourcePresent())
@@ -1048,7 +1055,7 @@ Error TxFrame::GenerateEnhAck(const RxFrame &aRxFrame, bool aIsFramePending, con
     SetFramePending(aIsFramePending);
     ackInfo.WriteSequenceNum(rxInfo.mSequenceNum);
 
-    if (rxInfo.mIsSecurityEnabled)
+    if (ackInfo.mIsSecurityEnabled)
     {
         ackInfo.WriteKeyIndex(rxInfo.mKeyIndex);
     }
