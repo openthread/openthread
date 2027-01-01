@@ -38,6 +38,9 @@
 
 #if OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE || OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE
 
+#include <openthread/tcp.h>
+
+#include "common/as_core_type.hpp"
 #include "common/callback.hpp"
 #include "common/clearable.hpp"
 #include "common/linked_list.hpp"
@@ -54,6 +57,14 @@
 #endif
 #include "net/socket.hpp"
 #include "net/udp6.hpp"
+
+struct otTcpConnection
+{
+};
+
+struct otTcpServer
+{
+};
 
 namespace ot {
 namespace Ip6 {
@@ -90,7 +101,7 @@ public:
     static constexpr uint32_t kDefaultMaxRxWindow          = OPENTHREAD_CONFIG_TCP_DEFAULT_MAX_RX_WINDOW;
     static constexpr uint32_t kDefaultMaxTxQueue           = OPENTHREAD_CONFIG_TCP_DEFAULT_MAX_TX_QUEUE;
 
-    static constexpr uint32_t kSendMore = 1 << 0; ///< Coalesce/defer flush send flag.
+    static constexpr uint32_t kSendMore = OT_TCP_SEND_MORE; ///< Coalesce/defer flush send flag.
 
     class Connection;
     class Server;
@@ -109,11 +120,11 @@ public:
      */
     enum Event : uint8_t
     {
-        kEventConnected,    ///< Connection established.
-        kEventReceive,      ///< Received data available.
-        kEventPeerClosed,   ///< Peer closed its send half.
-        kEventSendReady,    ///< TX queue space available.
-        kEventDisconnected, ///< Connection terminated (terminal event).
+        kEventConnected    = OT_TCP_EVENT_CONNECTED,    ///< Connection established.
+        kEventReceive      = OT_TCP_EVENT_RECEIVE,      ///< Received data available.
+        kEventPeerClosed   = OT_TCP_EVENT_PEER_CLOSED,  ///< Peer closed its send half.
+        kEventSendReady    = OT_TCP_EVENT_SEND_READY,   ///< TX queue space available.
+        kEventDisconnected = OT_TCP_EVENT_DISCONNECTED, ///< Connection terminated (terminal event).
     };
 
     /**
@@ -121,14 +132,14 @@ public:
      */
     enum DisconnectReason : uint8_t
     {
-        kDisconnectReasonNone,     ///< Active / not disconnected.
-        kDisconnectReasonClosed,   ///< Gracefully closed.
-        kDisconnectReasonRefused,  ///< Refused by peer.
-        kDisconnectReasonReset,    ///< Reset by peer.
-        kDisconnectReasonTimedOut, ///< Timed out.
-        kDisconnectReasonAborted,  ///< Aborted locally.
-        kDisconnectReasonNoBufs,   ///< Buffer allocation failure.
-        kDisconnectReasonError,    ///< Other error.
+        kDisconnectReasonNone     = OT_TCP_DISCONNECT_REASON_NONE,      ///< Active / not disconnected.
+        kDisconnectReasonClosed   = OT_TCP_DISCONNECT_REASON_CLOSED,    ///< Gracefully closed.
+        kDisconnectReasonRefused  = OT_TCP_DISCONNECT_REASON_REFUSED,   ///< Refused by peer.
+        kDisconnectReasonReset    = OT_TCP_DISCONNECT_REASON_RESET,     ///< Reset by peer.
+        kDisconnectReasonTimedOut = OT_TCP_DISCONNECT_REASON_TIMED_OUT, ///< Timed out.
+        kDisconnectReasonAborted  = OT_TCP_DISCONNECT_REASON_ABORTED,   ///< Aborted locally.
+        kDisconnectReasonNoBufs   = OT_TCP_DISCONNECT_REASON_NO_BUFS,   ///< Buffer allocation failure.
+        kDisconnectReasonError    = OT_TCP_DISCONNECT_REASON_ERROR,     ///< Other error.
     };
 
     /**
@@ -136,212 +147,168 @@ public:
      */
     enum AcceptAction : uint8_t
     {
-        kAcceptActionAccept, ///< Accept the incoming connection.
-        kAcceptActionDefer,  ///< Defer the incoming connection.
-        kAcceptActionRefuse, ///< Refuse the incoming connection.
+        kAcceptActionAccept = OT_TCP_ACCEPT_ACTION_ACCEPT, ///< Accept the incoming connection.
+        kAcceptActionDefer  = OT_TCP_ACCEPT_ACTION_DEFER,  ///< Defer the incoming connection.
+        kAcceptActionRefuse = OT_TCP_ACCEPT_ACTION_REFUSE, ///< Refuse the incoming connection.
     };
 
-    /**
-     * Callback function pointer for TCP connection events.
-     *
-     * @param[in] aConn     The TCP connection handle.
-     * @param[in] aEvent    The TCP event.
-     * @param[in] aContext  Application-specific context pointer.
-     */
-    typedef void (*EventCallback)(Connection *aConn, Event aEvent, void *aContext);
-
-    /**
-     * Callback function pointer for incoming TCP server connections.
-     *
-     * @param[in] aServer   The TCP server handle.
-     * @param[in] aConn     The candidate TCP connection handle.
-     * @param[in] aPeer     The peer's IPv6 socket address.
-     * @param[in] aContext  Application-specific context pointer.
-     *
-     * @returns The action describing whether to accept, defer, or refuse the incoming connection.
-     */
-    typedef AcceptAction (*AcceptCallback)(Server *aServer, Connection *aConn, const SockAddr *aPeer, void *aContext);
+    typedef otTcpCallback       EventCallback;  ///< Connection event callback function pointer.
+    typedef otTcpAcceptCallback AcceptCallback; ///< Server accept callback function pointer.
 
     /**
      * Represents outbound connection configuration.
      */
-    struct ConnectConfig : public Clearable<ConnectConfig>
+    struct ConnectConfig : public otTcpConnectConfig, public Clearable<ConnectConfig>
     {
         /**
          * Gets the peer socket address.
          *
          * @returns The peer socket address.
          */
-        SockAddr &GetPeerAddr(void) { return mPeerAddr; }
+        SockAddr &GetPeerAddr(void) { return AsCoreType(&mPeerAddr); }
 
         /**
          * Gets the peer socket address.
          *
          * @returns The peer socket address.
          */
-        const SockAddr &GetPeerAddr(void) const { return mPeerAddr; }
+        const SockAddr &GetPeerAddr(void) const { return AsCoreType(&mPeerAddr); }
 
         /**
          * Gets the optional local socket address.
          *
          * @returns The local socket address.
          */
-        SockAddr &GetLocalAddr(void) { return mLocalAddr; }
+        SockAddr &GetLocalAddr(void) { return AsCoreType(&mLocalAddr); }
 
         /**
          * Gets the optional local socket address.
          *
          * @returns The local socket address.
          */
-        const SockAddr &GetLocalAddr(void) const { return mLocalAddr; }
+        const SockAddr &GetLocalAddr(void) const { return AsCoreType(&mLocalAddr); }
 
         /**
          * Gets the network interface identifier.
          *
          * @returns The network interface identifier.
          */
-        NetifIdentifier GetNetif(void) const { return mNetif; }
+        NetifIdentifier GetNetif(void) const { return MapEnum(mNetif); }
 
         /**
          * Sets the network interface identifier.
          *
          * @param[in] aNetif  The network interface identifier.
          */
-        void SetNetif(NetifIdentifier aNetif) { mNetif = aNetif; }
+        void SetNetif(NetifIdentifier aNetif) { mNetif = MapEnum(aNetif); }
 
         /**
          * Gets the optional initial data message.
          *
          * @returns The initial data message, or `nullptr`.
          */
-        Message *GetInitialData(void) const { return mInitialData; }
+        Message *GetInitialData(void) const { return AsCoreTypePtr(mInitialData); }
 
         /**
          * Gets the optional message settings pointer.
          *
          * @returns The message settings pointer, or `nullptr` to use `Message::Settings::GetDefault()`.
          */
-        const Message::Settings *GetMessageSettings(void) const { return mMessageSettings; }
-
-        SockAddr        mPeerAddr;    ///< Peer IPv6 address and port (port MUST be non-zero).
-        SockAddr        mLocalAddr;   ///< Optional local IPv6 address and port (zero for auto).
-        NetifIdentifier mNetif;       ///< Network interface identifier (`kNetifUnspecified` for default).
-        EventCallback   mCallback;    ///< Connection event callback (may be `nullptr`).
-        void           *mContext;     ///< Context pointer passed to `mCallback`.
-        Message        *mInitialData; ///< Optional initial payload (ownership transfers on `kErrorNone`).
-        uint32_t        mMaxRxWindow; ///< Maximum RX window in bytes (`0` uses stack default).
-        uint32_t        mMaxTxQueue;  ///< Maximum TX queue cap in bytes (`0` uses stack default).
-        const Message::Settings
-            *mMessageSettings; ///< Optional message settings (`nullptr` uses default secure/normal).
-        bool mNoDelay;         ///< TRUE to disable Nagle's algorithm (`TCP_NODELAY`).
+        const Message::Settings *GetMessageSettings(void) const { return AsCoreTypePtr(mMessageSettings); }
     };
 
     /**
      * Represents server (listener) configuration.
      */
-    struct ServerConfig : public Clearable<ServerConfig>
+    struct ServerConfig : public otTcpServerConfig, public Clearable<ServerConfig>
     {
         /**
          * Gets the local socket address to listen on.
          *
          * @returns The local socket address.
          */
-        SockAddr &GetLocalAddr(void) { return mLocalAddr; }
+        SockAddr &GetLocalAddr(void) { return AsCoreType(&mLocalAddr); }
 
         /**
          * Gets the local socket address to listen on.
          *
          * @returns The local socket address.
          */
-        const SockAddr &GetLocalAddr(void) const { return mLocalAddr; }
+        const SockAddr &GetLocalAddr(void) const { return AsCoreType(&mLocalAddr); }
 
         /**
          * Gets the network interface identifier.
          *
          * @returns The network interface identifier.
          */
-        NetifIdentifier GetNetif(void) const { return mNetif; }
+        NetifIdentifier GetNetif(void) const { return MapEnum(mNetif); }
 
         /**
          * Sets the network interface identifier.
          *
          * @param[in] aNetif  The network interface identifier.
          */
-        void SetNetif(NetifIdentifier aNetif) { mNetif = aNetif; }
-
-        SockAddr        mLocalAddr;      ///< Local IPv6 address and port to listen on (port MUST be non-zero).
-        NetifIdentifier mNetif;          ///< Network interface identifier (`kNetifUnspecified` for default).
-        AcceptCallback  mAcceptCallback; ///< Incoming connection accept callback (MUST NOT be `nullptr`).
-        void           *mContext;        ///< Context pointer passed to `mAcceptCallback`.
-        uint32_t        mMaxRxWindow;    ///< Maximum RX window for accepted connections (`0` uses stack default).
-        uint32_t        mMaxTxQueue;     ///< Maximum TX queue cap for accepted connections (`0` uses stack default).
-        uint16_t        mBacklog;        ///< Maximum pending incoming connections (`0` uses stack default).
-        bool            mAllowFastOpen;  ///< TRUE to allow passive TCP Fast Open (`false` when zero-initialized).
+        void SetNetif(NetifIdentifier aNetif) { mNetif = MapEnum(aNetif); }
     };
 
     /**
      * Represents live connection status and queue metrics.
      */
-    struct ConnectionInfo : public Clearable<ConnectionInfo>
+    struct ConnectionInfo : public otTcpConnectionInfo, public Clearable<ConnectionInfo>
     {
         /**
          * Gets the local socket address.
          *
          * @returns The local socket address.
          */
-        SockAddr &GetLocalAddr(void) { return mLocalAddr; }
+        SockAddr &GetLocalAddr(void) { return AsCoreType(&mLocalAddr); }
 
         /**
          * Gets the local socket address.
          *
          * @returns The local socket address.
          */
-        const SockAddr &GetLocalAddr(void) const { return mLocalAddr; }
+        const SockAddr &GetLocalAddr(void) const { return AsCoreType(&mLocalAddr); }
 
         /**
          * Gets the peer socket address.
          *
          * @returns The peer socket address.
          */
-        SockAddr &GetPeerAddr(void) { return mPeerAddr; }
+        SockAddr &GetPeerAddr(void) { return AsCoreType(&mPeerAddr); }
 
         /**
          * Gets the peer socket address.
          *
          * @returns The peer socket address.
          */
-        const SockAddr &GetPeerAddr(void) const { return mPeerAddr; }
+        const SockAddr &GetPeerAddr(void) const { return AsCoreType(&mPeerAddr); }
 
         /**
          * Gets the disconnect reason.
          *
          * @returns The disconnect reason.
          */
-        DisconnectReason GetDisconnectReason(void) const { return mDisconnectReason; }
+        DisconnectReason GetDisconnectReason(void) const { return static_cast<DisconnectReason>(mDisconnectReason); }
 
         /**
          * Sets the disconnect reason.
          *
          * @param[in] aReason  The disconnect reason.
          */
-        void SetDisconnectReason(DisconnectReason aReason) { mDisconnectReason = aReason; }
-
-        SockAddr         mLocalAddr;        ///< Local IPv6 address and port.
-        SockAddr         mPeerAddr;         ///< Peer IPv6 address and port.
-        DisconnectReason mDisconnectReason; ///< Disconnection reason (`kDisconnectReasonNone` while active).
-        uint16_t         mMss;              ///< Effective Maximum Segment Size in bytes (`0` if unavailable).
-        uint32_t         mTxQueuedBytes;    ///< Unsent bytes currently queued in the TX queue.
-        uint32_t         mTxInFlightBytes;  ///< Sent but unacknowledged bytes in flight (`0` if unavailable).
-        uint32_t         mTxFreeBytes;      ///< Remaining TX queue capacity in bytes.
-        uint32_t         mRxQueuedBytes;    ///< Unread bytes currently buffered in the RX queue.
-        uint32_t         mRxWindowBytes;    ///< Effective available RX window in bytes.
-        uint32_t         mSrttMs;           ///< Smoothed round-trip time estimate in milliseconds (`0` if unknown).
+        void SetDisconnectReason(DisconnectReason aReason)
+        {
+            mDisconnectReason = static_cast<otTcpDisconnectReason>(aReason);
+        }
     };
 
     /**
      * Represents an opaque pooled TCP connection.
      */
-    class Connection : public InstanceLocatorInit, public LinkedListEntry<Connection>, private NonCopyable
+    class Connection : public otTcpConnection,
+                       public InstanceLocatorInit,
+                       public LinkedListEntry<Connection>,
+                       private NonCopyable
     {
         friend class TcpService;
 #if OPENTHREAD_CONFIG_TCP_MAX_SERVERS > 0
@@ -359,6 +326,17 @@ public:
          * @param[in] aContext   The context pointer passed to @p aCallback.
          */
         void SetCallback(EventCallback aCallback, void *aContext);
+
+        /**
+         * Allocates a new message buffer using this connection's configured message settings.
+         *
+         * @param[out] aMessage  An `OwnedPtr` to return the newly allocated message.
+         *
+         * @retval kErrorNone          Successfully allocated the message.
+         * @retval kErrorInvalidState  Connection is not active.
+         * @retval kErrorNoBufs        Insufficient available buffers to allocate the message.
+         */
+        Error NewMessage(OwnedPtr<Message> &aMessage) const;
 
         /**
          * Enqueues a `Message` for transmission.
@@ -484,7 +462,7 @@ public:
         Error GetInfo(ConnectionInfo &aInfo) const;
 
         /**
-         * Gets the effective message settings configured for internal sends on this connection.
+         * Gets the effective message settings configured for this connection.
          *
          * @returns The effective `Message::Settings`.
          */
@@ -648,7 +626,7 @@ public:
     /**
      * Represents an opaque pooled TCP server (listener).
      */
-    class Server : public InstanceLocatorInit, public LinkedListEntry<Server>, private NonCopyable
+    class Server : public otTcpServer, public InstanceLocatorInit, public LinkedListEntry<Server>, private NonCopyable
     {
         friend class TcpService;
         friend class Connection;
@@ -856,7 +834,7 @@ public:
     }
 
 private:
-    static bool IsValidNetif(NetifIdentifier aNetif);
+    static bool IsValidNetif(otNetifIdentifier aNetif);
 #if OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE
     static DisconnectReason MapPlatDisconnectReason(PlatTcp::DisconnectReason aReason);
     uint32_t                ResolveIfIndex(NetifIdentifier aNetif) const;
@@ -897,6 +875,19 @@ private:
  */
 
 } // namespace Ip6
+
+DefineCoreType(otTcpConnection, Ip6::TcpService::Connection);
+#if OPENTHREAD_CONFIG_TCP_MAX_SERVERS > 0
+DefineCoreType(otTcpServer, Ip6::TcpService::Server);
+#endif
+DefineCoreType(otTcpConnectConfig, Ip6::TcpService::ConnectConfig);
+DefineCoreType(otTcpServerConfig, Ip6::TcpService::ServerConfig);
+DefineCoreType(otTcpConnectionInfo, Ip6::TcpService::ConnectionInfo);
+
+DefineMapEnum(otTcpEvent, Ip6::TcpService::Event);
+DefineMapEnum(otTcpDisconnectReason, Ip6::TcpService::DisconnectReason);
+DefineMapEnum(otTcpAcceptAction, Ip6::TcpService::AcceptAction);
+
 } // namespace ot
 
 #endif // OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE || OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE

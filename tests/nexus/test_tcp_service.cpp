@@ -30,6 +30,9 @@
 #include <string.h>
 #include <vector>
 
+#include <openthread/message.h>
+#include <openthread/tcp.h>
+
 #include "net/tcp6_service.hpp"
 #include "platform/nexus_core.hpp"
 #include "platform/nexus_node.hpp"
@@ -194,9 +197,9 @@ struct ConnTracker
         }
     }
 
-    static void HandleEvent(TcpConnection *aConn, TcpEvent aEvent, void *aContext)
+    static void HandleEvent(otTcpConnection *aConn, otTcpEvent aEvent, void *aContext)
     {
-        static_cast<ConnTracker *>(aContext)->OnEvent(*aConn, aEvent);
+        static_cast<ConnTracker *>(aContext)->OnEvent(AsCoreType(aConn), MapEnum(aEvent));
     }
 
     void OnEvent(TcpConnection &aConn, TcpEvent aEvent)
@@ -325,12 +328,13 @@ struct ServerTracker
     Ip6::SockAddr              mLastPeer           = {};
     TcpConnInfo                mInfoInAccept       = {};
 
-    static TcpAcceptAction HandleAccept(TcpServer           *aServer,
-                                        TcpConnection       *aConn,
-                                        const Ip6::SockAddr *aPeer,
-                                        void                *aContext)
+    static otTcpAcceptAction HandleAccept(otTcpServer      *aServer,
+                                          otTcpConnection  *aConn,
+                                          const otSockAddr *aPeer,
+                                          void             *aContext)
     {
-        return static_cast<ServerTracker *>(aContext)->OnAccept(*aServer, *aConn, *aPeer);
+        return MapEnum(static_cast<ServerTracker *>(aContext)->OnAccept(AsCoreType(aServer), AsCoreType(aConn),
+                                                                        AsCoreType(aPeer)));
     }
 
     TcpAcceptAction OnAccept(TcpServer &aServer, TcpConnection &aConn, const Ip6::SockAddr &aPeer)
@@ -1670,6 +1674,400 @@ static void TestNodeResetAndTeardown(void)
     VerifyOrQuit(client.Get<TcpService>().GetActiveConnectionCount() == 0);
 }
 
+struct PublicCApiConnContext
+{
+    otTcpConnection      *mConn              = nullptr;
+    uint32_t              mConnectedCount    = 0;
+    uint32_t              mReceiveCount      = 0;
+    uint32_t              mSendReadyCount    = 0;
+    uint32_t              mDisconnectedCount = 0;
+    otTcpDisconnectReason mLastReason        = OT_TCP_DISCONNECT_REASON_NONE;
+    bool                  mDetached          = false;
+    uint32_t              mCallbacksAfter    = 0;
+    bool                  mUseByteRead       = false;
+    std::vector<uint8_t>  mReceived;
+
+    void Reset(void)
+    {
+        mConn              = nullptr;
+        mConnectedCount    = 0;
+        mReceiveCount      = 0;
+        mSendReadyCount    = 0;
+        mDisconnectedCount = 0;
+        mLastReason        = OT_TCP_DISCONNECT_REASON_NONE;
+        mDetached          = false;
+        mCallbacksAfter    = 0;
+        mUseByteRead       = false;
+        mReceived.clear();
+    }
+
+    static void HandleEvent(otTcpConnection *aConn, otTcpEvent aEvent, void *aContext)
+    {
+        PublicCApiConnContext &ctx = *static_cast<PublicCApiConnContext *>(aContext);
+        otTcpConnectionInfo    info;
+
+        if (ctx.mDetached)
+        {
+            ctx.mCallbacksAfter++;
+            return;
+        }
+
+        SuccessOrQuit(otTcpConnectionGetInfo(aConn, &info));
+
+        switch (aEvent)
+        {
+        case OT_TCP_EVENT_CONNECTED:
+            ctx.mConnectedCount++;
+            break;
+
+        case OT_TCP_EVENT_RECEIVE:
+            ctx.mReceiveCount++;
+
+            if (ctx.mUseByteRead)
+            {
+                uint8_t  buf[64];
+                uint16_t n;
+
+                while ((n = otTcpConnectionRead(aConn, buf, sizeof(buf))) > 0)
+                {
+                    ctx.mReceived.insert(ctx.mReceived.end(), buf, buf + n);
+                }
+            }
+            else
+            {
+                const otMessage *rxMsg = otTcpConnectionGetRxMessage(aConn);
+
+                if (rxMsg != nullptr)
+                {
+                    uint16_t len = otMessageGetLength(rxMsg);
+
+                    if (len > 0)
+                    {
+                        size_t oldSize = ctx.mReceived.size();
+
+                        ctx.mReceived.resize(oldSize + len);
+                        VerifyOrQuit(otMessageRead(rxMsg, 0, &ctx.mReceived[oldSize], len) == len);
+                        SuccessOrQuit(otTcpConnectionConsumeRx(aConn, len));
+                    }
+                }
+            }
+            break;
+
+        case OT_TCP_EVENT_SEND_READY:
+            ctx.mSendReadyCount++;
+            break;
+
+        case OT_TCP_EVENT_DISCONNECTED:
+            VerifyOrQuit(otTcpConnectionNewMessage(aConn) == nullptr);
+            ctx.mDisconnectedCount++;
+            ctx.mLastReason = info.mDisconnectReason;
+            ctx.mConn       = nullptr;
+            break;
+
+        default:
+            break;
+        }
+    }
+};
+
+struct PublicCApiServerContext
+{
+    otTcpAcceptAction      mAction       = OT_TCP_ACCEPT_ACTION_ACCEPT;
+    PublicCApiConnContext *mNextConn     = nullptr;
+    uint32_t               mAcceptCount  = 0;
+    otTcpConnectionInfo    mInfoInAccept = {};
+
+    static otTcpAcceptAction HandleAccept(otTcpServer      *aServer,
+                                          otTcpConnection  *aConn,
+                                          const otSockAddr *aPeer,
+                                          void             *aContext)
+    {
+        OT_UNUSED_VARIABLE(aServer);
+
+        PublicCApiServerContext &ctx = *static_cast<PublicCApiServerContext *>(aContext);
+
+        VerifyOrQuit(aPeer != nullptr);
+        ctx.mAcceptCount++;
+        SuccessOrQuit(otTcpConnectionGetInfo(aConn, &ctx.mInfoInAccept));
+
+        if ((ctx.mAction == OT_TCP_ACCEPT_ACTION_ACCEPT) && (ctx.mNextConn != nullptr))
+        {
+            ctx.mNextConn->mConn = aConn;
+            otTcpConnectionSetCallback(aConn, PublicCApiConnContext::HandleEvent, ctx.mNextConn);
+            SuccessOrQuit(otTcpConnectionSetNoDelay(aConn, true));
+            SuccessOrQuit(otTcpConnectionSetKeepAlive(aConn, true, 30000, 5000, 3));
+            SuccessOrQuit(otTcpConnectionSetKeepAlive(aConn, false, 0, 0, 0));
+            SuccessOrQuit(otTcpConnectionSetRxWindowMax(aConn, 4096));
+        }
+
+        return ctx.mAction;
+    }
+};
+
+static void TestPublicCApi(void)
+{
+    Core                    nexus;
+    Node                   &server     = nexus.CreateNode();
+    Node                   &client     = nexus.CreateNode();
+    otInstance             *serverInst = &server.GetInstance();
+    otInstance             *clientInst = &client.GetInstance();
+    Ip6::Address            serverAddr;
+    Ip6::Address            clientAddr;
+    PublicCApiServerContext srvCtx;
+    PublicCApiConnContext   srvConn;
+    PublicCApiConnContext   cliConn;
+    otTcpServerConfig       srvCfg;
+    otTcpConnectConfig      cliCfg;
+    otTcpServer            *serverHandle = nullptr;
+    otTcpConnection        *connHandle   = nullptr;
+    otTcpConnectionInfo     info;
+    otMessage              *msg     = nullptr;
+    uint16_t                written = 0;
+    uint8_t                 readBuf[16];
+    uint16_t                serverInitBufs;
+    uint16_t                clientInitBufs;
+
+    Log("---------------------------------------------------------------------------------------");
+    Log("TestPublicCApi");
+
+    nexus.AdvanceTime(0);
+    AddInfraAddress(server, kInfraServerAddr, serverAddr);
+    AddInfraAddress(client, kInfraClientAddr, clientAddr);
+
+    serverInitBufs = GetAllocatedBufferCount(server);
+    clientInitBufs = GetAllocatedBufferCount(client);
+
+    // 1. Null-argument validation across all C API entry points.
+    ClearAllBytes(srvCfg);
+    ClearAllBytes(cliCfg);
+    VerifyOrQuit(otTcpServerListen(serverInst, nullptr, &serverHandle) == OT_ERROR_INVALID_ARGS);
+    VerifyOrQuit(otTcpServerListen(serverInst, &srvCfg, nullptr) == OT_ERROR_INVALID_ARGS);
+    VerifyOrQuit(otTcpConnectionConnect(clientInst, nullptr, &connHandle) == OT_ERROR_INVALID_ARGS);
+    VerifyOrQuit(otTcpConnectionConnect(clientInst, &cliCfg, nullptr) == OT_ERROR_INVALID_ARGS);
+    VerifyOrQuit(otTcpConnectionNewMessage(nullptr) == nullptr);
+    VerifyOrQuit(otTcpConnectionSendMessage(nullptr, nullptr, 0) == OT_ERROR_INVALID_ARGS);
+    written = 1;
+    VerifyOrQuit(otTcpConnectionSend(nullptr, readBuf, sizeof(readBuf), 0, &written) == OT_ERROR_INVALID_ARGS);
+    VerifyOrQuit(written == 0);
+    VerifyOrQuit(otTcpConnectionGetRxMessage(nullptr) == nullptr);
+    VerifyOrQuit(otTcpConnectionConsumeRx(nullptr, 1) == OT_ERROR_INVALID_ARGS);
+    VerifyOrQuit(otTcpConnectionRead(nullptr, readBuf, sizeof(readBuf)) == 0);
+    VerifyOrQuit(otTcpConnectionShutdownSend(nullptr) == OT_ERROR_INVALID_ARGS);
+    VerifyOrQuit(otTcpConnectionSetNoDelay(nullptr, true) == OT_ERROR_INVALID_ARGS);
+    VerifyOrQuit(otTcpConnectionSetKeepAlive(nullptr, true, 1000, 1000, 1) == OT_ERROR_INVALID_ARGS);
+    VerifyOrQuit(otTcpConnectionSetRxWindowMax(nullptr, 1024) == OT_ERROR_INVALID_ARGS);
+    VerifyOrQuit(otTcpConnectionGetInfo(nullptr, &info) == OT_ERROR_INVALID_ARGS);
+    otTcpConnectionSetCallback(nullptr, nullptr, nullptr);
+    otTcpConnectionClose(nullptr);
+    otTcpConnectionAbort(nullptr);
+    otTcpServerStop(nullptr);
+
+    // 2. `otTcpNewMessage()` defaults to link security enabled + `OT_MESSAGE_PRIORITY_NORMAL` when `aSettings == NULL`.
+    msg = otTcpNewMessage(clientInst, nullptr);
+    VerifyOrQuit(msg != nullptr);
+    VerifyOrQuit(otMessageIsLinkSecurityEnabled(msg));
+    VerifyOrQuit(AsCoreType(msg).GetPriority() == Message::kPriorityNormal);
+    otMessageFree(msg);
+
+    {
+        otMessageSettings customSettings = {false, OT_MESSAGE_PRIORITY_HIGH};
+        otMessageSettings badSettings    = {true, 99};
+
+        msg = otTcpNewMessage(clientInst, &customSettings);
+        VerifyOrQuit(msg != nullptr);
+        VerifyOrQuit(!otMessageIsLinkSecurityEnabled(msg));
+        VerifyOrQuit(AsCoreType(msg).GetPriority() == Message::kPriorityHigh);
+        otMessageFree(msg);
+
+        VerifyOrQuit(otTcpNewMessage(clientInst, &badSettings) == nullptr);
+    }
+
+    // 3. Start TCP server via `otTcpServerListen()`.
+    ClearAllBytes(srvCfg);
+    srvCfg.mLocalAddr.mAddress = serverAddr;
+    srvCfg.mLocalAddr.mPort    = kTestPort;
+    srvCfg.mAcceptCallback     = PublicCApiServerContext::HandleAccept;
+    srvCfg.mContext            = &srvCtx;
+    srvCtx.mNextConn           = &srvConn;
+    SuccessOrQuit(otTcpServerListen(serverInst, &srvCfg, &serverHandle));
+    VerifyOrQuit(serverHandle != nullptr);
+
+    // 4. Zero-initialized `otTcpConnectConfig` (`mMessageSettings == NULL`) preserves default secure/normal settings;
+    //    `mInitialData` ownership is retained by caller on error and transferred on `OT_ERROR_NONE`.
+    {
+        std::vector<uint8_t> initPayload   = MakePattern(80, 0x1a);
+        std::vector<uint8_t> msgPayload    = MakePattern(140, 0x2b);
+        std::vector<uint8_t> bytePayload   = MakePattern(200, 0x3c);
+        std::vector<uint8_t> expectedAtSrv = initPayload;
+        otMessage           *oversized     = otTcpNewMessage(clientInst, nullptr);
+
+        VerifyOrQuit(oversized != nullptr);
+        SuccessOrQuit(otMessageAppend(oversized, initPayload.data(), static_cast<uint16_t>(initPayload.size())));
+
+        ClearAllBytes(cliCfg);
+        cliCfg.mPeerAddr.mAddress = serverAddr;
+        cliCfg.mPeerAddr.mPort    = kTestPort;
+        cliCfg.mMaxTxQueue        = 32;
+        cliCfg.mInitialData       = oversized;
+        VerifyOrQuit(otTcpConnectionConnect(clientInst, &cliCfg, &connHandle) == OT_ERROR_NO_BUFS);
+        VerifyOrQuit(connHandle == nullptr);
+        otMessageFree(oversized);
+
+        cliConn.Reset();
+        srvConn.Reset();
+        cliConn.mUseByteRead = true;
+
+        msg = otTcpNewMessage(clientInst, nullptr);
+        VerifyOrQuit(msg != nullptr);
+        SuccessOrQuit(otMessageAppend(msg, initPayload.data(), static_cast<uint16_t>(initPayload.size())));
+
+        ClearAllBytes(cliCfg);
+        cliCfg.mPeerAddr.mAddress = serverAddr;
+        cliCfg.mPeerAddr.mPort    = kTestPort;
+        cliCfg.mCallback          = PublicCApiConnContext::HandleEvent;
+        cliCfg.mContext           = &cliConn;
+        cliCfg.mInitialData       = msg;
+        VerifyOrQuit(cliCfg.mMessageSettings == nullptr);
+
+        SuccessOrQuit(otTcpConnectionConnect(clientInst, &cliCfg, &connHandle));
+        VerifyOrQuit(connHandle != nullptr);
+        cliConn.mConn = connHandle;
+        VerifyOrQuit(AsCoreType(connHandle).GetMessageSettings().IsLinkSecurityEnabled());
+        VerifyOrQuit(AsCoreType(connHandle).GetMessageSettings().GetPriority() == Message::kPriorityNormal);
+
+        VerifyOrQuit(otTcpConnectionGetInfo(connHandle, nullptr) == OT_ERROR_INVALID_ARGS);
+        VerifyOrQuit(otTcpConnectionSendMessage(connHandle, nullptr, 0) == OT_ERROR_INVALID_ARGS);
+
+        {
+            otMessage *errMsg = otTcpNewMessage(clientInst, nullptr);
+
+            VerifyOrQuit(errMsg != nullptr);
+            VerifyOrQuit(otTcpConnectionSendMessage(nullptr, errMsg, 0) == OT_ERROR_INVALID_ARGS);
+            VerifyOrQuit(otTcpConnectionSendMessage(connHandle, errMsg, 1u << 5) == OT_ERROR_INVALID_ARGS);
+            otMessageFree(errMsg);
+        }
+
+        nexus.AdvanceTime(20);
+        VerifyOrQuit(cliConn.mConnectedCount == 1);
+        VerifyOrQuit(srvConn.mConnectedCount == 1);
+
+        msg = otTcpConnectionNewMessage(cliConn.mConn);
+        VerifyOrQuit(msg != nullptr);
+        VerifyOrQuit(otMessageIsLinkSecurityEnabled(msg));
+        VerifyOrQuit(AsCoreType(msg).GetPriority() == Message::kPriorityNormal);
+        SuccessOrQuit(otMessageAppend(msg, msgPayload.data(), static_cast<uint16_t>(msgPayload.size())));
+        SuccessOrQuit(otTcpConnectionSendMessage(cliConn.mConn, msg, OT_TCP_SEND_MORE));
+
+        SuccessOrQuit(otTcpConnectionSend(srvConn.mConn, bytePayload.data(), static_cast<uint16_t>(bytePayload.size()),
+                                          0, &written));
+        VerifyOrQuit(written == bytePayload.size());
+
+        nexus.AdvanceTime(20);
+        expectedAtSrv.insert(expectedAtSrv.end(), msgPayload.begin(), msgPayload.end());
+        VerifyOrQuit(srvConn.mReceived == expectedAtSrv);
+        VerifyOrQuit(cliConn.mReceived == bytePayload);
+
+        SuccessOrQuit(otTcpConnectionShutdownSend(cliConn.mConn));
+        nexus.AdvanceTime(20);
+        VerifyOrQuit(cliConn.mDisconnectedCount == 1);
+        VerifyOrQuit(cliConn.mLastReason == OT_TCP_DISCONNECT_REASON_CLOSED);
+        VerifyOrQuit(srvConn.mDisconnectedCount == 1);
+        VerifyOrQuit(srvConn.mLastReason == OT_TCP_DISCONNECT_REASON_CLOSED);
+    }
+
+    // 5. Explicit `otMessageSettings` pointer is copied on `otTcpConnectionConnect()` and invalid priority fails.
+    {
+        otMessageSettings settings = {false, 99};
+
+        ClearAllBytes(cliCfg);
+        cliCfg.mPeerAddr.mAddress = serverAddr;
+        cliCfg.mPeerAddr.mPort    = kTestPort;
+        cliCfg.mMessageSettings   = &settings;
+        VerifyOrQuit(otTcpConnectionConnect(clientInst, &cliCfg, &connHandle) == OT_ERROR_INVALID_ARGS);
+        VerifyOrQuit(connHandle == nullptr);
+
+        cliConn.Reset();
+        srvConn.Reset();
+        settings.mLinkSecurityEnabled = false;
+        settings.mPriority            = OT_MESSAGE_PRIORITY_HIGH;
+        cliCfg.mCallback              = PublicCApiConnContext::HandleEvent;
+        cliCfg.mContext               = &cliConn;
+        SuccessOrQuit(otTcpConnectionConnect(clientInst, &cliCfg, &connHandle));
+        cliConn.mConn = connHandle;
+
+        // Mutating caller's local `settings` after return must not affect the connection.
+        settings.mLinkSecurityEnabled = true;
+        settings.mPriority            = OT_MESSAGE_PRIORITY_LOW;
+        VerifyOrQuit(!AsCoreType(connHandle).GetMessageSettings().IsLinkSecurityEnabled());
+        VerifyOrQuit(AsCoreType(connHandle).GetMessageSettings().GetPriority() == Message::kPriorityHigh);
+
+        {
+            std::vector<uint8_t> customPayload = MakePattern(96, 0x4d);
+            std::vector<uint8_t> replyPayload  = MakePattern(64, 0x5e);
+
+            msg = otTcpConnectionNewMessage(connHandle);
+            VerifyOrQuit(msg != nullptr);
+            VerifyOrQuit(!otMessageIsLinkSecurityEnabled(msg));
+            VerifyOrQuit(AsCoreType(msg).GetPriority() == Message::kPriorityHigh);
+            SuccessOrQuit(otMessageAppend(msg, customPayload.data(), static_cast<uint16_t>(customPayload.size())));
+
+            nexus.AdvanceTime(10);
+            VerifyOrQuit(cliConn.mConnectedCount == 1);
+            VerifyOrQuit(srvConn.mConnectedCount == 1);
+
+            SuccessOrQuit(otTcpConnectionSendMessage(cliConn.mConn, msg, 0));
+
+            msg = otTcpConnectionNewMessage(srvConn.mConn);
+            VerifyOrQuit(msg != nullptr);
+            VerifyOrQuit(otMessageIsLinkSecurityEnabled(msg));
+            VerifyOrQuit(AsCoreType(msg).GetPriority() == Message::kPriorityNormal);
+            SuccessOrQuit(otMessageAppend(msg, replyPayload.data(), static_cast<uint16_t>(replyPayload.size())));
+            SuccessOrQuit(otTcpConnectionSendMessage(srvConn.mConn, msg, 0));
+
+            nexus.AdvanceTime(10);
+            VerifyOrQuit(srvConn.mReceived == customPayload);
+            VerifyOrQuit(cliConn.mReceived == replyPayload);
+        }
+
+        cliConn.mDetached = true;
+        otTcpConnectionClose(cliConn.mConn);
+        nexus.AdvanceTime(10);
+        VerifyOrQuit(cliConn.mCallbacksAfter == 0);
+        VerifyOrQuit(srvConn.mDisconnectedCount == 1);
+        VerifyOrQuit(srvConn.mLastReason == OT_TCP_DISCONNECT_REASON_CLOSED);
+    }
+
+    // 6. Fire-and-forget `otTcpConnectionAbort()` and `otTcpServerStop()`.
+    {
+        cliConn.Reset();
+        srvConn.Reset();
+        ClearAllBytes(cliCfg);
+        cliCfg.mPeerAddr.mAddress = serverAddr;
+        cliCfg.mPeerAddr.mPort    = kTestPort;
+        cliCfg.mCallback          = PublicCApiConnContext::HandleEvent;
+        cliCfg.mContext           = &cliConn;
+        SuccessOrQuit(otTcpConnectionConnect(clientInst, &cliCfg, &connHandle));
+        cliConn.mConn = connHandle;
+        nexus.AdvanceTime(10);
+
+        cliConn.mDetached = true;
+        otTcpConnectionAbort(cliConn.mConn);
+        nexus.AdvanceTime(10);
+        VerifyOrQuit(cliConn.mCallbacksAfter == 0);
+        VerifyOrQuit(srvConn.mDisconnectedCount == 1);
+        VerifyOrQuit(srvConn.mLastReason == OT_TCP_DISCONNECT_REASON_RESET);
+    }
+
+    otTcpServerStop(serverHandle);
+    nexus.AdvanceTime(0);
+
+    VerifyOrQuit(server.Get<TcpService>().GetActiveConnectionCount() == 0);
+    VerifyOrQuit(client.Get<TcpService>().GetActiveConnectionCount() == 0);
+    VerifyOrQuit(server.Get<TcpService>().GetActiveServerCount() == 0);
+    VerifyOrQuit(GetAllocatedBufferCount(server) == serverInitBufs);
+    VerifyOrQuit(GetAllocatedBufferCount(client) == clientInitBufs);
+}
+
 #endif // OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE && (OPENTHREAD_CONFIG_TCP_MAX_SERVERS > 0)
 
 } // namespace Nexus
@@ -1685,6 +2083,7 @@ int main(void)
     ot::Nexus::TestReentrantCallbacks();
     ot::Nexus::TestPoolExhaustionAndReservedInternalSlots();
     ot::Nexus::TestNodeResetAndTeardown();
+    ot::Nexus::TestPublicCApi();
 #endif
 
     printf("All tests passed\n");

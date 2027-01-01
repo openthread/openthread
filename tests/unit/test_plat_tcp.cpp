@@ -31,6 +31,8 @@
 #include "test_platform.h"
 #include "test_util.hpp"
 
+#include <openthread/tcp.h>
+
 #include "common/arg_macros.hpp"
 #include "common/as_core_type.hpp"
 #include "instance/instance.hpp"
@@ -825,13 +827,13 @@ struct SyncTcpServiceContext
     Ip6::TcpService::Connection      *mExpectedConn;
 };
 
-static void HandleSyncTcpServiceEvent(Ip6::TcpService::Connection *aConn, Ip6::TcpService::Event aEvent, void *aContext)
+static void HandleSyncTcpServiceEvent(otTcpConnection *aConn, otTcpEvent aEvent, void *aContext)
 {
     SyncTcpServiceContext &ctx = *static_cast<SyncTcpServiceContext *>(aContext);
 
-    VerifyOrQuit(aConn == ctx.mExpectedConn);
+    VerifyOrQuit(&AsCoreType(aConn) == ctx.mExpectedConn);
 
-    switch (aEvent)
+    switch (MapEnum(aEvent))
     {
     case Ip6::TcpService::kEventConnected:
         ctx.mConnectedCount++;
@@ -847,9 +849,9 @@ static void HandleSyncTcpServiceEvent(Ip6::TcpService::Connection *aConn, Ip6::T
         Ip6::TcpService::ConnectionInfo info;
 
         ctx.mDisconnectedCount++;
-        SuccessOrQuit(aConn->GetInfo(info));
+        SuccessOrQuit(AsCoreType(aConn).GetInfo(info));
         ctx.mLastReason = info.GetDisconnectReason();
-        ctx.ReadDeferredRx(*aConn);
+        ctx.ReadDeferredRx(AsCoreType(aConn));
         break;
     }
     default:
@@ -993,6 +995,19 @@ void TestTcpServiceSynchronousPlatform(void)
     VerifyOrQuit(memcmp(ctx.mRxOnDisconnect, rxData, sizeof(rxData)) == 0);
     VerifyOrQuit(service.GetActiveConnectionCount() == 0);
     VerifyOrQuit(service.GetActiveServerCount() == 0);
+#if OPENTHREAD_CONFIG_TCP_MAX_SERVERS == 0
+    {
+        otTcpServerConfig srvCfg;
+        otTcpServer      *srv = nullptr;
+
+        ClearAllBytes(srvCfg);
+        VerifyOrQuit(otTcpServerListen(instance, nullptr, &srv) == OT_ERROR_INVALID_ARGS);
+        VerifyOrQuit(otTcpServerListen(instance, &srvCfg, nullptr) == OT_ERROR_INVALID_ARGS);
+        VerifyOrQuit(otTcpServerListen(instance, &srvCfg, &srv) == OT_ERROR_NOT_IMPLEMENTED);
+        VerifyOrQuit(srv == nullptr);
+        otTcpServerStop(nullptr);
+    }
+#endif
 #if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
     VerifyOrQuit(instance->Get<MessagePool>().GetFreeBufferCount() == initialFreeBuffers);
 #endif
