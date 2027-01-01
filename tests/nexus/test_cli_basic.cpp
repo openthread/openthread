@@ -636,6 +636,122 @@ static void TestCliLongOutputLine(void)
     VerifyOrQuit(leader.GetCliOutputLines().GetLength() == 0);
 }
 
+#if OPENTHREAD_CONFIG_TCP_ENABLE && OPENTHREAD_CONFIG_CLI_TCP_ENABLE && OPENTHREAD_CONFIG_TLS_ENABLE
+static void TestCliTcpTlsCleanup(void)
+{
+    static constexpr uint16_t kTcpPort = 30000;
+
+    Core             nexus;
+    Node            &leader = nexus.CreateNode();
+    Node            &router = nexus.CreateNode();
+    CliOutputCapture capture;
+    std::string      leaderEidStr;
+
+    SuccessOrQuit(Instance::SetGlobalLogLevel(kLogLevelNone));
+
+    Log("---------------------------------------------------------------------------------------");
+    Log("TestCliTcpTlsCleanup");
+
+    leader.Form();
+    nexus.AdvanceTime(2 * Time::kOneMinuteInMsec);
+    VerifyOrQuit(leader.Get<Mle::Mle>().IsLeader());
+
+    router.Join(leader);
+    nexus.AdvanceTime(3 * Time::kOneMinuteInMsec);
+    VerifyOrQuit(router.Get<Mle::Mle>().IsRouter());
+
+    leaderEidStr = leader.Get<Mle::Mle>().GetMeshLocalEid().ToString().AsCString();
+
+    leader.InputCli("tcp init tls");
+    VerifyOrQuit(leader.IsCliOutputSuccess());
+    leader.InputCli("tcp listen :: %u", kTcpPort);
+    VerifyOrQuit(leader.IsCliOutputSuccess());
+
+    router.InputCli("tcp init tls");
+    VerifyOrQuit(router.IsCliOutputSuccess());
+    router.ClearCliOutput();
+    router.InputCli("tcp connect %s %u", leaderEidStr.c_str(), kTcpPort);
+    VerifyOrQuit(router.IsCliOutputSuccess());
+
+    nexus.AdvanceTime(10 * Time::kOneSecondInMsec);
+
+    {
+        bool handshakeComplete = false;
+
+        for (const Node::CliOutputLine &line : router.GetCliOutputLines())
+        {
+            handshakeComplete |= line.Matches("TLS Handshake Complete");
+        }
+
+        VerifyOrQuit(handshakeComplete);
+    }
+
+    leader.SetCliOutputCallback(&CliOutputCapture::HandleOutput, &capture);
+    capture.Clear();
+    leader.Reset();
+    VerifyOrQuit(capture.mCallCount == 0);
+    leader.SetCliOutputCallback(nullptr, nullptr);
+
+    leader.InputCli("tcp init tls");
+    VerifyOrQuit(leader.IsCliOutputSuccess());
+
+#if OPENTHREAD_CONFIG_CLI_STATIC_INTERPRETER_ENABLE
+    {
+        char initCmd[] = "tcp init tls";
+        char connectCmd[128];
+
+        leader.Form();
+        nexus.AdvanceTime(2 * Time::kOneMinuteInMsec);
+        VerifyOrQuit(leader.Get<Mle::Mle>().IsLeader());
+
+        router.Reset();
+        router.Join(leader);
+        nexus.AdvanceTime(3 * Time::kOneMinuteInMsec);
+        VerifyOrQuit(router.Get<Mle::Mle>().IsRouter());
+
+        leaderEidStr = leader.Get<Mle::Mle>().GetMeshLocalEid().ToString().AsCString();
+
+        leader.InputCli("tcp listen :: %u", kTcpPort);
+        VerifyOrQuit(leader.IsCliOutputSuccess());
+
+        capture.Clear();
+        otCliInit(&router.GetInstance(), &CliOutputCapture::HandleOutput, &capture);
+        VerifyOrQuit(Cli::Interpreter::IsInitialized());
+
+        otCliInputLine(initCmd);
+        VerifyOrQuit(capture.mOutput.find("Done\r\n") != std::string::npos);
+
+        capture.Clear();
+        snprintf(connectCmd, sizeof(connectCmd), "tcp connect %s %u", leaderEidStr.c_str(), kTcpPort);
+        otCliInputLine(connectCmd);
+        VerifyOrQuit(capture.mOutput.find("Done\r\n") != std::string::npos);
+
+        nexus.AdvanceTime(10 * Time::kOneSecondInMsec);
+        VerifyOrQuit(capture.mOutput.find("TLS Handshake Complete") != std::string::npos);
+
+        capture.Clear();
+        otCliInterpreterFinalize(otCliGetStaticInterpreter());
+        VerifyOrQuit(!Cli::Interpreter::IsInitialized());
+        VerifyOrQuit(capture.mCallCount == 0);
+
+        {
+            char reinitCmd[] = "tcp init tls";
+
+            capture.Clear();
+            otCliInit(&router.GetInstance(), &CliOutputCapture::HandleOutput, &capture);
+            VerifyOrQuit(Cli::Interpreter::IsInitialized());
+
+            otCliInputLine(reinitCmd);
+            VerifyOrQuit(capture.mOutput.find("Done\r\n") != std::string::npos);
+
+            otCliInterpreterFinalize(otCliGetStaticInterpreter());
+            VerifyOrQuit(!Cli::Interpreter::IsInitialized());
+        }
+    }
+#endif
+}
+#endif // OPENTHREAD_CONFIG_TCP_ENABLE && OPENTHREAD_CONFIG_CLI_TCP_ENABLE && OPENTHREAD_CONFIG_TLS_ENABLE
+
 } // namespace Nexus
 } // namespace ot
 
@@ -645,6 +761,9 @@ int main(void)
     ot::Nexus::TestCliInputLine();
     ot::Nexus::TestCliOutputCallback();
     ot::Nexus::TestCliLongOutputLine();
+#if OPENTHREAD_CONFIG_TCP_ENABLE && OPENTHREAD_CONFIG_CLI_TCP_ENABLE && OPENTHREAD_CONFIG_TLS_ENABLE
+    ot::Nexus::TestCliTcpTlsCleanup();
+#endif
     printf("All tests passed\n");
     return 0;
 }

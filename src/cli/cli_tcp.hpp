@@ -73,6 +73,18 @@ public:
      */
     TcpExample(otInstance *aInstance, OutputImplementer &aOutputImplementer);
 
+#if OPENTHREAD_CONFIG_TLS_ENABLE
+    /**
+     * Destructor.
+     */
+    ~TcpExample(void);
+#endif
+
+    /**
+     * Finalizes the TCP example, releasing any initialized TCP and TLS resources.
+     */
+    void Finalize(void);
+
     /**
      * Processes a CLI sub-command.
      *
@@ -95,6 +107,7 @@ private:
     void    CompleteBenchmark(void);
 
 #if OPENTHREAD_CONFIG_TLS_ENABLE
+    void FreeTls(void);
     void PrepareTlsHandshake(void);
     bool ContinueTlsHandshake(void);
 #endif

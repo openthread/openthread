@@ -134,14 +134,28 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 
     buffer = fdp.ConsumeRemainingBytes();
 
-    for (line = strtok(reinterpret_cast<char *>(buffer), "\n"); line != nullptr && numCommands < kMaxCommands;
-         line = strtok(nullptr, "\n"), numCommands++)
     {
-        otCliInputLine(line);
-        nexus.AdvanceTime(10 * 1000);
+        uint64_t resetCount = node.GetResetCount();
+
+        for (line = strtok(reinterpret_cast<char *>(buffer), "\n"); line != nullptr && numCommands < kMaxCommands;
+             line = strtok(nullptr, "\n"), numCommands++)
+        {
+            otCliInputLine(line);
+            nexus.AdvanceTime(10 * 1000);
+
+            if (node.GetResetCount() != resetCount)
+            {
+                otCliInterpreterFinalize(otCliGetStaticInterpreter());
+                otCliInit(&node.GetInstance(), CliOutput, nullptr);
+                resetCount = node.GetResetCount();
+            }
+        }
     }
 
     nexus.AdvanceTime(60 * 1000);
+
+    node.Reset();
+    otCliInterpreterFinalize(otCliGetStaticInterpreter());
 
     free(buffer);
 
