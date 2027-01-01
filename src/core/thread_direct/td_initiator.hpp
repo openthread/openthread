@@ -254,7 +254,7 @@ private:
     uint8_t       DetermineLinkChannel(void) const;
     uint32_t      DetermineMaxWakeCount(void) const;
     Radio::Time64 DetermineExpireTime(void) const;
-    Error         DetermineConnWindow(ConnWindowSearchMode aMode, Radio::Time64 aTime, TimedRx &aTimedRx) const;
+    Error         DetermineConnWindow(ConnWindowSearchMode aMode, Radio::Time64 aTime, TimeWindow &aWindow) const;
     void          DetermineNextTx(SchedInfo &aSchedInfo);
     static Error  PrepareWakeFrame(Radio::Time64 aTxTime, Mac::TxFrame &aFrame, void *aContext);
     static void   HandleWakeTxDone(Mac::TxFrame &aTxFrame, Mac::RxFrame *aAckFrame, Error aError, void *aContext);

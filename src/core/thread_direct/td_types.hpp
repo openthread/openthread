@@ -322,6 +322,33 @@ public:
     Radio::Time64 GetEndTime(void) const { return AddSafely<uint64_t>(mStartTime, mDuration); }
 
     /**
+     * Indicates whether the window has started at or before a given time (`aTime >= GetStartTime()`).
+     *
+     * @param[in] aTime  The time in microseconds to check against.
+     *
+     * @retval TRUE   The window has started at or before @p aTime.
+     * @retval FALSE  The window starts strictly after @p aTime.
+     */
+    bool HasStarted(Radio::Time64 aTime) const { return (aTime >= mStartTime); }
+
+    /**
+     * Indicates whether the window has ended at or before a given time (`aTime >= GetEndTime()`).
+     *
+     * @param[in] aTime  The time in microseconds to check against.
+     *
+     * @retval TRUE   The window has ended at or before @p aTime.
+     * @retval FALSE  The window ends strictly after @p aTime.
+     */
+    bool HasEnded(Radio::Time64 aTime) const { return (aTime >= GetEndTime()); }
+
+    /**
+     * Advances the start time of the window by a given offset while keeping its duration unchanged.
+     *
+     * @param[in] aOffset  The offset in microseconds to add to `GetStartTime()`.
+     */
+    void AdvanceStartTime(uint64_t aOffset) { mStartTime = AddSafely<uint64_t>(mStartTime, aOffset); }
+
+    /**
      * Truncates the window so that it does not extend beyond a given end time.
      *
      * If @p aEndTime is at or before `GetStartTime()`, the window becomes empty (`GetDuration() == 0`). If @p aEndTime

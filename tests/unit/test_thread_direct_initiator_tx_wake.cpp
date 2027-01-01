@@ -130,7 +130,6 @@ otError otPlatRadioCancelScheduledTx(otInstance *)
 class UnitTester
 {
 public:
-    using TimedRx              = Initiator::TimedRx;
     using ConnWindowSearchMode = Initiator::ConnWindowSearchMode;
 
     static constexpr ConnWindowSearchMode kNextConnWindowAtOrAfter  = Initiator::kNextConnWindowAtOrAfter;
@@ -139,6 +138,7 @@ public:
     static constexpr uint32_t kRendezvousTimeUnit    = WakeCommand::RendezvousTimeToUsec(1);
     static constexpr uint32_t kRetryIntervalUnit     = WakeCommand::RetryIntervalToUsec(1);
     static constexpr uint32_t kConnWindowDuration    = Initiator::kConnWindowDuration;
+    static constexpr uint32_t kConnWindowSfdDuration = Initiator::kConnWindowDuration - Radio::kHeaderShrDuration;
     static constexpr uint32_t kConnWindowEndMargin   = Initiator::kConnWindowEndMargin;
     static constexpr uint32_t kCompletionGracePeriod = Initiator::kCompletionGracePeriod;
     static constexpr uint32_t kTimedRxTimeAhead      = OPENTHREAD_CONFIG_MAC_TIMED_RX_TIME_AHEAD;
@@ -148,9 +148,9 @@ public:
     static Error DetermineConnWindow(const Initiator     &aInitiator,
                                      ConnWindowSearchMode aMode,
                                      Radio::Time64        aTime,
-                                     TimedRx             &aTimedRx)
+                                     TimeWindow          &aWindow)
     {
-        return aInitiator.DetermineConnWindow(aMode, aTime, aTimedRx);
+        return aInitiator.DetermineConnWindow(aMode, aTime, aWindow);
     }
 
     static bool IsExpireTimerRunning(Instance &aInstance)
@@ -948,7 +948,6 @@ void TestDetermineConnWindow(void)
         Radio::Time64                 queryTime;
         uint32_t                      windowCount = 0;
         uint8_t                       effectiveRendezvousTime;
-        uint8_t                       expectedChannel;
 
         sRadioNow = startTime;
 
@@ -964,7 +963,6 @@ void TestDetermineConnWindow(void)
         config.mStartTime      = startTime;
 
         effectiveRendezvousTime = AsCoreType(&config).GetRendezvousTime();
-        expectedChannel         = AsCoreType(&config).GetLinkChannel();
 
         initiator = otThreadDirectInitiatorStart(instance, &config);
         VerifyOrQuit(initiator != nullptr);
@@ -974,10 +972,10 @@ void TestDetermineConnWindow(void)
 
         while (true)
         {
-            UnitTester::TimedRx actual;
-            TimeWindow          expected;
-            Error               actualErr;
-            Error               expectedErr;
+            TimeWindow actual;
+            TimeWindow expected;
+            Error      actualErr;
+            Error      expectedErr;
 
             actualErr   = UnitTester::DetermineConnWindow(AsCoreType(initiator), UnitTester::kNextConnWindowAtOrAfter,
                                                           queryTime, actual);
@@ -989,10 +987,10 @@ void TestDetermineConnWindow(void)
 
             if (actualErr == kErrorNotFound)
             {
-                UnitTester::TimedRx prevActual;
-                TimeWindow          prevExpected;
+                TimeWindow prevActual;
+                TimeWindow prevExpected;
 
-                VerifyOrQuit(!actual.IsSpecified());
+                VerifyOrQuit(actual.IsEmpty());
 
                 // At `queryTime` (after last window ended), `kPrevConnWindowAtOrBefore` must still find the last one.
                 SuccessOrQuit(UnitTester::DetermineConnWindow(
@@ -1002,14 +1000,12 @@ void TestDetermineConnWindow(void)
                     tc.mRetryCount, UnitTester::kPrevConnWindowAtOrBefore, queryTime, prevExpected));
                 VerifyOrQuit(prevActual.GetStartTime() == prevExpected.GetStartTime());
                 VerifyOrQuit(prevActual.GetDuration() == prevExpected.GetDuration());
-                VerifyOrQuit(prevActual.GetChannel() == expectedChannel);
                 break;
             }
 
-            VerifyOrQuit(actual.IsSpecified());
+            VerifyOrQuit(!actual.IsEmpty());
             VerifyOrQuit(actual.GetStartTime() == expected.GetStartTime());
             VerifyOrQuit(actual.GetDuration() == expected.GetDuration());
-            VerifyOrQuit(actual.GetChannel() == expectedChannel);
             windowCount++;
 
             // Verify boundary probes around this window in both search modes: start-1, start, start+1, end-1, end.
@@ -1023,10 +1019,10 @@ void TestDetermineConnWindow(void)
                 {
                     for (UnitTester::ConnWindowSearchMode mode : kModes)
                     {
-                        UnitTester::TimedRx probeActual;
-                        TimeWindow          probeExpected;
-                        Error               probeActualErr;
-                        Error               probeExpectedErr;
+                        TimeWindow probeActual;
+                        TimeWindow probeExpected;
+                        Error      probeActualErr;
+                        Error      probeExpectedErr;
 
                         probeActualErr =
                             UnitTester::DetermineConnWindow(AsCoreType(initiator), mode, probe, probeActual);
@@ -1038,14 +1034,13 @@ void TestDetermineConnWindow(void)
 
                         if (probeActualErr == kErrorNone)
                         {
-                            VerifyOrQuit(probeActual.IsSpecified());
+                            VerifyOrQuit(!probeActual.IsEmpty());
                             VerifyOrQuit(probeActual.GetStartTime() == probeExpected.GetStartTime());
                             VerifyOrQuit(probeActual.GetDuration() == probeExpected.GetDuration());
-                            VerifyOrQuit(probeActual.GetChannel() == expectedChannel);
                         }
                         else
                         {
-                            VerifyOrQuit(!probeActual.IsSpecified());
+                            VerifyOrQuit(probeActual.IsEmpty());
                         }
                     }
                 }
@@ -1064,7 +1059,7 @@ void TestDetermineConnWindow(void)
     {
         otThreadDirectInitiatorConfig config;
         otThreadDirectInitiator      *initiator;
-        UnitTester::TimedRx           win;
+        TimeWindow                    win;
         uint64_t                      expectedMaxIndex;
         Radio::Time64                 expectedFirstStart;
         Radio::Time64                 expectedLastStart;
@@ -1106,16 +1101,16 @@ void TestDetermineConnWindow(void)
 
         VerifyOrQuit(UnitTester::DetermineConnWindow(AsCoreType(initiator), UnitTester::kNextConnWindowAtOrAfter,
                                                      expectedLastEnd, win) == kErrorNotFound);
-        VerifyOrQuit(!win.IsSpecified());
+        VerifyOrQuit(win.IsEmpty());
 
         VerifyOrQuit(UnitTester::DetermineConnWindow(AsCoreType(initiator), UnitTester::kNextConnWindowAtOrAfter,
                                                      Radio::kMaxTime64, win) == kErrorNotFound);
-        VerifyOrQuit(!win.IsSpecified());
+        VerifyOrQuit(win.IsEmpty());
 
         // `kPrevConnWindowAtOrBefore`: just before first, at first start, after last end, and at `kMaxTime64`.
         VerifyOrQuit(UnitTester::DetermineConnWindow(AsCoreType(initiator), UnitTester::kPrevConnWindowAtOrBefore,
                                                      expectedFirstStart - 1, win) == kErrorNotFound);
-        VerifyOrQuit(!win.IsSpecified());
+        VerifyOrQuit(win.IsEmpty());
 
         SuccessOrQuit(UnitTester::DetermineConnWindow(AsCoreType(initiator), UnitTester::kPrevConnWindowAtOrBefore,
                                                       expectedFirstStart, win));
@@ -1188,8 +1183,9 @@ void TestConnWindowListenSchedulingAndCompletion(void)
             Radio::Time64 expectedEnd = expectedStart + UnitTester::kConnWindowDuration;
 
             VerifyOrQuit(sLastReceiveAtChannel == 22);
-            VerifyOrQuit(sLastReceiveAtStart == static_cast<uint32_t>(expectedStart - UnitTester::kTimedRxTimeAhead));
-            VerifyOrQuit(sLastReceiveAtDuration == UnitTester::kConnWindowDuration + UnitTester::kTimedRxTimeAhead);
+            VerifyOrQuit(sLastReceiveAtStart == static_cast<uint32_t>(expectedStart + Radio::kHeaderShrDuration -
+                                                                      UnitTester::kTimedRxTimeAhead));
+            VerifyOrQuit(sLastReceiveAtDuration == UnitTester::kConnWindowSfdDuration + UnitTester::kTimedRxTimeAhead);
             VerifyOrQuit(sMicroAlarmRunning);
             VerifyOrQuit(sMicroAlarmTime == static_cast<uint32_t>(expectedEnd));
             VerifyOrQuit(tracker1.mCount == 0);
@@ -1252,7 +1248,8 @@ void TestConnWindowListenSchedulingAndCompletion(void)
         init1 = otThreadDirectInitiatorStart(instance, &config1);
         VerifyOrQuit(init1 != nullptr);
         VerifyOrQuit(sLastReceiveAtChannel == 20);
-        VerifyOrQuit(sLastReceiveAtStart == static_cast<uint32_t>(2020000ULL - UnitTester::kTimedRxTimeAhead));
+        VerifyOrQuit(sLastReceiveAtStart ==
+                     static_cast<uint32_t>(2020000ULL + Radio::kHeaderShrDuration - UnitTester::kTimedRxTimeAhead));
         VerifyOrQuit(sMilliAlarmRunning);
         VerifyOrQuit(sMilliAlarmTime ==
                      static_cast<uint32_t>((2023000ULL + UnitTester::kCompletionGracePeriod) / Time::kOneMsecInUsec));
@@ -1273,14 +1270,16 @@ void TestConnWindowListenSchedulingAndCompletion(void)
         init2 = otThreadDirectInitiatorStart(instance, &config2);
         VerifyOrQuit(init2 != nullptr);
         VerifyOrQuit(sLastReceiveAtChannel == 24);
-        VerifyOrQuit(sLastReceiveAtStart == static_cast<uint32_t>(2010000ULL - UnitTester::kTimedRxTimeAhead));
+        VerifyOrQuit(sLastReceiveAtStart ==
+                     static_cast<uint32_t>(2010000ULL + Radio::kHeaderShrDuration - UnitTester::kTimedRxTimeAhead));
         VerifyOrQuit(sMilliAlarmTime ==
                      static_cast<uint32_t>((2013000ULL + UnitTester::kCompletionGracePeriod) / Time::kOneMsecInUsec));
 
         // Stopping `init2` must immediately restore `init1`'s Connection Window and timer, without `init2`'s callback.
         otThreadDirectInitiatorStop(init2);
         VerifyOrQuit(sLastReceiveAtChannel == 20);
-        VerifyOrQuit(sLastReceiveAtStart == static_cast<uint32_t>(2020000ULL - UnitTester::kTimedRxTimeAhead));
+        VerifyOrQuit(sLastReceiveAtStart ==
+                     static_cast<uint32_t>(2020000ULL + Radio::kHeaderShrDuration - UnitTester::kTimedRxTimeAhead));
         VerifyOrQuit(tracker2.mCount == 0);
         VerifyOrQuit(sMilliAlarmRunning);
         VerifyOrQuit(sMilliAlarmTime ==
@@ -1424,14 +1423,16 @@ void TestListenSchedulerPriorityArbitration(void)
         // Listener remains active until the higher-priority initiator Connection Window starts.
         VerifyOrQuit(sLastReceiveAtChannel == 15);
         VerifyOrQuit(sMicroAlarmRunning);
-        VerifyOrQuit(sMicroAlarmTime == static_cast<uint32_t>(1010000ULL - UnitTester::kTimedRxTimeAhead));
+        VerifyOrQuit(sMicroAlarmTime ==
+                     static_cast<uint32_t>(1010000ULL + Radio::kHeaderShrDuration - UnitTester::kTimedRxTimeAhead));
 
         // At Connection Window start, the initiator preempts the active Listener window.
-        sRadioNow = 1010000ULL - UnitTester::kTimedRxTimeAhead;
+        sRadioNow = 1010000ULL + Radio::kHeaderShrDuration - UnitTester::kTimedRxTimeAhead;
         otPlatAlarmMicroFired(instance);
         VerifyOrQuit(sLastReceiveAtChannel == 22);
-        VerifyOrQuit(sLastReceiveAtStart == static_cast<uint32_t>(1010000ULL - UnitTester::kTimedRxTimeAhead));
-        VerifyOrQuit(sLastReceiveAtDuration == UnitTester::kConnWindowDuration + UnitTester::kTimedRxTimeAhead);
+        VerifyOrQuit(sLastReceiveAtStart ==
+                     static_cast<uint32_t>(1010000ULL + Radio::kHeaderShrDuration - UnitTester::kTimedRxTimeAhead));
+        VerifyOrQuit(sLastReceiveAtDuration == UnitTester::kConnWindowSfdDuration + UnitTester::kTimedRxTimeAhead);
         VerifyOrQuit(sMicroAlarmRunning);
         VerifyOrQuit(sMicroAlarmTime == 1013000U);
 
@@ -1471,10 +1472,11 @@ void TestListenSchedulerPriorityArbitration(void)
         init = otThreadDirectInitiatorStart(instance, &initConfig);
         VerifyOrQuit(init != nullptr);
         VerifyOrQuit(sLastReceiveAtChannel == 22);
-        VerifyOrQuit(sLastReceiveAtStart == static_cast<uint32_t>(2010000ULL - UnitTester::kTimedRxTimeAhead));
+        VerifyOrQuit(sLastReceiveAtStart ==
+                     static_cast<uint32_t>(2010000ULL + Radio::kHeaderShrDuration - UnitTester::kTimedRxTimeAhead));
 
         // Move into the active Connection Window and enable CSL on channel 25.
-        sRadioNow = 2010000ULL;
+        sRadioNow = 2010000ULL + Radio::kHeaderShrDuration;
         peerExtAddr.Set(kDstExtBytes);
         instance->Get<Mac::SubMac>().SetCslParams(500, 25, 0x1234, peerExtAddr);
         VerifyOrQuit(sLastReceiveAtChannel == 25);
@@ -1482,7 +1484,8 @@ void TestListenSchedulerPriorityArbitration(void)
         // Disabling CSL restores the active Connection Window.
         instance->Get<Mac::SubMac>().SetCslParams(0, 0, 0x1234, peerExtAddr);
         VerifyOrQuit(sLastReceiveAtChannel == 22);
-        VerifyOrQuit(sLastReceiveAtStart == static_cast<uint32_t>(2010000ULL - UnitTester::kTimedRxTimeAhead));
+        VerifyOrQuit(sLastReceiveAtStart ==
+                     static_cast<uint32_t>(2010000ULL + Radio::kHeaderShrDuration - UnitTester::kTimedRxTimeAhead));
 
         otThreadDirectInitiatorStop(init);
     }
@@ -1793,23 +1796,23 @@ void TestProcessRxLinkRequest(void)
     DrainTasklets(instance);
     VerifyOrQuit(sScheduleTxCount == 1);
 
-    // Before first Connection Window (even accounting for `kTimedRxTimeAhead`), request must be rejected.
-    frameCfg.InitDefault(AsCoreType(key1), firstWakeCounter, firstCwStart - UnitTester::kTimedRxTimeAhead - 1, 22);
+    // Before first Connection Window, request must be rejected.
+    frameCfg.InitDefault(AsCoreType(key1), firstWakeCounter, firstCwStart - 1, 22);
     VerifyRxFrameRejectedAndRestored(*instance, frameCfg);
     VerifyOrQuit(tracker1.mCount == 0);
 
-    // Valid Link Request right at `firstCwStart - kTimedRxTimeAhead` (guard boundary) must be accepted.
-    frameCfg.InitDefault(AsCoreType(key1), firstWakeCounter, firstCwStart - UnitTester::kTimedRxTimeAhead, 22);
+    // Valid Link Request right at `firstCwStart` must be accepted.
+    frameCfg.InitDefault(AsCoreType(key1), firstWakeCounter, firstCwStart, 22);
     frameCfg.mFrameCounter = 100;
     frameCfg.BuildRxFrame(rxFrame, psduBuf);
     VerifyOrQuit(UnitTester::CallProcessRxFrame(*instance, rxFrame));
     VerifyOrQuit(tracker1.mCount == 1);
     VerifyOrQuit(tracker1.mLastInitiator == init1);
-    VerifyOrQuit(tracker1.mLastInfo.mRxTimestamp == firstCwStart - UnitTester::kTimedRxTimeAhead);
+    VerifyOrQuit(tracker1.mLastInfo.mRxTimestamp == firstCwStart);
     VerifyOrQuit(AsCoreType(&tracker1.mLastInfo.mExtAddress) == MakeExtAddr(kDstExtBytes));
 
     SuccessOrQuit(otThreadDirectInitiatorGetRequestInfo(init1, &reqInfo));
-    VerifyOrQuit(reqInfo.mRxTimestamp == firstCwStart - UnitTester::kTimedRxTimeAhead);
+    VerifyOrQuit(reqInfo.mRxTimestamp == firstCwStart);
     VerifyOrQuit(AsCoreType(&reqInfo.mExtAddress) == MakeExtAddr(kDstExtBytes));
 
     // 3. Peer List replay protection: same or lower frame counter is consumed (`true`) without invoking callback.
