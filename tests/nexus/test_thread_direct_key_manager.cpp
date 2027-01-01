@@ -36,6 +36,17 @@
 #include "platform/nexus_node.hpp"
 
 namespace ot {
+
+namespace ThreadDirect {
+
+class UnitTester
+{
+public:
+    static void IncrementFrameCounter(Key &aKey) { aKey.IncrementFrameCounter(); }
+};
+
+} // namespace ThreadDirect
+
 namespace Nexus {
 
 using Key                 = ThreadDirect::Key;
@@ -183,7 +194,7 @@ void TestThreadDirectKeyManager(void)
     // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
     Log("Check re-registering an already registered key returns the existing entry");
 
-    AsCoreType(keys[0]).IncrementFrameCounter();
+    ThreadDirect::UnitTester::IncrementFrameCounter(AsCoreType(keys[0]));
     VerifyOrQuit(otThreadDirectKeyGetFrameCounter(keys[0]) == 1);
 
     key = otThreadDirectRegisterKey(instance, &materials[0], &ids[0]);
@@ -286,7 +297,7 @@ void TestThreadDirectKeyManager(void)
     // Key 1: increment frame counter 500 times (< kStoredCounterAhead, so saved counter remains 1000)
     for (uint32_t i = 0; i < kStoredCounterAhead / 2; i++)
     {
-        AsCoreType(keys[1]).IncrementFrameCounter();
+        ThreadDirect::UnitTester::IncrementFrameCounter(AsCoreType(keys[1]));
     }
     VerifyOrQuit(otThreadDirectKeyGetFrameCounter(keys[1]) == kStoredCounterAhead / 2);
 
@@ -294,13 +305,13 @@ void TestThreadDirectKeyManager(void)
     // Saved counter in settings should be updated to 2 * kStoredCounterAhead (2000).
     for (uint32_t i = 0; i < kStoredCounterAhead; i++)
     {
-        AsCoreType(keys[2]).IncrementFrameCounter();
+        ThreadDirect::UnitTester::IncrementFrameCounter(AsCoreType(keys[2]));
     }
     nexus.AdvanceTime(0);
 
     for (uint32_t i = 0; i < 25; i++)
     {
-        AsCoreType(keys[2]).IncrementFrameCounter();
+        ThreadDirect::UnitTester::IncrementFrameCounter(AsCoreType(keys[2]));
     }
     VerifyOrQuit(otThreadDirectKeyGetFrameCounter(keys[2]) == kStoredCounterAhead + 25);
 
@@ -308,7 +319,7 @@ void TestThreadDirectKeyManager(void)
     // Saved counter in settings should advance to 2000 at 1000, and to 3000 at 2000.
     for (uint32_t i = 0; i < 2 * kStoredCounterAhead + 500; i++)
     {
-        AsCoreType(keys[4]).IncrementFrameCounter();
+        ThreadDirect::UnitTester::IncrementFrameCounter(AsCoreType(keys[4]));
         nexus.AdvanceTime(0);
     }
     VerifyOrQuit(otThreadDirectKeyGetFrameCounter(keys[4]) == 2 * kStoredCounterAhead + 500);
@@ -340,7 +351,7 @@ void TestThreadDirectKeyManager(void)
     // After `RestoreKeys()`, `mSavedFrameCounter == mFrameCounter` (1000 for keys[0]).
     // Incrementing `keys[0]` once makes `mFrameCounter == 1001 >= mSavedFrameCounter`, posting `mStoreTask`.
     // When `mStoreTask` runs, `SaveThreadDirectKey()` saves `1001 + kStoredCounterAhead` (2001).
-    AsCoreType(keys[0]).IncrementFrameCounter();
+    ThreadDirect::UnitTester::IncrementFrameCounter(AsCoreType(keys[0]));
     VerifyOrQuit(otThreadDirectKeyGetFrameCounter(keys[0]) == kStoredCounterAhead + 1);
     nexus.AdvanceTime(0);
 
@@ -385,7 +396,7 @@ void TestThreadDirectKeyManager(void)
     VerifyKeyProperties(keys[0], materials[0], ids[0], 50000);
 
     // Incrementing keys[0] triggers `SaveThreadDirectKey()`, which removes all stale duplicate entries in settings
-    AsCoreType(keys[0]).IncrementFrameCounter();
+    ThreadDirect::UnitTester::IncrementFrameCounter(AsCoreType(keys[0]));
     nexus.AdvanceTime(0);
 
     node0.Reset();

@@ -188,12 +188,24 @@ public:
     uint32_t GetFrameCounter(void) const { return mFrameCounter; }
 
     /**
-     * Increments the MAC security frame counter associated with the Thread Direct key.
+     * Indicates whether the MAC security frame counter is exhausted.
      *
-     * If the incremented counter reaches or exceeds the stored counter in non-volatile settings, a tasklet is posted
-     * to update the persisted frame counter in settings.
+     * @retval TRUE   The frame counter is exhausted and cannot be used to encrypt new frames.
+     * @retval FALSE  The frame counter is valid and can be used to encrypt new frames.
      */
-    void IncrementFrameCounter(void);
+    bool IsFrameCounterExhausted(void) const { return mFrameCounter == NumericLimits<uint32_t>::kMax; }
+
+    /**
+     * Finalizes a Thread Direct TX frame by assigning its sequence number (if present), writing this key's Key ID and
+     * frame counter, incrementing the frame counter, and performing AES-CCM encryption.
+     *
+     * @param[in,out] aFrame  The `Mac::TxFrame` to finalize and encrypt.
+     *
+     * @retval kErrorNone    Successfully finalized and encrypted @p aFrame.
+     * @retval kErrorFailed  The key's frame counter is exhausted.
+     * @retval kErrorParse   Failed to parse @p aFrame or @p aFrame does not have a Mode 2 security header.
+     */
+    Error FinalizeTxFrame(Mac::TxFrame &aFrame);
 
     /**
      * Gets the list of tracked peers associated with the Thread Direct key.
@@ -227,6 +239,7 @@ private:
         return (mKeyMaterial == aKeyMaterial) && HasId(aId);
     }
 
+    void     IncrementFrameCounter(void);
     void     SetFrameCounters(uint32_t aFrameCounter);
     uint32_t GetSavedFrameCounter(void) const { return mSavedFrameCounter; }
     bool     ShouldUpdateSavedFrameCounter(void) const;
