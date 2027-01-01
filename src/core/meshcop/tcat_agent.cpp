@@ -37,6 +37,7 @@
 
 #include "common/code_utils.hpp"
 #include "common/error.hpp"
+#include "crypto/constant_time.hpp"
 #include "crypto/storage.hpp"
 #include "instance/instance.hpp"
 #include "thread/net_diag.hpp"
@@ -926,6 +927,7 @@ Error TcatAgent::VerifyHash(const Message     &aIncomingMessage,
 {
     Error                    error = kErrorNone;
     Crypto::HmacSha256::Hash hash;
+    Crypto::HmacSha256::Hash receivedHash;
     UptimeSec                currentTime = Get<UptimeTracker>().GetUptimeInSeconds();
     uint32_t newAttempts   = (currentTime - mLastHashVerificationTimestamp) / kHashVerificationAttemptTime;
     uint32_t totalAttempts = newAttempts + mHashVerificationAttempts;
@@ -944,7 +946,8 @@ Error TcatAgent::VerifyHash(const Message     &aIncomingMessage,
     SuccessOrExit(error = CalculateHash(mRandomChallenge, reinterpret_cast<const char *>(aBuf), aBufLen, hash));
     DumpDebg("Hash", &hash, sizeof(hash));
 
-    VerifyOrExit(aIncomingMessage.Compare(aOffsetRange.GetOffset(), hash), error = kErrorSecurity);
+    VerifyOrExit(aIncomingMessage.Read(aOffsetRange, receivedHash) == kErrorNone, error = kErrorSecurity);
+    VerifyOrExit(Crypto::CompareBytesInConstantTime(&receivedHash, &hash, sizeof(hash)), error = kErrorSecurity);
     mHashVerificationAttempts++;
 
 exit:
