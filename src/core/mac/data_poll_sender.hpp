@@ -275,11 +275,14 @@ private:
     void            ScheduleNextPoll(PollPeriodSelector aPollPeriodSelector);
     uint32_t        CalculatePollPeriod(void) const;
     const Neighbor &GetParent(void) const;
-    void            HandlePollTimer(void) { IgnoreError(SendDataPoll()); }
+    void            HandlePollTimer(void);
 #if OPENTHREAD_CONFIG_MULTI_RADIO
     Error GetPollDestinationAddress(Mac::Address &aDest, Radio::Type &aRadioType) const;
 #else
     Error GetPollDestinationAddress(Mac::Address &aDest) const;
+#endif
+#if OPENTHREAD_CONFIG_MAC_CSL_RECEIVER_ENABLE && (OPENTHREAD_CONFIG_MAC_DATA_POLL_SKIP_CSL_THRESHOLD > 0)
+    bool TrySkipFastPoll(void);
 #endif
 
     using PollTimer = TimerMilliIn<DataPollSender, &DataPollSender::HandlePollTimer>;
