@@ -85,6 +85,29 @@ void SubMac::TimedRx::Init(Radio::Time64 aStartTime, uint32_t aDuration, uint8_t
     mIsSpecified = true;
 }
 
+#if (OPENTHREAD_FTD || OPENTHREAD_MTD) && OT_CONFIG_THREAD_DIRECT_ENABLE
+void SubMac::TimedRx::InitFrom(const ThreadDirect::TimeWindow &aWindow, uint8_t aChannel)
+{
+    // `aWindow` represents an RX-on (preamble-detection) window. Shift the
+    // start by `Radio::kHeaderShrDuration` (keeping the end time unchanged)
+    // so `TimedRx` represents the earliest expected end-of-SFD time, then
+    // apply `kTimedRxTimeAhead`.
+
+    uint32_t duration = aWindow.GetDuration();
+
+    if (duration <= Radio::kHeaderShrDuration)
+    {
+        Clear();
+    }
+    else
+    {
+        Init(AddSafely<uint64_t>(aWindow.GetStartTime(), Radio::kHeaderShrDuration),
+             duration - Radio::kHeaderShrDuration, aChannel);
+        ApplyTimeAhead();
+    }
+}
+#endif
+
 void SubMac::TimedRx::ApplyTimeAhead(void)
 {
     // Applies `kTimedRxTimeAhead` by shifting `mStartTime` earlier and

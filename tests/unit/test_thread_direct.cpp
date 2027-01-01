@@ -188,6 +188,24 @@ void TestTimeWindow(void)
     VerifyOrQuit(window.GetDuration() == 10);
     VerifyOrQuit(window.GetEndTime() == Radio::kMaxTime64);
 
+    // `HasStarted()`, `HasEnded()`, and `AdvanceStartTime()`.
+    window.Init(1000, 2500);
+    VerifyOrQuit(!window.HasStarted(999));
+    VerifyOrQuit(window.HasStarted(1000));
+    VerifyOrQuit(window.HasStarted(2000));
+    VerifyOrQuit(!window.HasEnded(3499));
+    VerifyOrQuit(window.HasEnded(3500));
+    VerifyOrQuit(window.HasEnded(4000));
+
+    window.AdvanceStartTime(500);
+    VerifyOrQuit(window.GetStartTime() == 1500);
+    VerifyOrQuit(window.GetDuration() == 2500);
+    VerifyOrQuit(window.GetEndTime() == 4000);
+
+    window.Init(Radio::kMaxTime64 - 100, 50);
+    window.AdvanceStartTime(500);
+    VerifyOrQuit(window.GetStartTime() == Radio::kMaxTime64);
+
     printf("TestTimeWindow() passed\n");
 }
 

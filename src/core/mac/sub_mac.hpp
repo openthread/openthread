@@ -67,6 +67,7 @@ namespace ThreadDirect {
 class Initiator;
 class InitiatorManager;
 class Listener;
+class TimeWindow;
 } // namespace ThreadDirect
 
 namespace Mac {
@@ -709,6 +710,7 @@ private:
         TimedRx(void) { Clear(); }
 
         void          Init(Radio::Time64 aStartTime, uint32_t aDuration, uint8_t aChannel);
+        void          InitFrom(const ThreadDirect::TimeWindow &aWindow, uint8_t aChannel);
         bool          IsSpecified(void) const { return mIsSpecified; }
         Radio::Time64 GetStartTime(void) const { return mStartTime; }
         Radio::Time64 GetEndTime(void) const { return mStartTime + mDuration; }

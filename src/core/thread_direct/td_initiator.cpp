@@ -166,17 +166,16 @@ Radio::Time64 Initiator::DetermineExpireTime(void) const
     return expireTime;
 }
 
-Error Initiator::DetermineConnWindow(ConnWindowSearchMode aMode, Radio::Time64 aTime, TimedRx &aTimedRx) const
+Error Initiator::DetermineConnWindow(ConnWindowSearchMode aMode, Radio::Time64 aTime, TimeWindow &aWindow) const
 {
-    Error    error         = kErrorNotFound;
-    uint32_t wakeCount     = DetermineMaxWakeCount();
-    uint32_t retryInterval = WakeCommand::RetryIntervalToUsec(mRetryInterval);
-    TimedRx  firstWindow;
+    Error      error         = kErrorNotFound;
+    uint32_t   wakeCount     = DetermineMaxWakeCount();
+    uint32_t   retryInterval = WakeCommand::RetryIntervalToUsec(mRetryInterval);
+    TimeWindow firstWindow;
 
-    aTimedRx.Clear();
+    aWindow.Clear();
 
-    firstWindow.Init(mWakeStartTime + WakeCommand::RendezvousTimeToUsec(mRendezvousTime), kConnWindowDuration,
-                     DetermineLinkChannel());
+    firstWindow.Init(mWakeStartTime + WakeCommand::RendezvousTimeToUsec(mRendezvousTime), kConnWindowDuration);
 
     // Each Wake frame (`0` to `wakeCount - 1`) schedules `mRetryCount + 1`
     // Connection Windows spaced by `retryInterval`. For each retry count `k`,
@@ -186,8 +185,8 @@ Error Initiator::DetermineConnWindow(ConnWindowSearchMode aMode, Radio::Time64 a
 
     for (uint8_t k = 0; k <= mRetryCount; k++, firstWindow.AdvanceStartTime(retryInterval))
     {
-        TimedRx  candidate = firstWindow;
-        uint64_t index;
+        TimeWindow candidate = firstWindow;
+        uint64_t   index;
 
         switch (aMode)
         {
@@ -201,12 +200,12 @@ Error Initiator::DetermineConnWindow(ConnWindowSearchMode aMode, Radio::Time64 a
                     continue;
                 }
 
-                candidate.AdvanceStartTime(static_cast<uint32_t>(index * mWakeInterval));
+                candidate.AdvanceStartTime(index * mWakeInterval);
             }
 
-            if (!aTimedRx.IsSpecified() || (candidate.GetStartTime() < aTimedRx.GetStartTime()))
+            if (aWindow.IsEmpty() || (candidate.GetStartTime() < aWindow.GetStartTime()))
             {
-                aTimedRx = candidate;
+                aWindow = candidate;
             }
             break;
 
@@ -217,17 +216,17 @@ Error Initiator::DetermineConnWindow(ConnWindowSearchMode aMode, Radio::Time64 a
             }
 
             index = Min<uint64_t>((aTime - candidate.GetStartTime()) / mWakeInterval, wakeCount - 1);
-            candidate.AdvanceStartTime(static_cast<uint32_t>(index * mWakeInterval));
+            candidate.AdvanceStartTime(index * mWakeInterval);
 
-            if (!aTimedRx.IsSpecified() || (candidate.GetStartTime() > aTimedRx.GetStartTime()))
+            if (aWindow.IsEmpty() || (candidate.GetStartTime() > aWindow.GetStartTime()))
             {
-                aTimedRx = candidate;
+                aWindow = candidate;
             }
             break;
         }
     }
 
-    VerifyOrExit(aTimedRx.IsSpecified());
+    VerifyOrExit(!aWindow.IsEmpty());
     error = kErrorNone;
 
 exit:
@@ -361,7 +360,7 @@ bool Initiator::ProcessRxFrame(Mac::RxFrame::ParseInfo &aFrameInfo, const KeyId 
 {
     bool                     processed = false;
     Radio::SavedPsdu         savedPsdu;
-    TimedRx                  connWindow;
+    TimeWindow               connWindow;
     LinkRequestCommand::Info cmdInfo;
     Peer                    *peer;
 
@@ -374,8 +373,7 @@ bool Initiator::ProcessRxFrame(Mac::RxFrame::ParseInfo &aFrameInfo, const KeyId 
         VerifyOrExit(aFrameInfo.mAddrs.mSource.GetExtended() == mDstExtAddress);
     }
 
-    SuccessOrExit(DetermineConnWindow(kPrevConnWindowAtOrBefore,
-                                      aFrameInfo.GetTimestamp() + Mac::SubMac::kTimedRxTimeAhead, connWindow));
+    SuccessOrExit(DetermineConnWindow(kPrevConnWindowAtOrBefore, aFrameInfo.GetTimestamp(), connWindow));
     VerifyOrExit(aFrameInfo.GetTimestamp() <= connWindow.GetEndTime() + kConnWindowEndMargin);
 
     SuccessOrExit(aFrameInfo.SavePsdu(savedPsdu));
@@ -555,11 +553,13 @@ void InitiatorManager::DetermineNextConnWindow(ListenSchedInfo &aSchedInfo, uint
 
     for (const Initiator &initiator : mInitiators)
     {
-        Initiator::TimedRx timedRx;
+        TimeWindow connWindow;
 
-        if (initiator.DetermineConnWindow(Initiator::kNextConnWindowAtOrAfter, now, timedRx) == kErrorNone)
+        if (initiator.DetermineConnWindow(Initiator::kNextConnWindowAtOrAfter, now, connWindow) == kErrorNone)
         {
-            timedRx.ApplyTimeAhead();
+            Initiator::TimedRx timedRx;
+
+            timedRx.InitFrom(connWindow, initiator.DetermineLinkChannel());
             aSchedInfo.Update(timedRx, aPriority);
         }
     }
