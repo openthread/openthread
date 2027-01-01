@@ -313,6 +313,10 @@ void CslTxScheduler::HandleFrameTxDone(const Mac::TxFrame::ParseInfo &aFrameInfo
     switch (aError)
     {
     case kErrorNone:
+        // An acknowledged CSL transmission confirms the neighbor is
+        // still CSL synchronized, even if the Enh-ACK is unsecured
+        // and has no CSL IE.
+        mCslTxNeighbor->SetCslLastHeard(TimerMilli::GetNow());
         mCslTxNeighbor->ResetCslTxAttempts();
         mCslTxNeighbor->ResetIndirectTxAttempts();
         break;
