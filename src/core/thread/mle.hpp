@@ -774,7 +774,7 @@ public:
      * @param[in]  aTimeout  The CSL timeout in seconds.
      *
      * @retval kErrorNone         Successfully set the CSL timeout.
-     * @retval kErrorInvalidArgs  @p aTimeout is larger than the maximum allowed CSL timeout.
+     * @retval kErrorInvalidArgs  @p aTimeout is zero or larger than the maximum allowed CSL timeout.
      */
     Error SetCslTimeout(uint32_t aTimeout);
 
@@ -1315,6 +1315,7 @@ private:
     static constexpr uint32_t kDefaultCslTimeout             = OPENTHREAD_CONFIG_CSL_TIMEOUT;
     static constexpr uint32_t kMaxCslTimeout                 = OPENTHREAD_CONFIG_MAC_CSL_MAX_TIMEOUT;
 
+    static_assert(kDefaultCslTimeout > 0, "default CSL timeout must be greater than zero");
     static_assert(kDefaultCslTimeout <= kMaxCslTimeout, "default CSL timeout exceeds max CSL timeout");
 
 #if OPENTHREAD_FTD
