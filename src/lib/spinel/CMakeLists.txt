@@ -134,4 +134,50 @@ if(BUILD_TESTING)
     )
     add_test(NAME ot-test-spinel COMMAND ot-test-spinel)
     set_tests_properties(ot-test-spinel PROPERTIES LABELS "spinel;unit")
+
+    # Compile and link the standalone driver and codec without any OpenThread core target.
+    add_executable(ot-test-spinel-standalone
+        ${PROJECT_SOURCE_DIR}/tests/unit/test_spinel_standalone.cpp
+        logger.cpp
+        spinel_driver.cpp
+        spinel.c
+        spinel_buffer.cpp
+        spinel_decoder.cpp
+        spinel_encoder.cpp
+        spinel_helper.cpp
+        spinel_prop_codec.cpp
+    )
+    target_include_directories(ot-test-spinel-standalone PRIVATE
+        ${OT_PUBLIC_INCLUDES}
+        ${PROJECT_SOURCE_DIR}/src
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/tests/unit
+    )
+    target_compile_options(ot-test-spinel-standalone PRIVATE
+        ${OT_CFLAGS}
+    )
+    target_compile_definitions(ot-test-spinel-standalone PRIVATE
+        OPENTHREAD_SPINEL_CONFIG_STANDALONE_ENABLE=1
+        OPENTHREAD_SPINEL_CONFIG_OPENTHREAD_MESSAGE_ENABLE=0
+    )
+    add_test(NAME ot-test-spinel-standalone COMMAND ot-test-spinel-standalone)
+    set_tests_properties(ot-test-spinel-standalone PROPERTIES LABELS "spinel;unit")
+
+    # Check default logging delegation and formatting against host-provided hooks.
+    add_executable(ot-test-spinel-logger
+        ${PROJECT_SOURCE_DIR}/tests/unit/test_spinel_logger.cpp
+        logger.cpp
+        spinel.c
+    )
+    target_include_directories(ot-test-spinel-logger PRIVATE
+        ${OT_PUBLIC_INCLUDES}
+        ${PROJECT_SOURCE_DIR}/src
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/tests/unit
+    )
+    target_compile_options(ot-test-spinel-logger PRIVATE
+        ${OT_CFLAGS}
+    )
+    add_test(NAME ot-test-spinel-logger COMMAND ot-test-spinel-logger)
+    set_tests_properties(ot-test-spinel-logger PROPERTIES LABELS "spinel;unit")
 endif()
