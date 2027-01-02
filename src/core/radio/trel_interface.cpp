@@ -47,6 +47,7 @@ Interface::Interface(Instance &aInstance)
     , mStackEnabled(false)
     , mFiltered(false)
     , mState(kStateUninitialized)
+    , mUdpPort(0)
 {
 }
 
@@ -67,7 +68,7 @@ void Interface::SetEnabled(bool aEnable, Requester aRequester)
     case kRequesterUser:
         VerifyOrExit(mUserEnabled != aEnable);
         mUserEnabled = aEnable;
-        LogInfo("User %sabled interface", aEnable ? "en" : "dis");
+        LogInfo("User requested to %sable interface", aEnable ? "en" : "dis");
         break;
 
     case kRequesterStack:
@@ -86,9 +87,10 @@ void Interface::UpdateState(void)
 {
     VerifyOrExit(mState != kStateUninitialized);
 
-    if (mUserEnabled && mStackEnabled)
+    if (mUserEnabled && mStackEnabled && otPlatTrelIsReady(&GetInstance()))
     {
         VerifyOrExit(mState == kStateDisabled);
+
         mState = kStateEnabled;
 
         otPlatTrelEnable(&GetInstance(), &mUdpPort);
@@ -99,7 +101,8 @@ void Interface::UpdateState(void)
     else
     {
         VerifyOrExit(mState == kStateEnabled);
-        mState = kStateDisabled;
+        mState   = kStateDisabled;
+        mUdpPort = 0;
 
         otPlatTrelDisable(&GetInstance());
         Get<PeerDiscoverer>().Stop();
@@ -180,6 +183,11 @@ exit:
     return;
 }
 
+extern "C" void otPlatTrelHandleReadinessChanged(otInstance *aInstance)
+{
+    AsCoreType(aInstance).Get<Interface>().HandleReadinessChanged();
+}
+
 extern "C" void otPlatTrelHandleReceived(otInstance       *aInstance,
                                          uint8_t          *aBuffer,
                                          uint16_t          aLength,
@@ -203,5 +211,12 @@ exit:
 
 } // namespace Trel
 } // namespace ot
+
+OT_TOOL_WEAK bool otPlatTrelIsReady(otInstance *aInstance)
+{
+    OT_UNUSED_VARIABLE(aInstance);
+
+    return true;
+}
 
 #endif // #if OPENTHREAD_CONFIG_RADIO_LINK_TREL_ENABLE

@@ -603,13 +603,16 @@ OT_TOOL_WEAK void trelDnssdProcess(otInstance *aInstance, const otSysMainloopCon
 //---------------------------------------------------------------------------------------------------------------------
 // otPlatTrel
 
-void otPlatTrelEnable(otInstance *aInstance, uint16_t *aUdpPort)
+bool otPlatTrelIsReady(otInstance *aInstance)
 {
     OT_UNUSED_VARIABLE(aInstance);
 
-    VerifyOrExit(!IsSystemDryRun());
+    return !IsSystemDryRun() && sInitialized;
+}
 
-    VerifyOrExit(sInitialized && !sEnabled);
+void otPlatTrelEnable(otInstance *aInstance, uint16_t *aUdpPort)
+{
+    VerifyOrExit(otPlatTrelIsReady(aInstance) && !sEnabled);
 
     PrepareSocket(*aUdpPort);
     trelDnssdStartBrowse();
@@ -626,7 +629,7 @@ void otPlatTrelDisable(otInstance *aInstance)
 
     VerifyOrExit(!IsSystemDryRun());
 
-    VerifyOrExit(sInitialized && sEnabled);
+    VerifyOrExit(sEnabled);
 
     close(sSocket);
     sInterfaceIndex = 0;
@@ -725,9 +728,13 @@ void otSysTrelInit(const char *aInterfaceName)
     trelDnssdInitialize(sInterfaceName);
 
     InitPacketQueue();
+    ResetCounters();
     sInitialized = true;
 
-    ResetCounters();
+    if (gInstance != nullptr)
+    {
+        otPlatTrelHandleReadinessChanged(gInstance);
+    }
 
 exit:
     return;
@@ -761,11 +768,18 @@ void platformTrelInit(const char *aTrelUrl)
 
 void platformTrelDeinit(void)
 {
-    VerifyOrExit(sInitialized && !sEnabled);
+    VerifyOrExit(sInitialized);
 
+    sInitialized = false;
+
+    if (gInstance != nullptr)
+    {
+        otPlatTrelHandleReadinessChanged(gInstance);
+    }
+
+    assert(!sEnabled);
     sInterfaceName[0] = '\0';
     sInterfaceIndex   = 0;
-    sInitialized      = false;
     LogDebg("platformTrelDeinit()");
 
 exit:
