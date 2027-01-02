@@ -237,7 +237,8 @@ void TestMbedTlsCryptoSecurePrng(void)
     sIsCryptoRandomFailing = false;
 
     // More than the platform can be asked for at once.
-    VerifyOrQuit(Crypto::MbedTls::CryptoSecurePrng(nullptr, buffer, static_cast<size_t>(UINT16_MAX) + 1) < 0);
+    VerifyOrQuit(
+        Crypto::MbedTls::CryptoSecurePrng(nullptr, buffer, static_cast<size_t>(NumericLimits<uint16_t>::kMax) + 1) < 0);
 
     printf("Test passed\r\n");
 
