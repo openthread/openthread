@@ -26,6 +26,10 @@
  *  POSSIBILITY OF SUCH DAMAGE.
  */
 
+#ifdef __APPLE__
+#define __APPLE_USE_RFC_3542
+#endif
+
 #include "mdns_socket.hpp"
 
 #if OPENTHREAD_CONFIG_MULTICAST_DNS_ENABLE
@@ -35,15 +39,19 @@
 #include <ifaddrs.h>
 #include <net/if.h>
 #include <netinet/in.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/types.h>
 #include <unistd.h>
 #ifdef __linux__
 #include <linux/rtnetlink.h>
-#include <sys/ioctl.h>
+#endif
+#ifndef IP_PKTINFO
+#include <net/if_dl.h>
 #endif
 #if (OPENTHREAD_POSIX_CONFIG_MDNS_ADDR_MONITOR == OT_POSIX_MDNS_ADDR_MONITOR_ROUTE_SOCKET)
 #include <net/route.h>
@@ -78,6 +86,8 @@ namespace Posix {
 
 using namespace ot::Posix::Ip6Utils;
 
+static bool IsLoopbackInterface(uint32_t aIfIndex);
+
 MdnsSocket &MdnsSocket::Get(void)
 {
     static MdnsSocket sInstance;
@@ -93,6 +103,9 @@ void MdnsSocket::Init(void)
     mFd4          = -1;
     mPendingIp6Tx = 0;
     mPendingIp4Tx = 0;
+
+    mIsInfraIfLoopback = false;
+    mNumOnLinkPrefixes = 0;
 
     // mDNS multicast IPv6 address "ff02::fb"
     memset(&mMulticastIp6Address, 0, sizeof(otIp6Address));
@@ -234,8 +247,9 @@ otError MdnsSocket::Enable(uint32_t aInfraIfIndex)
     SuccessOrExit(error = OpenIp6Socket(aInfraIfIndex));
     SuccessOrExit(error = JoinOrLeaveIp6MulticastGroup(/* aJoin */ true, aInfraIfIndex));
 
-    mEnabled      = true;
-    mInfraIfIndex = aInfraIfIndex;
+    mEnabled           = true;
+    mInfraIfIndex      = aInfraIfIndex;
+    mIsInfraIfLoopback = IsLoopbackInterface(aInfraIfIndex);
 
     StartAddressMonitoring();
 
@@ -260,7 +274,8 @@ void MdnsSocket::Disable(uint32_t aInfraIfIndex)
     CloseIp4Socket();
     CloseIp6Socket();
 
-    mEnabled = false;
+    mEnabled           = false;
+    mNumOnLinkPrefixes = 0;
 
     StopAddressMonitoring();
 
@@ -489,15 +504,14 @@ exit:
     return;
 }
 
-#ifdef __linux__
-static bool IsLoopbackInterface(int aIfIndex)
+static bool IsLoopbackInterface(uint32_t aIfIndex)
 {
-    static int   sLastIfIndex    = -1;
-    static bool  sLastIsLoopback = false;
-    bool         isLoopback      = false;
-    struct ifreq ifr;
+    static uint32_t sLastIfIndex    = 0;
+    static bool     sLastIsLoopback = false;
+    bool            isLoopback      = false;
+    struct ifreq    ifr;
 
-    VerifyOrExit(aIfIndex > 0);
+    VerifyOrExit(aIfIndex != 0);
 
     if (aIfIndex == sLastIfIndex)
     {
@@ -506,7 +520,7 @@ static bool IsLoopbackInterface(int aIfIndex)
     }
 
     memset(&ifr, 0, sizeof(ifr));
-    VerifyOrExit(if_indextoname(static_cast<unsigned int>(aIfIndex), ifr.ifr_name) != nullptr);
+    VerifyOrExit(if_indextoname(aIfIndex, ifr.ifr_name) != nullptr);
 
     if (strcmp(ifr.ifr_name, "lo") == 0)
     {
@@ -514,7 +528,7 @@ static bool IsLoopbackInterface(int aIfIndex)
     }
     else
     {
-        int fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+        int fd = SocketWithCloseExec(AF_INET, SOCK_DGRAM, 0, kSocketBlock);
 
         if (fd >= 0)
         {
@@ -533,7 +547,142 @@ static bool IsLoopbackInterface(int aIfIndex)
 exit:
     return isLoopback;
 }
+
+static bool IsMulticastAddress(const otIp6Address &aAddress)
+{
+    otIp4Address ip4Address;
+
+    return (otIp4FromIp4MappedIp6Address(&aAddress, &ip4Address) == OT_ERROR_NONE)
+               ? ((ip4Address.mFields.m8[0] & 0xf0) == 0xe0)
+               : IsIp6AddressMulticast(aAddress);
+}
+
+static void ReadIp4MappedAddressFrom(const struct in_addr &aIp4Address, otIp6Address &aIp6Address)
+{
+    otIp4Address ip4Address;
+
+    memcpy(&ip4Address, &aIp4Address, sizeof(ip4Address));
+    otIp4ToIp4MappedIp6Address(&ip4Address, &aIp6Address);
+}
+
+// Linux passes the TTL of an IPv4 message as an `int` of type `IP_TTL`, the BSDs as a byte of type `IP_RECVTTL`.
+#ifdef __linux__
+typedef int          Ip4Ttl;
+static constexpr int kIp4TtlControlType = IP_TTL;
+#else
+typedef uint8_t      Ip4Ttl;
+static constexpr int kIp4TtlControlType = IP_RECVTTL;
 #endif
+
+// Information from the control messages of a received message, zero when it is not there.
+struct RxInfo
+{
+    uint32_t     mIfIndex;     // The interface the message was received on.
+    otIp6Address mDestAddress; // The destination address, in IPv4-mapped IPv6 format for IPv4.
+    int          mHopLimit;    // The hop limit, or the TTL for IPv4.
+};
+
+template <typename ValueType>
+static bool ReadControlMessage(struct cmsghdr &aHeader, ValueType &aValue, size_t aOffset = 0)
+{
+    bool isValid = (aHeader.cmsg_len >= CMSG_LEN(aOffset + sizeof(ValueType)));
+
+    if (isValid)
+    {
+        memcpy(&aValue, CMSG_DATA(&aHeader) + aOffset, sizeof(ValueType));
+    }
+
+    return isValid;
+}
+
+static void ReadIp6ControlMessage(struct cmsghdr &aHeader, RxInfo &aRxInfo)
+{
+    struct in6_pktinfo pktinfo;
+
+    switch (aHeader.cmsg_type)
+    {
+    case IPV6_PKTINFO:
+        VerifyOrExit(ReadControlMessage(aHeader, pktinfo));
+        ReadIp6AddressFrom(&pktinfo.ipi6_addr, aRxInfo.mDestAddress);
+        aRxInfo.mIfIndex = static_cast<uint32_t>(pktinfo.ipi6_ifindex);
+        break;
+
+    case IPV6_HOPLIMIT:
+        VerifyOrExit(ReadControlMessage(aHeader, aRxInfo.mHopLimit));
+        break;
+    }
+
+exit:
+    return;
+}
+
+static void ReadIp4ControlMessage(struct cmsghdr &aHeader, RxInfo &aRxInfo)
+{
+    Ip4Ttl ttl;
+#ifdef IP_PKTINFO
+    struct in_pktinfo pktinfo;
+#else
+    struct in_addr                   destAddress;
+    decltype(sockaddr_dl::sdl_index) ifIndex;
+#endif
+
+    switch (aHeader.cmsg_type)
+    {
+#ifdef IP_PKTINFO
+    case IP_PKTINFO:
+        VerifyOrExit(ReadControlMessage(aHeader, pktinfo));
+        ReadIp4MappedAddressFrom(pktinfo.ipi_addr, aRxInfo.mDestAddress);
+        aRxInfo.mIfIndex = static_cast<uint32_t>(pktinfo.ipi_ifindex);
+        break;
+#else
+    case IP_RECVDSTADDR:
+        VerifyOrExit(ReadControlMessage(aHeader, destAddress));
+        ReadIp4MappedAddressFrom(destAddress, aRxInfo.mDestAddress);
+        break;
+
+    case IP_RECVIF:
+        // A `sockaddr_dl` that can be shorter than its declaration.
+        VerifyOrExit(ReadControlMessage(aHeader, ifIndex, offsetof(struct sockaddr_dl, sdl_index)));
+        aRxInfo.mIfIndex = ifIndex;
+        break;
+#endif
+
+    case kIp4TtlControlType:
+        VerifyOrExit(ReadControlMessage(aHeader, ttl));
+        aRxInfo.mHopLimit = ttl;
+        break;
+    }
+
+exit:
+    return;
+}
+
+static void ReadRxInfo(struct msghdr &aMsg, RxInfo &aRxInfo)
+{
+    memset(&aRxInfo, 0, sizeof(aRxInfo));
+
+    for (struct cmsghdr *cmsg = CMSG_FIRSTHDR(&aMsg); cmsg != nullptr; cmsg = CMSG_NXTHDR(&aMsg, cmsg))
+    {
+        switch (cmsg->cmsg_level)
+        {
+        case IPPROTO_IPV6:
+            ReadIp6ControlMessage(*cmsg, aRxInfo);
+            break;
+        case IPPROTO_IP:
+            ReadIp4ControlMessage(*cmsg, aRxInfo);
+            break;
+        }
+    }
+}
+
+bool MdnsSocket::IsMdnsMulticastAddress(const otIp6Address &aAddress) const
+{
+    otIp6Address ip4MappedAddress;
+
+    otIp4ToIp4MappedIp6Address(&mMulticastIp4Address, &ip4MappedAddress);
+
+    return otIp6IsAddressEqual(&aAddress, &mMulticastIp6Address) || otIp6IsAddressEqual(&aAddress, &ip4MappedAddress);
+}
 
 void MdnsSocket::ReceiveMessage(MsgType aMsgType)
 {
@@ -546,9 +695,9 @@ void MdnsSocket::ReceiveMessage(MsgType aMsgType)
     struct msghdr                msg;
     alignas(struct cmsghdr) char cmsgBuffer[1024];
     ssize_t                      rval;
-#ifdef __linux__
-    int ifIndex = -1;
-#endif
+    RxInfo                       rxInfo;
+    bool                         isLoopback;
+    bool                         isUnicast;
 
     memset(&addrInfo, 0, sizeof(addrInfo));
     memset(&peerAddr, 0, sizeof(peerAddr));
@@ -581,35 +730,13 @@ void MdnsSocket::ReceiveMessage(MsgType aMsgType)
 
     VerifyOrExit(length > 0);
 
-#ifdef __linux__
-    ifIndex = -1;
+    ReadRxInfo(msg, rxInfo);
 
-    for (struct cmsghdr *cmsg = CMSG_FIRSTHDR(&msg); cmsg != nullptr; cmsg = CMSG_NXTHDR(&msg, cmsg))
-    {
-        if (cmsg->cmsg_level == IPPROTO_IP && cmsg->cmsg_type == IP_PKTINFO)
-        {
-            struct in_pktinfo pktinfo;
+    // Without the destination address, a multicast message cannot be told from a unicast one.
+    VerifyOrExit(!IsIp6AddressUnspecified(rxInfo.mDestAddress));
 
-            if (cmsg->cmsg_len >= CMSG_LEN(sizeof(struct in_pktinfo)))
-            {
-                memcpy(&pktinfo, CMSG_DATA(cmsg), sizeof(pktinfo));
-                ifIndex = pktinfo.ipi_ifindex;
-            }
-        }
-        else if (cmsg->cmsg_level == IPPROTO_IPV6 && cmsg->cmsg_type == IPV6_PKTINFO)
-        {
-            struct in6_pktinfo pktinfo;
-
-            if (cmsg->cmsg_len >= CMSG_LEN(sizeof(struct in6_pktinfo)))
-            {
-                memcpy(&pktinfo, CMSG_DATA(cmsg), sizeof(pktinfo));
-                ifIndex = static_cast<int>(pktinfo.ipi6_ifindex);
-            }
-        }
-    }
-
-    VerifyOrExit(ifIndex == static_cast<int>(mInfraIfIndex) || IsLoopbackInterface(ifIndex));
-#endif
+    isLoopback = (rxInfo.mIfIndex == mInfraIfIndex) ? mIsInfraIfLoopback : IsLoopbackInterface(rxInfo.mIfIndex);
+    VerifyOrExit((rxInfo.mIfIndex == mInfraIfIndex) || isLoopback);
 
     switch (aMsgType)
     {
@@ -632,13 +759,34 @@ void MdnsSocket::ReceiveMessage(MsgType aMsgType)
     }
     }
 
+    isUnicast = !IsMdnsMulticastAddress(rxInfo.mDestAddress);
+
+    if (isUnicast)
+    {
+        // The message is for another multicast group that the host has joined.
+        VerifyOrExit(!IsMulticastAddress(rxInfo.mDestAddress));
+
+        // RFC 6762 - section 11. A message sent to the mDNS multicast address is from the local link whatever its
+        // source address is. A unicast message must have a source address on the local link, and the hop limit that
+        // mDNS messages are sent with, which no longer is 255 once a router has forwarded the message. A message on
+        // the loopback interface is from this host.
+        if (((rxInfo.mHopLimit != kHopLimit) || !IsOnLink(addrInfo.mAddress)) && !isLoopback)
+        {
+            char string[OT_IP6_ADDRESS_STRING_SIZE];
+
+            otIp6AddressToString(&addrInfo.mAddress, string, sizeof(string));
+            LogDebg("Dropped unicast message from %s (hop limit %d), not on local link", string, rxInfo.mHopLimit);
+            ExitNow();
+        }
+    }
+
     message = otIp6NewMessage(mInstance, nullptr);
     VerifyOrExit(message != nullptr);
     SuccessOrExit(otMessageAppend(message, buffer, length));
 
     addrInfo.mInfraIfIndex = mInfraIfIndex;
 
-    otPlatMdnsHandleReceive(mInstance, message, /* aInUnicast */ false, &addrInfo);
+    otPlatMdnsHandleReceive(mInstance, message, isUnicast, &addrInfo);
     message = nullptr;
 
 exit:
@@ -646,6 +794,150 @@ exit:
     {
         otMessageFree(message);
     }
+}
+
+//---------------------------------------------------------------------------------------------------------------------
+// On-link prefixes of infra netif
+
+template <typename SockAddrType> static void ReadSockAddr(const struct sockaddr &aSockAddr, SockAddrType &aCopy)
+{
+    size_t length = sizeof(SockAddrType);
+
+#if defined(__APPLE__) || defined(__FreeBSD__) || defined(__NetBSD__)
+    // A BSD netmask can end after its last non-zero byte, `sa_len` tells how many bytes there are.
+    if (length > aSockAddr.sa_len)
+    {
+        length = aSockAddr.sa_len;
+    }
+#endif
+
+    memset(&aCopy, 0, sizeof(aCopy));
+    memcpy(&aCopy, &aSockAddr, length);
+}
+
+static bool ReadPrefix(const struct ifaddrs &aIfAddr, otIp6Prefix &aPrefix)
+{
+    static constexpr uint8_t kIp4MappedPrefixLength = 96;
+
+    bool         isValid   = false;
+    uint8_t      minLength = 0;
+    otIp6Address mask;
+    otIp6Address fullMask;
+
+    VerifyOrExit((aIfAddr.ifa_addr != nullptr) && (aIfAddr.ifa_netmask != nullptr));
+
+    memset(&fullMask, 0xff, sizeof(fullMask));
+    mask = fullMask;
+
+    switch (aIfAddr.ifa_addr->sa_family)
+    {
+    case AF_INET6:
+    {
+        struct sockaddr_in6 addr6;
+        struct sockaddr_in6 mask6;
+
+        ReadSockAddr(*aIfAddr.ifa_addr, addr6);
+        ReadSockAddr(*aIfAddr.ifa_netmask, mask6);
+
+        // A BSD kernel can embed the interface index in bytes 2 and 3 of a link-local address.
+        if (IN6_IS_ADDR_LINKLOCAL(&addr6.sin6_addr))
+        {
+            addr6.sin6_addr.s6_addr[2] = 0;
+            addr6.sin6_addr.s6_addr[3] = 0;
+        }
+
+        ReadIp6AddressFrom(&addr6.sin6_addr, aPrefix.mPrefix);
+        ReadIp6AddressFrom(&mask6.sin6_addr, mask);
+        break;
+    }
+
+    case AF_INET:
+    {
+        struct sockaddr_in addr4;
+        struct sockaddr_in mask4;
+
+        ReadSockAddr(*aIfAddr.ifa_addr, addr4);
+        ReadSockAddr(*aIfAddr.ifa_netmask, mask4);
+
+        // The IPv4 mask is the end of the mask for the IPv4-mapped IPv6 format.
+        ReadIp4MappedAddressFrom(addr4.sin_addr, aPrefix.mPrefix);
+        memcpy(&mask.mFields.m32[3], &mask4.sin_addr, sizeof(mask4.sin_addr));
+        minLength = kIp4MappedPrefixLength;
+        break;
+    }
+
+    default:
+        ExitNow();
+    }
+
+    aPrefix.mLength = otIp6PrefixMatch(&mask, &fullMask);
+
+    // With an empty netmask every address would be on-link.
+    VerifyOrExit(aPrefix.mLength > minLength);
+    isValid = true;
+
+exit:
+    return isValid;
+}
+
+void MdnsSocket::UpdateOnLinkPrefixes(void)
+{
+    struct ifaddrs *ifAddrs = nullptr;
+
+    VerifyOrExit(getifaddrs(&ifAddrs) == 0, LogWarn("Failed to get on-link prefixes: %s", strerror(errno)));
+    UpdateOnLinkPrefixes(ifAddrs);
+
+exit:
+    if (ifAddrs != nullptr)
+    {
+        freeifaddrs(ifAddrs);
+    }
+}
+
+void MdnsSocket::UpdateOnLinkPrefixes(const struct ifaddrs *aIfAddrs)
+{
+    mNumOnLinkPrefixes = 0;
+
+    for (const struct ifaddrs *addr = aIfAddrs; addr != nullptr; addr = addr->ifa_next)
+    {
+        otIp6Prefix prefix;
+
+        if ((if_nametoindex(addr->ifa_name) == mInfraIfIndex) && ReadPrefix(*addr, prefix))
+        {
+            AddOnLinkPrefix(prefix);
+        }
+    }
+}
+
+void MdnsSocket::AddOnLinkPrefix(const otIp6Prefix &aPrefix)
+{
+    // Addresses commonly share a prefix.
+    for (uint8_t i = 0; i < mNumOnLinkPrefixes; i++)
+    {
+        VerifyOrExit(!otIp6ArePrefixesEqual(&mOnLinkPrefixes[i], &aPrefix));
+    }
+
+    VerifyOrExit(mNumOnLinkPrefixes < kMaxOnLinkPrefixes, LogWarn("Too many on-link prefixes"));
+    mOnLinkPrefixes[mNumOnLinkPrefixes++] = aPrefix;
+
+exit:
+    return;
+}
+
+bool MdnsSocket::IsOnLink(const otIp6Address &aAddress) const
+{
+    bool isOnLink = false;
+
+    for (uint8_t i = 0; i < mNumOnLinkPrefixes; i++)
+    {
+        if (otIp6PrefixMatch(&aAddress, &mOnLinkPrefixes[i].mPrefix) >= mOnLinkPrefixes[i].mLength)
+        {
+            isOnLink = true;
+            break;
+        }
+    }
+
+    return isOnLink;
 }
 
 //---------------------------------------------------------------------------------------------------------------------
@@ -664,6 +956,8 @@ void MdnsSocket::ReportInfraIfAddresses(void)
         LogWarn("Failed to get netif addresses: %s", strerror(errno));
         ExitNow();
     }
+
+    UpdateOnLinkPrefixes(ifAddrs);
 
     otPlatMdnsHandleHostAddressRemoveAll(mInstance, mInfraIfIndex);
 
@@ -764,7 +1058,7 @@ void MdnsSocket::StopAddressMonitoring(void)
 
 void MdnsSocket::UpdateNetlink(Mainloop::Context &aContext) const { Mainloop::AddToReadFdSet(mNetlinkFd, aContext); }
 
-void MdnsSocket::ProcessNetlink(const Mainloop::Context &aContext) const
+void MdnsSocket::ProcessNetlink(const Mainloop::Context &aContext)
 {
     static const size_t kBufSize = 8192;
 
@@ -785,7 +1079,13 @@ void MdnsSocket::ProcessNetlink(const Mainloop::Context &aContext) const
 
     if (len < 0)
     {
-        LogCrit("Failed to receive netlink message: %s", strerror(errno));
+        int error = errno;
+
+        LogCrit("Failed to receive netlink message: %s", strerror(error));
+
+        // ENOBUFS: the kernel dropped messages; the addresses are re-read in full instead.
+        VerifyOrExit(error == ENOBUFS);
+        ReportInfraIfAddresses();
         ExitNow();
     }
 
@@ -812,7 +1112,7 @@ exit:
     return;
 }
 
-void MdnsSocket::ProcessNetlinkAddrEvent(void *aNetlinkMsg) const
+void MdnsSocket::ProcessNetlinkAddrEvent(void *aNetlinkMsg)
 {
     struct nlmsghdr  *msg     = static_cast<struct nlmsghdr *>(aNetlinkMsg);
     struct ifaddrmsg *addrmsg = reinterpret_cast<struct ifaddrmsg *>(NLMSG_DATA(msg));
@@ -836,6 +1136,8 @@ void MdnsSocket::ProcessNetlinkAddrEvent(void *aNetlinkMsg) const
     default:
         ExitNow();
     }
+
+    UpdateOnLinkPrefixes();
 
     // Use a signed remaining length as required by RTA_OK / RTA_NEXT.
     len = static_cast<int>(IFA_PAYLOAD(msg));
@@ -980,7 +1282,7 @@ exit:
     return;
 }
 
-void MdnsSocket::ProcessRouteAddrEvent(const uint8_t *aMessage, size_t aLength) const
+void MdnsSocket::ProcessRouteAddrEvent(const uint8_t *aMessage, size_t aLength)
 {
     const struct ifa_msghdr *ifam   = reinterpret_cast<const struct ifa_msghdr *>(aMessage);
     bool                     added  = (ifam->ifam_type == RTM_NEWADDR);
@@ -988,6 +1290,8 @@ void MdnsSocket::ProcessRouteAddrEvent(const uint8_t *aMessage, size_t aLength) 
     const uint8_t           *end    = aMessage + aLength;
 
     VerifyOrExit(ifam->ifam_index == mInfraIfIndex);
+
+    UpdateOnLinkPrefixes();
 
     // The socket addresses follow the header in the order of the RTAX_* bits set in `ifam_addrs`.
     for (int index = 0; index < RTAX_MAX; index++)
@@ -1063,14 +1367,26 @@ otError MdnsSocket::OpenIp4Socket(uint32_t aInfraIfIndex)
     fd = socket(AF_INET, SOCK_DGRAM, 0);
     VerifyOrExit(fd >= 0, LogCrit("Failed to create IPv4 socket"));
 
-#ifdef __linux__
+    // For `RxInfo`: the interface, the destination address and the TTL of a received message.
+#ifdef IP_PKTINFO
     SuccessOrExit(error = SetSocketOption<int>(fd, IPPROTO_IP, IP_PKTINFO, 1, "IP_PKTINFO"));
 #else
+    SuccessOrExit(error = SetSocketOption<int>(fd, IPPROTO_IP, IP_RECVIF, 1, "IP_RECVIF"));
+    SuccessOrExit(error = SetSocketOption<int>(fd, IPPROTO_IP, IP_RECVDSTADDR, 1, "IP_RECVDSTADDR"));
+#endif
+    SuccessOrExit(error = SetSocketOption<int>(fd, IPPROTO_IP, IP_RECVTTL, 1, "IP_RECVTTL"));
+
+#ifdef IP_BOUND_IF
     {
         int ifindex = static_cast<int>(aInfraIfIndex);
 
         SuccessOrExit(error = SetSocketOption<int>(fd, IPPROTO_IP, IP_BOUND_IF, ifindex, "IP_BOUND_IF"));
     }
+#endif
+
+#ifdef IP_MULTICAST_ALL
+    // Linux delivers the messages of every group joined on the host by default, not only of those joined here.
+    SuccessOrExit(error = SetSocketOption<int>(fd, IPPROTO_IP, IP_MULTICAST_ALL, 0, "IP_MULTICAST_ALL"));
 #endif
 
     SuccessOrExit(error = SetSocketOption<uint8_t>(fd, IPPROTO_IP, IP_MULTICAST_TTL, 255, "IP_MULTICAST_TTL"));
@@ -1147,10 +1463,25 @@ otError MdnsSocket::OpenIp6Socket(uint32_t aInfraIfIndex)
     fd = socket(AF_INET6, SOCK_DGRAM, 0);
     VerifyOrExit(fd >= 0, LogCrit("Failed to create IPv4 socket"));
 
-#ifdef __linux__
+    // For `RxInfo`: the interface, the destination address and the hop limit of a received message.
     SuccessOrExit(error = SetSocketOption<int>(fd, IPPROTO_IPV6, IPV6_RECVPKTINFO, 1, "IPV6_RECVPKTINFO"));
-#else
+    SuccessOrExit(error = SetSocketOption<int>(fd, IPPROTO_IPV6, IPV6_RECVHOPLIMIT, 1, "IPV6_RECVHOPLIMIT"));
+
+#ifdef IPV6_BOUND_IF
     SuccessOrExit(error = SetSocketOption<int>(fd, IPPROTO_IPV6, IPV6_BOUND_IF, ifindex, "IPV6_BOUND_IF"));
+#endif
+
+#ifdef IPV6_MULTICAST_ALL
+    {
+        int value = 0;
+
+        // As `IP_MULTICAST_ALL`, but new in Linux 4.20. `ReceiveMessage()` drops the messages of other groups, so an
+        // older kernel is fine.
+        if (setsockopt(fd, IPPROTO_IPV6, IPV6_MULTICAST_ALL, &value, sizeof(value)) != 0)
+        {
+            LogInfo("Failed to setsockopt(IPV6_MULTICAST_ALL) - errno: %s", strerror(errno));
+        }
+    }
 #endif
 
     SuccessOrExit(error = SetSocketOption<int>(fd, IPPROTO_IPV6, IPV6_MULTICAST_HOPS, 255, "IPV6_MULTICAST_HOPS"));

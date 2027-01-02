@@ -32,6 +32,8 @@
 
 #if OPENTHREAD_CONFIG_MULTICAST_DNS_ENABLE
 
+#include <ifaddrs.h>
+
 #include <openthread/nat64.h>
 #include <openthread/platform/mdns_socket.h>
 
@@ -145,6 +147,8 @@ private:
     static constexpr uint16_t kMaxMessageLength  = 2000;
     static constexpr uint16_t kMdnsPort          = 5353;
     static constexpr uint64_t kAddrMonitorPeriod = OPENTHREAD_POSIX_CONFIG_MDNS_ADDR_MONITOR_PERIOD;
+    static constexpr int      kHopLimit          = 255;
+    static constexpr uint8_t  kMaxOnLinkPrefixes = 32;
 
     enum MsgType : uint8_t
     {
@@ -167,6 +171,11 @@ private:
     void    ClearTxQueue(void);
     void    SendQueuedMessages(MsgType aMsgType);
     void    ReceiveMessage(MsgType aMsgType);
+    bool    IsMdnsMulticastAddress(const otIp6Address &aAddress) const;
+    void    UpdateOnLinkPrefixes(void);
+    void    UpdateOnLinkPrefixes(const struct ifaddrs *aIfAddrs);
+    void    AddOnLinkPrefix(const otIp6Prefix &aPrefix);
+    bool    IsOnLink(const otIp6Address &aAddress) const;
     void    StartAddressMonitoring(void);
     void    StopAddressMonitoring(void);
     void    ReportInfraIfAddresses(void);
@@ -175,12 +184,12 @@ private:
     void ProcessTimeout(void);
 #elif (OPENTHREAD_POSIX_CONFIG_MDNS_ADDR_MONITOR == OT_POSIX_MDNS_ADDR_MONITOR_NETLINK)
     void UpdateNetlink(Mainloop::Context &aContext) const;
-    void ProcessNetlink(const Mainloop::Context &aContext) const;
-    void ProcessNetlinkAddrEvent(void *aNetlinkMsg) const;
+    void ProcessNetlink(const Mainloop::Context &aContext);
+    void ProcessNetlinkAddrEvent(void *aNetlinkMsg);
 #elif (OPENTHREAD_POSIX_CONFIG_MDNS_ADDR_MONITOR == OT_POSIX_MDNS_ADDR_MONITOR_ROUTE_SOCKET)
     void UpdateRouteSocket(Mainloop::Context &aContext) const;
     void ProcessRouteSocket(const Mainloop::Context &aContext);
-    void ProcessRouteAddrEvent(const uint8_t *aMessage, size_t aLength) const;
+    void ProcessRouteAddrEvent(const uint8_t *aMessage, size_t aLength);
 #endif
 
     otError OpenIp4Socket(uint32_t aInfraIfIndex);
@@ -206,6 +215,7 @@ private:
                                         const char *aOptionName);
 
     bool           mEnabled;
+    bool           mIsInfraIfLoopback;
     uint32_t       mInfraIfIndex;
     int            mFd4;
     int            mFd6;
@@ -214,6 +224,8 @@ private:
     otMessageQueue mTxQueue;
     otIp6Address   mMulticastIp6Address;
     otIp4Address   mMulticastIp4Address;
+    otIp6Prefix    mOnLinkPrefixes[kMaxOnLinkPrefixes];
+    uint8_t        mNumOnLinkPrefixes;
     otInstance    *mInstance;
 #if (OPENTHREAD_POSIX_CONFIG_MDNS_ADDR_MONITOR == OT_POSIX_MDNS_ADDR_MONITOR_PERIODIC)
     uint64_t mNextReportTime;

@@ -152,6 +152,52 @@ if(OT_FTD)
         gtest_discover_tests(ot-posix-infra-if-gtest)
     endif()
 
+    # The mDNS socket is compiled with mDNS turned on for itself, so that the test runs whether or not the build enables
+    # mDNS; only an explicit OT_MDNS=OFF, where ot-config already defines the guard as 0, leaves it out.
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND (OT_MDNS OR OT_MDNS STREQUAL ""))
+        add_executable(ot-posix-mdns-socket-gtest
+            mdns_socket_test.cpp
+            ${openthread_SOURCE_DIR}/src/posix/platform/mainloop.cpp
+            ${openthread_SOURCE_DIR}/src/posix/platform/mdns_socket.cpp
+            ${openthread_SOURCE_DIR}/src/posix/platform/utils.cpp
+        )
+
+        target_compile_definitions(ot-posix-mdns-socket-gtest PRIVATE
+            OPENTHREAD_CONFIG_MULTICAST_DNS_ENABLE=1
+        )
+
+        target_include_directories(ot-posix-mdns-socket-gtest PRIVATE
+            ${openthread_SOURCE_DIR}/src
+            ${openthread_SOURCE_DIR}/src/core
+            ${openthread_SOURCE_DIR}/src/posix/platform
+            ${openthread_SOURCE_DIR}/src/posix/platform/include
+        )
+
+        target_link_libraries(ot-posix-mdns-socket-gtest
+            openthread-platform
+            ot-fake-ftd
+            GTest::gtest
+            GTest::gtest_main
+        )
+
+        target_link_options(ot-posix-mdns-socket-gtest PRIVATE
+            -Wl,--wrap=bind
+            -Wl,--wrap=freeifaddrs
+            -Wl,--wrap=getifaddrs
+            -Wl,--wrap=if_indextoname
+            -Wl,--wrap=if_nametoindex
+            -Wl,--wrap=otPlatMdnsHandleHostAddressEvent
+            -Wl,--wrap=otPlatMdnsHandleHostAddressRemoveAll
+            -Wl,--wrap=otPlatMdnsHandleReceive
+            -Wl,--wrap=recv
+            -Wl,--wrap=recvmsg
+            -Wl,--wrap=setsockopt
+            -Wl,--wrap=socket
+        )
+
+        gtest_discover_tests(ot-posix-mdns-socket-gtest)
+    endif()
+
     # The BPF tap exists only where BPF does. Its source is compiled under the Backbone Router multicast routing
     # configuration, which the test turns on for itself so that it runs whether or not the build enables the Backbone
     # Router; only an explicit OT_BACKBONE_ROUTER=OFF, where ot-config already defines the guard as 0, leaves it out.
