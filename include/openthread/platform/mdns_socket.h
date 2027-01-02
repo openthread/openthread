@@ -75,7 +75,8 @@ typedef struct otPlatMdnsAddressInfo
  * The platform SHOULD also listen for any unicast messages sent to UDP destination port 5353. If this is not possible,
  * then OpenThread mDNS module can be configured to not use any "QU" questions requesting unicast response.
  *
- * While enabled, all received messages MUST be reported back using `otPlatMdnsHandleReceive()` callback.
+ * While enabled, all received messages MUST be reported back using `otPlatMdnsHandleReceive()` callback, except for the
+ * unicast messages that are not from the local link. Refer to the documentation of this callback for more details.
  *
  * When enabled, the platform MUST also monitor and report all IPv4 and IPv6 addresses assigned to the network
  * interface using the `otPlatMdnsHandleHostAddressEvent()` callback function. Refer to the documentation of this
@@ -150,9 +151,23 @@ void otPlatMdnsSendUnicast(otInstance *aInstance, otMessage *aMessage, const otP
  * - `mPort` specifies the sender's port.
  * - `mInfraIndex` specifies the interface index.
  *
+ * The platform MUST set @p aIsUnicast from the destination address of the received message: `FALSE` if the message was
+ * sent to the mDNS link-local multicast address `224.0.0.251` or `ff02::fb`, `TRUE` if it was sent to an address of
+ * this device. OpenThread ignores unicast queries, and accepts unicast responses to its "QU" questions. A message sent
+ * to any other multicast address MUST NOT be reported.
+ *
+ * OpenThread does not know the on-link prefixes of the interface, so the source address check of RFC 6762 section 11 is
+ * up to the platform. The platform MUST NOT report a unicast message that is not from the local link:
+ *
+ * - The sender's address MUST match an on-link prefix of the interface.
+ * - The IPv6 Hop Limit or IPv4 TTL of the message SHOULD be 255, i.e., no router has forwarded the message.
+ *
+ * Messages received on the loopback interface and messages sent to the mDNS multicast address are from the local link
+ * regardless of the sender's address.
+ *
  * @param[in] aInstance    The OpenThread instance.
  * @param[in] aMessage     The received mDNS message. Ownership is transferred to the OpenThread stack.
- * @param[in] aIsUnicast   Indicates whether the received message is unicast or multicast.
+ * @param[in] aIsUnicast   Indicates whether the received message is unicast (`TRUE`) or multicast (`FALSE`).
  * @param[in] aAddress     The sender's address info.
  */
 extern void otPlatMdnsHandleReceive(otInstance                  *aInstance,
