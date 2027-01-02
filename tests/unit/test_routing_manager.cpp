@@ -5085,6 +5085,106 @@ void TestConflictingPrefix(void)
     FinalizeTest();
 }
 
+void TestStartAfterLongDuration(void)
+{
+    // Validate that `RoutingManager` operates correctly when it is
+    // started a long time after device boot, or a long time after it
+    // was stopped (and sent its last RA). The test uses a 30-day
+    // interval which is longer than half of the `TimeMilli` range
+    // (~24.8 days).
+
+    static constexpr uint32_t kFifteenDaysInMsec = 15 * Time::kOneDayInMsec;
+
+    Ip6::Prefix localOmr;
+    uint16_t    heapAllocations;
+
+    Log("--------------------------------------------------------------------------------------------");
+    Log("TestStartAfterLongDuration");
+
+    InitTest();
+
+    heapAllocations = sHeapAllocatedPtrs.GetLength();
+
+    //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+    // Stop Thread operation and enable Routing Manager. It should not
+    // start until the device is attached.
+
+    SuccessOrQuit(otThreadSetEnabled(sInstance, false));
+
+    SuccessOrQuit(sInstance->Get<BorderRouter::RoutingManager>().SetEnabled(true));
+    SuccessOrQuit(sInstance->Get<BorderRouter::RoutingManager>().GetOmrPrefix(localOmr));
+
+    Log("Local OMR prefix is %s", localOmr.ToString().AsCString());
+
+    // In the first iteration Routing Manager is started for the first
+    // time. In the second iteration it is re-started.
+
+    for (uint8_t iter = 0; iter < 2; iter++)
+    {
+        //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+        // Wait for 30 days while Thread operation is stopped. This is
+        // done in two steps since `AdvanceTime()` also compares times
+        // and cannot advance by more than ~24.8 days in one call.
+
+        VerifyOrQuit(!sInstance->Get<BorderRouter::RoutingManager>().IsRunning());
+
+        AdvanceTime(kFifteenDaysInMsec);
+        AdvanceTime(kFifteenDaysInMsec);
+
+        //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+        // Start Thread operation. Check emitted RS and RA messages.
+
+        sRsEmitted   = false;
+        sRaValidated = false;
+        sExpectedPio = kPioAdvertisingLocalOnLink;
+        sExpectedRios.Clear();
+        sExpectedRios.Add(localOmr);
+
+        SuccessOrQuit(otThreadSetEnabled(sInstance, true));
+
+        AdvanceTime(60000);
+
+        VerifyOrQuit(otThreadGetDeviceRole(sInstance) == OT_DEVICE_ROLE_LEADER);
+        VerifyOrQuit(sInstance->Get<BorderRouter::RoutingManager>().IsRunning());
+
+        VerifyOrQuit(sRsEmitted);
+        VerifyOrQuit(sRaValidated);
+        VerifyOrQuit(sExpectedRios.SawAll());
+        Log("Received RA was validated");
+
+        //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+        // Check Network Data to include the local OMR prefix and the
+        // external route.
+
+        VerifyOmrPrefixInNetData(localOmr, /* aDefaultRoute */ false);
+        VerifyExternalRouteInNetData(kUlaRoute, kWithAdvPioFlagSet);
+
+        //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+        // Stop Thread operation. Check that the on-link prefix is
+        // deprecated in the last RA.
+
+        sRaValidated = false;
+        sExpectedPio = kPioDeprecatingLocalOnLink;
+
+        SuccessOrQuit(otThreadSetEnabled(sInstance, false));
+
+        AdvanceTime(1);
+
+        VerifyOrQuit(sRaValidated);
+    }
+
+    //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+
+    SuccessOrQuit(sInstance->Get<BorderRouter::RoutingManager>().SetEnabled(false));
+    AdvanceTime(3000);
+
+    VerifyOrQuit(heapAllocations == sHeapAllocatedPtrs.GetLength());
+
+    Log("End of TestStartAfterLongDuration");
+
+    FinalizeTest();
+}
+
 #if OPENTHREAD_CONFIG_PLATFORM_FLASH_API_ENABLE
 void TestSavedOnLinkPrefixes(void)
 {
@@ -6663,6 +6763,7 @@ int main(void)
     ot::TestRouterNsProbe();
     ot::TestLearningAndCopyingOfFlags();
     ot::TestLearnRaHeader();
+    ot::TestStartAfterLongDuration();
 #if OPENTHREAD_CONFIG_PLATFORM_FLASH_API_ENABLE
     ot::TestSavedOnLinkPrefixes();
 #endif

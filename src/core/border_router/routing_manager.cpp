@@ -42,6 +42,7 @@
 #include <openthread/platform/infra_if.h>
 
 #include "border_router/br_log.hpp"
+#include "common/num_utils.hpp"
 #include "instance/instance.hpp"
 
 namespace ot {
@@ -428,11 +429,10 @@ bool RoutingManager::IsInitialPolicyEvaluationDone(void) const
 
 void RoutingManager::ScheduleRoutingPolicyEvaluation(ScheduleMode aMode)
 {
-    TimeMilli now      = TimerMilli::GetNow();
-    uint32_t  delay    = 0;
-    uint32_t  interval = 0;
-    uint16_t  jitter   = 0;
-    TimeMilli evaluateTime;
+    UptimeMsec uptime;
+    uint32_t   delay    = 0;
+    uint32_t   interval = 0;
+    uint16_t   jitter   = 0;
 
     VerifyOrExit(mIsRunning);
 
@@ -468,25 +468,26 @@ void RoutingManager::ScheduleRoutingPolicyEvaluation(ScheduleMode aMode)
 
     delay = Random::NonCrypto::AddJitter(interval, jitter);
 
-    // Ensure we wait a min delay after last RA tx
-    evaluateTime = Max(now + delay, mTxRaInfo.mLastTxTime + kMinDelayBetweenRas);
+    // The last RA may have been sent more than a full TimerMilli wrap ago.
+    uptime = Get<UptimeTracker>().GetUptime();
 
-    mRoutingPolicyTimer.FireAtIfEarlier(evaluateTime);
+    if (uptime < mTxRaInfo.mNextAllowedTxTime)
+    {
+        delay = Max(delay, ClampToUint32(mTxRaInfo.mNextAllowedTxTime - uptime));
+    }
+
+    mRoutingPolicyTimer.FireAtIfEarlier(TimerMilli::GetNow() + delay);
 
 #if OT_SHOULD_LOG_AT(OT_LOG_LEVEL_INFO)
+    if (delay == 0)
     {
-        uint32_t duration = evaluateTime - now;
-
-        if (duration == 0)
-        {
-            LogInfo("Will evaluate routing policy immediately");
-        }
-        else
-        {
-            LogInfo("Will evaluate routing policy in %s (%lu msec)",
-                    UptimeToString(duration, kUptimeStringIncludeMsec | kUptimeStringSkipHoursIfZero).AsCString(),
-                    ToUlong(duration));
-        }
+        LogInfo("Will evaluate routing policy immediately");
+    }
+    else
+    {
+        LogInfo("Will evaluate routing policy in %s (%lu msec)",
+                UptimeToString(delay, kUptimeStringIncludeMsec | kUptimeStringSkipHoursIfZero).AsCString(),
+                ToUlong(delay));
     }
 #endif
 
@@ -555,7 +556,7 @@ void RoutingManager::SendRouterAdvertisement(RouterAdvTxMode aRaTxMode)
 
     SuccessOrExit(error = Get<InfraIf>().Send(packet, Ip6::Address::GetLinkLocalAllNodesMulticast()));
 
-    mTxRaInfo.mLastTxTime = TimerMilli::GetNow();
+    mTxRaInfo.mNextAllowedTxTime = Get<UptimeTracker>().GetUptime() + kMinDelayBetweenRas;
     Get<Ip6::Ip6>().GetBorderRoutingCounters().mRaTxSuccess++;
     LogInfo("Sent RA on %s", Get<InfraIf>().ToString().AsCString());
     DumpDebg("[BR-CERT] direction=send | type=RA |", packet.GetBytes(), packet.GetLength());
