@@ -44,6 +44,10 @@
 #include "net/dns_types.hpp"
 #include "net/ip6.hpp"
 #include "net/netif.hpp"
+#if OPENTHREAD_CONFIG_DNS_CLIENT_OVER_TCP_ENABLE && \
+    (OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE || OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE)
+#include "net/tcp6_service.hpp"
+#endif
 
 /**
  * @file
@@ -62,8 +66,10 @@
 
 #endif
 
-#if !OPENTHREAD_CONFIG_TCP_ENABLE && OPENTHREAD_CONFIG_DNS_CLIENT_OVER_TCP_ENABLE
-#error "OPENTHREAD_CONFIG_DNS_CLIENT_OVER_TCP_ENABLE requires OPENTHREAD_CONFIG_TCP_ENABLE"
+#if OPENTHREAD_CONFIG_DNS_CLIENT_OVER_TCP_ENABLE && !OPENTHREAD_CONFIG_TCP_ENABLE && \
+    !OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE && !OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE
+#error "OPENTHREAD_CONFIG_DNS_CLIENT_OVER_TCP_ENABLE requires OPENTHREAD_CONFIG_TCP_ENABLE, " \
+       "OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE, or OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE"
 #endif
 
 /**
@@ -887,7 +893,8 @@ private:
         kNoQuery,
     };
 
-#if OPENTHREAD_CONFIG_DNS_CLIENT_OVER_TCP_ENABLE
+#if OPENTHREAD_CONFIG_DNS_CLIENT_OVER_TCP_ENABLE && \
+    !(OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE || OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE)
     enum TcpState : uint8_t
     {
         kTcpUninitialized = 0,
@@ -915,6 +922,17 @@ private:
     {
         void ReadFrom(const Query &aQuery) { IgnoreError(aQuery.Read(0, *this)); }
 
+        void ResetForNewQuery(QueryType aQueryType)
+        {
+            mQueryType         = aQueryType;
+            mMessageId         = 0;
+            mTransmissionCount = 0;
+#if OPENTHREAD_CONFIG_DNS_CLIENT_OVER_TCP_ENABLE && \
+    (OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE || OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE)
+            mTcpConnGen = 0;
+#endif
+        }
+
         QueryType    mQueryType;
         uint16_t     mMessageId;
         Callback     mCallback;
@@ -924,6 +942,10 @@ private:
         Ip6::Address mSourceAddr;
         uint8_t      mTransmissionCount;
         bool         mShouldResolveHostAddr;
+#if OPENTHREAD_CONFIG_DNS_CLIENT_OVER_TCP_ENABLE && \
+    (OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE || OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE)
+        uint8_t mTcpConnGen;
+#endif
 #if OPENTHREAD_CONFIG_DNS_CLIENT_ARBITRARY_RECORD_QUERY_ENABLE
         uint16_t mRecordType; // Used only when `mQueryType == kRecordQuery`
 #endif
@@ -948,9 +970,12 @@ private:
     Error       AppendNameFromQuery(const Query &aQuery, Message &aMessage);
     Query      *FindQueryById(uint16_t aMessageId);
     void        HandleUdpReceive(Message &aMessage, const Ip6::MessageInfo &aMsgInfo);
-    void        ProcessResponse(const Message &aResponseMessage, const Ip6::MessageInfo *aMessageInfo);
+    void        ProcessResponse(const Message          &aResponseMessage,
+                                const Ip6::MessageInfo *aMessageInfo,
+                                uint8_t                 aTcpConnGen = 0);
     Error       ParseResponse(const Message          &aResponseMessage,
                               const Ip6::MessageInfo *aMessageInfo,
+                              uint8_t                 aTcpConnGen,
                               Query                 *&aQuery,
                               Error                  &aResponseError);
     bool        CanFinalizeQuery(Query &aQuery);
@@ -981,6 +1006,30 @@ private:
 #endif
 
 #if OPENTHREAD_CONFIG_DNS_CLIENT_OVER_TCP_ENABLE
+#if OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE || OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE
+    static constexpr uint32_t kTcpIdleTimeout = 10000;
+
+    static void HandleTcpEvent(Ip6::TcpService::Connection *aConn, Ip6::TcpService::Event aEvent, void *aContext);
+
+    Error  SendTcpQuery(Query &aQuery, QueryInfo &aInfo, OwnedPtr<Message> &&aMessage);
+    void   FlushTcpTxQueue(void);
+    void   HandleTcpEvent(Ip6::TcpService::Connection &aConn, Ip6::TcpService::Event aEvent);
+    void   HandleTcpReceive(Ip6::TcpService::Connection &aConn);
+    void   HandleTcpDisconnect(Ip6::TcpService::Connection &aConn, bool aCloseConn);
+    bool   DrainTcpRx(Ip6::TcpService::Connection &aConn,
+                      uint8_t                      aConnGen,
+                      OwnedPtr<Message>           &aRxMessage,
+                      uint16_t                    &aRxLength,
+                      bool                         aStopIfConnChanged);
+    void   ResetTcpState(void);
+    void   CloseTcpConnection(bool aAbort);
+    void   AbortTcpQueries(uint8_t aConnGen);
+    Query *FindPendingTcpMainQuery(const Query *aExcludeQuery = nullptr, const uint8_t *aConnGen = nullptr);
+    bool   HasPendingTcpQuery(const Query *aExcludeQuery = nullptr)
+    {
+        return FindPendingTcpMainQuery(aExcludeQuery) != nullptr;
+    }
+#else
     static void HandleTcpEstablishedCallback(otTcpEndpoint *aEndpoint);
     static void HandleTcpSendDoneCallback(otTcpEndpoint *aEndpoint, otLinkedBuffer *aData);
     static void HandleTcpDisconnectedCallback(otTcpEndpoint *aEndpoint, otTcpDisconnectedReason aReason);
@@ -1002,6 +1051,7 @@ private:
                              Message               &aMessage,
                              uint16_t               aLength);
     void  PrepareTcpMessage(Message &aMessage);
+#endif // OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE || OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE
 #endif // OPENTHREAD_CONFIG_DNS_CLIENT_OVER_TCP_ENABLE
 
     static constexpr uint16_t kUdpQueryMaxSize = 512;
@@ -1012,6 +1062,16 @@ private:
     ClientSocket mSocket;
 
 #if OPENTHREAD_CONFIG_DNS_CLIENT_OVER_TCP_ENABLE
+#if OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE || OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE
+    Ip6::TcpService::Connection *mTcpConnection;
+    MessageQueue                 mTcpTxQueue;
+    OwnedPtr<Message>            mTcpRxMessage;
+    TimeMilli                    mTcpIdleTime;
+    uint16_t                     mTcpRxLength;
+    uint8_t                      mTcpConnGen;
+    bool                         mTcpConnected : 1;
+    bool                         mTcpIdleTimerActive : 1;
+#else
     Ip6::Tcp::Endpoint mEndpoint;
 
     otLinkedBuffer mSendLink;
@@ -1019,6 +1079,7 @@ private:
     uint8_t        mReceiveBufferBytes[OPENTHREAD_CONFIG_DNS_CLIENT_OVER_TCP_QUERY_MAX_SIZE];
 
     TcpState mTcpState;
+#endif
 #endif
 
     QueryList   mMainQueries;
