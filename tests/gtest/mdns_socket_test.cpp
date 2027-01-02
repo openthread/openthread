@@ -32,13 +32,16 @@
 #include <gtest/gtest.h>
 
 #include <arpa/inet.h>
+#include <cerrno>
 #include <cstring>
+#include <fcntl.h>
 #include <ifaddrs.h>
 #include <linux/rtnetlink.h>
 #include <net/if.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#include <vector>
 
 #include <openthread/message.h>
 #include <openthread/platform/mdns_socket.h>
@@ -68,27 +71,29 @@ struct Datagram
     const char *mDestination;
     int         mHopLimit;
     int         mIfIndex;
+    bool        mHasPktInfo;
+    bool        mHasHopLimit;
 };
 
-const IfAddr kIfAddrs[] = {
+const std::vector<IfAddr> kInitialIfAddrs = {
     {"lo", "127.0.0.1", "255.0.0.0"},
     {"infra0", "192.0.2.2", "255.255.255.128"},
     {"other0", "203.0.113.2", "255.255.255.0"},
     {"infra0", "fe80::2", "ffff:ffff:ffff:ffff::"},
     {"infra0", "2001:db8:1::2", "ffff:ffff:ffff:ffff::"},
-    // Not listed unless the test sets `sNumIfAddrs` to include it.
-    {"infra0", "2001:db8:2::2", "ffff:ffff:ffff:ffff::"},
 };
 
-constexpr size_t kMaxIfAddrs = sizeof(kIfAddrs) / sizeof(kIfAddrs[0]);
-
-size_t   sNumIfAddrs;
-int      sFd4;
-int      sFd6;
-int      sNetlinkFds[2];
-Datagram sDatagram;
-int      sRxCount;
-bool     sRxIsUnicast;
+std::vector<IfAddr> sIfAddrs;
+bool                sIsIfAddrsFailing;
+int                 sNumGetIfAddrs;
+int                 sNumSockets;
+int                 sFd4;
+int                 sFd6;
+int                 sNetlinkFd;
+int                 sNetlinkFds[2];
+Datagram            sDatagram;
+int                 sRxCount;
+bool                sRxIsUnicast;
 
 bool IsIp6(const char *aAddress) { return strchr(aAddress, ':') != nullptr; }
 
@@ -138,13 +143,15 @@ extern "C" {
 
 int __wrap_socket(int aDomain, int, int)
 {
-    int  fd     = (aDomain == AF_NETLINK) ? sNetlinkFds[0] : dup(STDIN_FILENO);
-    int &mdnsFd = (aDomain == AF_INET6) ? sFd6 : sFd4;
+    int  fd      = (aDomain == AF_NETLINK) ? dup(sNetlinkFds[0]) : open("/dev/null", O_RDONLY);
+    int &firstFd = (aDomain == AF_NETLINK) ? sNetlinkFd : (aDomain == AF_INET6) ? sFd6 : sFd4;
+
+    sNumSockets++;
 
     // The sockets for mDNS are the first ones.
-    if ((aDomain != AF_NETLINK) && (mdnsFd == -1))
+    if (firstFd == -1)
     {
-        mdnsFd = fd;
+        firstFd = fd;
     }
 
     return fd;
@@ -172,8 +179,16 @@ ssize_t __wrap_recvmsg(int aFd, msghdr *aMsg, int)
 
         pktinfo.ipi6_addr    = reinterpret_cast<sockaddr_in6 &>(destination).sin6_addr;
         pktinfo.ipi6_ifindex = static_cast<unsigned int>(sDatagram.mIfIndex);
-        AppendControlMessage(*aMsg, controlLength, IPPROTO_IPV6, IPV6_PKTINFO, pktinfo);
-        AppendControlMessage(*aMsg, controlLength, IPPROTO_IPV6, IPV6_HOPLIMIT, sDatagram.mHopLimit);
+
+        if (sDatagram.mHasPktInfo)
+        {
+            AppendControlMessage(*aMsg, controlLength, IPPROTO_IPV6, IPV6_PKTINFO, pktinfo);
+        }
+
+        if (sDatagram.mHasHopLimit)
+        {
+            AppendControlMessage(*aMsg, controlLength, IPPROTO_IPV6, IPV6_HOPLIMIT, sDatagram.mHopLimit);
+        }
     }
     else
     {
@@ -182,8 +197,16 @@ ssize_t __wrap_recvmsg(int aFd, msghdr *aMsg, int)
         memset(&pktinfo, 0, sizeof(pktinfo));
         pktinfo.ipi_addr    = reinterpret_cast<sockaddr_in &>(destination).sin_addr;
         pktinfo.ipi_ifindex = sDatagram.mIfIndex;
-        AppendControlMessage(*aMsg, controlLength, IPPROTO_IP, IP_PKTINFO, pktinfo);
-        AppendControlMessage(*aMsg, controlLength, IPPROTO_IP, IP_TTL, sDatagram.mHopLimit);
+
+        if (sDatagram.mHasPktInfo)
+        {
+            AppendControlMessage(*aMsg, controlLength, IPPROTO_IP, IP_PKTINFO, pktinfo);
+        }
+
+        if (sDatagram.mHasHopLimit)
+        {
+            AppendControlMessage(*aMsg, controlLength, IPPROTO_IP, IP_TTL, sDatagram.mHopLimit);
+        }
     }
 
     aMsg->msg_controllen = controlLength;
@@ -194,24 +217,34 @@ ssize_t __wrap_recvmsg(int aFd, msghdr *aMsg, int)
 
 int __wrap_getifaddrs(ifaddrs **aIfAddrs)
 {
-    static ifaddrs          sIfAddrs[kMaxIfAddrs];
-    static sockaddr_storage sAddresses[kMaxIfAddrs];
-    static sockaddr_storage sNetmasks[kMaxIfAddrs];
+    static std::vector<ifaddrs>          sList;
+    static std::vector<sockaddr_storage> sAddresses;
+    static std::vector<sockaddr_storage> sNetmasks;
 
-    memset(sIfAddrs, 0, sizeof(sIfAddrs));
+    sNumGetIfAddrs++;
 
-    for (size_t i = 0; i < sNumIfAddrs; i++)
+    if (sIsIfAddrsFailing)
     {
-        ToSockAddr(kIfAddrs[i].mAddress, sAddresses[i]);
-        ToSockAddr(kIfAddrs[i].mNetmask, sNetmasks[i]);
-
-        sIfAddrs[i].ifa_next    = (i + 1 < sNumIfAddrs) ? &sIfAddrs[i + 1] : nullptr;
-        sIfAddrs[i].ifa_name    = const_cast<char *>(kIfAddrs[i].mIfName);
-        sIfAddrs[i].ifa_addr    = reinterpret_cast<sockaddr *>(&sAddresses[i]);
-        sIfAddrs[i].ifa_netmask = reinterpret_cast<sockaddr *>(&sNetmasks[i]);
+        errno = ENOBUFS;
+        return -1;
     }
 
-    *aIfAddrs = sIfAddrs;
+    sList.assign(sIfAddrs.size(), ifaddrs{});
+    sAddresses.resize(sIfAddrs.size());
+    sNetmasks.resize(sIfAddrs.size());
+
+    for (size_t i = 0; i < sIfAddrs.size(); i++)
+    {
+        ToSockAddr(sIfAddrs[i].mAddress, sAddresses[i]);
+        ToSockAddr(sIfAddrs[i].mNetmask, sNetmasks[i]);
+
+        sList[i].ifa_next    = (i + 1 < sIfAddrs.size()) ? &sList[i + 1] : nullptr;
+        sList[i].ifa_name    = const_cast<char *>(sIfAddrs[i].mIfName);
+        sList[i].ifa_addr    = reinterpret_cast<sockaddr *>(&sAddresses[i]);
+        sList[i].ifa_netmask = reinterpret_cast<sockaddr *>(&sNetmasks[i]);
+    }
+
+    *aIfAddrs = sList.data();
 
     return 0;
 }
@@ -257,24 +290,38 @@ class MdnsSocketTest : public ::testing::Test
 protected:
     void SetUp(void) override
     {
-        sNumIfAddrs = kMaxIfAddrs - 1;
-        sFd4        = -1;
-        sFd6        = -1;
+        sIfAddrs          = kInitialIfAddrs;
+        sIsIfAddrsFailing = false;
         ASSERT_EQ(socketpair(AF_UNIX, SOCK_DGRAM, 0, sNetlinkFds), 0);
 
         mSocket.Init();
         mSocket.SetUp();
-        ASSERT_EQ(mSocket.SetListeningEnabled(ot::FakePlatform::CurrentInstance(), /* aEnable */ true, kInfraIfIndex),
-                  OT_ERROR_NONE);
+        Enable(kInfraIfIndex);
     }
 
     void TearDown(void) override
     {
-        EXPECT_EQ(mSocket.SetListeningEnabled(ot::FakePlatform::CurrentInstance(), /* aEnable */ false, kInfraIfIndex),
-                  OT_ERROR_NONE);
+        Disable();
         mSocket.TearDown();
         mSocket.Deinit();
+        close(sNetlinkFds[0]);
         close(sNetlinkFds[1]);
+    }
+
+    void Enable(unsigned int aIfIndex)
+    {
+        sFd4       = -1;
+        sFd6       = -1;
+        sNetlinkFd = -1;
+        mIfIndex   = aIfIndex;
+        ASSERT_EQ(mSocket.SetListeningEnabled(ot::FakePlatform::CurrentInstance(), /* aEnable */ true, mIfIndex),
+                  OT_ERROR_NONE);
+    }
+
+    void Disable(void)
+    {
+        ASSERT_EQ(mSocket.SetListeningEnabled(ot::FakePlatform::CurrentInstance(), /* aEnable */ false, mIfIndex),
+                  OT_ERROR_NONE);
     }
 
     void ProcessReadable(int aFd)
@@ -292,15 +339,32 @@ protected:
 
     Result Receive(const char *aSource, const char *aDestination, int aHopLimit, unsigned int aIfIndex = kInfraIfIndex)
     {
-        sDatagram = {aSource, aDestination, aHopLimit, static_cast<int>(aIfIndex)};
+        return Receive({aSource, aDestination, aHopLimit, static_cast<int>(aIfIndex), /* mHasPktInfo */ true,
+                        /* mHasHopLimit */ true});
+    }
+
+    Result Receive(const Datagram &aDatagram)
+    {
+        sDatagram = aDatagram;
         sRxCount  = 0;
-        ProcessReadable(IsIp6(aSource) ? sFd6 : sFd4);
+        ProcessReadable(IsIp6(aDatagram.mSource) ? sFd6 : sFd4);
 
         return (sRxCount == 0) ? kDropped : (sRxIsUnicast ? kUnicast : kMulticast);
     }
 
-    // Lists the first `aNumIfAddrs` of `kIfAddrs` and reports the change of the last one.
-    void ChangeIfAddrs(size_t aNumIfAddrs, uint16_t aNetlinkType)
+    void AddIfAddr(const IfAddr &aIfAddr)
+    {
+        sIfAddrs.push_back(aIfAddr);
+        ReportIfAddrChange(RTM_NEWADDR);
+    }
+
+    void RemoveLastIfAddr(void)
+    {
+        sIfAddrs.pop_back();
+        ReportIfAddrChange(RTM_DELADDR);
+    }
+
+    void ReportIfAddrChange(uint16_t aNetlinkType)
     {
         struct
         {
@@ -314,13 +378,13 @@ protected:
         message.mIfAddr.ifa_family = AF_INET6;
         message.mIfAddr.ifa_index  = kInfraIfIndex;
 
-        sNumIfAddrs = aNumIfAddrs;
         ASSERT_EQ(send(sNetlinkFds[1], &message, sizeof(message), 0), static_cast<ssize_t>(sizeof(message)));
-        ProcessReadable(sNetlinkFds[0]);
+        ProcessReadable(sNetlinkFd);
     }
 
     ot::FakePlatform       mPlatform;
     ot::Posix::MdnsSocket &mSocket = ot::Posix::MdnsSocket::Get();
+    unsigned int           mIfIndex;
 };
 
 TEST_F(MdnsSocketTest, MulticastIsFromLocalLinkWhateverItsSource)
@@ -390,12 +454,90 @@ TEST_F(MdnsSocketTest, OnLinkPrefixesFollowInterfaceAddresses)
 {
     EXPECT_EQ(Receive("2001:db8:2::1", "2001:db8:1::2", 255), kDropped);
 
-    ChangeIfAddrs(kMaxIfAddrs, RTM_NEWADDR);
+    AddIfAddr({"infra0", "2001:db8:2::2", "ffff:ffff:ffff:ffff::"});
     EXPECT_EQ(Receive("2001:db8:2::1", "2001:db8:1::2", 255), kUnicast);
 
-    ChangeIfAddrs(kMaxIfAddrs - 1, RTM_DELADDR);
+    RemoveLastIfAddr();
     EXPECT_EQ(Receive("2001:db8:2::1", "2001:db8:1::2", 255), kDropped);
     EXPECT_EQ(Receive("2001:db8:1::1", "2001:db8:1::2", 255), kUnicast);
+}
+
+TEST_F(MdnsSocketTest, PrefixStaysOnLinkUntilItsLastAddressIsRemoved)
+{
+    AddIfAddr({"infra0", "2001:db8:2::2", "ffff:ffff:ffff:ffff::"});
+    AddIfAddr({"infra0", "2001:db8:2::3", "ffff:ffff:ffff:ffff::"});
+    EXPECT_EQ(Receive("2001:db8:2::1", "2001:db8:1::2", 255), kUnicast);
+
+    RemoveLastIfAddr();
+    EXPECT_EQ(Receive("2001:db8:2::1", "2001:db8:1::2", 255), kUnicast);
+
+    RemoveLastIfAddr();
+    EXPECT_EQ(Receive("2001:db8:2::1", "2001:db8:1::2", 255), kDropped);
+}
+
+TEST_F(MdnsSocketTest, EmptyNetmaskPutsNoAddressOnLink)
+{
+    AddIfAddr({"infra0", "198.51.100.2", "0.0.0.0"});
+    AddIfAddr({"infra0", "2001:db8:2::2", "::"});
+
+    EXPECT_EQ(Receive("198.51.100.9", "192.0.2.2", 255), kDropped);
+    EXPECT_EQ(Receive("2001:db8:ffff::9", "2001:db8:1::2", 255), kDropped);
+
+    EXPECT_EQ(Receive("192.0.2.1", "192.0.2.2", 255), kUnicast);
+    EXPECT_EQ(Receive("2001:db8:1::1", "2001:db8:1::2", 255), kUnicast);
+}
+
+TEST_F(MdnsSocketTest, MessageWithoutDestinationAddressIsDropped)
+{
+    EXPECT_EQ(Receive({"192.0.2.1", "192.0.2.2", 255, kInfraIfIndex, /* mHasPktInfo */ false, true}), kDropped);
+    EXPECT_EQ(Receive({"192.0.2.1", "224.0.0.251", 255, kInfraIfIndex, /* mHasPktInfo */ false, true}), kDropped);
+
+    EXPECT_EQ(Receive({"fe80::1", "fe80::2", 255, kInfraIfIndex, /* mHasPktInfo */ false, true}), kDropped);
+    EXPECT_EQ(Receive({"fe80::1", "ff02::fb", 255, kInfraIfIndex, /* mHasPktInfo */ false, true}), kDropped);
+
+    // As on a platform that reports the interface in a control message of its own.
+    EXPECT_EQ(Receive("fe80::1", "::", 255), kDropped);
+}
+
+TEST_F(MdnsSocketTest, UnicastWithoutHopLimitIsDropped)
+{
+    EXPECT_EQ(Receive({"192.0.2.1", "192.0.2.2", 255, kInfraIfIndex, true, /* mHasHopLimit */ false}), kDropped);
+    EXPECT_EQ(Receive({"192.0.2.1", "224.0.0.251", 255, kInfraIfIndex, true, /* mHasHopLimit */ false}), kMulticast);
+
+    EXPECT_EQ(Receive({"fe80::1", "fe80::2", 255, kInfraIfIndex, true, /* mHasHopLimit */ false}), kDropped);
+    EXPECT_EQ(Receive({"fe80::1", "ff02::fb", 255, kInfraIfIndex, true, /* mHasHopLimit */ false}), kMulticast);
+}
+
+TEST_F(MdnsSocketTest, OnLinkPrefixesAreForgottenWhenDisabled)
+{
+    Disable();
+    sIsIfAddrsFailing = true;
+    Enable(kOtherIfIndex);
+
+    EXPECT_EQ(Receive("192.0.2.1", "203.0.113.2", 255, kOtherIfIndex), kDropped);
+    EXPECT_EQ(Receive("192.0.2.1", "224.0.0.251", 255, kOtherIfIndex), kMulticast);
+}
+
+TEST_F(MdnsSocketTest, AddressesAreReadOnceWhenEnabled)
+{
+    Disable();
+    sNumGetIfAddrs = 0;
+    Enable(kInfraIfIndex);
+
+    EXPECT_EQ(sNumGetIfAddrs, 1);
+}
+
+TEST_F(MdnsSocketTest, ReceivingOpensNoSocket)
+{
+    sNumSockets = 0;
+
+    for (int i = 0; i < 2; i++)
+    {
+        EXPECT_EQ(Receive("198.51.100.9", "192.0.2.2", 255), kDropped);
+        EXPECT_EQ(Receive("192.0.2.2", "192.0.2.2", 64, kLoopbackIfIndex), kUnicast);
+    }
+
+    EXPECT_EQ(sNumSockets, 0);
 }
 
 } // namespace

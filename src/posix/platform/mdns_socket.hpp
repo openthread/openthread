@@ -32,6 +32,8 @@
 
 #if OPENTHREAD_CONFIG_MULTICAST_DNS_ENABLE
 
+#include <ifaddrs.h>
+
 #include <openthread/nat64.h>
 #include <openthread/platform/mdns_socket.h>
 
@@ -171,6 +173,7 @@ private:
     void    ReceiveMessage(MsgType aMsgType);
     bool    IsMdnsMulticastAddress(const otIp6Address &aAddress) const;
     void    UpdateOnLinkPrefixes(void);
+    void    UpdateOnLinkPrefixes(const struct ifaddrs *aIfAddrs);
     void    AddOnLinkPrefix(const otIp6Prefix &aPrefix);
     bool    IsOnLink(const otIp6Address &aAddress) const;
     void    StartAddressMonitoring(void);
@@ -212,6 +215,7 @@ private:
                                         const char *aOptionName);
 
     bool           mEnabled;
+    bool           mIsInfraIfLoopback;
     uint32_t       mInfraIfIndex;
     int            mFd4;
     int            mFd6;

@@ -86,6 +86,8 @@ namespace Posix {
 
 using namespace ot::Posix::Ip6Utils;
 
+static bool IsLoopbackInterface(uint32_t aIfIndex);
+
 MdnsSocket &MdnsSocket::Get(void)
 {
     static MdnsSocket sInstance;
@@ -102,6 +104,7 @@ void MdnsSocket::Init(void)
     mPendingIp6Tx = 0;
     mPendingIp4Tx = 0;
 
+    mIsInfraIfLoopback = false;
     mNumOnLinkPrefixes = 0;
 
     // mDNS multicast IPv6 address "ff02::fb"
@@ -244,8 +247,9 @@ otError MdnsSocket::Enable(uint32_t aInfraIfIndex)
     SuccessOrExit(error = OpenIp6Socket(aInfraIfIndex));
     SuccessOrExit(error = JoinOrLeaveIp6MulticastGroup(/* aJoin */ true, aInfraIfIndex));
 
-    mEnabled      = true;
-    mInfraIfIndex = aInfraIfIndex;
+    mEnabled           = true;
+    mInfraIfIndex      = aInfraIfIndex;
+    mIsInfraIfLoopback = IsLoopbackInterface(aInfraIfIndex);
 
     StartAddressMonitoring();
 
@@ -270,7 +274,8 @@ void MdnsSocket::Disable(uint32_t aInfraIfIndex)
     CloseIp4Socket();
     CloseIp6Socket();
 
-    mEnabled = false;
+    mEnabled           = false;
+    mNumOnLinkPrefixes = 0;
 
     StopAddressMonitoring();
 
@@ -691,6 +696,7 @@ void MdnsSocket::ReceiveMessage(MsgType aMsgType)
     alignas(struct cmsghdr) char cmsgBuffer[1024];
     ssize_t                      rval;
     RxInfo                       rxInfo;
+    bool                         isLoopback;
     bool                         isUnicast;
 
     memset(&addrInfo, 0, sizeof(addrInfo));
@@ -726,7 +732,11 @@ void MdnsSocket::ReceiveMessage(MsgType aMsgType)
 
     ReadRxInfo(msg, rxInfo);
 
-    VerifyOrExit((rxInfo.mIfIndex == mInfraIfIndex) || IsLoopbackInterface(rxInfo.mIfIndex));
+    // Without the destination address, a multicast message cannot be told from a unicast one.
+    VerifyOrExit(!IsIp6AddressUnspecified(rxInfo.mDestAddress));
+
+    isLoopback = (rxInfo.mIfIndex == mInfraIfIndex) ? mIsInfraIfLoopback : IsLoopbackInterface(rxInfo.mIfIndex);
+    VerifyOrExit((rxInfo.mIfIndex == mInfraIfIndex) || isLoopback);
 
     switch (aMsgType)
     {
@@ -760,7 +770,7 @@ void MdnsSocket::ReceiveMessage(MsgType aMsgType)
         // source address is. A unicast message must have a source address on the local link, and the hop limit that
         // mDNS messages are sent with, which no longer is 255 once a router has forwarded the message. A message on
         // the loopback interface is from this host.
-        if (((rxInfo.mHopLimit != kHopLimit) || !IsOnLink(addrInfo.mAddress)) && !IsLoopbackInterface(rxInfo.mIfIndex))
+        if (((rxInfo.mHopLimit != kHopLimit) || !IsOnLink(addrInfo.mAddress)) && !isLoopback)
         {
             char string[OT_IP6_ADDRESS_STRING_SIZE];
 
@@ -793,7 +803,7 @@ template <typename SockAddrType> static void ReadSockAddr(const struct sockaddr 
 {
     size_t length = sizeof(SockAddrType);
 
-#ifndef __linux__
+#if defined(__APPLE__) || defined(__FreeBSD__) || defined(__NetBSD__)
     // A BSD netmask can end after its last non-zero byte, `sa_len` tells how many bytes there are.
     if (length > aSockAddr.sa_len)
     {
@@ -807,7 +817,10 @@ template <typename SockAddrType> static void ReadSockAddr(const struct sockaddr 
 
 static bool ReadPrefix(const struct ifaddrs &aIfAddr, otIp6Prefix &aPrefix)
 {
-    bool         isValid = false;
+    static constexpr uint8_t kIp4MappedPrefixLength = 96;
+
+    bool         isValid   = false;
+    uint8_t      minLength = 0;
     otIp6Address mask;
     otIp6Address fullMask;
 
@@ -849,6 +862,7 @@ static bool ReadPrefix(const struct ifaddrs &aIfAddr, otIp6Prefix &aPrefix)
         // The IPv4 mask is the end of the mask for the IPv4-mapped IPv6 format.
         ReadIp4MappedAddressFrom(addr4.sin_addr, aPrefix.mPrefix);
         memcpy(&mask.mFields.m32[3], &mask4.sin_addr, sizeof(mask4.sin_addr));
+        minLength = kIp4MappedPrefixLength;
         break;
     }
 
@@ -857,7 +871,10 @@ static bool ReadPrefix(const struct ifaddrs &aIfAddr, otIp6Prefix &aPrefix)
     }
 
     aPrefix.mLength = otIp6PrefixMatch(&mask, &fullMask);
-    isValid         = true;
+
+    // With an empty netmask every address would be on-link.
+    VerifyOrExit(aPrefix.mLength > minLength);
+    isValid = true;
 
 exit:
     return isValid;
@@ -868,10 +885,20 @@ void MdnsSocket::UpdateOnLinkPrefixes(void)
     struct ifaddrs *ifAddrs = nullptr;
 
     VerifyOrExit(getifaddrs(&ifAddrs) == 0, LogWarn("Failed to get on-link prefixes: %s", strerror(errno)));
+    UpdateOnLinkPrefixes(ifAddrs);
 
+exit:
+    if (ifAddrs != nullptr)
+    {
+        freeifaddrs(ifAddrs);
+    }
+}
+
+void MdnsSocket::UpdateOnLinkPrefixes(const struct ifaddrs *aIfAddrs)
+{
     mNumOnLinkPrefixes = 0;
 
-    for (struct ifaddrs *addr = ifAddrs; addr != nullptr; addr = addr->ifa_next)
+    for (const struct ifaddrs *addr = aIfAddrs; addr != nullptr; addr = addr->ifa_next)
     {
         otIp6Prefix prefix;
 
@@ -879,12 +906,6 @@ void MdnsSocket::UpdateOnLinkPrefixes(void)
         {
             AddOnLinkPrefix(prefix);
         }
-    }
-
-exit:
-    if (ifAddrs != nullptr)
-    {
-        freeifaddrs(ifAddrs);
     }
 }
 
@@ -926,8 +947,6 @@ void MdnsSocket::ReportInfraIfAddresses(void)
 {
     struct ifaddrs *ifAddrs = nullptr;
 
-    UpdateOnLinkPrefixes();
-
 #if (OPENTHREAD_POSIX_CONFIG_MDNS_ADDR_MONITOR == OT_POSIX_MDNS_ADDR_MONITOR_PERIODIC)
     mNextReportTime = otPlatTimeGet() + kAddrMonitorPeriod * OT_US_PER_MS;
 #endif
@@ -937,6 +956,8 @@ void MdnsSocket::ReportInfraIfAddresses(void)
         LogWarn("Failed to get netif addresses: %s", strerror(errno));
         ExitNow();
     }
+
+    UpdateOnLinkPrefixes(ifAddrs);
 
     otPlatMdnsHandleHostAddressRemoveAll(mInstance, mInfraIfIndex);
 
