@@ -85,6 +85,7 @@ const std::vector<IfAddr> kInitialIfAddrs = {
 
 std::vector<IfAddr> sIfAddrs;
 bool                sIsIfAddrsFailing;
+bool                sHasNetlinkOverflow;
 int                 sNumGetIfAddrs;
 int                 sNumSockets;
 int                 sFd4;
@@ -215,6 +216,25 @@ ssize_t __wrap_recvmsg(int aFd, msghdr *aMsg, int)
     return sizeof(kMessage);
 }
 
+ssize_t __real_recv(int aFd, void *aBuffer, size_t aLength, int aFlags);
+
+ssize_t __wrap_recv(int aFd, void *aBuffer, size_t aLength, int aFlags)
+{
+    ssize_t rval = -1;
+
+    if (sHasNetlinkOverflow && (aFd == sNetlinkFd))
+    {
+        sHasNetlinkOverflow = false;
+        errno               = ENOBUFS;
+    }
+    else
+    {
+        rval = __real_recv(aFd, aBuffer, aLength, aFlags);
+    }
+
+    return rval;
+}
+
 int __wrap_getifaddrs(ifaddrs **aIfAddrs)
 {
     static std::vector<ifaddrs>          sList;
@@ -290,8 +310,9 @@ class MdnsSocketTest : public ::testing::Test
 protected:
     void SetUp(void) override
     {
-        sIfAddrs          = kInitialIfAddrs;
-        sIsIfAddrsFailing = false;
+        sIfAddrs            = kInitialIfAddrs;
+        sIsIfAddrsFailing   = false;
+        sHasNetlinkOverflow = false;
         ASSERT_EQ(socketpair(AF_UNIX, SOCK_DGRAM, 0, sNetlinkFds), 0);
 
         mSocket.Init();
@@ -473,6 +494,15 @@ TEST_F(MdnsSocketTest, PrefixStaysOnLinkUntilItsLastAddressIsRemoved)
 
     RemoveLastIfAddr();
     EXPECT_EQ(Receive("2001:db8:2::1", "2001:db8:1::2", 255), kDropped);
+}
+
+TEST_F(MdnsSocketTest, OnLinkPrefixesAreReadAgainAfterNetlinkOverflow)
+{
+    sIfAddrs.push_back({"infra0", "2001:db8:2::2", "ffff:ffff:ffff:ffff::"});
+    sHasNetlinkOverflow = true;
+    ProcessReadable(sNetlinkFd);
+
+    EXPECT_EQ(Receive("2001:db8:2::1", "2001:db8:1::2", 255), kUnicast);
 }
 
 TEST_F(MdnsSocketTest, EmptyNetmaskPutsNoAddressOnLink)

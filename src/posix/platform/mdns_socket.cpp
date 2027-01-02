@@ -1079,7 +1079,13 @@ void MdnsSocket::ProcessNetlink(const Mainloop::Context &aContext)
 
     if (len < 0)
     {
-        LogCrit("Failed to receive netlink message: %s", strerror(errno));
+        int error = errno;
+
+        LogCrit("Failed to receive netlink message: %s", strerror(error));
+
+        // ENOBUFS: the kernel dropped messages; the addresses are re-read in full instead.
+        VerifyOrExit(error == ENOBUFS);
+        ReportInfraIfAddresses();
         ExitNow();
     }
 

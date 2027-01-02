@@ -189,6 +189,7 @@ if(OT_FTD)
             -Wl,--wrap=otPlatMdnsHandleHostAddressEvent
             -Wl,--wrap=otPlatMdnsHandleHostAddressRemoveAll
             -Wl,--wrap=otPlatMdnsHandleReceive
+            -Wl,--wrap=recv
             -Wl,--wrap=recvmsg
             -Wl,--wrap=setsockopt
             -Wl,--wrap=socket
