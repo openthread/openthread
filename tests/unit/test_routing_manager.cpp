@@ -6636,6 +6636,377 @@ void TestRdnss(void)
     FinalizeTest();
 }
 
+#if OPENTHREAD_CONFIG_BORDER_ROUTING_TRACK_PEER_BR_INFO_ENABLE
+
+class UnitTester
+{
+public:
+    static void SetStateRouter(Instance &aInstance, uint16_t aRloc16)
+    {
+        aInstance.Get<Mle::Mle>().SetStateRouter(aRloc16);
+    }
+
+    static void SetLeaderData(Instance &aInstance, uint32_t aPartitionId, uint8_t aWeighting, uint8_t aLeaderRouterId)
+    {
+        aInstance.Get<Mle::Mle>().SetLeaderData(aPartitionId, aWeighting, aLeaderRouterId);
+    }
+};
+
+void TestNetDataBrTracker(void)
+{
+    using NetDataBrTracker = BorderRouter::NetDataBrTracker;
+
+    uint16_t                            heapAllocations;
+    uint16_t                            leaderRloc16;
+    uint16_t                            peerRloc16;
+    uint32_t                            minAge;
+    uint32_t                            partitionId;
+    uint8_t                             weighting;
+    uint8_t                             leaderRouterId;
+    otBorderRoutingPrefixTableIterator  iterator;
+    otBorderRoutingPrefixTableIterator  midIterator;
+    otBorderRoutingRouterEntry          routerEntry;
+    NetDataBrTracker::BorderRouterEntry entry;
+    NetworkData::Rlocs                  rlocs;
+    NetworkData::ExternalRouteConfig    routeConfig;
+    Router                             *peerRouter;
+    bool                                sawLeader;
+    bool                                sawPeer;
+
+    Log("--------------------------------------------------------------------------------------------");
+    Log("TestNetDataBrTracker");
+
+    InitTest();
+
+    heapAllocations = sHeapAllocatedPtrs.GetLength();
+
+    VerifyOrQuit(sInstance->Get<NetDataBrTracker>().CountBrs(NetDataBrTracker::kAllBorderRouters, minAge) == 0);
+    VerifyOrQuit(minAge == 0);
+    VerifyOrQuit(sInstance->Get<NetDataBrTracker>().CountBrs(NetDataBrTracker::kExcludeThisDevice, minAge) == 0);
+    VerifyOrQuit(minAge == 0);
+    VerifyOrQuit(otBorderRoutingCountPeerBrs(sInstance, &minAge) == 0);
+    VerifyOrQuit(minAge == 0);
+
+    otBorderRoutingPrefixTableInitIterator(sInstance, &iterator);
+    VerifyOrQuit(sInstance->Get<NetDataBrTracker>().GetNext(NetDataBrTracker::kAllBorderRouters, iterator, entry) ==
+                 kErrorNotFound);
+
+    otBorderRoutingPrefixTableInitIterator(sInstance, &iterator);
+    VerifyOrQuit(otBorderRoutingGetNextPeerBrEntry(sInstance, &iterator, &entry) == OT_ERROR_NOT_FOUND);
+
+    SuccessOrQuit(sInstance->Get<BorderRouter::RoutingManager>().SetEnabled(true));
+    AdvanceTime(30000);
+
+    leaderRloc16 = otThreadGetRloc16(sInstance);
+
+    VerifyOrQuit(sInstance->Get<NetDataBrTracker>().CountBrs(NetDataBrTracker::kAllBorderRouters, minAge) == 1);
+    VerifyOrQuit(sInstance->Get<NetDataBrTracker>().CountBrs(NetDataBrTracker::kExcludeThisDevice, minAge) == 0);
+    VerifyOrQuit(minAge == 0);
+
+    otBorderRoutingPrefixTableInitIterator(sInstance, &iterator);
+    SuccessOrQuit(sInstance->Get<NetDataBrTracker>().GetNext(NetDataBrTracker::kAllBorderRouters, iterator, entry));
+    VerifyOrQuit(entry.mRloc16 == leaderRloc16);
+    VerifyOrQuit(sInstance->Get<NetDataBrTracker>().GetNext(NetDataBrTracker::kAllBorderRouters, iterator, entry) ==
+                 kErrorNotFound);
+
+#if OPENTHREAD_CONFIG_HEAP_EXTERNAL_ENABLE
+    VerifyOrQuit(sHeapAllocatedPtrs.GetLength() > heapAllocations);
+#endif
+
+    SuccessOrQuit(otThreadSetEnabled(sInstance, false));
+    AdvanceTime(3000);
+
+    VerifyOrQuit(otThreadGetDeviceRole(sInstance) == OT_DEVICE_ROLE_DISABLED);
+
+    sInstance->Get<NetworkData::Leader>().FindRlocs(NetworkData::kBrProvidingExternalIpConn, NetworkData::kAnyRole,
+                                                    rlocs);
+    VerifyOrQuit(rlocs.Contains(leaderRloc16));
+
+    minAge = 123;
+    VerifyOrQuit(sInstance->Get<NetDataBrTracker>().CountBrs(NetDataBrTracker::kAllBorderRouters, minAge) == 0);
+    VerifyOrQuit(minAge == 0);
+    minAge = 123;
+    VerifyOrQuit(sInstance->Get<NetDataBrTracker>().CountBrs(NetDataBrTracker::kExcludeThisDevice, minAge) == 0);
+    VerifyOrQuit(minAge == 0);
+    minAge = 123;
+    VerifyOrQuit(otBorderRoutingCountPeerBrs(sInstance, &minAge) == 0);
+    VerifyOrQuit(minAge == 0);
+
+    otBorderRoutingPrefixTableInitIterator(sInstance, &iterator);
+    VerifyOrQuit(sInstance->Get<NetDataBrTracker>().GetNext(NetDataBrTracker::kAllBorderRouters, iterator, entry) ==
+                 kErrorNotFound);
+
+    otBorderRoutingPrefixTableInitIterator(sInstance, &iterator);
+    VerifyOrQuit(otBorderRoutingGetNextPeerBrEntry(sInstance, &iterator, &entry) == OT_ERROR_NOT_FOUND);
+
+    VerifyOrQuit(heapAllocations == sHeapAllocatedPtrs.GetLength());
+
+    SuccessOrQuit(otThreadSetEnabled(sInstance, true));
+    AdvanceTime(30000);
+
+    VerifyOrQuit(otThreadGetDeviceRole(sInstance) == OT_DEVICE_ROLE_LEADER);
+
+    leaderRloc16 = otThreadGetRloc16(sInstance);
+
+    VerifyOrQuit(sInstance->Get<NetDataBrTracker>().CountBrs(NetDataBrTracker::kAllBorderRouters, minAge) == 1);
+
+    otBorderRoutingPrefixTableInitIterator(sInstance, &iterator);
+    SuccessOrQuit(sInstance->Get<NetDataBrTracker>().GetNext(NetDataBrTracker::kAllBorderRouters, iterator, entry));
+    VerifyOrQuit(entry.mRloc16 == leaderRloc16);
+    VerifyOrQuit(sInstance->Get<NetDataBrTracker>().GetNext(NetDataBrTracker::kAllBorderRouters, iterator, entry) ==
+                 kErrorNotFound);
+
+#if OPENTHREAD_CONFIG_HEAP_EXTERNAL_ENABLE
+    VerifyOrQuit(sHeapAllocatedPtrs.GetLength() > heapAllocations);
+#endif
+
+    SuccessOrQuit(sInstance->Get<BorderRouter::RoutingManager>().SetEnabled(false));
+    AdvanceTime(3000);
+
+    VerifyOrQuit(sInstance->Get<NetDataBrTracker>().CountBrs(NetDataBrTracker::kAllBorderRouters, minAge) == 0);
+    VerifyOrQuit(heapAllocations == sHeapAllocatedPtrs.GetLength());
+
+    peerRouter = sInstance->Get<RouterTable>().Allocate();
+    VerifyOrQuit(peerRouter != nullptr);
+    peerRloc16 = peerRouter->GetRloc16();
+
+    routeConfig.Clear();
+    routeConfig.mPrefix = PrefixFromString("fc00::", 7);
+    routeConfig.mStable = true;
+    SuccessOrQuit(otBorderRouterAddRoute(sInstance, &routeConfig));
+
+    {
+        uint8_t                     netData[NetworkData::NetworkData::kMaxSize];
+        NetworkData::PrefixTlv     *prefixTlv;
+        NetworkData::HasRouteTlv   *hasRouteTlv;
+        NetworkData::HasRouteEntry *hasRouteEntry;
+        OwnedPtr<Message>           message;
+        OffsetRange                 offsetRange;
+
+        prefixTlv = reinterpret_cast<NetworkData::PrefixTlv *>(netData);
+        prefixTlv->Init(0, PrefixFromString("fc00::", 7));
+        prefixTlv->SetStable();
+
+        hasRouteTlv = reinterpret_cast<NetworkData::HasRouteTlv *>(prefixTlv->GetSubTlvs());
+        hasRouteTlv->Init();
+        hasRouteTlv->SetStable();
+
+        hasRouteEntry = hasRouteTlv->GetEntry(0);
+        hasRouteEntry->Init();
+        hasRouteEntry->SetRloc(leaderRloc16);
+
+        hasRouteEntry = hasRouteTlv->GetEntry(1);
+        hasRouteEntry->Init();
+        hasRouteEntry->SetRloc(peerRloc16);
+
+        hasRouteTlv->SetLength(2 * sizeof(NetworkData::HasRouteEntry));
+        prefixTlv->SetSubTlvsLength(hasRouteTlv->GetSize());
+
+        SuccessOrQuit(sInstance->Get<MessagePool>().Allocate(Message::kTypeIp6, message));
+        SuccessOrQuit(message->AppendBytes(netData, prefixTlv->GetSize()));
+        offsetRange.Init(0, prefixTlv->GetSize());
+
+        SuccessOrQuit(sInstance->Get<NetworkData::Leader>().SetNetworkData(
+            /* aVersion */ 1, /* aStableVersion */ 1, NetworkData::kFullSet, *message, offsetRange));
+    }
+
+    AdvanceTime(1000);
+
+    VerifyOrQuit(sInstance->Get<NetDataBrTracker>().CountBrs(NetDataBrTracker::kAllBorderRouters, minAge) == 2);
+    VerifyOrQuit(sInstance->Get<NetDataBrTracker>().CountBrs(NetDataBrTracker::kExcludeThisDevice, minAge) == 1);
+    VerifyOrQuit(otBorderRoutingCountPeerBrs(sInstance, &minAge) == 1);
+
+    otBorderRoutingPrefixTableInitIterator(sInstance, &iterator);
+    SuccessOrQuit(otBorderRoutingGetNextPeerBrEntry(sInstance, &iterator, &entry));
+    VerifyOrQuit(entry.mRloc16 == peerRloc16);
+    VerifyOrQuit(otBorderRoutingGetNextPeerBrEntry(sInstance, &iterator, &entry) == OT_ERROR_NOT_FOUND);
+
+#if OPENTHREAD_CONFIG_HEAP_EXTERNAL_ENABLE
+    VerifyOrQuit(sHeapAllocatedPtrs.GetLength() > heapAllocations);
+#endif
+
+    otBorderRoutingPrefixTableInitIterator(sInstance, &midIterator);
+    SuccessOrQuit(sInstance->Get<NetDataBrTracker>().GetNext(NetDataBrTracker::kAllBorderRouters, midIterator, entry));
+
+    SuccessOrQuit(otThreadBecomeDetached(sInstance));
+    SuccessOrQuit(sInstance->Get<Mle::Mle>().SetRouterEligible(false));
+    AdvanceTime(1000);
+
+    VerifyOrQuit(otThreadGetDeviceRole(sInstance) == OT_DEVICE_ROLE_DETACHED);
+
+    sInstance->Get<NetworkData::Leader>().FindRlocs(NetworkData::kBrProvidingExternalIpConn, NetworkData::kAnyRole,
+                                                    rlocs);
+    VerifyOrQuit(rlocs.Contains(leaderRloc16));
+    VerifyOrQuit(rlocs.Contains(peerRloc16));
+
+#if OPENTHREAD_CONFIG_HEAP_EXTERNAL_ENABLE
+    VerifyOrQuit(sHeapAllocatedPtrs.GetLength() > heapAllocations);
+#endif
+
+    minAge = 123;
+    VerifyOrQuit(sInstance->Get<NetDataBrTracker>().CountBrs(NetDataBrTracker::kAllBorderRouters, minAge) == 0);
+    VerifyOrQuit(minAge == 0);
+    minAge = 123;
+    VerifyOrQuit(sInstance->Get<NetDataBrTracker>().CountBrs(NetDataBrTracker::kExcludeThisDevice, minAge) == 0);
+    VerifyOrQuit(minAge == 0);
+    minAge = 123;
+    VerifyOrQuit(otBorderRoutingCountPeerBrs(sInstance, &minAge) == 0);
+    VerifyOrQuit(minAge == 0);
+
+    otBorderRoutingPrefixTableInitIterator(sInstance, &iterator);
+    VerifyOrQuit(sInstance->Get<NetDataBrTracker>().GetNext(NetDataBrTracker::kAllBorderRouters, iterator, entry) ==
+                 kErrorNotFound);
+    VerifyOrQuit(sInstance->Get<NetDataBrTracker>().GetNext(NetDataBrTracker::kAllBorderRouters, iterator, entry) ==
+                 kErrorNotFound);
+
+    otBorderRoutingPrefixTableInitIterator(sInstance, &iterator);
+    VerifyOrQuit(sInstance->Get<NetDataBrTracker>().GetNext(NetDataBrTracker::kExcludeThisDevice, iterator, entry) ==
+                 kErrorNotFound);
+
+    otBorderRoutingPrefixTableInitIterator(sInstance, &iterator);
+    VerifyOrQuit(otBorderRoutingGetNextPeerBrEntry(sInstance, &iterator, &entry) == OT_ERROR_NOT_FOUND);
+
+    VerifyOrQuit(sInstance->Get<NetDataBrTracker>().GetNext(NetDataBrTracker::kAllBorderRouters, midIterator, entry) ==
+                 kErrorNotFound);
+
+    otBorderRoutingPrefixTableInitIterator(sInstance, &iterator);
+    VerifyOrQuit(otBorderRoutingGetNextRouterEntry(sInstance, &iterator, &routerEntry) == OT_ERROR_NOT_FOUND);
+    VerifyOrQuit(otBorderRoutingGetNextPeerBrEntry(sInstance, &iterator, &entry) == OT_ERROR_INVALID_ARGS);
+
+    AdvanceTime(5000);
+    VerifyOrQuit(otThreadGetDeviceRole(sInstance) == OT_DEVICE_ROLE_DETACHED);
+
+    SuccessOrQuit(sInstance->Get<Mle::Mle>().SetRouterEligible(true));
+    UnitTester::SetStateRouter(*sInstance, leaderRloc16);
+    ProcessRadioTxAndTasklets();
+
+    VerifyOrQuit(otThreadGetDeviceRole(sInstance) == OT_DEVICE_ROLE_ROUTER);
+    VerifyOrQuit(sInstance->Get<NetDataBrTracker>().GetNext(NetDataBrTracker::kAllBorderRouters, midIterator, entry) ==
+                 kErrorNotFound);
+
+    VerifyOrQuit(sInstance->Get<NetDataBrTracker>().CountBrs(NetDataBrTracker::kAllBorderRouters, minAge) == 2);
+    VerifyOrQuit(minAge >= 5);
+    VerifyOrQuit(sInstance->Get<NetDataBrTracker>().CountBrs(NetDataBrTracker::kExcludeThisDevice, minAge) == 1);
+    VerifyOrQuit(minAge >= 5);
+    VerifyOrQuit(otBorderRoutingCountPeerBrs(sInstance, &minAge) == 1);
+    VerifyOrQuit(minAge >= 5);
+
+    sawLeader = false;
+    sawPeer   = false;
+    otBorderRoutingPrefixTableInitIterator(sInstance, &iterator);
+    while (sInstance->Get<NetDataBrTracker>().GetNext(NetDataBrTracker::kAllBorderRouters, iterator, entry) ==
+           kErrorNone)
+    {
+        VerifyOrQuit(entry.mAge >= 5);
+        sawLeader = sawLeader || (entry.mRloc16 == leaderRloc16);
+        sawPeer   = sawPeer || (entry.mRloc16 == peerRloc16);
+    }
+    VerifyOrQuit(sawLeader && sawPeer);
+
+    otBorderRoutingPrefixTableInitIterator(sInstance, &iterator);
+    SuccessOrQuit(otBorderRoutingGetNextPeerBrEntry(sInstance, &iterator, &entry));
+    VerifyOrQuit(entry.mRloc16 == peerRloc16);
+    VerifyOrQuit(entry.mAge >= 5);
+    VerifyOrQuit(otBorderRoutingGetNextPeerBrEntry(sInstance, &iterator, &entry) == OT_ERROR_NOT_FOUND);
+
+    partitionId    = sInstance->Get<Mle::Mle>().GetLeaderData().GetPartitionId();
+    weighting      = sInstance->Get<Mle::Mle>().GetLeaderData().GetWeighting();
+    leaderRouterId = sInstance->Get<Mle::Mle>().GetLeaderData().GetLeaderRouterId();
+
+    UnitTester::SetLeaderData(*sInstance, partitionId + 1, weighting, leaderRouterId);
+    ProcessRadioTxAndTasklets();
+
+    sInstance->Get<NetworkData::Leader>().FindRlocs(NetworkData::kBrProvidingExternalIpConn, NetworkData::kAnyRole,
+                                                    rlocs);
+    VerifyOrQuit(rlocs.Contains(leaderRloc16));
+    VerifyOrQuit(rlocs.Contains(peerRloc16));
+
+    VerifyOrQuit(sInstance->Get<NetDataBrTracker>().CountBrs(NetDataBrTracker::kAllBorderRouters, minAge) == 2);
+    VerifyOrQuit(minAge == 0);
+    VerifyOrQuit(sInstance->Get<NetDataBrTracker>().CountBrs(NetDataBrTracker::kExcludeThisDevice, minAge) == 1);
+    VerifyOrQuit(minAge == 0);
+    VerifyOrQuit(otBorderRoutingCountPeerBrs(sInstance, &minAge) == 1);
+    VerifyOrQuit(minAge == 0);
+
+    sawLeader = false;
+    sawPeer   = false;
+    otBorderRoutingPrefixTableInitIterator(sInstance, &iterator);
+    while (sInstance->Get<NetDataBrTracker>().GetNext(NetDataBrTracker::kAllBorderRouters, iterator, entry) ==
+           kErrorNone)
+    {
+        VerifyOrQuit(entry.mAge == 0);
+        sawLeader = sawLeader || (entry.mRloc16 == leaderRloc16);
+        sawPeer   = sawPeer || (entry.mRloc16 == peerRloc16);
+    }
+    VerifyOrQuit(sawLeader && sawPeer);
+
+    otBorderRoutingPrefixTableInitIterator(sInstance, &iterator);
+    SuccessOrQuit(otBorderRoutingGetNextPeerBrEntry(sInstance, &iterator, &entry));
+    VerifyOrQuit(entry.mRloc16 == peerRloc16);
+    VerifyOrQuit(entry.mAge == 0);
+    VerifyOrQuit(otBorderRoutingGetNextPeerBrEntry(sInstance, &iterator, &entry) == OT_ERROR_NOT_FOUND);
+
+    AdvanceTime(5000);
+
+    SuccessOrQuit(otThreadBecomeDetached(sInstance));
+    SuccessOrQuit(sInstance->Get<Mle::Mle>().SetRouterEligible(false));
+    AdvanceTime(1000);
+
+    VerifyOrQuit(otThreadGetDeviceRole(sInstance) == OT_DEVICE_ROLE_DETACHED);
+
+#if OPENTHREAD_CONFIG_HEAP_EXTERNAL_ENABLE
+    VerifyOrQuit(sHeapAllocatedPtrs.GetLength() > heapAllocations);
+#endif
+
+    UnitTester::SetLeaderData(*sInstance, partitionId + 2, weighting, leaderRouterId);
+    ProcessRadioTxAndTasklets();
+
+    VerifyOrQuit(heapAllocations == sHeapAllocatedPtrs.GetLength());
+
+    SuccessOrQuit(sInstance->Get<Mle::Mle>().SetRouterEligible(true));
+    UnitTester::SetStateRouter(*sInstance, leaderRloc16);
+    ProcessRadioTxAndTasklets();
+
+    VerifyOrQuit(sInstance->Get<NetDataBrTracker>().CountBrs(NetDataBrTracker::kAllBorderRouters, minAge) == 2);
+    VerifyOrQuit(minAge == 0);
+    VerifyOrQuit(otBorderRoutingCountPeerBrs(sInstance, &minAge) == 1);
+    VerifyOrQuit(minAge == 0);
+
+#if OPENTHREAD_CONFIG_HEAP_EXTERNAL_ENABLE
+    VerifyOrQuit(sHeapAllocatedPtrs.GetLength() > heapAllocations);
+#endif
+
+    SuccessOrQuit(otThreadBecomeDetached(sInstance));
+    AdvanceTime(100);
+
+    VerifyOrQuit(otThreadGetDeviceRole(sInstance) == OT_DEVICE_ROLE_DETACHED);
+
+#if OPENTHREAD_CONFIG_HEAP_EXTERNAL_ENABLE
+    VerifyOrQuit(sHeapAllocatedPtrs.GetLength() > heapAllocations);
+#endif
+
+    SuccessOrQuit(otThreadSetEnabled(sInstance, false));
+    AdvanceTime(1000);
+
+    VerifyOrQuit(otThreadGetDeviceRole(sInstance) == OT_DEVICE_ROLE_DISABLED);
+
+    minAge = 123;
+    VerifyOrQuit(sInstance->Get<NetDataBrTracker>().CountBrs(NetDataBrTracker::kAllBorderRouters, minAge) == 0);
+    VerifyOrQuit(minAge == 0);
+    minAge = 123;
+    VerifyOrQuit(otBorderRoutingCountPeerBrs(sInstance, &minAge) == 0);
+    VerifyOrQuit(minAge == 0);
+    VerifyOrQuit(heapAllocations == sHeapAllocatedPtrs.GetLength());
+
+    SuccessOrQuit(otBorderRouterRemoveRoute(sInstance, &routeConfig.mPrefix));
+
+    Log("End of TestNetDataBrTracker");
+
+    FinalizeTest();
+}
+
+#endif // OPENTHREAD_CONFIG_BORDER_ROUTING_TRACK_PEER_BR_INFO_ENABLE
+
 #endif // OPENTHREAD_CONFIG_BORDER_ROUTING_ENABLE
 
 } // namespace ot
@@ -6677,6 +7048,9 @@ int main(void)
     ot::TestDhcp6PdConflict();
 #endif
     ot::TestRdnss();
+#if OPENTHREAD_CONFIG_BORDER_ROUTING_TRACK_PEER_BR_INFO_ENABLE
+    ot::TestNetDataBrTracker();
+#endif
 
     printf("All tests passed\n");
 #else
