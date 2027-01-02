@@ -31,8 +31,8 @@ config("warnings_fix_config") {
     "-Wno-sign-compare",
     "-Wno-undef",
     "-Wno-unused-parameter",
-    "-Wno-vla",
   ]
+  cflags_c = [ "-Wno-vla" ]
 }
 
 group("warnings_fix") {
