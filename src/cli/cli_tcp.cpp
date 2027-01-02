@@ -80,6 +80,51 @@ TcpExample::TcpExample(otInstance *aInstance, OutputImplementer &aOutputImplemen
 }
 
 #if OPENTHREAD_CONFIG_TLS_ENABLE
+TcpExample::~TcpExample(void) { FreeTls(); }
+
+void TcpExample::FreeTls(void)
+{
+    if (mUseTls)
+    {
+        mbedtls_ssl_free(&mSslContext);
+        mbedtls_ssl_config_free(&mSslConfig);
+
+        mbedtls_pk_free(&mPKey);
+        mbedtls_x509_crt_free(&mSrvCert);
+
+        mUseTls               = false;
+        mTlsHandshakeComplete = false;
+    }
+}
+#endif
+
+void TcpExample::Finalize(void)
+{
+#if OPENTHREAD_CONFIG_TLS_ENABLE
+    FreeTls();
+#endif
+
+    VerifyOrExit(mInitialized);
+
+    mInitialized = false;
+
+    IgnoreError(otTcpEndpointDeinitialize(&mEndpoint));
+    mSendBusy                  = false;
+    mEndpointConnected         = false;
+    mEndpointConnectedFastOpen = false;
+    mBenchmarkBytesTotal       = 0;
+    mBenchmarkBytesUnsent      = 0;
+
+    otTcpCircularSendBufferForceDiscardAll(&mSendBuffer);
+    IgnoreError(otTcpCircularSendBufferDeinitialize(&mSendBuffer));
+
+    IgnoreError(otTcpListenerDeinitialize(&mListener));
+
+exit:
+    return;
+}
+
+#if OPENTHREAD_CONFIG_TLS_ENABLE
 void TcpExample::MbedTlsDebugOutput(void *ctx, int level, const char *file, int line, const char *str)
 {
     TcpExample &tcpExample = *static_cast<TcpExample *>(ctx);
@@ -294,17 +339,8 @@ exit:
     if ((error != OT_ERROR_NONE) && !mInitialized)
     {
 #if OPENTHREAD_CONFIG_TLS_ENABLE
-        if (mUseTls)
-        {
-            mbedtls_ssl_free(&mSslContext);
-            mbedtls_ssl_config_free(&mSslConfig);
-
-            mbedtls_pk_free(&mPKey);
-            mbedtls_x509_crt_free(&mSrvCert);
-
-            mUseTls = false;
-        }
-#endif // OPENTHREAD_CONFIG_TLS_ENABLE
+        FreeTls();
+#endif
 
         if (sendBufferInitialized)
         {
@@ -336,16 +372,7 @@ template <> otError TcpExample::Process<Cmd("deinit")>(Arg aArgs[])
     VerifyOrExit(mInitialized, error = OT_ERROR_INVALID_STATE);
 
 #if OPENTHREAD_CONFIG_TLS_ENABLE
-    if (mUseTls)
-    {
-        mbedtls_ssl_free(&mSslContext);
-        mbedtls_ssl_config_free(&mSslConfig);
-
-        mbedtls_pk_free(&mPKey);
-        mbedtls_x509_crt_free(&mSrvCert);
-
-        mUseTls = false;
-    }
+    FreeTls();
 #endif
 
     endpointError = otTcpEndpointDeinitialize(&mEndpoint);
@@ -1069,6 +1096,8 @@ void TcpExample::HandleTcpDisconnected(otTcpEndpoint *aEndpoint, otTcpDisconnect
     static_assert(3 == OT_TCP_DISCONNECTED_REASON_TIME_WAIT, "OT_TCP_DISCONNECTED_REASON_TIME_WAIT value is incorrect");
     static_assert(4 == OT_TCP_DISCONNECTED_REASON_TIMED_OUT, "OT_TCP_DISCONNECTED_REASON_TIMED_OUT value is incorrect");
 
+    VerifyOrExit(mInitialized);
+
     OutputLine("TCP: %s", Stringify(aReason, kReasonStrings));
 
 #if OPENTHREAD_CONFIG_TLS_ENABLE
@@ -1090,6 +1119,9 @@ void TcpExample::HandleTcpDisconnected(otTcpEndpoint *aEndpoint, otTcpDisconnect
     mBenchmarkBytesUnsent = 0;
 
     otTcpCircularSendBufferForceDiscardAll(&mSendBuffer);
+
+exit:
+    return;
 }
 
 otTcpIncomingConnectionAction TcpExample::HandleTcpAcceptReady(otTcpListener    *aListener,

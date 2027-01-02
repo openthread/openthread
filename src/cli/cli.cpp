@@ -8326,6 +8326,16 @@ void Interpreter::Finalize(void)
 #if OPENTHREAD_CONFIG_DIAG_ENABLE
     otDiagSetOutputCallback(GetInstancePtr(), nullptr, nullptr);
 #endif
+#if (OPENTHREAD_FTD || OPENTHREAD_MTD) && OPENTHREAD_CONFIG_TCP_ENABLE && OPENTHREAD_CONFIG_CLI_TCP_ENABLE
+    mTcp.Finalize();
+#endif
+
+#if OPENTHREAD_CONFIG_CLI_STATIC_INTERPRETER_ENABLE
+    if (this == sInterpreter)
+    {
+        sInterpreter = nullptr;
+    }
+#endif
 
     this->~Interpreter();
 }
