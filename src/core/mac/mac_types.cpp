@@ -68,7 +68,7 @@ bool MatchPanIds(PanId aFirstPanId, PanId aSecondPanId)
 
 void ExtAddress::GenerateRandom(void)
 {
-    IgnoreError(Random::Crypto::Fill(*this));
+    SuccessOrAssert(Random::Crypto::Fill(*this));
     SetGroup(false);
     SetLocal(true);
 }

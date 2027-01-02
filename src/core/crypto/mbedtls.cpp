@@ -48,6 +48,7 @@
 #include "common/code_utils.hpp"
 #include "common/error.hpp"
 #include "common/heap.hpp"
+#include "common/numeric_limits.hpp"
 #include "common/random.hpp"
 
 namespace ot {
@@ -197,9 +198,18 @@ Error MbedTls::MapError(int aMbedTlsError)
 
 int MbedTls::CryptoSecurePrng(void *, unsigned char *aBuffer, size_t aSize)
 {
-    IgnoreError(ot::Random::Crypto::FillBuffer(aBuffer, static_cast<uint16_t>(aSize)));
+#if (MBEDTLS_VERSION_NUMBER < 0x04000000)
+    int rval = MBEDTLS_ERR_ENTROPY_SOURCE_FAILED;
+#else
+    int rval = PSA_ERROR_INSUFFICIENT_ENTROPY;
+#endif
 
-    return 0;
+    VerifyOrExit(aSize <= NumericLimits<uint16_t>::kMax);
+    SuccessOrExit(Random::Crypto::FillBuffer(aBuffer, static_cast<uint16_t>(aSize)));
+    rval = 0;
+
+exit:
+    return rval;
 }
 
 #endif // OPENTHREAD_FTD || OPENTHREAD_MTD

@@ -34,6 +34,14 @@ c *  AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
 #include "common/num_utils.hpp"
 #include "common/numeric_limits.hpp"
 #include "common/random.hpp"
+#include "crypto/mbedtls.hpp"
+
+static bool sIsCryptoRandomFailing = false;
+
+extern "C" otError otPlatCryptoRandomGet(uint8_t *aBuffer, uint16_t aSize)
+{
+    return sIsCryptoRandomFailing ? OT_ERROR_FAILED : otPlatEntropyGet(aBuffer, aSize);
+}
 
 namespace ot {
 
@@ -212,10 +220,35 @@ template <typename UintType> void TestRandomNonCryto(const char *aName)
     printf("\r\nTest passed\r\n");
 }
 
+void TestMbedTlsCryptoSecurePrng(void)
+{
+    Instance *instance = static_cast<Instance *>(testInitInstance());
+    uint8_t   buffer[32];
+
+    VerifyOrQuit(instance != nullptr);
+
+    printf("TestMbedTlsCryptoSecurePrng()\r\n");
+
+    VerifyOrQuit(Crypto::MbedTls::CryptoSecurePrng(nullptr, buffer, sizeof(buffer)) == 0);
+
+    // mbedTLS has to notice that the buffer is not filled.
+    sIsCryptoRandomFailing = true;
+    VerifyOrQuit(Crypto::MbedTls::CryptoSecurePrng(nullptr, buffer, sizeof(buffer)) < 0);
+    sIsCryptoRandomFailing = false;
+
+    // More than the platform can be asked for at once.
+    VerifyOrQuit(Crypto::MbedTls::CryptoSecurePrng(nullptr, buffer, static_cast<size_t>(UINT16_MAX) + 1) < 0);
+
+    printf("Test passed\r\n");
+
+    testFreeInstance(instance);
+}
+
 } // namespace ot
 
 int main(void)
 {
+    ot::TestMbedTlsCryptoSecurePrng();
     ot::TestRandomNonCryto<uint8_t>("uint8_t");
     ot::TestRandomNonCryto<uint16_t>("uint16_t");
     ot::TestRandomNonCryto<uint32_t>("uint32_t");

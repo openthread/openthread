@@ -1214,7 +1214,7 @@ bool tcplp_sys_autobind(otInstance       *aInstance,
 uint32_t tcplp_sys_generate_isn()
 {
     uint32_t isn;
-    IgnoreError(Random::Crypto::Fill(isn));
+    SuccessOrAssert(Random::Crypto::Fill(isn));
     return isn;
 }
 
