@@ -487,7 +487,7 @@ void Slaac::GetIidSecretKey(IidSecretKey &aKey) const
 
     if (error != kErrorNone)
     {
-        IgnoreError(Random::Crypto::Fill(aKey));
+        SuccessOrAssert(Random::Crypto::Fill(aKey));
     }
 
     Get<Settings>().Save<Settings::SlaacIidSecretKey>(aKey);

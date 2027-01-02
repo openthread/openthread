@@ -94,7 +94,7 @@ public:
      * @param[out] aBuffer  A pointer to a buffer to fill with the random bytes.
      * @param[in]  aSize    Size of buffer (number of bytes to fill).
      *
-     * @retval kErrorNone   Successfully filled buffer with random values.
+     * @returns 0 if the buffer was filled with random values, or a negative mbedTLS error code.
      */
     static int CryptoSecurePrng(void *aContext, unsigned char *aBuffer, size_t aSize);
 #endif

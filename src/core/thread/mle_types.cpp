@@ -169,7 +169,7 @@ Error RouterIdMask::ReadMaskFrom(const Message &aMessage, const OffsetRange &aOf
 //---------------------------------------------------------------------------------------------------------------------
 // TxChallenge
 
-void TxChallenge::GenerateRandom(void) { IgnoreError(Random::Crypto::Fill(*this)); }
+void TxChallenge::GenerateRandom(void) { SuccessOrAssert(Random::Crypto::Fill(*this)); }
 
 //---------------------------------------------------------------------------------------------------------------------
 // RxChallenge

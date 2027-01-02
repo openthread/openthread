@@ -194,7 +194,7 @@ KeyManager::KeyManager(Instance &aInstance)
     mNetworkKeyRef = Crypto::Storage::kInvalidKeyRef;
     mPskcRef       = Crypto::Storage::kInvalidKeyRef;
 #else
-    IgnoreError(mNetworkKey.GenerateRandom());
+    SuccessOrAssert(mNetworkKey.GenerateRandom());
     mPskc.Clear();
 #endif
 
@@ -206,7 +206,7 @@ void KeyManager::Init(void)
 #if OPENTHREAD_CONFIG_PLATFORM_KEY_REFERENCES_ENABLE
     NetworkKey networkKey;
 
-    IgnoreError(networkKey.GenerateRandom());
+    SuccessOrAssert(networkKey.GenerateRandom());
     StoreNetworkKey(networkKey, /* aOverWriteExisting */ false);
 #endif
 }
