@@ -223,6 +223,7 @@ set(COMMON_SOURCES
     net/srp_client.cpp
     net/srp_server.cpp
     net/tcp6.cpp
+    net/tcp6_buffer.cpp
     net/tcp6_ext.cpp
     net/tcp6_options.cpp
     net/tcp6_service.cpp

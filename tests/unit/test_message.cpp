@@ -1037,6 +1037,143 @@ public:
         testFreeInstance(instance);
     }
 
+#if OPENTHREAD_CONFIG_TCP_ENABLE || OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE || OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE
+    static void TestTcpBufferQuota(void)
+    {
+        Instance         *instance    = testInitInstance();
+        MessagePool      *messagePool = &instance->Get<MessagePool>();
+        OwnedPtr<Message> msg;
+        OwnedPtr<Message> clone;
+        uint16_t          limit;
+
+        printf("TestTcpBufferQuota\n");
+
+        VerifyOrQuit(instance != nullptr);
+        VerifyOrQuit(messagePool->GetTcpBufferCount() == 0);
+
+        limit = messagePool->GetTcpBufferLimit();
+
+        // Verify `GetFreeSpaceInLastBuffer()` across head and continuation boundaries.
+#if OPENTHREAD_CONFIG_TCP_ENABLE || OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE
+        {
+            SuccessOrQuit(messagePool->Allocate(Message::kTypeTcp, msg));
+            VerifyOrQuit(msg->GetFreeSpaceInLastBuffer() == Message::kHeadBufferDataSize);
+
+            SuccessOrQuit(msg->SetLength(Message::kHeadBufferDataSize));
+            VerifyOrQuit(msg->GetFreeSpaceInLastBuffer() == 0);
+            VerifyOrQuit(msg->GetBufferCount() == 1);
+            VerifyOrQuit(messagePool->GetTcpBufferCount() == 1);
+
+            SuccessOrQuit(msg->SetLength(Message::kHeadBufferDataSize + 1));
+            VerifyOrQuit(msg->GetFreeSpaceInLastBuffer() == Message::kBufferDataSize - 1);
+            VerifyOrQuit(msg->GetBufferCount() == 2);
+            VerifyOrQuit(messagePool->GetTcpBufferCount() == 2);
+
+            SuccessOrQuit(msg->SetLength(Message::kHeadBufferDataSize + Message::kBufferDataSize));
+            VerifyOrQuit(msg->GetFreeSpaceInLastBuffer() == 0);
+            VerifyOrQuit(msg->GetBufferCount() == 2);
+
+            msg->RemoveHeader(20);
+            VerifyOrQuit(msg->GetFreeSpaceInLastBuffer() == 0);
+            VerifyOrQuit(msg->GetBufferCount() == 2);
+            VerifyOrQuit(messagePool->GetTcpBufferCount() == 2);
+
+            msg->RemoveHeader(Message::kBufferDataSize);
+            VerifyOrQuit(msg->GetBufferCount() == 1);
+            VerifyOrQuit(messagePool->GetTcpBufferCount() == 1);
+
+            msg.Free();
+            VerifyOrQuit(messagePool->GetTcpBufferCount() == 0);
+        }
+#endif
+
+        // Verify `PrependBytes()`, `Clone()`, and `SetType()` update `mNumTcpBuffers` accurately.
+        {
+            uint8_t data[32];
+
+            memset(data, 0xab, sizeof(data));
+
+            SuccessOrQuit(messagePool->Allocate(Message::kTypeTcp, msg));
+            VerifyOrQuit(messagePool->GetTcpBufferCount() == 1);
+            SuccessOrQuit(msg->SetLength(Message::kHeadBufferDataSize));
+            SuccessOrQuit(msg->PrependBytes(data, sizeof(data)));
+            VerifyOrQuit(msg->GetBufferCount() == 2);
+            VerifyOrQuit(messagePool->GetTcpBufferCount() == 2);
+
+            SuccessOrQuit(msg->Clone<kNoReservedHeader>(clone));
+            VerifyOrQuit(clone->GetType() == Message::kTypeTcp);
+            VerifyOrQuit(messagePool->GetTcpBufferCount() == 2 + clone->GetBufferCount());
+            clone.Free();
+            VerifyOrQuit(messagePool->GetTcpBufferCount() == 2);
+
+            msg->SetType(Message::kTypeOther);
+            VerifyOrQuit(messagePool->GetTcpBufferCount() == 0);
+            msg->SetType(Message::kTypeTcp);
+            VerifyOrQuit(messagePool->GetTcpBufferCount() == 2);
+            msg.Free();
+            VerifyOrQuit(messagePool->GetTcpBufferCount() == 0);
+        }
+
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE && !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
+        {
+            MessageQueue heldTcp;
+            MessageQueue heldOther;
+            uint16_t     initialFree = messagePool->GetFreeBufferCount();
+            uint16_t     total       = messagePool->GetTotalBufferCount();
+            uint16_t     percentLimit =
+                static_cast<uint16_t>((static_cast<uint32_t>(total) * MessagePool::kTcpMaxBufferPercent) / 100);
+            uint16_t reservedLimit = static_cast<uint16_t>(total - Min(total, MessagePool::kTcpMinReservedBuffers));
+
+            VerifyOrQuit(limit == Min(percentLimit, reservedLimit));
+            VerifyOrQuit(limit > 0);
+            VerifyOrQuit(messagePool->GetAvailableTcpBufferCount() == limit);
+
+            for (uint16_t i = 0; i < limit; i++)
+            {
+                SuccessOrQuit(messagePool->Allocate(Message::kTypeTcp, msg));
+                heldTcp.Enqueue(*msg.Release());
+            }
+
+            VerifyOrQuit(messagePool->GetTcpBufferCount() == limit);
+            VerifyOrQuit(messagePool->GetAvailableTcpBufferCount() == 0);
+            VerifyOrQuit(messagePool->Allocate(Message::kTypeTcp, msg) == kErrorNoBufs);
+            VerifyOrQuit(msg == nullptr);
+            VerifyOrQuit(messagePool->GetTcpBufferCount() == limit);
+
+            // Non-TCP allocations still succeed while TCP is at its ceiling.
+            SuccessOrQuit(messagePool->Allocate(Message::kTypeOther, msg));
+            VerifyOrQuit(messagePool->GetTcpBufferCount() == limit);
+            msg.Free();
+
+            heldTcp.DequeueAndFreeAll();
+            VerifyOrQuit(messagePool->GetTcpBufferCount() == 0);
+            VerifyOrQuit(messagePool->GetFreeBufferCount() == initialFree);
+
+            // Verify live reserved headroom floor blocks TCP allocations without evicting.
+            while (messagePool->GetFreeBufferCount() > MessagePool::kTcpMinReservedBuffers)
+            {
+                SuccessOrQuit(messagePool->Allocate(Message::kTypeOther, msg));
+                heldOther.Enqueue(*msg.Release());
+            }
+
+            VerifyOrQuit(messagePool->GetAvailableTcpBufferCount() == 0);
+            VerifyOrQuit(messagePool->Allocate(Message::kTypeTcp, msg) == kErrorNoBufs);
+            VerifyOrQuit(messagePool->GetFreeBufferCount() == MessagePool::kTcpMinReservedBuffers);
+
+            heldOther.DequeueAndFreeAll();
+            VerifyOrQuit(messagePool->GetFreeBufferCount() == initialFree);
+        }
+#elif OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE
+        VerifyOrQuit(limit == NumericLimits<uint16_t>::kMax);
+        VerifyOrQuit(messagePool->GetAvailableTcpBufferCount() == NumericLimits<uint16_t>::kMax);
+#else
+        OT_UNUSED_VARIABLE(limit);
+#endif
+
+        testFreeInstance(instance);
+    }
+#endif // OPENTHREAD_CONFIG_TCP_ENABLE || OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE || OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE
+
 private:
     static uint16_t ExpectedBufferCount(uint16_t aTotalSize)
     {
@@ -1336,6 +1473,9 @@ int main(void)
     ot::UnitTester::TestMaxLength();
     ot::UnitTester::TestMessagePoolOwnedPtr();
     ot::UnitTester::TestRemoveHeaderReclaim();
+#if OPENTHREAD_CONFIG_TCP_ENABLE || OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE || OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE
+    ot::UnitTester::TestTcpBufferQuota();
+#endif
     ot::TestAppender();
 #if OPENTHREAD_CONFIG_IP6_FRAGMENTATION_ENABLE
     ot::TestFragmentLoopbackToHost();

@@ -301,6 +301,26 @@
 #endif
 
 /**
+ * @def OPENTHREAD_CONFIG_TCP_MAX_BUFFER_PERCENT
+ *
+ * Maximum percentage (0-100) of non-heap `MessagePool` buffers that TCP buffers may occupy globally across all
+ * connections on an OpenThread instance.
+ */
+#ifndef OPENTHREAD_CONFIG_TCP_MAX_BUFFER_PERCENT
+#define OPENTHREAD_CONFIG_TCP_MAX_BUFFER_PERCENT 35
+#endif
+
+/**
+ * @def OPENTHREAD_CONFIG_TCP_MIN_RESERVED_BUFFERS
+ *
+ * Minimum number of free `MessagePool` buffers reserved for non-TCP control and stack traffic (such as MLE and TMF)
+ * on non-heap builds.
+ */
+#ifndef OPENTHREAD_CONFIG_TCP_MIN_RESERVED_BUFFERS
+#define OPENTHREAD_CONFIG_TCP_MIN_RESERVED_BUFFERS 20
+#endif
+
+/**
  * @def OPENTHREAD_CONFIG_TLS_ENABLE
  *
  * Define as 1 to enable support for TLS over TCP.

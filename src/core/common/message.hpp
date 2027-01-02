@@ -85,6 +85,7 @@ class HmacSha256;
 
 namespace Ip6 {
 class PlatTcp;
+class TcpSendBuffer;
 } // namespace Ip6
 
 /**
@@ -248,6 +249,7 @@ class OT_GSL_OWNER Message : public otMessage, public Buffer, public GetProvider
     friend class Crypto::Sha256;
     friend class Crypto::AesCcm;
     friend class Ip6::PlatTcp;
+    friend class Ip6::TcpSendBuffer;
     friend class MessagePool;
     friend class MessageQueue;
     friend class PriorityQueue;
@@ -266,6 +268,7 @@ public:
         kTypeIp4          = 4, ///< A full uncompressed IPv4 packet, for NAT64.
         kTypeBle          = 5, ///< A BLE payload message.
         kTypeOther        = 6, ///< Other (data) message.
+        kTypeTcp          = 7, ///< A TCP stream buffer message.
     };
 
     /**
@@ -530,7 +533,11 @@ public:
      *
      * @param[in]  aType  The message type.
      */
+#if OPENTHREAD_CONFIG_TCP_ENABLE || OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE || OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE
+    void SetType(Type aType);
+#else
     void SetType(Type aType) { GetMetadata().mType = aType; }
+#endif
 
     /**
      * Returns the sub type of the message.
@@ -1734,6 +1741,9 @@ private:
     static const Message *NextOf(const Message *aMessage) { return (aMessage != nullptr) ? aMessage->Next() : nullptr; }
 
     Error ResizeMessage(uint16_t aLength);
+#if OPENTHREAD_CONFIG_TCP_ENABLE || OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE
+    uint16_t GetFreeSpaceInLastBuffer(void) const;
+#endif
 };
 
 /**
@@ -2144,18 +2154,57 @@ public:
      */
     void ResetMaxUsedBufferCount(void) { mMaxAllocated = mNumAllocated; }
 
+#if OPENTHREAD_CONFIG_TCP_ENABLE || OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE || OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE
+    static constexpr uint8_t  kTcpMaxBufferPercent   = OPENTHREAD_CONFIG_TCP_MAX_BUFFER_PERCENT;
+    static constexpr uint16_t kTcpMinReservedBuffers = OPENTHREAD_CONFIG_TCP_MIN_RESERVED_BUFFERS;
+
+    static_assert(OPENTHREAD_CONFIG_TCP_MAX_BUFFER_PERCENT <= 100,
+                  "OPENTHREAD_CONFIG_TCP_MAX_BUFFER_PERCENT must be <= 100");
+
+    /**
+     * Returns the number of buffers currently held by `Message::kTypeTcp` messages.
+     *
+     * @returns The number of TCP buffers currently in use.
+     */
+    uint16_t GetTcpBufferCount(void) const { return mNumTcpBuffers; }
+
+    /**
+     * Returns the global buffer ceiling for `Message::kTypeTcp` messages.
+     *
+     * On non-heap builds this is `Min(total * kTcpMaxBufferPercent / 100, total - Min(total, kTcpMinReservedBuffers))`.
+     * On heap-backed builds this returns `NumericLimits<uint16_t>::kMax`.
+     *
+     * @returns The global TCP buffer ceiling.
+     */
+    uint16_t GetTcpBufferLimit(void) const;
+
+    /**
+     * Returns the maximum number of additional `Message::kTypeTcp` buffers that can currently be allocated without
+     * exceeding the global TCP ceiling or dropping free buffers below `kTcpMinReservedBuffers`.
+     *
+     * @returns The number of additional TCP buffers currently available.
+     */
+    uint16_t GetAvailableTcpBufferCount(void) const;
+#endif // OPENTHREAD_CONFIG_TCP_ENABLE || OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE || OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE
+
 private:
     static constexpr uint16_t kNumBuffers = OPENTHREAD_CONFIG_NUM_MESSAGE_BUFFERS;
 
-    [[nodiscard]] Buffer *NewBuffer(Message::Priority aPriority);
-    void                  FreeBuffers(Buffer *aBuffer);
+    [[nodiscard]] Buffer *NewBuffer(Message::Priority aPriority, Message::Type aType);
+    void                  FreeBuffers(Buffer *aBuffer, Message::Type aType);
     Error                 ReclaimBuffers(Message::Priority aPriority);
+#if OPENTHREAD_CONFIG_TCP_ENABLE || OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE || OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE
+    void UpdateTcpBufferCount(uint16_t aCount, bool aAdded);
+#endif
 
 #if !OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT && !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE
     Pool<Buffer, kNumBuffers> mBufferPool;
 #endif
     uint16_t mNumAllocated;
     uint16_t mMaxAllocated;
+#if OPENTHREAD_CONFIG_TCP_ENABLE || OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE || OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE
+    uint16_t mNumTcpBuffers;
+#endif
 };
 
 // Declare specializations of `Message::Clone<CloneMode>()` (implemented in `message.cpp`).

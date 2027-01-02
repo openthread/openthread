@@ -71,7 +71,7 @@ namespace Ip6 {
  * Implements the unified TCP service facade managing pooled opaque connections and servers across TCP backends.
  */
 class TcpService : public InstanceLocator,
-                   public MessageAllocator<TcpService, 0, Message::kTypeOther>,
+                   public MessageAllocator<TcpService, 0, Message::kTypeTcp>,
                    private NonCopyable
 {
     static_assert(OPENTHREAD_CONFIG_TCP_RESERVED_INTERNAL_CONNECTIONS <= OPENTHREAD_CONFIG_TCP_MAX_CONNECTIONS,

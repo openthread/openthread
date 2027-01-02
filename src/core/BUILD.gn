@@ -668,6 +668,8 @@ openthread_core_files = [
   "net/srp_server.hpp",
   "net/tcp6.cpp",
   "net/tcp6.hpp",
+  "net/tcp6_buffer.cpp",
+  "net/tcp6_buffer.hpp",
   "net/tcp6_ext.cpp",
   "net/tcp6_ext.hpp",
   "net/tcp6_options.cpp",

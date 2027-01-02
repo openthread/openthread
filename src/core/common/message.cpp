@@ -52,6 +52,9 @@ MessagePool::MessagePool(Instance &aInstance)
     : InstanceLocator(aInstance)
     , mNumAllocated(0)
     , mMaxAllocated(0)
+#if OPENTHREAD_CONFIG_TCP_ENABLE || OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE || OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE
+    , mNumTcpBuffers(0)
+#endif
 {
 #if OPENTHREAD_CONFIG_PLATFORM_MESSAGE_MANAGEMENT
     otPlatMessagePoolInit(&GetInstance(), kNumBuffers, sizeof(Buffer));
@@ -75,7 +78,7 @@ Error MessagePool::Allocate(Message::Type            aType,
 
     VerifyOrExit(aSettings.GetPriority() < Message::kNumPriorities, error = kErrorInvalidArgs);
 
-    VerifyOrExit((message = static_cast<Message *>(NewBuffer(aSettings.GetPriority()))) != nullptr,
+    VerifyOrExit((message = static_cast<Message *>(NewBuffer(aSettings.GetPriority(), aType))) != nullptr,
                  error = kErrorNoBufs);
 
     ClearAllBytes(*message);
@@ -83,7 +86,7 @@ Error MessagePool::Allocate(Message::Type            aType,
 #if OPENTHREAD_CONFIG_MULTIPLE_INSTANCE_ENABLE
     message->GetMetadata().mInstance = &GetInstance();
 #endif
-    message->SetType(aType);
+    message->GetMetadata().mType = aType;
     message->SetReserved(aReserveHeader);
     message->SetLinkSecurityEnabled(aSettings.IsLinkSecurityEnabled());
     message->SetLoopbackToHostAllowed(OPENTHREAD_CONFIG_IP6_ALLOW_LOOP_BACK_HOST_DATAGRAMS);
@@ -118,12 +121,21 @@ void MessagePool::Free(Message *aMessage)
 {
     OT_ASSERT(!aMessage->IsInAQueue());
 
-    FreeBuffers(static_cast<Buffer *>(aMessage));
+    FreeBuffers(static_cast<Buffer *>(aMessage), aMessage->GetType());
 }
 
-Buffer *MessagePool::NewBuffer(Message::Priority aPriority)
+Buffer *MessagePool::NewBuffer(Message::Priority aPriority, Message::Type aType)
 {
     Buffer *buffer = nullptr;
+
+#if OPENTHREAD_CONFIG_TCP_ENABLE || OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE || OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE
+    if (aType == Message::kTypeTcp)
+    {
+        VerifyOrExit(GetAvailableTcpBufferCount() > 0);
+    }
+#else
+    OT_UNUSED_VARIABLE(aType);
+#endif
 
     while ((
 #if OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE
@@ -135,11 +147,21 @@ Buffer *MessagePool::NewBuffer(Message::Priority aPriority)
 #endif
                    ) == nullptr)
     {
+#if OPENTHREAD_CONFIG_TCP_ENABLE || OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE || OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE
+        VerifyOrExit(aType != Message::kTypeTcp);
+#endif
         SuccessOrExit(ReclaimBuffers(aPriority));
     }
 
     mNumAllocated++;
     mMaxAllocated = Max(mMaxAllocated, mNumAllocated);
+
+#if OPENTHREAD_CONFIG_TCP_ENABLE || OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE || OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE
+    if (aType == Message::kTypeTcp)
+    {
+        mNumTcpBuffers++;
+    }
+#endif
 
     buffer->SetNextBuffer(nullptr);
 
@@ -152,8 +174,12 @@ exit:
     return buffer;
 }
 
-void MessagePool::FreeBuffers(Buffer *aBuffer)
+void MessagePool::FreeBuffers(Buffer *aBuffer, Message::Type aType)
 {
+#if !(OPENTHREAD_CONFIG_TCP_ENABLE || OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE || OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE)
+    OT_UNUSED_VARIABLE(aType);
+#endif
+
     while (aBuffer != nullptr)
     {
         Buffer *next = aBuffer->GetNextBuffer();
@@ -166,9 +192,68 @@ void MessagePool::FreeBuffers(Buffer *aBuffer)
 #endif
         mNumAllocated--;
 
+#if OPENTHREAD_CONFIG_TCP_ENABLE || OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE || OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE
+        if (aType == Message::kTypeTcp)
+        {
+            OT_ASSERT(mNumTcpBuffers > 0);
+            mNumTcpBuffers--;
+        }
+#endif
+
         aBuffer = next;
     }
 }
+
+#if OPENTHREAD_CONFIG_TCP_ENABLE || OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE || OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE
+uint16_t MessagePool::GetTcpBufferLimit(void) const
+{
+    uint16_t limit;
+
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE
+    uint16_t total         = GetTotalBufferCount();
+    uint16_t percentLimit  = static_cast<uint16_t>((static_cast<uint32_t>(total) * kTcpMaxBufferPercent) / 100);
+    uint16_t reservedLimit = static_cast<uint16_t>(total - Min(total, kTcpMinReservedBuffers));
+
+    limit = Min(percentLimit, reservedLimit);
+#else
+    limit = NumericLimits<uint16_t>::kMax;
+#endif
+
+    return limit;
+}
+
+uint16_t MessagePool::GetAvailableTcpBufferCount(void) const
+{
+    uint16_t available;
+
+#if !OPENTHREAD_CONFIG_MESSAGE_USE_HEAP_ENABLE
+    uint16_t limit       = GetTcpBufferLimit();
+    uint16_t quotaRoom   = (limit > mNumTcpBuffers) ? static_cast<uint16_t>(limit - mNumTcpBuffers) : 0;
+    uint16_t freeBuffers = GetFreeBufferCount();
+    uint16_t headroomRoom =
+        (freeBuffers > kTcpMinReservedBuffers) ? static_cast<uint16_t>(freeBuffers - kTcpMinReservedBuffers) : 0;
+
+    available = Min(quotaRoom, headroomRoom);
+#else
+    available = static_cast<uint16_t>(NumericLimits<uint16_t>::kMax - mNumTcpBuffers);
+#endif
+
+    return available;
+}
+
+void MessagePool::UpdateTcpBufferCount(uint16_t aCount, bool aAdded)
+{
+    if (aAdded)
+    {
+        mNumTcpBuffers = AddSafely(mNumTcpBuffers, aCount);
+    }
+    else
+    {
+        OT_ASSERT(mNumTcpBuffers >= aCount);
+        mNumTcpBuffers -= aCount;
+    }
+}
+#endif // OPENTHREAD_CONFIG_TCP_ENABLE || OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE || OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE
 
 Error MessagePool::ReclaimBuffers(Message::Priority aPriority) { return Get<MeshForwarder>().EvictMessage(aPriority); }
 
@@ -248,7 +333,7 @@ Error Message::ResizeMessage(uint16_t aLength)
     {
         if (curBuffer->GetNextBuffer() == nullptr)
         {
-            curBuffer->SetNextBuffer(Get<MessagePool>().NewBuffer(GetPriority()));
+            curBuffer->SetNextBuffer(Get<MessagePool>().NewBuffer(GetPriority(), GetType()));
             VerifyOrExit(curBuffer->GetNextBuffer() != nullptr, error = kErrorNoBufs);
         }
 
@@ -260,11 +345,53 @@ Error Message::ResizeMessage(uint16_t aLength)
     curBuffer  = curBuffer->GetNextBuffer();
     lastBuffer->SetNextBuffer(nullptr);
 
-    Get<MessagePool>().FreeBuffers(curBuffer);
+    Get<MessagePool>().FreeBuffers(curBuffer, GetType());
 
 exit:
     return error;
 }
+
+#if OPENTHREAD_CONFIG_TCP_ENABLE || OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE || OPENTHREAD_CONFIG_PLATFORM_TCP_ENABLE
+void Message::SetType(Type aType)
+{
+    Type oldType = GetType();
+
+    if (oldType != aType)
+    {
+        if (oldType == kTypeTcp)
+        {
+            Get<MessagePool>().UpdateTcpBufferCount(GetBufferCount(), /* aAdded */ false);
+        }
+        else if (aType == kTypeTcp)
+        {
+            Get<MessagePool>().UpdateTcpBufferCount(GetBufferCount(), /* aAdded */ true);
+        }
+
+        GetMetadata().mType = aType;
+    }
+}
+#endif
+
+#if OPENTHREAD_CONFIG_TCP_ENABLE || OPENTHREAD_CONFIG_TCP_NATIVE_ENABLE
+uint16_t Message::GetFreeSpaceInLastBuffer(void) const
+{
+    uint32_t totalUsed = static_cast<uint32_t>(GetReserved()) + GetLength();
+    uint16_t freeSpace;
+
+    if (totalUsed <= kHeadBufferDataSize)
+    {
+        freeSpace = static_cast<uint16_t>(kHeadBufferDataSize - totalUsed);
+    }
+    else
+    {
+        uint16_t tailUsed = static_cast<uint16_t>((totalUsed - kHeadBufferDataSize) % kBufferDataSize);
+
+        freeSpace = (tailUsed == 0) ? 0 : static_cast<uint16_t>(kBufferDataSize - tailUsed);
+    }
+
+    return Min<uint16_t>(freeSpace, static_cast<uint16_t>(NumericLimits<uint16_t>::kMax - totalUsed));
+}
+#endif
 
 void Message::Free(void)
 {
@@ -448,7 +575,8 @@ Error Message::PrependBytes(const void *aBuf, uint16_t aLength)
 
     while (aLength > GetReserved())
     {
-        VerifyOrExit((newBuffer = Get<MessagePool>().NewBuffer(GetPriority())) != nullptr, error = kErrorNoBufs);
+        VerifyOrExit((newBuffer = Get<MessagePool>().NewBuffer(GetPriority(), GetType())) != nullptr,
+                     error = kErrorNoBufs);
 
         newBuffer->SetNextBuffer(GetNextBuffer());
         SetNextBuffer(newBuffer);
@@ -526,7 +654,7 @@ void Message::RemoveHeader(uint16_t aLength)
 
     SetNextBuffer(target->GetNextBuffer());
     target->SetNextBuffer(nullptr);
-    Get<MessagePool>().FreeBuffers(firstNext);
+    Get<MessagePool>().FreeBuffers(firstNext, GetType());
     SetReserved(reserved);
 
 exit:
